@@ -65,7 +65,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asButton(ID_TR_PROVIDER, "Provider", AuraTranslator.getProviderName(AuraConfig.translatorProvider)));
         items.add(UItem.asButton(ID_TR_TARGET, "Target language", AuraTranslator.getLanguageDisplayName(AuraConfig.translatorTargetLang)));
         items.add(UItem.asButton(ID_TR_DNT, "Do Not Translate", AuraTranslator.getLanguageDisplayName(AuraConfig.translatorDoNotTranslate)));
-        items.add(UItem.asButtonCheck(ID_TR_AUTO, "Auto translate", "Translate foreign messages automatically.").setChecked(AuraConfig.translatorAutoTranslate));
+        items.add(UItem.asButtonCheck(ID_TR_AUTO, "Auto translate", "Auto-translate foreign chats.").setChecked(AuraConfig.translatorAutoTranslate));
         items.add(UItem.asShadow("The 'Translate' button will appear when you tap a text message. Works free across all accounts."));
 
         // 3. Notifications

@@ -389,6 +389,7 @@ public final class AuraVaultManager {
         accounts.remove(target);
         saveAccounts(ctx, accounts);
         deleteRecursive(getProfileDir(ctx, vaultId));
+        deleteRecursive(AuraCacheManager.getVaultCacheRoot(ctx, vaultId));
         return true;
     }
 
@@ -625,7 +626,8 @@ public final class AuraVaultManager {
         File profileDir = getProfileDir(ctx, vaultId);
         File dstFiles = new File(profileDir, "files");
         File dstPrefs = new File(profileDir, "prefs");
-        File dstCache = new File(profileDir, "cache");
+        // Keep sleeping account cache on the SAME filesystem as live slots for instant O(1) renameTo
+        File dstCache = AuraCacheManager.getVaultCacheRoot(ctx, vaultId);
 
         deleteRecursive(dstFiles);
         deleteRecursive(dstPrefs);
@@ -655,13 +657,15 @@ public final class AuraVaultManager {
             }
         }
 
-        // 2. Move account SharedPreferences (canonicalized names inside vault/prefs/)
+        // 2. Move account SharedPreferences (preserve global mainconfig.xml on slot 0!)
         File prefsDir = new File(ctx.getFilesDir().getParentFile(), "shared_prefs");
         movePrefIfPresent(prefsDir, slot == 0 ? "userconfing.xml" : "userconfig" + slot + ".xml", dstPrefs, "userconfing.xml");
-        movePrefIfPresent(prefsDir, slot == 0 ? "mainconfig.xml" : "mainconfig" + slot + ".xml", dstPrefs, "mainconfig.xml");
+        if (slot > 0) {
+            movePrefIfPresent(prefsDir, "mainconfig" + slot + ".xml", dstPrefs, "mainconfig.xml");
+        }
         movePrefIfPresent(prefsDir, slot == 0 ? "Notifications.xml" : "Notifications" + slot + ".xml", dstPrefs, "Notifications.xml");
 
-        // 3. Move isolated per-account media cache
+        // 3. Move isolated per-account media cache atomically (same mount = instant <1 ms)
         File liveCache = AuraCacheManager.getSlotCacheRoot(ctx, slot);
         if (liveCache.exists()) {
             deleteRecursive(dstCache);
@@ -680,7 +684,11 @@ public final class AuraVaultManager {
         File profileDir = getProfileDir(ctx, vaultId);
         File srcFiles = new File(profileDir, "files");
         File srcPrefs = new File(profileDir, "prefs");
-        File srcCache = new File(profileDir, "cache");
+        File srcCache = AuraCacheManager.getVaultCacheRoot(ctx, vaultId);
+        if (!srcCache.exists() || srcCache.list() == null || srcCache.list().length == 0) {
+            File legacyCache = new File(profileDir, "cache");
+            if (legacyCache.exists()) srcCache = legacyCache;
+        }
 
         // 1. Restore files
         File dstFilesDir = slot == 0 ? ctx.getFilesDir() : new File(ctx.getFilesDir(), "account" + slot);
@@ -694,11 +702,13 @@ public final class AuraVaultManager {
             }
         }
 
-        // 2. Restore canonicalized SharedPreferences into slot-specific names
+        // 2. Restore canonicalized SharedPreferences into slot-specific names (keep global mainconfig.xml on slot 0)
         File prefsDir = new File(ctx.getFilesDir().getParentFile(), "shared_prefs");
         if (!prefsDir.exists()) prefsDir.mkdirs();
         movePrefIfPresent(srcPrefs, "userconfing.xml", prefsDir, slot == 0 ? "userconfing.xml" : "userconfig" + slot + ".xml");
-        movePrefIfPresent(srcPrefs, "mainconfig.xml", prefsDir, slot == 0 ? "mainconfig.xml" : "mainconfig" + slot + ".xml");
+        if (slot > 0) {
+            movePrefIfPresent(srcPrefs, "mainconfig.xml", prefsDir, "mainconfig" + slot + ".xml");
+        }
         movePrefIfPresent(srcPrefs, "Notifications.xml", prefsDir, slot == 0 ? "Notifications.xml" : "Notifications" + slot + ".xml");
 
         // 3. Restore isolated per-account media cache
@@ -729,7 +739,9 @@ public final class AuraVaultManager {
 
         File prefsDir = new File(ctx.getFilesDir().getParentFile(), "shared_prefs");
         new File(prefsDir, slot == 0 ? "userconfing.xml" : "userconfig" + slot + ".xml").delete();
-        new File(prefsDir, slot == 0 ? "mainconfig.xml" : "mainconfig" + slot + ".xml").delete();
+        if (slot > 0) {
+            new File(prefsDir, "mainconfig" + slot + ".xml").delete();
+        }
         new File(prefsDir, slot == 0 ? "Notifications.xml" : "Notifications" + slot + ".xml").delete();
 
         File liveCache = AuraCacheManager.getSlotCacheRoot(ctx, slot);
@@ -768,18 +780,21 @@ public final class AuraVaultManager {
         if (src.renameTo(dst)) {
             return;
         }
-        copyRecursive(src, dst);
-        deleteRecursive(src);
+        if (copyRecursive(src, dst)) {
+            deleteRecursive(src);
+        }
     }
 
-    private static void copyRecursive(File src, File dst) {
+    private static boolean copyRecursive(File src, File dst) {
         try {
             if (src.isDirectory()) {
                 dst.mkdirs();
                 File[] children = src.listFiles();
                 if (children != null) {
                     for (File c : children) {
-                        copyRecursive(c, new File(dst, c.getName()));
+                        if (!copyRecursive(c, new File(dst, c.getName()))) {
+                            return false;
+                        }
                     }
                 }
             } else {
@@ -792,8 +807,10 @@ public final class AuraVaultManager {
                     }
                 }
             }
+            return true;
         } catch (Exception e) {
             FileLog.e(e);
+            return false;
         }
     }
 

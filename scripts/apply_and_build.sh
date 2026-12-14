@@ -418,7 +418,17 @@ assert old_nc in s, "NotificationsController isSilentMessage hook not found"
 with open(nc, "w", encoding="utf-8") as f:
     f.write(s.replace(old_nc, new_nc, 1))
 
-print("Applied AuraGram Firebase + v12 flagship UI + all verified bug fixes cleanly!")
+# 15. Upgrade MainTabsActivity long-press Profile account switcher icon to custom aura_ic_vault
+mta = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/MainTabsActivity.java")
+with open(mta, "r", encoding="utf-8") as f:
+    s = f.read()
+old_mta = 'o.add(R.drawable.msg_groups, "Account Vault (100+)", () -> presentFragment(new org.auragram.AuraAccountVaultActivity()));'
+new_mta = 'o.add(R.drawable.aura_ic_vault, "Account Vault", () -> presentFragment(new org.auragram.AuraAccountVaultActivity()));'
+assert old_mta in s, "MainTabsActivity vault switcher hook not found"
+with open(mta, "w", encoding="utf-8") as f:
+    f.write(s.replace(old_mta, new_mta, 1))
+
+print("Applied AuraGram Firebase + v13 zero-lag 100+ vault + all verified bug fixes cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

@@ -137,6 +137,10 @@ public class AuraCloudActivity extends AuraBaseFragment {
                 break;
             case ID_SIGN_OUT:
                 AuraFirebaseCloud.signOut(ctx);
+                try {
+                    GoogleSignIn.getClient(ctx, GoogleSignInOptions.DEFAULT_SIGN_IN).signOut();
+                } catch (Throwable ignore) {
+                }
                 Toast.makeText(ctx, "Signed out of AuraGram Cloud", Toast.LENGTH_SHORT).show();
                 listView.adapter.update(true);
                 break;
@@ -224,8 +228,12 @@ public class AuraCloudActivity extends AuraBaseFragment {
                         if (listView != null && listView.adapter != null) listView.adapter.update(true);
                     });
                 }
+            } catch (ApiException e) {
+                int code = e.getStatusCode();
+                String detail = code == 12501 ? "Google Sign-In cancelled" : ("Google Sign-In failed (code " + code + "). You can use Email Sign-In.");
+                Toast.makeText(getParentActivity(), detail, Toast.LENGTH_LONG).show();
             } catch (Throwable e) {
-                Toast.makeText(getParentActivity(), "Google Sign-In cancelled or failed", Toast.LENGTH_SHORT).show();
+                Toast.makeText(getParentActivity(), "Google Sign-In unavailable. Use Email Sign-In.", Toast.LENGTH_SHORT).show();
             }
         }
     }

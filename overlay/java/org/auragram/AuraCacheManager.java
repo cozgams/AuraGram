@@ -96,12 +96,29 @@ public final class AuraCacheManager {
         return d;
     }
 
+    public static File getVaultCacheRoot(Context ctx, String vaultId) {
+        File base = ctx.getExternalCacheDir();
+        if (base == null || !base.canWrite()) {
+            base = ctx.getCacheDir();
+        }
+        File dir = new File(new File(base, SLOTS_ROOT), "vault_" + vaultId);
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
     public static File getAccountCacheDir(Context ctx, AuraVaultManager.AccountRecord record) {
         if (record == null) return null;
         if (record.activeSlot >= 0) {
             return getSlotCacheRoot(ctx, record.activeSlot);
         }
-        return new File(AuraVaultManager.getProfileDir(ctx, record.id), "cache");
+        File ext = getVaultCacheRoot(ctx, record.id);
+        if (ext.exists() && ext.list() != null && ext.list().length > 0) {
+            return ext;
+        }
+        File legacy = new File(AuraVaultManager.getProfileDir(ctx, record.id), "cache");
+        return legacy.exists() ? legacy : ext;
     }
 
     public static long getDirectorySize(File dir) {

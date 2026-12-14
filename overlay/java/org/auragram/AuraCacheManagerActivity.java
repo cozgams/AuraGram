@@ -5,15 +5,17 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.Toast;
 
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.ui.Components.ItemOptions;
-import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
-import org.telegram.ui.Components.UniversalFragment;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Per-account isolated cache & automatic cleanup center on native Telegram 13.4.6 UniversalFragment.
@@ -29,12 +31,32 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
     private static final int ID_MAX_AGE = 7;
     private static final int ID_ACCOUNT_BASE = 1000;
 
+    private static final ExecutorService SIZE_EXEC = Executors.newSingleThreadExecutor();
+    private final ConcurrentHashMap<String, Long> cacheSizeMap = new ConcurrentHashMap<>();
     private List<AuraVaultManager.AccountRecord> cachedAccounts = new ArrayList<>();
 
     @Override
     public View createView(Context context) {
         AuraVaultManager.syncActiveSlotsFromLive(context);
-        return super.createView(context);
+        View v = super.createView(context);
+        refreshSizesAsync(context);
+        return v;
+    }
+
+    private void refreshSizesAsync(Context ctx) {
+        if (ctx == null) return;
+        final Context app = ctx.getApplicationContext();
+        SIZE_EXEC.execute(() -> {
+            List<AuraVaultManager.AccountRecord> list = AuraVaultManager.loadAccounts(app);
+            for (AuraVaultManager.AccountRecord r : list) {
+                cacheSizeMap.put(r.id, AuraCacheManager.getAccountCacheBytes(app, r));
+            }
+            AndroidUtilities.runOnUIThread(() -> {
+                if (listView != null && listView.adapter != null && getParentActivity() != null) {
+                    listView.adapter.update(false);
+                }
+            });
+        });
     }
 
     @Override
@@ -51,9 +73,10 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
         long activeBytes = 0L;
         long sleepingBytes = 0L;
         for (AuraVaultManager.AccountRecord rec : cachedAccounts) {
-            long b = AuraCacheManager.getAccountCacheBytes(ctx, rec);
-            if (rec.activeSlot >= 0) activeBytes += b;
-            else sleepingBytes += b;
+            Long b = cacheSizeMap.get(rec.id);
+            long sz = b != null ? b : 0L;
+            if (rec.activeSlot >= 0) activeBytes += sz;
+            else sleepingBytes += sz;
         }
         long totalBytes = activeBytes + sleepingBytes;
 
@@ -66,7 +89,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
         items.add(UItem.asShadow("Every account stores media in its own isolated folder. Cleaning media never logs you out. Lifetime cleaned: " + AuraCacheManager.formatBytes(AuraConfig.getTotalCleanedBytes(ctx)) + "."));
 
         items.add(UItem.asHeader("Automatic Cleanup"));
-        items.add(UItem.asButtonCheck(ID_AUTO_ON_SWITCH, "Auto-Clean on Switch", "Clear temp media when sleeping an account.").setChecked(AuraConfig.autoCleanOnSwitch));
+        items.add(UItem.asButtonCheck(ID_AUTO_ON_SWITCH, "Auto-Clean on Switch", "Clear cache when sleeping.").setChecked(AuraConfig.autoCleanOnSwitch));
         items.add(UItem.asButton(ID_PER_CAP, "Per-Account Cache Limit", AuraConfig.perAccountCacheLimitMb == 0 ? "Unlimited" : AuraConfig.perAccountCacheLimitMb + " MB"));
         items.add(UItem.asButton(ID_GLOBAL_CAP, "Global Storage Guard", AuraConfig.globalCacheLimitMb == 0 ? "Unlimited" : AuraConfig.globalCacheLimitMb + " MB"));
         items.add(UItem.asButton(ID_MAX_AGE, "Auto-Delete Media Older Than", AuraConfig.autoCleanMaxAgeDays == 0 ? "Off" : AuraConfig.autoCleanMaxAgeDays + " Days"));
@@ -76,9 +99,9 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
             items.add(UItem.asHeader("Cache by Account (" + cachedAccounts.size() + ")"));
             for (int i = 0; i < cachedAccounts.size(); i++) {
                 AuraVaultManager.AccountRecord rec = cachedAccounts.get(i);
-                long b = AuraCacheManager.getAccountCacheBytes(ctx, rec);
+                Long b = cacheSizeMap.get(rec.id);
                 String tag = rec.activeSlot >= 0 ? "Active" : "Sleeping";
-                items.add(UItem.asButton(ID_ACCOUNT_BASE + i, rec.getEffectiveTitle(), tag + " · " + AuraCacheManager.formatBytes(b)));
+                items.add(UItem.asButton(ID_ACCOUNT_BASE + i, rec.getEffectiveTitle(), tag + " · " + (b != null ? AuraCacheManager.formatBytes(b) : "...")));
             }
             items.add(UItem.asShadow("Tap any account above to clean its isolated cache individually."));
         }
@@ -93,6 +116,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
             ItemOptions o = ItemOptions.makeOptions(this, view);
             o.add(R.drawable.msg_clear, "Clean " + rec.getEffectiveTitle() + " Cache", () -> {
                 long freed = AuraCacheManager.cleanAccountCache(ctx, rec);
+                cacheSizeMap.put(rec.id, 0L);
                 Toast.makeText(ctx, "Cleaned " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
                 listView.adapter.update(true);
             });
@@ -103,19 +127,19 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
             case ID_CLEAN_SLEEPING: {
                 long freed = AuraCacheManager.cleanAllSleepingCaches(ctx);
                 Toast.makeText(ctx, "Cleaned " + AuraCacheManager.formatBytes(freed) + " from sleeping accounts", Toast.LENGTH_SHORT).show();
-                listView.adapter.update(true);
+                refreshSizesAsync(ctx);
                 break;
             }
             case ID_RUN_AUTO: {
                 long freed = AuraCacheManager.runAutoCleanupSync(ctx, true);
                 Toast.makeText(ctx, "Auto-Clean freed " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
-                listView.adapter.update(true);
+                refreshSizesAsync(ctx);
                 break;
             }
             case ID_CLEAN_ALL: {
                 long freed = AuraCacheManager.cleanAllCaches(ctx);
                 Toast.makeText(ctx, "Cleaned " + AuraCacheManager.formatBytes(freed) + " across all accounts", Toast.LENGTH_SHORT).show();
-                listView.adapter.update(true);
+                refreshSizesAsync(ctx);
                 break;
             }
             case ID_AUTO_ON_SWITCH:

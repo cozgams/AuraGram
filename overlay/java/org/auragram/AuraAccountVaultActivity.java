@@ -32,6 +32,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Professional native Telegram 13.4.6 Account Vault built on UniversalFragment + floating glass header
@@ -49,9 +52,32 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
     private static final int ID_OPEN_SETTINGS = 6;
     private static final int ID_ACCOUNT_BASE = 2000;
 
+    private static final ExecutorService SIZE_EXEC = Executors.newSingleThreadExecutor();
+    private final ConcurrentHashMap<String, Long> cacheSizeMap = new ConcurrentHashMap<>();
     private String selectedGroup = "All";
     private String searchQuery = "";
     private List<AuraVaultManager.AccountRecord> displayedAccounts = new ArrayList<>();
+
+    private void refreshCacheSizesAsync(Context ctx, List<AuraVaultManager.AccountRecord> list) {
+        if (ctx == null || list == null || list.isEmpty()) return;
+        final Context app = ctx.getApplicationContext();
+        final List<AuraVaultManager.AccountRecord> copy = new ArrayList<>(list);
+        SIZE_EXEC.execute(() -> {
+            boolean changed = false;
+            for (AuraVaultManager.AccountRecord r : copy) {
+                long b = AuraCacheManager.getAccountCacheBytes(app, r);
+                Long prev = cacheSizeMap.put(r.id, b);
+                if (prev == null || prev != b) changed = true;
+            }
+            if (changed) {
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (listView != null && listView.adapter != null && getParentActivity() != null) {
+                        listView.adapter.update(false);
+                    }
+                });
+            }
+        });
+    }
 
     @Override
     public View createView(Context context) {
@@ -64,6 +90,7 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
         super.onResume();
         if (getParentActivity() != null && listView != null && listView.adapter != null) {
             AuraVaultManager.syncActiveSlotsFromLive(getParentActivity());
+            refreshCacheSizesAsync(getParentActivity(), AuraVaultManager.loadAccounts(getParentActivity()));
             listView.adapter.update(true);
         }
     }
@@ -122,12 +149,13 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
         } else {
             for (int i = 0; i < displayedAccounts.size(); i++) {
                 AuraVaultManager.AccountRecord rec = displayedAccounts.get(i);
-                long cacheBytes = AuraCacheManager.getAccountCacheBytes(ctx, rec);
+                Long cachedSz = cacheSizeMap.get(rec.id);
+                String szStr = cachedSz != null ? AuraCacheManager.formatBytes(cachedSz) : "...";
                 String grp = TextUtils.isEmpty(rec.group) ? AuraVaultManager.DEFAULT_GROUP : rec.group;
                 String syncTag = rec.cloudSyncedMs > 0 ? "Synced" : "Local";
                 String state = rec.activeSlot >= 0 ? ("Slot " + (rec.activeSlot + 1) + " · " + syncTag) : ("Sleeping · " + syncTag);
                 String notePart = !TextUtils.isEmpty(rec.note) ? (" · " + rec.note) : "";
-                String sub = rec.getEffectiveSubtitle() + " · " + grp + notePart + " · " + AuraCacheManager.formatBytes(cacheBytes);
+                String sub = rec.getEffectiveSubtitle() + " · " + grp + notePart + " · " + szStr;
                 IconBackgroundColors col = colorForIndex(rec.colorIndex);
                 items.add(SettingsActivity.SettingCell.Factory.of(
                         ID_ACCOUNT_BASE + i,
@@ -283,6 +311,7 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
         });
         o.add(R.drawable.msg_clear, "Clean Account Cache", () -> {
             long freed = AuraCacheManager.cleanAccountCache(ctx, rec);
+            cacheSizeMap.put(rec.id, 0L);
             Toast.makeText(ctx, "Cleaned " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
             listView.adapter.update(true);
         });

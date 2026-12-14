@@ -42,8 +42,8 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         items.add(UItem.asHeader("Sandbox & Performance"));
         items.add(UItem.asButton(ID_ACTIVE_SLOTS, "Active Account Slots", AuraConfig.maxActiveSlots == 1 ? "1 Slot" : "2 Slots"));
-        items.add(UItem.asButtonCheck(ID_LOW_RAM, "Low-RAM 4/64 Turbo Mode", "Tightens cache & trims background RAM.").setChecked(AuraConfig.lowRamMode));
-        items.add(UItem.asButtonCheck(ID_DOWNLOAD_BOOST, "Download Speed Boost", "Uses larger chunks & 8 parallel streams.").setChecked(AuraConfig.downloadSpeedBoost));
+        items.add(UItem.asButtonCheck(ID_LOW_RAM, "Low-RAM 4/64 Turbo Mode", "Trim cache & background RAM.").setChecked(AuraConfig.lowRamMode));
+        items.add(UItem.asButtonCheck(ID_DOWNLOAD_BOOST, "Download Speed Boost", "Faster multi-stream downloads.").setChecked(AuraConfig.downloadSpeedBoost));
         items.add(UItem.asCheck(ID_DISABLE_AUTOPLAY, "Disable GIF & video autoplay").setChecked(AuraConfig.disableAutoPlayMedia));
         items.add(UItem.asCheck(ID_DISABLE_TRENDING, "Disable trending stickers").setChecked(AuraConfig.disableTrendingStickers));
         items.add(UItem.asShadow("All remaining accounts in your Vault stay frozen on disk using 0 MB RAM."));
@@ -55,8 +55,8 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
         items.add(UItem.asShadow(null));
 
         items.add(UItem.asHeader("Privacy & Anti-Delete"));
-        items.add(UItem.asButtonCheck(ID_KEEP_DELETED, "Keep deleted messages locally", "Preserve messages if deleted remotely.").setChecked(AuraConfig.keepDeletedMessages));
-        items.add(UItem.asButtonCheck(ID_KEEP_EDIT_HISTORY, "Save message edit history", "Keep original text on edited messages.").setChecked(AuraConfig.keepEditHistory));
+        items.add(UItem.asButtonCheck(ID_KEEP_DELETED, "Keep deleted messages locally", "Keep remotely deleted chats.").setChecked(AuraConfig.keepDeletedMessages));
+        items.add(UItem.asButtonCheck(ID_KEEP_EDIT_HISTORY, "Save message edit history", "Keep text before edits.").setChecked(AuraConfig.keepEditHistory));
         items.add(UItem.asCheck(ID_GHOST_READ, "Ghost Read Mode (no read ticks)").setChecked(AuraConfig.ghostReadMode));
         items.add(UItem.asCheck(ID_HIDE_TYPING, "Hide typing & recording status").setChecked(AuraConfig.hideTypingStatus));
         items.add(UItem.asCheck(ID_ANON_STORIES, "Anonymous story viewing").setChecked(AuraConfig.anonymousStories));

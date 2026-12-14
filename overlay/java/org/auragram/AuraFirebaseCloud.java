@@ -158,6 +158,8 @@ public final class AuraFirebaseCloud {
                 .remove(KEY_ID_TOKEN)
                 .remove(KEY_REFRESH_TOKEN)
                 .remove(KEY_TOKEN_EXPIRY)
+                .remove(KEY_LAST_SYNC_MS)
+                .remove(KEY_CLOUD_COUNT)
                 .apply();
     }
 

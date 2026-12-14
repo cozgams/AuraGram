@@ -67,6 +67,10 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
         actionBar.setBackButtonImage(org.telegram.messenger.R.drawable.ic_ab_back);
         actionBar.setAllowOverlayTitle(true);
+        actionBar.setBackgroundColor(Theme.getColor(Theme.key_actionBarDefault));
+        actionBar.setTitleColor(Theme.getColor(Theme.key_actionBarDefaultTitle));
+        actionBar.setItemsColor(Theme.getColor(Theme.key_actionBarDefaultIcon), false);
+        actionBar.setItemsBackgroundColor(Theme.getColor(Theme.key_actionBarDefaultSelector), false);
         actionBar.setTitle("Account Vault");
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
@@ -163,13 +167,20 @@ public class AuraAccountVaultActivity extends BaseFragment {
         cacheBtn.setOnClickListener(v -> presentFragment(new AuraCacheManagerActivity()));
         actionsRow.addView(cacheBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
 
+        View spacer2 = new View(context);
+        actionsRow.addView(spacer2, new LinearLayout.LayoutParams(dp(8), 1));
+
+        TextView settingsBtn = buildPrimaryPill(context, "Settings", Color.WHITE, 0xFF334155);
+        settingsBtn.setOnClickListener(v -> presentFragment(new AuraSettingsActivity()));
+        actionsRow.addView(settingsBtn, new LinearLayout.LayoutParams(dp(84), dp(40)));
+
         root.addView(actionsRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         // Scrollable Accounts List
         ScrollView scrollView = new ScrollView(context);
         listContainer = new LinearLayout(context);
         listContainer.setOrientation(LinearLayout.VERTICAL);
-        listContainer.setPadding(dp(12), dp(6), dp(12), dp(24));
+        listContainer.setPadding(dp(12), dp(6), dp(12), dp(28) + AndroidUtilities.navigationBarHeight);
         scrollView.addView(listContainer, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         root.addView(scrollView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 0, 1f));
@@ -560,16 +571,33 @@ public class AuraAccountVaultActivity extends BaseFragment {
     private void runBackupExport() {
         Context ctx = getParentActivity();
         if (ctx == null) return;
-        File out = AuraVaultManager.exportVaultBackup(ctx);
-        if (out != null) {
-            AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-            b.setTitle("Vault Backup Created");
-            b.setMessage("Saved compact session backup (" + AuraCacheManager.formatBytes(out.length()) + ") to:\n" + out.getAbsolutePath());
-            b.setPositiveButton("OK", null);
-            showDialog(b.create());
-        } else {
-            Toast.makeText(ctx, "Backup failed", Toast.LENGTH_SHORT).show();
+        File latest = AuraVaultManager.findLatestBackupFile(ctx);
+        AlertDialog.Builder menu = new AlertDialog.Builder(ctx);
+        menu.setTitle("Vault Backup & Restore");
+        List<String> opts = new ArrayList<>();
+        opts.add("Export Compact Session Backup (ZIP)");
+        if (latest != null) {
+            opts.add("Restore Latest Backup (" + latest.getName() + ")");
         }
+        menu.setItems(opts.toArray(new CharSequence[0]), (d, which) -> {
+            if (which == 0) {
+                File out = AuraVaultManager.exportVaultBackup(ctx);
+                if (out != null) {
+                    AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+                    b.setTitle("Vault Backup Created");
+                    b.setMessage("Saved compact session backup (" + AuraCacheManager.formatBytes(out.length()) + ") to:\n" + out.getAbsolutePath());
+                    b.setPositiveButton("OK", null);
+                    showDialog(b.create());
+                } else {
+                    Toast.makeText(ctx, "Backup failed", Toast.LENGTH_SHORT).show();
+                }
+            } else if (which == 1 && latest != null) {
+                int count = AuraVaultManager.importVaultBackup(ctx, latest);
+                Toast.makeText(ctx, "Restored " + count + " account(s) into Vault", Toast.LENGTH_LONG).show();
+                reloadData();
+            }
+        });
+        showDialog(menu.create());
     }
 
     private TextView buildPrimaryPill(Context ctx, String label, int bgColor, int textColor) {

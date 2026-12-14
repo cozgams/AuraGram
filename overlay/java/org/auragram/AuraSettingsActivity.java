@@ -34,6 +34,10 @@ public class AuraSettingsActivity extends BaseFragment {
 
         actionBar.setBackButtonImage(org.telegram.messenger.R.drawable.ic_ab_back);
         actionBar.setAllowOverlayTitle(true);
+        actionBar.setBackgroundColor(Theme.getColor(Theme.key_actionBarDefault));
+        actionBar.setTitleColor(Theme.getColor(Theme.key_actionBarDefaultTitle));
+        actionBar.setItemsColor(Theme.getColor(Theme.key_actionBarDefaultIcon), false);
+        actionBar.setItemsBackgroundColor(Theme.getColor(Theme.key_actionBarDefaultSelector), false);
         actionBar.setTitle("AuraGram Settings");
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
@@ -49,7 +53,7 @@ public class AuraSettingsActivity extends BaseFragment {
 
         container = new LinearLayout(context);
         container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(dp(12), dp(12), dp(12), dp(28));
+        container.setPadding(dp(12), dp(12), dp(12), dp(32) + AndroidUtilities.navigationBarHeight);
         scroll.addView(container, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         fragmentView = scroll;

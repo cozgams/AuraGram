@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 /**
@@ -241,6 +242,7 @@ public final class AuraVaultManager {
                         existing.group = DEFAULT_GROUP;
                         existing.colorIndex = Math.abs((int) (uid % 8));
                         existing.createdMs = System.currentTimeMillis();
+                        applyPendingNewMetaIfAny(ctx, slot, existing);
                         accounts.add(existing);
                         changed = true;
                     }
@@ -534,10 +536,9 @@ public final class AuraVaultManager {
                 }
             } else if (ACTION_ADD_NEW.equals(action)) {
                 clearLiveSlot(ctx, targetSlot);
+                savePendingNewAccountMeta(ctx, targetSlot, req.optString("label", ""), req.optString("group", DEFAULT_GROUP));
                 bootState.put("selectSlot", targetSlot);
                 bootState.put("openLoginSlot", targetSlot);
-                bootState.put("pendingLabel", req.optString("label", ""));
-                bootState.put("pendingGroup", req.optString("group", DEFAULT_GROUP));
             } else if (ACTION_SLEEP_SLOT.equals(action)) {
                 clearLiveSlot(ctx, targetSlot);
                 int otherSlot = targetSlot == 0 ? 1 : 0;
@@ -848,6 +849,118 @@ public final class AuraVaultManager {
         } catch (Exception e) {
             FileLog.e(e);
             return null;
+        }
+    }
+
+    public static synchronized void savePendingNewAccountMeta(Context ctx, int slot, String label, String group) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("slot", slot);
+            o.put("label", label != null ? label.trim() : "");
+            o.put("group", !TextUtils.isEmpty(group) ? group.trim() : DEFAULT_GROUP);
+            writeTextFile(new File(getVaultRoot(ctx), "pending_meta_" + slot + ".json"), o.toString());
+        } catch (Exception ignore) {
+        }
+    }
+
+    private static void applyPendingNewMetaIfAny(Context ctx, int slot, AccountRecord rec) {
+        File f = new File(getVaultRoot(ctx), "pending_meta_" + slot + ".json");
+        if (!f.exists()) return;
+        try {
+            String raw = readTextFile(f);
+            f.delete();
+            if (!TextUtils.isEmpty(raw)) {
+                JSONObject o = new JSONObject(raw);
+                String lbl = o.optString("label", "");
+                String grp = o.optString("group", DEFAULT_GROUP);
+                if (!TextUtils.isEmpty(lbl)) rec.label = lbl;
+                if (!TextUtils.isEmpty(grp)) rec.group = grp;
+            }
+        } catch (Exception ignore) {
+        }
+    }
+
+    public static File findLatestBackupFile(Context ctx) {
+        File baseDir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+        if (baseDir == null || !baseDir.exists()) {
+            baseDir = new File(ctx.getFilesDir(), "backups");
+        }
+        if (!baseDir.exists()) return null;
+        File[] files = baseDir.listFiles();
+        if (files == null) return null;
+        File newest = null;
+        for (File f : files) {
+            if (f.isFile() && f.getName().startsWith("AuraGram_Vault_") && f.getName().endsWith(".zip")) {
+                if (newest == null || f.lastModified() > newest.lastModified()) {
+                    newest = f;
+                }
+            }
+        }
+        return newest;
+    }
+
+    /**
+     * Restores sleeping account profiles & index safely from an exported AuraGram Vault ZIP.
+     * Existing active slots remain untouched; restored accounts are added as sleeping profiles.
+     */
+    public static synchronized int importVaultBackup(Context ctx, File zipFile) {
+        if (ctx == null || zipFile == null || !zipFile.exists()) return 0;
+        try {
+            File tmpDir = new File(getVaultRoot(ctx), "restore_tmp_" + System.currentTimeMillis());
+            tmpDir.mkdirs();
+            String canonicalTmp = tmpDir.getCanonicalPath();
+            try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(zipFile)))) {
+                ZipEntry entry;
+                byte[] buf = new byte[16384];
+                while ((entry = zis.getNextEntry()) != null) {
+                    if (entry.isDirectory()) continue;
+                    File dest = new File(tmpDir, entry.getName());
+                    if (!dest.getCanonicalPath().startsWith(canonicalTmp + File.separator)) {
+                        continue; // Guard against Zip Slip
+                    }
+                    if (dest.getParentFile() != null) dest.getParentFile().mkdirs();
+                    try (BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(dest))) {
+                        int n;
+                        while ((n = zis.read(buf)) > 0) {
+                            out.write(buf, 0, n);
+                        }
+                    }
+                    zis.closeEntry();
+                }
+            }
+
+            File restoredIndex = new File(tmpDir, INDEX_FILE_NAME);
+            int restoredCount = 0;
+            if (restoredIndex.exists()) {
+                List<AccountRecord> current = loadAccounts(ctx);
+                JSONObject root = new JSONObject(readTextFile(restoredIndex));
+                JSONArray arr = root.optJSONArray("accounts");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject item = arr.optJSONObject(i);
+                        if (item == null) continue;
+                        AccountRecord rec = AccountRecord.fromJson(item);
+                        if (TextUtils.isEmpty(rec.id)) continue;
+                        if (findById(current, rec.id) != null) continue;
+                        File srcProfile = new File(new File(tmpDir, PROFILES_DIR_NAME), rec.id);
+                        if (!srcProfile.exists()) continue;
+                        rec.activeSlot = -1; // Always import safely as sleeping (0 MB RAM)
+                        File dstProfile = getProfileDir(ctx, rec.id);
+                        deleteRecursive(dstProfile);
+                        moveFileOrDir(srcProfile, dstProfile);
+                        current.add(rec);
+                        restoredCount++;
+                    }
+                    if (restoredCount > 0) {
+                        saveAccounts(ctx, current);
+                    }
+                }
+            }
+            deleteRecursive(tmpDir);
+            return restoredCount;
+        } catch (Exception e) {
+            FileLog.e(e);
+            return 0;
         }
     }
 

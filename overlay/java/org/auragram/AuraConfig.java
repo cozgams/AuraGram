@@ -33,6 +33,16 @@ public final class AuraConfig {
     public static final String KEY_EXACT_TIMESTAMPS = "exact_timestamps";
     public static final String KEY_DISABLE_TRENDING_STICKERS = "disable_trending_stickers";
     public static final String KEY_SKIP_UNDO_DELAY = "skip_undo_delay";
+    public static final String KEY_TRANSLATOR_TYPE = "translator_type";
+    public static final String KEY_TRANSLATOR_WITH_ORIGINAL = "translator_with_original";
+    public static final String KEY_TRANSLATOR_PROVIDER = "translator_provider";
+    public static final String KEY_TRANSLATOR_TARGET_LANG = "translator_target_lang";
+    public static final String KEY_TRANSLATOR_DO_NOT_TRANSLATE = "translator_do_not_translate";
+    public static final String KEY_TRANSLATOR_AUTO = "translator_auto";
+    public static final String KEY_PREFER_IPV6 = "prefer_ipv6";
+    public static final String KEY_SILENCE_NON_CONTACTS = "silence_non_contacts";
+    public static final String KEY_NAME_ORDER = "name_order";
+    public static final String KEY_CHAT_ID_MODE = "chat_id_mode";
     public static final String KEY_LAST_AUTO_CLEAN_MS = "last_auto_clean_ms";
     public static final String KEY_TOTAL_CLEANED_BYTES = "total_cleaned_bytes";
 
@@ -63,6 +73,16 @@ public final class AuraConfig {
     public static volatile boolean exactTimestampsSeconds = false;
     public static volatile boolean disableTrendingStickers = true;
     public static volatile boolean skipUndoDelay = false;
+    public static volatile int translatorType = 0; // 0 = In message, 1 = Popup
+    public static volatile boolean translatorWithOriginal = true;
+    public static volatile int translatorProvider = 0; // 0 = Google, 1 = Yandex, 2 = Microsoft, 3 = Telegram
+    public static volatile String translatorTargetLang = "app";
+    public static volatile String translatorDoNotTranslate = "en";
+    public static volatile boolean translatorAutoTranslate = true;
+    public static volatile boolean preferIpv6 = false;
+    public static volatile boolean silenceNonContacts = false;
+    public static volatile int nameOrder = 1; // 1 = First Last, 2 = Last First
+    public static volatile int chatIdDisplayMode = 1; // 0 = Off, 1 = Telegram API, 2 = Bot API (-100...)
 
     private static volatile boolean loaded = false;
 
@@ -111,6 +131,16 @@ public final class AuraConfig {
         exactTimestampsSeconds = p.getBoolean(KEY_EXACT_TIMESTAMPS, false);
         disableTrendingStickers = p.getBoolean(KEY_DISABLE_TRENDING_STICKERS, true);
         skipUndoDelay = p.getBoolean(KEY_SKIP_UNDO_DELAY, false);
+        translatorType = p.getInt(KEY_TRANSLATOR_TYPE, 0);
+        translatorWithOriginal = p.getBoolean(KEY_TRANSLATOR_WITH_ORIGINAL, true);
+        translatorProvider = p.getInt(KEY_TRANSLATOR_PROVIDER, 0);
+        translatorTargetLang = p.getString(KEY_TRANSLATOR_TARGET_LANG, "app");
+        translatorDoNotTranslate = p.getString(KEY_TRANSLATOR_DO_NOT_TRANSLATE, "en");
+        translatorAutoTranslate = p.getBoolean(KEY_TRANSLATOR_AUTO, true);
+        preferIpv6 = p.getBoolean(KEY_PREFER_IPV6, false);
+        silenceNonContacts = p.getBoolean(KEY_SILENCE_NON_CONTACTS, false);
+        nameOrder = p.getInt(KEY_NAME_ORDER, 1);
+        chatIdDisplayMode = p.getInt(KEY_CHAT_ID_MODE, 1);
         loaded = true;
     }
 
@@ -138,6 +168,32 @@ public final class AuraConfig {
             case KEY_AUTO_CLEAN_MAX_AGE_DAYS:
                 autoCleanMaxAgeDays = value;
                 break;
+            case KEY_TRANSLATOR_TYPE:
+                translatorType = value;
+                break;
+            case KEY_TRANSLATOR_PROVIDER:
+                translatorProvider = value;
+                break;
+            case KEY_NAME_ORDER:
+                nameOrder = value;
+                org.telegram.messenger.LocaleController.nameDisplayOrder = value;
+                break;
+            case KEY_CHAT_ID_MODE:
+                chatIdDisplayMode = value;
+                showIdAndDc = value > 0;
+                break;
+        }
+    }
+
+    public static void setString(String key, String value) {
+        SharedPreferences p = getPrefs(null);
+        if (p != null) {
+            p.edit().putString(key, value).apply();
+        }
+        if (KEY_TRANSLATOR_TARGET_LANG.equals(key)) {
+            translatorTargetLang = value;
+        } else if (KEY_TRANSLATOR_DO_NOT_TRANSLATE.equals(key)) {
+            translatorDoNotTranslate = value;
         }
     }
 
@@ -206,6 +262,19 @@ public final class AuraConfig {
                 break;
             case KEY_SKIP_UNDO_DELAY:
                 skipUndoDelay = value;
+                break;
+            case KEY_TRANSLATOR_WITH_ORIGINAL:
+                translatorWithOriginal = value;
+                break;
+            case KEY_TRANSLATOR_AUTO:
+                translatorAutoTranslate = value;
+                freeTranslation = value;
+                break;
+            case KEY_PREFER_IPV6:
+                preferIpv6 = value;
+                break;
+            case KEY_SILENCE_NON_CONTACTS:
+                silenceNonContacts = value;
                 break;
         }
     }

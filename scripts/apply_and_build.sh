@@ -93,7 +93,53 @@ s = s.replace(old_theme, new_theme, 1)
 
 with open(ia, "w", encoding="utf-8") as f:
     f.write(s)
-print("Applied AuraGram v2 hooks cleanly!")
+
+# 3. Wire AuraTranslator (Google / Yandex / Microsoft / With Original Text) into TranslateAlert2
+ta = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/Components/TranslateAlert2.java")
+with open(ta, "r", encoding="utf-8") as f:
+    s = f.read()
+old_ta = """    public static void alternativeTranslate(String text, String fromLng, String toLng, Utilities.Callback2<String, Boolean> done) {
+        if (done == null) return;"""
+new_ta = """    public static void alternativeTranslate(String text, String fromLng, String toLng, Utilities.Callback2<String, Boolean> done) {
+        if (done == null) return;
+        if (org.auragram.AuraConfig.freeTranslation) {
+            org.auragram.AuraTranslator.translate(text, fromLng, toLng, done);
+            return;
+        }"""
+assert old_ta in s, "TranslateAlert2 hook not found"
+with open(ta, "w", encoding="utf-8") as f:
+    f.write(s.replace(old_ta, new_ta, 1))
+
+# 4. Wire Bot API (-100...) vs Telegram API ID format in ProfileActivity
+pa = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java")
+with open(pa, "r", encoding="utf-8") as f:
+    s = f.read()
+old_pa = """                if (org.auragram.AuraConfig.showIdAndDc && chat != null) {
+                    StringBuilder idDc = new StringBuilder(profileStatusString != null ? profileStatusString : "");
+                    if (idDc.length() > 0) idDc.append(" · ");
+                    idDc.append("ID ").append(chat.id);"""
+new_pa = """                if (org.auragram.AuraConfig.chatIdDisplayMode > 0 && chat != null) {
+                    StringBuilder idDc = new StringBuilder(profileStatusString != null ? profileStatusString : "");
+                    if (idDc.length() > 0) idDc.append(" · ");
+                    String formattedId = org.auragram.AuraConfig.chatIdDisplayMode == 2
+                        ? (ChatObject.isChannel(chat) ? "-100" + chat.id : "-" + chat.id)
+                        : String.valueOf(chat.id);
+                    idDc.append("ID ").append(formattedId);"""
+assert old_pa in s, "ProfileActivity Bot API ID hook not found"
+with open(pa, "w", encoding="utf-8") as f:
+    f.write(s.replace(old_pa, new_pa, 1))
+
+# 5. Wire Prefer IPv6 in ConnectionsManager
+cm = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java")
+with open(cm, "r", encoding="utf-8") as f:
+    s = f.read()
+old_cm = '        forceTryIpV6 = mainPreferences.getBoolean("forceTryIpV6", false);'
+new_cm = '        forceTryIpV6 = org.auragram.AuraConfig.preferIpv6 || mainPreferences.getBoolean("forceTryIpV6", false);'
+assert old_cm in s, "ConnectionsManager IPv6 hook not found"
+with open(cm, "w", encoding="utf-8") as f:
+    f.write(s.replace(old_cm, new_cm, 1))
+
+print("Applied AuraGram v3 Nekogram-grade hooks cleanly!")
 PY
 
 mkdir -p "$SRC_DIR/TMessagesProj/src/main/java/org/auragram"

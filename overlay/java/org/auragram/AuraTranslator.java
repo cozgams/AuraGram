@@ -1,0 +1,245 @@
+package org.auragram;
+
+import android.text.TextUtils;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FileLog;
+import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.Utilities;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Multi-provider free translator engine inspired by Nekogram & Nagram.
+ * Supports Google Translate, Yandex Translate, and Microsoft Translator for free on all accounts,
+ * with automatic fallback to Google Translate and optional "With original text" formatting.
+ */
+public final class AuraTranslator {
+
+    public static final int PROVIDER_GOOGLE = 0;
+    public static final int PROVIDER_YANDEX = 1;
+    public static final int PROVIDER_MICROSOFT = 2;
+    public static final int PROVIDER_TELEGRAM = 3;
+
+    public static final String[] PROVIDER_NAMES = new String[]{
+            "Google Translate",
+            "Yandex Translate",
+            "Microsoft Translator",
+            "Telegram"
+    };
+
+    public static final String[] LANG_CODES = new String[]{
+            "app", "en", "ar", "hi", "id", "ru", "es", "pt", "fr", "de", "tr", "zh-CN", "ur", "fa", "vi", "ja", "ko"
+    };
+
+    public static final String[] LANG_NAMES = new String[]{
+            "Follow app", "English", "Arabic", "Hindi", "Indonesian", "Russian", "Spanish",
+            "Portuguese", "French", "German", "Turkish", "Chinese (Simplified)", "Urdu",
+            "Persian", "Vietnamese", "Japanese", "Korean"
+    };
+
+    private static final ExecutorService EXEC = Executors.newFixedThreadPool(2);
+    private static volatile String cachedMsToken = null;
+    private static volatile long cachedMsTokenExpiry = 0L;
+
+    private AuraTranslator() {
+    }
+
+    public static String getProviderName(int provider) {
+        if (provider >= 0 && provider < PROVIDER_NAMES.length) {
+            return PROVIDER_NAMES[provider];
+        }
+        return PROVIDER_NAMES[0];
+    }
+
+    public static String getLanguageDisplayName(String code) {
+        if (TextUtils.isEmpty(code) || "app".equals(code)) {
+            return "Follow app";
+        }
+        for (int i = 0; i < LANG_CODES.length; i++) {
+            if (LANG_CODES[i].equalsIgnoreCase(code)) {
+                return LANG_NAMES[i];
+            }
+        }
+        return code;
+    }
+
+    public static String resolveTargetLanguage(String requestedToLng) {
+        AuraConfig.ensureLoaded();
+        if (!TextUtils.isEmpty(AuraConfig.translatorTargetLang) && !"app".equals(AuraConfig.translatorTargetLang)) {
+            return AuraConfig.translatorTargetLang;
+        }
+        if (!TextUtils.isEmpty(requestedToLng)) {
+            return requestedToLng;
+        }
+        try {
+            String lang = LocaleController.getInstance().getCurrentLocale().getLanguage();
+            if (!TextUtils.isEmpty(lang)) return lang;
+        } catch (Throwable ignore) {
+        }
+        return "en";
+    }
+
+    public static void translate(String text, String fromLng, String toLng, Utilities.Callback2<String, Boolean> done) {
+        if (done == null) return;
+        if (TextUtils.isEmpty(text)) {
+            AndroidUtilities.runOnUIThread(() -> done.run("", false));
+            return;
+        }
+        AuraConfig.ensureLoaded();
+        final String targetLang = resolveTargetLanguage(toLng);
+        final int provider = AuraConfig.translatorProvider;
+
+        EXEC.execute(() -> {
+            String translated = null;
+            boolean rateLimited = false;
+            try {
+                if (provider == PROVIDER_MICROSOFT) {
+                    translated = translateMicrosoft(text, targetLang);
+                } else if (provider == PROVIDER_YANDEX) {
+                    translated = translateYandex(text, fromLng, targetLang);
+                }
+                // Primary Google Translate OR automatic fallback if another provider failed
+                if (TextUtils.isEmpty(translated)) {
+                    translated = translateGoogle(text, fromLng, targetLang);
+                }
+            } catch (RateLimitException rle) {
+                rateLimited = true;
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+
+            String finalText = translated;
+            if (!TextUtils.isEmpty(finalText) && AuraConfig.translatorWithOriginal && !finalText.trim().equalsIgnoreCase(text.trim())) {
+                finalText = text + "\n\n" + finalText;
+            }
+            final String deliver = finalText;
+            final boolean isRateLimit = rateLimited;
+            AndroidUtilities.runOnUIThread(() -> done.run(deliver, isRateLimit));
+        });
+    }
+
+    private static String translateGoogle(String text, String fromLng, String toLng) throws Exception {
+        String sl = TextUtils.isEmpty(fromLng) ? "auto" : fromLng;
+        String urlStr = "https://translate.googleapis.com/translate_a/single?client=gtx"
+                + "&sl=" + URLEncoder.encode(sl, "UTF-8")
+                + "&tl=" + URLEncoder.encode(toLng, "UTF-8")
+                + "&dt=t&q=" + URLEncoder.encode(text, "UTF-8");
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(10000);
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36");
+        int code = conn.getResponseCode();
+        if (code == 429) throw new RateLimitException();
+        if (code != 200) return null;
+        String body = readAll(conn);
+        JSONArray root = new JSONArray(body);
+        JSONArray sentences = root.optJSONArray(0);
+        if (sentences == null) return null;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < sentences.length(); i++) {
+            JSONArray part = sentences.optJSONArray(i);
+            if (part != null) {
+                String seg = part.optString(0, "");
+                if (!TextUtils.isEmpty(seg)) sb.append(seg);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String translateYandex(String text, String fromLng, String toLng) throws Exception {
+        String langParam = TextUtils.isEmpty(fromLng) || "auto".equals(fromLng) ? toLng : (fromLng + "-" + toLng);
+        String urlStr = "https://translate.yandex.net/api/v1/tr.json/translate?srv=android&lang="
+                + URLEncoder.encode(langParam, "UTF-8");
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(10000);
+        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+        conn.setRequestProperty("User-Agent", "ru.yandex.translate/21.15.4.21402814 (Android 14)");
+        byte[] post = ("text=" + URLEncoder.encode(text, "UTF-8")).getBytes(StandardCharsets.UTF_8);
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(post);
+        }
+        if (conn.getResponseCode() != 200) return null;
+        JSONObject obj = new JSONObject(readAll(conn));
+        JSONArray arr = obj.optJSONArray("text");
+        if (arr == null || arr.length() == 0) return null;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < arr.length(); i++) {
+            if (i > 0) sb.append("\n");
+            sb.append(arr.optString(i, ""));
+        }
+        return sb.toString();
+    }
+
+    private static String translateMicrosoft(String text, String toLng) throws Exception {
+        String token = getMicrosoftToken();
+        if (TextUtils.isEmpty(token)) return null;
+        String urlStr = "https://api-edge.cognitive.microsofttranslator.com/translate?api-version=3.0&to="
+                + URLEncoder.encode(toLng, "UTF-8");
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(10000);
+        conn.setRequestProperty("Authorization", "Bearer " + token);
+        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+        JSONArray payload = new JSONArray();
+        JSONObject item = new JSONObject();
+        item.put("Text", text);
+        payload.put(item);
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        if (conn.getResponseCode() != 200) return null;
+        JSONArray resp = new JSONArray(readAll(conn));
+        if (resp.length() == 0) return null;
+        JSONArray translations = resp.getJSONObject(0).optJSONArray("translations");
+        if (translations == null || translations.length() == 0) return null;
+        return translations.getJSONObject(0).optString("text", null);
+    }
+
+    private static synchronized String getMicrosoftToken() throws Exception {
+        long now = System.currentTimeMillis();
+        if (!TextUtils.isEmpty(cachedMsToken) && now < cachedMsTokenExpiry) {
+            return cachedMsToken;
+        }
+        HttpURLConnection conn = (HttpURLConnection) new URL("https://edge.microsoft.com/translate/auth").openConnection();
+        conn.setConnectTimeout(6000);
+        conn.setReadTimeout(6000);
+        if (conn.getResponseCode() != 200) return null;
+        String tok = readAll(conn).trim();
+        if (!TextUtils.isEmpty(tok)) {
+            cachedMsToken = tok;
+            cachedMsTokenExpiry = now + 8L * 60L * 1000L;
+        }
+        return cachedMsToken;
+    }
+
+    private static String readAll(HttpURLConnection conn) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static final class RateLimitException extends Exception {
+    }
+}

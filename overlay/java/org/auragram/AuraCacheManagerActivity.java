@@ -11,7 +11,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -21,6 +20,7 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.Switch;
 
 import java.util.List;
 import java.util.Locale;
@@ -306,11 +306,14 @@ public class AuraCacheManagerActivity extends BaseFragment {
         left.addView(s);
         row.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Switch sw = new Switch(ctx);
-        sw.setChecked(checked);
+        Switch sw = new Switch(ctx, getResourceProvider());
+        sw.setColors(Theme.key_switchTrack, Theme.key_switchTrackChecked, Theme.key_windowBackgroundWhite, Theme.key_windowBackgroundWhite);
+        sw.setChecked(checked, false);
         sw.setOnCheckedChangeListener((buttonView, isChecked) -> onToggle.accept(isChecked));
-        row.addView(sw);
-        row.setOnClickListener(v -> sw.toggle());
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(dp(44), dp(28));
+        swLp.leftMargin = dp(12);
+        row.addView(sw, swLp);
+        row.setOnClickListener(v -> sw.setChecked(!sw.isChecked(), true));
         return row;
     }
 

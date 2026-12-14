@@ -812,37 +812,82 @@ public final class AuraVaultManager {
         }
     }
 
+    private static File getSessionExportDir(Context ctx) {
+        File dir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+        if (dir == null) {
+            dir = new File(ctx.getFilesDir(), "backups");
+        }
+        File sub = new File(dir, "AuraGram_Sessions");
+        if (!sub.exists()) sub.mkdirs();
+        return sub;
+    }
+
+    private static void addAccountToZip(Context ctx, ZipOutputStream zos, AccountRecord rec) throws Exception {
+        if (rec == null || TextUtils.isEmpty(rec.id)) return;
+        String basePrefix = "profiles/" + rec.id;
+        if (rec.activeSlot >= 0) {
+            // Export live active slot files & canonicalized SharedPreferences
+            try {
+                UserConfig uc = UserConfig.getInstance(rec.activeSlot);
+                if (uc != null && uc.isClientActivated()) {
+                    uc.saveConfig(false);
+                }
+            } catch (Throwable ignore) {
+            }
+            if (rec.activeSlot == 0) {
+                File[] children = ctx.getFilesDir().listFiles();
+                if (children != null) {
+                    for (File f : children) {
+                        if (f.isFile() && isSlot0AccountFile(f.getName())) {
+                            addFileToZip(zos, f, basePrefix + "/files/" + f.getName());
+                        }
+                    }
+                }
+            } else {
+                File slotDir = new File(ctx.getFilesDir(), "account" + rec.activeSlot);
+                if (slotDir.exists()) {
+                    addDirToZip(zos, slotDir, basePrefix + "/files");
+                }
+            }
+            File prefsDir = new File(ctx.getFilesDir().getParentFile(), "shared_prefs");
+            File uPref = new File(prefsDir, rec.activeSlot == 0 ? "userconfing.xml" : "userconfig" + rec.activeSlot + ".xml");
+            File mPref = new File(prefsDir, rec.activeSlot == 0 ? "mainconfig.xml" : "mainconfig" + rec.activeSlot + ".xml");
+            File nPref = new File(prefsDir, rec.activeSlot == 0 ? "Notifications.xml" : "Notifications" + rec.activeSlot + ".xml");
+            if (uPref.exists()) addFileToZip(zos, uPref, basePrefix + "/prefs/userconfing.xml");
+            if (mPref.exists()) addFileToZip(zos, mPref, basePrefix + "/prefs/mainconfig.xml");
+            if (nPref.exists()) addFileToZip(zos, nPref, basePrefix + "/prefs/Notifications.xml");
+        } else {
+            File p = getProfileDir(ctx, rec.id);
+            File pFiles = new File(p, "files");
+            File pPrefs = new File(p, "prefs");
+            if (pFiles.exists()) addDirToZip(zos, pFiles, basePrefix + "/files");
+            if (pPrefs.exists()) addDirToZip(zos, pPrefs, basePrefix + "/prefs");
+        }
+    }
+
     /**
-     * Exports all vault metadata and account sessions (excluding bulky media cache)
-     * into a compact ZIP archive in app-external / Downloads storage.
+     * Exports ALL account sessions (both active slots and all sleeping Vault accounts,
+     * excluding bulky media cache) into a portable ZIP archive.
      */
     public static File exportVaultBackup(Context ctx) {
         syncActiveSlotsFromLive(ctx);
         try {
-            File baseDir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-            if (baseDir == null) {
-                baseDir = new File(ctx.getFilesDir(), "backups");
-            }
-            if (!baseDir.exists()) baseDir.mkdirs();
+            File baseDir = getSessionExportDir(ctx);
             String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
-            File zipFile = new File(baseDir, "AuraGram_Vault_" + stamp + ".zip");
+            File zipFile = new File(baseDir, "AuraGram_Vault_All_" + stamp + ".zip");
 
+            List<AccountRecord> accounts = loadAccounts(ctx);
             try (ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(zipFile)))) {
-                File vaultRoot = getVaultRoot(ctx);
-                File idx = new File(vaultRoot, INDEX_FILE_NAME);
-                if (idx.exists()) {
-                    addFileToZip(zos, idx, INDEX_FILE_NAME);
+                JSONObject root = new JSONObject();
+                root.put("version", 1);
+                JSONArray arr = new JSONArray();
+                for (AccountRecord r : accounts) {
+                    arr.put(r.toJson());
                 }
-                File profilesDir = getProfilesDir(ctx);
-                File[] profiles = profilesDir.listFiles();
-                if (profiles != null) {
-                    for (File p : profiles) {
-                        if (!p.isDirectory()) continue;
-                        File pFiles = new File(p, "files");
-                        File pPrefs = new File(p, "prefs");
-                        if (pFiles.exists()) addDirToZip(zos, pFiles, "profiles/" + p.getName() + "/files");
-                        if (pPrefs.exists()) addDirToZip(zos, pPrefs, "profiles/" + p.getName() + "/prefs");
-                    }
+                root.put("accounts", arr);
+                addBytesToZip(zos, root.toString(2).getBytes(StandardCharsets.UTF_8), INDEX_FILE_NAME);
+                for (AccountRecord rec : accounts) {
+                    addAccountToZip(ctx, zos, rec);
                 }
             }
             return zipFile;
@@ -850,6 +895,71 @@ public final class AuraVaultManager {
             FileLog.e(e);
             return null;
         }
+    }
+
+    /**
+     * Exports a SINGLE account session (active or sleeping) into a portable ZIP file.
+     */
+    public static File exportSingleAccountSession(Context ctx, AccountRecord rec) {
+        if (ctx == null || rec == null) return null;
+        syncActiveSlotsFromLive(ctx);
+        try {
+            File baseDir = getSessionExportDir(ctx);
+            String safeName = rec.getEffectiveTitle().replaceAll("[^a-zA-Z0-9._-]+", "_");
+            if (safeName.length() > 24) safeName = safeName.substring(0, 24);
+            String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+            File zipFile = new File(baseDir, "AuraGram_Session_" + safeName + "_" + stamp + ".zip");
+
+            try (ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(zipFile)))) {
+                JSONObject root = new JSONObject();
+                root.put("version", 1);
+                JSONArray arr = new JSONArray();
+                arr.put(rec.toJson());
+                root.put("accounts", arr);
+                addBytesToZip(zos, root.toString(2).getBytes(StandardCharsets.UTF_8), INDEX_FILE_NAME);
+                addAccountToZip(ctx, zos, rec);
+            }
+            return zipFile;
+        } catch (Exception e) {
+            FileLog.e(e);
+            return null;
+        }
+    }
+
+    public static List<File> listSessionBackups(Context ctx) {
+        List<File> found = new ArrayList<>();
+        File[] dirs = new File[]{
+                getSessionExportDir(ctx),
+                ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                new File(ctx.getFilesDir(), "backups"),
+                new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "AuraGram")
+        };
+        Set<String> seen = new HashSet<>();
+        for (File d : dirs) {
+            if (d == null || !d.exists() || !d.isDirectory()) continue;
+            File[] files = d.listFiles();
+            if (files == null) continue;
+            for (File f : files) {
+                if (f.isFile() && f.getName().endsWith(".zip") && f.getName().startsWith("AuraGram_")) {
+                    if (seen.add(f.getAbsolutePath())) {
+                        found.add(f);
+                    }
+                }
+            }
+        }
+        Collections.sort(found, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        return found;
+    }
+
+    public static File findLatestBackupFile(Context ctx) {
+        List<File> all = listSessionBackups(ctx);
+        return all.isEmpty() ? null : all.get(0);
+    }
+
+    private static void addBytesToZip(ZipOutputStream zos, byte[] data, String entryName) throws Exception {
+        zos.putNextEntry(new ZipEntry(entryName));
+        zos.write(data);
+        zos.closeEntry();
     }
 
     public static synchronized void savePendingNewAccountMeta(Context ctx, int slot, String label, String group) {
@@ -880,28 +990,9 @@ public final class AuraVaultManager {
         }
     }
 
-    public static File findLatestBackupFile(Context ctx) {
-        File baseDir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-        if (baseDir == null || !baseDir.exists()) {
-            baseDir = new File(ctx.getFilesDir(), "backups");
-        }
-        if (!baseDir.exists()) return null;
-        File[] files = baseDir.listFiles();
-        if (files == null) return null;
-        File newest = null;
-        for (File f : files) {
-            if (f.isFile() && f.getName().startsWith("AuraGram_Vault_") && f.getName().endsWith(".zip")) {
-                if (newest == null || f.lastModified() > newest.lastModified()) {
-                    newest = f;
-                }
-            }
-        }
-        return newest;
-    }
-
     /**
-     * Restores sleeping account profiles & index safely from an exported AuraGram Vault ZIP.
-     * Existing active slots remain untouched; restored accounts are added as sleeping profiles.
+     * Restores account sessions safely from an exported AuraGram Vault or Single-Session ZIP.
+     * Existing active slots remain untouched; imported accounts are added as sleeping profiles.
      */
     public static synchronized int importVaultBackup(Context ctx, File zipFile) {
         if (ctx == null || zipFile == null || !zipFile.exists()) return 0;

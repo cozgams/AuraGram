@@ -455,6 +455,20 @@ public class AuraAccountVaultActivity extends BaseFragment {
             reloadData();
         });
 
+        items.add("Export This Account Session (.zip)");
+        actions.add(() -> {
+            File out = AuraVaultManager.exportSingleAccountSession(getParentActivity(), rec);
+            if (out != null) {
+                AlertDialog.Builder ok = new AlertDialog.Builder(getParentActivity());
+                ok.setTitle("Account Session Exported");
+                ok.setMessage("Exported " + rec.getEffectiveTitle() + " (" + AuraCacheManager.formatBytes(out.length()) + ") to:\n" + out.getAbsolutePath());
+                ok.setPositiveButton("OK", null);
+                showDialog(ok.create());
+            } else {
+                Toast.makeText(getParentActivity(), "Export failed", Toast.LENGTH_SHORT).show();
+            }
+        });
+
         if (rec.activeSlot < 0) {
             items.add("Remove Account from Vault");
             actions.add(() -> confirmDeleteSleepingAccount(rec));
@@ -571,30 +585,66 @@ public class AuraAccountVaultActivity extends BaseFragment {
     private void runBackupExport() {
         Context ctx = getParentActivity();
         if (ctx == null) return;
-        File latest = AuraVaultManager.findLatestBackupFile(ctx);
+        List<File> backups = AuraVaultManager.listSessionBackups(ctx);
         AlertDialog.Builder menu = new AlertDialog.Builder(ctx);
-        menu.setTitle("Vault Backup & Restore");
+        menu.setTitle("Session Export & Import");
         List<String> opts = new ArrayList<>();
-        opts.add("Export Compact Session Backup (ZIP)");
-        if (latest != null) {
-            opts.add("Restore Latest Backup (" + latest.getName() + ")");
-        }
+        opts.add("Export All Account Sessions (.zip)");
+        opts.add("Import Sessions From Saved Backups (" + backups.size() + " found)");
+        opts.add("Import Session ZIP From Custom File Path");
+
         menu.setItems(opts.toArray(new CharSequence[0]), (d, which) -> {
             if (which == 0) {
                 File out = AuraVaultManager.exportVaultBackup(ctx);
                 if (out != null) {
                     AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-                    b.setTitle("Vault Backup Created");
+                    b.setTitle("All Sessions Exported");
                     b.setMessage("Saved compact session backup (" + AuraCacheManager.formatBytes(out.length()) + ") to:\n" + out.getAbsolutePath());
                     b.setPositiveButton("OK", null);
                     showDialog(b.create());
                 } else {
-                    Toast.makeText(ctx, "Backup failed", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(ctx, "Export failed", Toast.LENGTH_SHORT).show();
                 }
-            } else if (which == 1 && latest != null) {
-                int count = AuraVaultManager.importVaultBackup(ctx, latest);
-                Toast.makeText(ctx, "Restored " + count + " account(s) into Vault", Toast.LENGTH_LONG).show();
-                reloadData();
+            } else if (which == 1) {
+                if (backups.isEmpty()) {
+                    Toast.makeText(ctx, "No AuraGram_*.zip session backups found yet", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                String[] names = new String[backups.size()];
+                for (int i = 0; i < backups.size(); i++) {
+                    File f = backups.get(i);
+                    names[i] = f.getName() + " (" + AuraCacheManager.formatBytes(f.length()) + ")";
+                }
+                AlertDialog.Builder pick = new AlertDialog.Builder(ctx);
+                pick.setTitle("Choose Session Backup to Import");
+                pick.setItems(names, (d2, idx) -> {
+                    int count = AuraVaultManager.importVaultBackup(ctx, backups.get(idx));
+                    Toast.makeText(ctx, "Imported " + count + " account session(s) into Vault", Toast.LENGTH_LONG).show();
+                    reloadData();
+                });
+                showDialog(pick.create());
+            } else if (which == 2) {
+                EditText pathEdit = new EditText(ctx);
+                pathEdit.setHint("/sdcard/Download/AuraGram_Session.zip");
+                pathEdit.setSingleLine(true);
+                LinearLayout wrap = new LinearLayout(ctx);
+                wrap.setPadding(dp(20), dp(12), dp(20), dp(4));
+                wrap.addView(pathEdit, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                AlertDialog.Builder inp = new AlertDialog.Builder(ctx);
+                inp.setTitle("Import Session ZIP Path");
+                inp.setView(wrap);
+                inp.setPositiveButton("Import", (d2, w2) -> {
+                    File f = new File(pathEdit.getText().toString().trim());
+                    if (!f.exists()) {
+                        Toast.makeText(ctx, "File not found: " + f.getAbsolutePath(), Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    int count = AuraVaultManager.importVaultBackup(ctx, f);
+                    Toast.makeText(ctx, "Imported " + count + " account session(s) into Vault", Toast.LENGTH_LONG).show();
+                    reloadData();
+                });
+                inp.setNegativeButton("Cancel", null);
+                showDialog(inp.create());
             }
         });
         showDialog(menu.create());

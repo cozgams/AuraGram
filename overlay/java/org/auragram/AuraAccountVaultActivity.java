@@ -112,7 +112,7 @@ public class AuraAccountVaultActivity extends UniversalFragment {
                 if (!selectedGroup.equalsIgnoreCase(g)) continue;
             }
             if (!TextUtils.isEmpty(searchQuery)) {
-                String hay = (r.getEffectiveTitle() + " " + r.displayName + " " + r.username + " " + r.phone + " " + r.group).toLowerCase(Locale.US);
+                String hay = (r.getEffectiveTitle() + " " + r.displayName + " " + r.username + " " + r.phone + " " + r.group + " " + (r.note != null ? r.note : "")).toLowerCase(Locale.US);
                 if (!hay.contains(searchQuery.toLowerCase(Locale.US))) continue;
             }
             displayedAccounts.add(r);
@@ -133,8 +133,10 @@ public class AuraAccountVaultActivity extends UniversalFragment {
                 AuraVaultManager.AccountRecord rec = displayedAccounts.get(i);
                 long cacheBytes = AuraCacheManager.getAccountCacheBytes(ctx, rec);
                 String grp = TextUtils.isEmpty(rec.group) ? AuraVaultManager.DEFAULT_GROUP : rec.group;
-                String state = rec.activeSlot >= 0 ? ("Slot " + (rec.activeSlot + 1)) : "Sleeping";
-                String sub = rec.getEffectiveSubtitle() + " · " + grp + " · " + AuraCacheManager.formatBytes(cacheBytes);
+                String syncTag = rec.cloudSyncedMs > 0 ? "Synced" : "Local";
+                String state = rec.activeSlot >= 0 ? ("Slot " + (rec.activeSlot + 1) + " · " + syncTag) : ("Sleeping · " + syncTag);
+                String notePart = !TextUtils.isEmpty(rec.note) ? (" · " + rec.note) : "";
+                String sub = rec.getEffectiveSubtitle() + " · " + grp + notePart + " · " + AuraCacheManager.formatBytes(cacheBytes);
                 IconBackgroundColors col = colorForIndex(rec.colorIndex);
                 items.add(SettingsActivity.SettingCell.Factory.of(
                         ID_ACCOUNT_BASE + i,
@@ -271,7 +273,7 @@ public class AuraAccountVaultActivity extends UniversalFragment {
             o.add(R.drawable.msg_openin, "Open Chats", () -> activateAccount(rec));
             o.add(R.drawable.msg_archive, "Put to Sleep (0 MB RAM)", () -> AuraVaultManager.requestSleepSlot(getParentActivity(), rec.activeSlot));
         }
-        o.add(R.drawable.msg_edit, "Edit Label & Group", () -> showEditMetadataDialog(rec));
+        o.add(R.drawable.msg_edit, "Edit Label, Group & Note", () -> showEditMetadataDialog(rec));
         o.add(R.drawable.msg_pin, rec.pinned ? "Unpin Account" : "Pin to Top", () -> {
             AuraVaultManager.updateAccountMetadata(ctx, rec.id, rec.label, rec.group, !rec.pinned);
             listView.adapter.update(true);
@@ -396,11 +398,19 @@ public class AuraAccountVaultActivity extends UniversalFragment {
         glp.topMargin = AndroidUtilities.dp(10);
         layout.addView(groupEdit, glp);
 
+        EditText noteEdit = new EditText(ctx);
+        noteEdit.setHint("Private Note (optional, synced encrypted)");
+        noteEdit.setText(rec.note != null ? rec.note : "");
+        noteEdit.setSingleLine(true);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nlp.topMargin = AndroidUtilities.dp(10);
+        layout.addView(noteEdit, nlp);
+
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Edit Account");
         b.setView(layout);
         b.setPositiveButton("Save", (d, w) -> {
-            AuraVaultManager.updateAccountMetadata(ctx, rec.id, labelEdit.getText().toString(), groupEdit.getText().toString(), rec.pinned);
+            AuraVaultManager.updateAccountMetadata(ctx, rec.id, labelEdit.getText().toString(), groupEdit.getText().toString(), noteEdit.getText().toString(), rec.pinned);
             listView.adapter.update(true);
         });
         b.setNegativeButton("Cancel", null);

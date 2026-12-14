@@ -30,12 +30,16 @@ public final class AuraTranslator {
     public static final int PROVIDER_GOOGLE = 0;
     public static final int PROVIDER_YANDEX = 1;
     public static final int PROVIDER_MICROSOFT = 2;
-    public static final int PROVIDER_TELEGRAM = 3;
+    public static final int PROVIDER_LINGVA = 3;
+    public static final int PROVIDER_SIMPLY = 4;
+    public static final int PROVIDER_TELEGRAM = 5;
 
     public static final String[] PROVIDER_NAMES = new String[]{
             "Google Translate",
             "Yandex Translate",
             "Microsoft Translator",
+            "Lingva Translate",
+            "SimplyTranslate",
             "Telegram"
     };
 
@@ -109,13 +113,29 @@ public final class AuraTranslator {
                     translated = translateMicrosoft(text, targetLang);
                 } else if (provider == PROVIDER_YANDEX) {
                     translated = translateYandex(text, fromLng, targetLang);
+                } else if (provider == PROVIDER_LINGVA) {
+                    translated = translateLingva(text, fromLng, targetLang);
+                } else if (provider == PROVIDER_SIMPLY) {
+                    translated = translateSimply(text, fromLng, targetLang);
                 }
-                // Primary Google Translate OR automatic fallback if another provider failed
+                // Automatic multi-engine fallback chain (Google -> Lingva -> Yandex)
                 if (TextUtils.isEmpty(translated)) {
-                    translated = translateGoogle(text, fromLng, targetLang);
+                    try {
+                        translated = translateGoogle(text, fromLng, targetLang);
+                    } catch (RateLimitException rle) {
+                        rateLimited = true;
+                        translated = translateLingva(text, fromLng, targetLang);
+                        if (TextUtils.isEmpty(translated)) {
+                            translated = translateYandex(text, fromLng, targetLang);
+                        }
+                        if (!TextUtils.isEmpty(translated)) {
+                            rateLimited = false;
+                        }
+                    }
                 }
-            } catch (RateLimitException rle) {
-                rateLimited = true;
+                if (TextUtils.isEmpty(translated)) {
+                    translated = translateLingva(text, fromLng, targetLang);
+                }
             } catch (Throwable e) {
                 FileLog.e(e);
             }
@@ -227,6 +247,48 @@ public final class AuraTranslator {
             cachedMsTokenExpiry = now + 8L * 60L * 1000L;
         }
         return cachedMsToken;
+    }
+
+    private static String translateLingva(String text, String fromLng, String toLng) {
+        String[] hosts = new String[]{"https://lingva.ml", "https://lingva.lunar.icu"};
+        String sl = TextUtils.isEmpty(fromLng) ? "auto" : fromLng;
+        for (String host : hosts) {
+            try {
+                String urlStr = host + "/api/v1/" + URLEncoder.encode(sl, "UTF-8")
+                        + "/" + URLEncoder.encode(toLng, "UTF-8")
+                        + "/" + URLEncoder.encode(text, "UTF-8").replace("+", "%20");
+                HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(8000);
+                conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
+                if (conn.getResponseCode() == 200) {
+                    String out = new JSONObject(readAll(conn)).optString("translation", "");
+                    if (!TextUtils.isEmpty(out)) return out;
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+        return null;
+    }
+
+    private static String translateSimply(String text, String fromLng, String toLng) {
+        try {
+            String sl = TextUtils.isEmpty(fromLng) ? "auto" : fromLng;
+            String urlStr = "https://simplytranslate.org/api/translate/?engine=google"
+                    + "&from=" + URLEncoder.encode(sl, "UTF-8")
+                    + "&to=" + URLEncoder.encode(toLng, "UTF-8")
+                    + "&text=" + URLEncoder.encode(text, "UTF-8");
+            HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(8000);
+            conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
+            if (conn.getResponseCode() == 200) {
+                String out = new JSONObject(readAll(conn)).optString("translated-text", "");
+                if (!TextUtils.isEmpty(out)) return out;
+            }
+        } catch (Throwable ignore) {
+        }
+        return null;
     }
 
     private static String readAll(HttpURLConnection conn) throws Exception {

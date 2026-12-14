@@ -23,10 +23,12 @@ public class AuraPrivacyPerfActivity extends UniversalFragment {
     private static final int ID_LOW_RAM = 2;
     private static final int ID_DOWNLOAD_BOOST = 3;
     private static final int ID_DISABLE_TRENDING = 4;
+    private static final int ID_DISABLE_AUTOPLAY = 12;
     private static final int ID_BLOCK_ADS = 5;
     private static final int ID_HIDE_UPSELLS = 6;
     private static final int ID_LIGHT_THEME = 7;
     private static final int ID_KEEP_DELETED = 8;
+    private static final int ID_KEEP_EDIT_HISTORY = 13;
     private static final int ID_GHOST_READ = 9;
     private static final int ID_HIDE_TYPING = 10;
     private static final int ID_ANON_STORIES = 11;
@@ -62,6 +64,7 @@ public class AuraPrivacyPerfActivity extends UniversalFragment {
         items.add(UItem.asButton(ID_ACTIVE_SLOTS, "Active Account Slots", AuraConfig.maxActiveSlots == 1 ? "1 Slot" : "2 Slots"));
         items.add(UItem.asButtonCheck(ID_LOW_RAM, "Low-RAM 4/64 Turbo Mode", "Tightens bitmap cache and clears memory in background.").setChecked(AuraConfig.lowRamMode));
         items.add(UItem.asButtonCheck(ID_DOWNLOAD_BOOST, "Download Speed Boost", "Uses larger parallel chunks and 8 connections.").setChecked(AuraConfig.downloadSpeedBoost));
+        items.add(UItem.asCheck(ID_DISABLE_AUTOPLAY, "Disable GIF & video autoplay").setChecked(AuraConfig.disableAutoPlayMedia));
         items.add(UItem.asCheck(ID_DISABLE_TRENDING, "Disable trending stickers").setChecked(AuraConfig.disableTrendingStickers));
         items.add(UItem.asShadow("All remaining accounts in your Vault stay frozen on disk using 0 MB RAM."));
 
@@ -73,6 +76,7 @@ public class AuraPrivacyPerfActivity extends UniversalFragment {
 
         items.add(UItem.asHeader("Privacy & Anti-Delete"));
         items.add(UItem.asButtonCheck(ID_KEEP_DELETED, "Keep deleted messages locally", "Preserves received messages if deleted remotely.").setChecked(AuraConfig.keepDeletedMessages));
+        items.add(UItem.asButtonCheck(ID_KEEP_EDIT_HISTORY, "Save message edit history", "Keeps original text below edited messages.").setChecked(AuraConfig.keepEditHistory));
         items.add(UItem.asCheck(ID_GHOST_READ, "Ghost Read Mode (no read ticks)").setChecked(AuraConfig.ghostReadMode));
         items.add(UItem.asCheck(ID_HIDE_TYPING, "Hide typing & recording status").setChecked(AuraConfig.hideTypingStatus));
         items.add(UItem.asCheck(ID_ANON_STORIES, "Anonymous story viewing").setChecked(AuraConfig.anonymousStories));
@@ -110,6 +114,10 @@ public class AuraPrivacyPerfActivity extends UniversalFragment {
                 AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_TRENDING_STICKERS, !AuraConfig.disableTrendingStickers);
                 listView.adapter.update(true);
                 break;
+            case ID_DISABLE_AUTOPLAY:
+                AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTOPLAY_MEDIA, !AuraConfig.disableAutoPlayMedia);
+                listView.adapter.update(true);
+                break;
             case ID_BLOCK_ADS:
                 AuraConfig.setBoolean(AuraConfig.KEY_BLOCK_SPONSORED_ADS, !AuraConfig.blockSponsoredAds);
                 listView.adapter.update(true);
@@ -128,6 +136,10 @@ public class AuraPrivacyPerfActivity extends UniversalFragment {
                 break;
             case ID_KEEP_DELETED:
                 AuraConfig.setBoolean(AuraConfig.KEY_KEEP_DELETED_MESSAGES, !AuraConfig.keepDeletedMessages);
+                listView.adapter.update(true);
+                break;
+            case ID_KEEP_EDIT_HISTORY:
+                AuraConfig.setBoolean(AuraConfig.KEY_KEEP_EDIT_HISTORY, !AuraConfig.keepEditHistory);
                 listView.adapter.update(true);
                 break;
             case ID_GHOST_READ:

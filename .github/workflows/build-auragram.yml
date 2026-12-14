@@ -32,6 +32,7 @@ jobs:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           AURAGRAM_KEYSTORE_BASE64: ${{ secrets.AURAGRAM_KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           chmod +x scripts/apply_and_build.sh
           ./scripts/apply_and_build.sh
@@ -53,7 +54,7 @@ jobs:
           name: AuraGram v13.4.6 (Build #${{ github.run_number }})
           body: |
             Automated signed build of **AuraGram** based on official Telegram 13.4.6.
-            - Package ID: `org.auragram.messenger`
+            - Package ID: `com.auragram.messenger` (Firebase `aaa-aura`)
             - 100+ Account Active-Slot Sandbox Vault (max 1-2 active in RAM)
             - 100% separate per-account cache + Automatic Cleanup Engine
             - Low-RAM 4/64 optimization + clean light theme + geometric vector icon

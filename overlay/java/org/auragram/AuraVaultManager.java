@@ -56,6 +56,7 @@ public final class AuraVaultManager {
         public String id;
         public String label;
         public String group;
+        public String note;
         public String displayName;
         public String username;
         public String phone;
@@ -65,6 +66,7 @@ public final class AuraVaultManager {
         public int colorIndex;
         public long lastUsedMs;
         public long createdMs;
+        public long cloudSyncedMs;
 
         public String getEffectiveTitle() {
             if (!TextUtils.isEmpty(label)) {
@@ -104,6 +106,7 @@ public final class AuraVaultManager {
                 o.put("id", id);
                 o.put("label", label != null ? label : "");
                 o.put("group", !TextUtils.isEmpty(group) ? group : DEFAULT_GROUP);
+                o.put("note", note != null ? note : "");
                 o.put("displayName", displayName != null ? displayName : "");
                 o.put("username", username != null ? username : "");
                 o.put("phone", phone != null ? phone : "");
@@ -113,6 +116,7 @@ public final class AuraVaultManager {
                 o.put("colorIndex", colorIndex);
                 o.put("lastUsedMs", lastUsedMs);
                 o.put("createdMs", createdMs);
+                o.put("cloudSyncedMs", cloudSyncedMs);
             } catch (Exception ignore) {
             }
             return o;
@@ -123,6 +127,7 @@ public final class AuraVaultManager {
             r.id = o.optString("id", "");
             r.label = o.optString("label", "");
             r.group = o.optString("group", DEFAULT_GROUP);
+            r.note = o.optString("note", "");
             r.displayName = o.optString("displayName", "");
             r.username = o.optString("username", "");
             r.phone = o.optString("phone", "");
@@ -132,6 +137,7 @@ public final class AuraVaultManager {
             r.colorIndex = o.optInt("colorIndex", 0);
             r.lastUsedMs = o.optLong("lastUsedMs", 0L);
             r.createdMs = o.optLong("createdMs", System.currentTimeMillis());
+            r.cloudSyncedMs = o.optLong("cloudSyncedMs", 0L);
             return r;
         }
     }
@@ -349,11 +355,18 @@ public final class AuraVaultManager {
     }
 
     public static synchronized void updateAccountMetadata(Context ctx, String vaultId, String label, String group, boolean pinned) {
+        updateAccountMetadata(ctx, vaultId, label, group, null, pinned);
+    }
+
+    public static synchronized void updateAccountMetadata(Context ctx, String vaultId, String label, String group, String note, boolean pinned) {
         List<AccountRecord> accounts = loadAccounts(ctx);
         for (AccountRecord r : accounts) {
             if (vaultId.equals(r.id)) {
                 r.label = label != null ? label.trim() : "";
                 r.group = !TextUtils.isEmpty(group) ? group.trim() : DEFAULT_GROUP;
+                if (note != null) {
+                    r.note = note.trim();
+                }
                 r.pinned = pinned;
                 break;
             }
@@ -597,10 +610,15 @@ public final class AuraVaultManager {
         File prefsDir = new File(ctx.getFilesDir().getParentFile(), "shared_prefs");
         File userPref = new File(prefsDir, slot == 0 ? "userconfing.xml" : "userconfig" + slot + ".xml");
         if (userPref.exists() && userPref.length() > 64) {
-            return true;
+            try {
+                String xml = readTextFile(userPref);
+                if (xml != null && xml.contains("name=\"user\"")) {
+                    return true;
+                }
+            } catch (Exception ignore) {
+            }
         }
-        File slotFiles = slot == 0 ? ctx.getFilesDir() : new File(ctx.getFilesDir(), "account" + slot);
-        return new File(slotFiles, "tgnet.dat").exists() || new File(slotFiles, "cache4.db").exists();
+        return false;
     }
 
     private static void parkSlotToVault(Context ctx, int slot, String vaultId, boolean autoCleanCache) {

@@ -43,9 +43,11 @@ public class AuraSettingsActivity extends UniversalFragment {
     private static final int ID_VAULT = 2;
     private static final int ID_CACHE = 3;
     private static final int ID_PRIVACY_PERF = 4;
+    private static final int ID_CLOUD = 8;
     private static final int ID_EXPORT_ALL = 5;
     private static final int ID_IMPORT_SESSIONS = 6;
     private static final int ID_SOURCE_CODE = 7;
+    private static final int ID_CHECK_UPDATES = 9;
 
     private View headerView;
 
@@ -153,9 +155,12 @@ public class AuraSettingsActivity extends UniversalFragment {
         items.add(UItem.asButton(ID_PRIVACY_PERF, R.drawable.msg_secret, "Privacy & Performance"));
         items.add(UItem.asShadow(null));
 
-        // Card 2: Session Backup & Info (clean monochrome icons + right-aligned blue values)
+        // Card 2: Firebase Cloud, Session Backup & Info (clean monochrome icons + right-aligned blue values)
+        String cloudStatus = (ctx != null && AuraFirebaseCloud.isSignedIn(ctx)) ? "Connected" : "Email / Google";
+        items.add(UItem.asButton(ID_CLOUD, R.drawable.msg_openprofile, "AuraGram Cloud", cloudStatus));
         items.add(UItem.asButton(ID_EXPORT_ALL, R.drawable.msg_archive, "Export All Sessions", "ZIP"));
         items.add(UItem.asButton(ID_IMPORT_SESSIONS, R.drawable.msg_openin, "Import Sessions", "Restore"));
+        items.add(UItem.asButton(ID_CHECK_UPDATES, R.drawable.msg_download, "Check for Updates", "GitHub"));
         items.add(UItem.asButton(ID_SOURCE_CODE, R.drawable.msg_link2, "View source code", "GitHub"));
         items.add(UItem.asShadow(null));
     }
@@ -177,11 +182,17 @@ public class AuraSettingsActivity extends UniversalFragment {
             case ID_PRIVACY_PERF:
                 presentFragment(new AuraPrivacyPerfActivity());
                 break;
+            case ID_CLOUD:
+                presentFragment(new AuraCloudActivity());
+                break;
             case ID_EXPORT_ALL:
                 runExportAll(ctx);
                 break;
             case ID_IMPORT_SESSIONS:
                 runImportPicker(ctx);
+                break;
+            case ID_CHECK_UPDATES:
+                AuraUpdateChecker.checkForUpdates(getParentActivity());
                 break;
             case ID_SOURCE_CODE:
                 Browser.openUrl(ctx, "https://github.com/cozgams/AuraGram");
@@ -192,15 +203,28 @@ public class AuraSettingsActivity extends UniversalFragment {
     private void showCloudBackupMenu(View anchor) {
         Context ctx = getParentActivity();
         if (ctx == null) return;
-        List<File> backups = AuraVaultManager.listSessionBackups(ctx);
+        boolean signedIn = AuraFirebaseCloud.isSignedIn(ctx);
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
-        o.add(R.drawable.msg_archive, "Export All Sessions", "Active + sleeping to ZIP", () -> runExportAll(ctx));
-        o.add(R.drawable.msg_openin, "Import Sessions", backups.size() + " backup(s) found", () -> runImportPicker(ctx));
-        o.addGap();
-        o.addChecked(AuraConfig.autoCleanOnSwitch, "Auto-Clean on Switch", () -> {
-            AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_ON_SWITCH, !AuraConfig.autoCleanOnSwitch);
-            Toast.makeText(ctx, "Auto-Clean on Switch: " + (AuraConfig.autoCleanOnSwitch ? "ON" : "OFF"), Toast.LENGTH_SHORT).show();
-        });
+        if (signedIn) {
+            o.add(R.drawable.msg_archive, "Sync to Cloud", "Upload encrypted vault & settings", () ->
+                    AuraFirebaseCloud.syncAllToCloud(ctx, (ok, msg) -> Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()));
+            o.add(R.drawable.msg_openin, "Restore from Cloud", "Restore accounts & settings", () ->
+                    AuraFirebaseCloud.restoreAllFromCloud(ctx, (ok, msg) -> {
+                        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
+                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    }));
+            o.addGap();
+            o.addChecked(AuraFirebaseCloud.isAutoSyncEnabled(ctx), "Auto Sync", () -> {
+                AuraFirebaseCloud.setAutoSyncEnabled(ctx, !AuraFirebaseCloud.isAutoSyncEnabled(ctx));
+                Toast.makeText(ctx, "Auto Sync: " + (AuraFirebaseCloud.isAutoSyncEnabled(ctx) ? "ON" : "OFF"), Toast.LENGTH_SHORT).show();
+            });
+            o.add(R.drawable.msg_openprofile, "Cloud Account", AuraFirebaseCloud.getSignedInEmail(ctx), () -> presentFragment(new AuraCloudActivity()));
+        } else {
+            o.add(R.drawable.msg_openprofile, "Sign in to AuraGram Cloud", "Email / Password or Google", () -> presentFragment(new AuraCloudActivity()));
+            o.addGap();
+            o.add(R.drawable.msg_archive, "Export Local Sessions (.zip)", () -> runExportAll(ctx));
+            o.add(R.drawable.msg_openin, "Import Local Sessions (.zip)", () -> runImportPicker(ctx));
+        }
         o.setGravity(Gravity.RIGHT).show();
     }
 

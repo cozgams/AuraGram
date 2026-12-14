@@ -43,6 +43,13 @@ public final class AuraConfig {
     public static final String KEY_SILENCE_NON_CONTACTS = "silence_non_contacts";
     public static final String KEY_NAME_ORDER = "name_order";
     public static final String KEY_CHAT_ID_MODE = "chat_id_mode";
+    public static final String KEY_KEEP_EDIT_HISTORY = "keep_edit_history";
+    public static final String KEY_FORWARD_NO_QUOTE = "forward_no_quote";
+    public static final String KEY_DOUBLE_TAP_ACTION = "double_tap_action";
+    public static final String KEY_HIDE_JOIN_LEAVE = "hide_join_leave";
+    public static final String KEY_HIDE_BLOCKED_MSGS = "hide_blocked_msgs";
+    public static final String KEY_OPEN_ARCHIVE_PULLDOWN = "open_archive_pulldown";
+    public static final String KEY_DISABLE_AUTOPLAY_MEDIA = "disable_autoplay_media";
     public static final String KEY_LAST_AUTO_CLEAN_MS = "last_auto_clean_ms";
     public static final String KEY_TOTAL_CLEANED_BYTES = "total_cleaned_bytes";
 
@@ -83,6 +90,13 @@ public final class AuraConfig {
     public static volatile boolean silenceNonContacts = false;
     public static volatile int nameOrder = 1; // 1 = First Last, 2 = Last First
     public static volatile int chatIdDisplayMode = 1; // 0 = Off, 1 = Telegram API, 2 = Bot API (-100...)
+    public static volatile boolean keepEditHistory = true;
+    public static volatile boolean forwardNoQuote = false;
+    public static volatile int doubleTapAction = 0; // 0=Reaction, 1=Reply, 2=Copy, 3=Translate, 4=Save, 5=Forward, 6=Off
+    public static volatile boolean hideJoinLeaveMessages = false;
+    public static volatile boolean hideBlockedMessages = false;
+    public static volatile boolean openArchiveOnPulldown = false;
+    public static volatile boolean disableAutoPlayMedia = true;
 
     private static volatile boolean loaded = false;
 
@@ -141,6 +155,13 @@ public final class AuraConfig {
         silenceNonContacts = p.getBoolean(KEY_SILENCE_NON_CONTACTS, false);
         nameOrder = p.getInt(KEY_NAME_ORDER, 1);
         chatIdDisplayMode = p.getInt(KEY_CHAT_ID_MODE, 1);
+        keepEditHistory = p.getBoolean(KEY_KEEP_EDIT_HISTORY, true);
+        forwardNoQuote = p.getBoolean(KEY_FORWARD_NO_QUOTE, false);
+        doubleTapAction = p.getInt(KEY_DOUBLE_TAP_ACTION, 0);
+        hideJoinLeaveMessages = p.getBoolean(KEY_HIDE_JOIN_LEAVE, false);
+        hideBlockedMessages = p.getBoolean(KEY_HIDE_BLOCKED_MSGS, false);
+        openArchiveOnPulldown = p.getBoolean(KEY_OPEN_ARCHIVE_PULLDOWN, false);
+        disableAutoPlayMedia = p.getBoolean(KEY_DISABLE_AUTOPLAY_MEDIA, true);
         loaded = true;
     }
 
@@ -181,6 +202,9 @@ public final class AuraConfig {
             case KEY_CHAT_ID_MODE:
                 chatIdDisplayMode = value;
                 showIdAndDc = value > 0;
+                break;
+            case KEY_DOUBLE_TAP_ACTION:
+                doubleTapAction = value;
                 break;
         }
     }
@@ -275,6 +299,24 @@ public final class AuraConfig {
                 break;
             case KEY_SILENCE_NON_CONTACTS:
                 silenceNonContacts = value;
+                break;
+            case KEY_KEEP_EDIT_HISTORY:
+                keepEditHistory = value;
+                break;
+            case KEY_FORWARD_NO_QUOTE:
+                forwardNoQuote = value;
+                break;
+            case KEY_HIDE_JOIN_LEAVE:
+                hideJoinLeaveMessages = value;
+                break;
+            case KEY_HIDE_BLOCKED_MSGS:
+                hideBlockedMessages = value;
+                break;
+            case KEY_OPEN_ARCHIVE_PULLDOWN:
+                openArchiveOnPulldown = value;
+                break;
+            case KEY_DISABLE_AUTOPLAY_MEDIA:
+                disableAutoPlayMedia = value;
                 break;
         }
     }

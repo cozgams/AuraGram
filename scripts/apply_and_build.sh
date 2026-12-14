@@ -212,17 +212,204 @@ with open(sa, "w", encoding="utf-8") as f:
     f.write(s)
 
 # 7. Allow +99966XYYYY test numbers when user explicitly switches to Telegram Test Backend
+#    and add clean "Restore from AuraGram Cloud (Email / Google)" option on Phone login screen
 la = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java")
 with open(la, "r", encoding="utf-8") as f:
     s = f.read()
 old_la = '} else if (countryState == COUNTRY_STATE_INVALID && !BuildVars.DEBUG_VERSION && !(TEST_BACKEND_IN_STORE && !BuildConfig.BUNDLE)) {'
 new_la = '} else if (countryState == COUNTRY_STATE_INVALID && !BuildVars.DEBUG_VERSION && !getConnectionsManager().isTestBackend() && !(TEST_BACKEND_IN_STORE && !BuildConfig.BUNDLE)) {'
 assert old_la in s, "LoginActivity test backend country check not found"
-with open(la, "w", encoding="utf-8") as f:
-    f.write(s.replace(old_la, new_la, 1))
+s = s.replace(old_la, new_la, 1)
 
-print("Applied AuraGram v8 hooks cleanly!")
+old_la_spacer = '''            if (bottomMargin > 0 && !AndroidUtilities.isSmallScreen()) {
+                Space bottomSpacer = new Space(context);'''
+new_la_spacer = '''            if (activityMode == MODE_LOGIN) {
+                TextView cloudRestoreBtn = new TextView(context);
+                cloudRestoreBtn.setText("Restore accounts with Email / Google (AuraGram Cloud)");
+                cloudRestoreBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+                cloudRestoreBtn.setTypeface(AndroidUtilities.bold());
+                cloudRestoreBtn.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4));
+                cloudRestoreBtn.setGravity(Gravity.CENTER);
+                cloudRestoreBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+                cloudRestoreBtn.setBackground(Theme.createRadSelectorDrawable(Theme.getColor(Theme.key_listSelector), AndroidUtilities.dp(8), AndroidUtilities.dp(8)));
+                cloudRestoreBtn.setOnClickListener(v -> presentFragment(new org.auragram.AuraCloudActivity()));
+                addView(cloudRestoreBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 20, 14, 20, 0));
+            }
+
+            if (bottomMargin > 0 && !AndroidUtilities.isSmallScreen()) {
+                Space bottomSpacer = new Space(context);'''
+assert old_la_spacer in s, "LoginActivity bottomSpacer hook not found"
+s = s.replace(old_la_spacer, new_la_spacer, 1)
+with open(la, "w", encoding="utf-8") as f:
+    f.write(s)
+
+# 8. Match Firebase Android package ID (com.auragram.messenger) in gradle.properties
+gp = os.path.join(src, "gradle.properties")
+with open(gp, "r", encoding="utf-8") as f:
+    s = f.read()
+s = s.replace("APP_PACKAGE=org.auragram.messenger", "APP_PACKAGE=com.auragram.messenger")
+with open(gp, "w", encoding="utf-8") as f:
+    f.write(s)
+
+# 9. Disable GIF/Video Autoplay on Low-RAM mode in SharedConfig.java
+sc = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java")
+with open(sc, "r", encoding="utf-8") as f:
+    s = f.read()
+old_sc = """    public static boolean isAutoplayVideo() {
+        return LiteMode.isEnabled(LiteMode.FLAG_AUTOPLAY_VIDEOS);
+    }
+
+    public static boolean isAutoplayGifs() {
+        return LiteMode.isEnabled(LiteMode.FLAG_AUTOPLAY_GIFS);
+    }"""
+new_sc = """    public static boolean isAutoplayVideo() {
+        if (org.auragram.AuraConfig.disableAutoPlayMedia) return false;
+        return LiteMode.isEnabled(LiteMode.FLAG_AUTOPLAY_VIDEOS);
+    }
+
+    public static boolean isAutoplayGifs() {
+        if (org.auragram.AuraConfig.disableAutoPlayMedia) return false;
+        return LiteMode.isEnabled(LiteMode.FLAG_AUTOPLAY_GIFS);
+    }"""
+assert old_sc in s, "SharedConfig autoplay hook not found"
+with open(sc, "w", encoding="utf-8") as f:
+    f.write(s.replace(old_sc, new_sc, 1))
+
+# 10. Forward Without Quote (drop_author) in SendMessagesHelper.java
+smh = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java")
+with open(smh, "r", encoding="utf-8") as f:
+    s = f.read()
+old_smh = "                    req.drop_author = forwardFromMyName;"
+new_smh = "                    req.drop_author = forwardFromMyName || org.auragram.AuraConfig.forwardNoQuote;"
+assert old_smh in s, "SendMessagesHelper drop_author hook not found"
+with open(smh, "w", encoding="utf-8") as f:
+    f.write(s.replace(old_smh, new_smh, 1))
+
+# 11. Local Edit History in MessagesStorage.java
+ms = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java")
+with open(ms, "r", encoding="utf-8") as f:
+    s = f.read()
+old_ms = '''                    cursor = database.queryFinalized(String.format(Locale.US, "SELECT uid, read_state, custom_params FROM messages_v2 WHERE mid = %d AND uid = %d LIMIT 1", message.id, MessageObject.getDialogId(message)));
+                    if (!cursor.next()) {
+                        cursor.dispose();
+                        return;
+                    }
+                    readState = cursor.intValue(1);
+                    customParams = cursor.byteBufferValue(2);'''
+new_ms = '''                    cursor = database.queryFinalized(String.format(Locale.US, "SELECT uid, read_state, custom_params, data FROM messages_v2 WHERE mid = %d AND uid = %d LIMIT 1", message.id, MessageObject.getDialogId(message)));
+                    if (!cursor.next()) {
+                        cursor.dispose();
+                        return;
+                    }
+                    readState = cursor.intValue(1);
+                    customParams = cursor.byteBufferValue(2);
+                    NativeByteBuffer auraOldData = cursor.byteBufferValue(3);
+                    if (auraOldData != null) {
+                        try {
+                            if (org.auragram.AuraConfig.keepEditHistory && message.message != null) {
+                                TLRPC.Message auraOldMsg = TLRPC.Message.TLdeserialize(auraOldData, auraOldData.readInt32(false), false);
+                                if (auraOldMsg != null && auraOldMsg.message != null && !auraOldMsg.message.isEmpty()
+                                        && !auraOldMsg.message.equals(message.message) && !message.message.contains("[Previous]")) {
+                                    message.message = message.message + "\\n\\n[Previous]\\n" + auraOldMsg.message;
+                                }
+                            }
+                        } catch (Throwable ignore) {
+                        } finally {
+                            auraOldData.reuse();
+                        }
+                    }'''
+assert old_ms in s, "MessagesStorage edit history hook not found"
+with open(ms, "w", encoding="utf-8") as f:
+    f.write(s.replace(old_ms, new_ms, 1))
+
+# 12. Open Archive on Pulldown in DialogsActivity.java
+da = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java")
+with open(da, "r", encoding="utf-8") as f:
+    s = f.read()
+old_da = '''                                ((DialogCell) view).startOutAnimation();
+                                parentPage.archivePullViewState = ARCHIVE_ITEM_STATE_SHOWED;'''
+new_da = '''                                ((DialogCell) view).startOutAnimation();
+                                parentPage.archivePullViewState = ARCHIVE_ITEM_STATE_SHOWED;
+                                if (org.auragram.AuraConfig.openArchiveOnPulldown && folderId == 0) {
+                                    Bundle archiveArgs = new Bundle();
+                                    archiveArgs.putInt("folderId", 1);
+                                    presentFragment(new DialogsActivity(archiveArgs));
+                                }'''
+assert old_da in s, "DialogsActivity archive pulldown hook not found"
+with open(da, "w", encoding="utf-8") as f:
+    f.write(s.replace(old_da, new_da, 1))
+
+# 13. Custom Double-Tap Action + Hide Group Join/Leave & Blocked Users' Messages in ChatActivity.java
+ca = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java")
+with open(ca, "r", encoding="utf-8") as f:
+    s = f.read()
+
+old_dt_can = "            return messageObject != null && !messageObject.isDateObject && !messageObject.isSending() && messageObject.canSetReaction() && !messageObject.isEditing() && !actionBar.isActionModeShowed() && !isSecretChat() && !isInScheduleMode() && !messageObject.isSponsored();"
+new_dt_can = "            if (org.auragram.AuraConfig.doubleTapAction == 6) return false;\n            return messageObject != null && !messageObject.isDateObject && !messageObject.isSending() && (org.auragram.AuraConfig.doubleTapAction > 0 || messageObject.canSetReaction()) && !messageObject.isEditing() && !actionBar.isActionModeShowed() && !isSecretChat() && !isInScheduleMode() && !messageObject.isSponsored();"
+assert old_dt_can in s, "ChatActivity canDoubleTap hook not found"
+s = s.replace(old_dt_can, new_dt_can, 1)
+
+old_dt_run = '''            if (messageObject.isSecret() || !messageObject.canSetReaction() || messageObject.isExpiredStory() || messageObject.type == MessageObject.TYPE_JOINED_CHANNEL) {
+                return;
+            }'''
+new_dt_run = '''            int auraDt = org.auragram.AuraConfig.doubleTapAction;
+            if (auraDt == 6) {
+                return;
+            }
+            if (auraDt > 0) {
+                selectedObject = messageObject;
+                if (auraDt == 1) {
+                    processSelectedOption(OPTION_REPLY);
+                } else if (auraDt == 2) {
+                    processSelectedOption(OPTION_COPY);
+                } else if (auraDt == 3) {
+                    processSelectedOption(OPTION_TRANSLATE);
+                } else if (auraDt == 4) {
+                    ArrayList<MessageObject> auraSave = new ArrayList<>();
+                    auraSave.add(messageObject);
+                    getSendMessagesHelper().sendMessage(auraSave, getUserConfig().getClientUserId(), false, false, true, 0, 0, null, -1, 0, 0, null);
+                    BulletinFactory.of(ChatActivity.this).createSimpleBulletin(R.raw.contact_check, "Saved to Saved Messages").show();
+                } else if (auraDt == 5) {
+                    processSelectedOption(OPTION_FORWARD);
+                }
+                return;
+            }
+            if (messageObject.isSecret() || !messageObject.canSetReaction() || messageObject.isExpiredStory() || messageObject.type == MessageObject.TYPE_JOINED_CHANNEL) {
+                return;
+            }'''
+assert old_dt_run in s, "ChatActivity onDoubleTap hook not found"
+s = s.replace(old_dt_run, new_dt_run, 1)
+
+old_filter = '''                if (action instanceof TLRPC.TL_messageActionChannelMigrateFrom) {
+                    continue;
+                }'''
+new_filter = '''                if (action instanceof TLRPC.TL_messageActionChannelMigrateFrom) {
+                    continue;
+                }
+                if (org.auragram.AuraConfig.hideJoinLeaveMessages && (action instanceof TLRPC.TL_messageActionChatAddUser || action instanceof TLRPC.TL_messageActionChatDeleteUser || action instanceof TLRPC.TL_messageActionChatJoinedByLink || action instanceof TLRPC.TL_messageActionChatJoinedByRequest)) {
+                    continue;
+                }
+                if (org.auragram.AuraConfig.hideBlockedMessages && currentChat != null && obj.messageOwner.from_id instanceof TLRPC.TL_peerUser && getMessagesController().blockePeers.indexOfKey(obj.messageOwner.from_id.user_id) >= 0) {
+                    continue;
+                }'''
+assert old_filter in s, "ChatActivity message filter hook not found"
+s = s.replace(old_filter, new_filter, 1)
+
+with open(ca, "w", encoding="utf-8") as f:
+    f.write(s)
+
+print("Applied AuraGram Firebase + v10 + all pro free features cleanly!")
 PY
+
+if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
+  echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > "$SRC_DIR/TMessagesProj/google-services.json"
+  echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > "$SRC_DIR/TMessagesProj_AppStandalone/google-services.json"
+  echo "Injected real Firebase google-services.json (com.auragram.messenger / aaa-aura)"
+elif [ -f "$ROOT_DIR/../google-services.json" ]; then
+  cp "$ROOT_DIR/../google-services.json" "$SRC_DIR/TMessagesProj/google-services.json"
+  cp "$ROOT_DIR/../google-services.json" "$SRC_DIR/TMessagesProj_AppStandalone/google-services.json"
+  echo "Copied local Firebase google-services.json"
+fi
 
 mkdir -p "$SRC_DIR/TMessagesProj/src/main/java/org/auragram"
 cp "$ROOT_DIR/overlay/java/org/auragram/"*.java "$SRC_DIR/TMessagesProj/src/main/java/org/auragram/"

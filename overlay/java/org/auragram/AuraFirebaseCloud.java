@@ -1,0 +1,700 @@
+package org.auragram;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.text.TextUtils;
+import android.util.Base64;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FileLog;
+import org.telegram.messenger.UserConfig;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
+
+import javax.crypto.Cipher;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.PBEKeySpec;
+import javax.crypto.spec.SecretKeySpec;
+
+/**
+ * Firebase Auth (Email/Password + Google Sign-In) & Encrypted Cloud Firestore Vault Sync
+ * targeting the user's Firebase project (aaa-aura) via official Firebase REST APIs.
+ * Zero extra heavy SDK bloat; 100% Spark Free Plan compatible.
+ */
+public final class AuraFirebaseCloud {
+
+    private static final String PREFS = "auragram_firebase_cloud";
+    private static final String KEY_UID = "uid";
+    private static final String KEY_EMAIL = "email";
+    private static final String KEY_ID_TOKEN = "id_token";
+    private static final String KEY_REFRESH_TOKEN = "refresh_token";
+    private static final String KEY_TOKEN_EXPIRY = "token_expiry";
+    private static final String KEY_LAST_SYNC_MS = "last_sync_ms";
+    private static final String KEY_AUTO_SYNC = "auto_sync";
+
+    private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
+
+    public interface CloudCallback {
+        void onComplete(boolean success, String message);
+    }
+
+    private AuraFirebaseCloud() {
+    }
+
+    private static SharedPreferences prefs(Context ctx) {
+        return ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    public static String getFirebaseApiKey(Context ctx) {
+        try {
+            int resId = ctx.getResources().getIdentifier("google_api_key", "string", ctx.getPackageName());
+            if (resId != 0) {
+                return ctx.getString(resId);
+            }
+        } catch (Throwable ignore) {
+        }
+        return "";
+    }
+
+    public static String getFirebaseProjectId(Context ctx) {
+        try {
+            int resId = ctx.getResources().getIdentifier("project_id", "string", ctx.getPackageName());
+            if (resId != 0) {
+                return ctx.getString(resId);
+            }
+        } catch (Throwable ignore) {
+        }
+        return "aaa-aura";
+    }
+
+    public static boolean isSignedIn(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return !TextUtils.isEmpty(p.getString(KEY_UID, "")) && !TextUtils.isEmpty(p.getString(KEY_REFRESH_TOKEN, ""));
+    }
+
+    public static String getSignedInEmail(Context ctx) {
+        return prefs(ctx).getString(KEY_EMAIL, "");
+    }
+
+    public static String getSignedInUid(Context ctx) {
+        return prefs(ctx).getString(KEY_UID, "");
+    }
+
+    public static long getLastSyncMs(Context ctx) {
+        return prefs(ctx).getLong(KEY_LAST_SYNC_MS, 0L);
+    }
+
+    public static boolean isAutoSyncEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_AUTO_SYNC, false);
+    }
+
+    public static void setAutoSyncEnabled(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean(KEY_AUTO_SYNC, enabled).apply();
+    }
+
+    public static void signOut(Context ctx) {
+        prefs(ctx).edit()
+                .remove(KEY_UID)
+                .remove(KEY_EMAIL)
+                .remove(KEY_ID_TOKEN)
+                .remove(KEY_REFRESH_TOKEN)
+                .remove(KEY_TOKEN_EXPIRY)
+                .apply();
+    }
+
+    public static void signUpWithEmail(Context ctx, String email, String password, CloudCallback cb) {
+        authWithEmail(ctx, "signUp", email, password, cb);
+    }
+
+    public static void signInWithEmail(Context ctx, String email, String password, CloudCallback cb) {
+        authWithEmail(ctx, "signInWithPassword", email, password, cb);
+    }
+
+    private static void authWithEmail(Context ctx, String endpoint, String email, String password, CloudCallback cb) {
+        final Context app = ctx.getApplicationContext();
+        EXEC.execute(() -> {
+            try {
+                String apiKey = getFirebaseApiKey(app);
+                if (TextUtils.isEmpty(apiKey)) {
+                    post(cb, false, "Firebase API key not found in google-services.json");
+                    return;
+                }
+                String url = "https://identitytoolkit.googleapis.com/v1/accounts:" + endpoint + "?key=" + URLEncoder.encode(apiKey, "UTF-8");
+                JSONObject body = new JSONObject();
+                body.put("email", email.trim());
+                body.put("password", password);
+                body.put("returnSecureToken", true);
+
+                HttpResult res = httpJson("POST", url, null, body.toString());
+                if (res.code >= 200 && res.code < 300) {
+                    JSONObject obj = new JSONObject(res.body);
+                    saveAuthSession(app, obj);
+                    post(cb, true, "Signed in as " + obj.optString("email", email));
+                } else {
+                    post(cb, false, parseFirebaseError(res.body, "Authentication failed (" + res.code + ")"));
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+                post(cb, false, "Network error: " + e.getMessage());
+            }
+        });
+    }
+
+    /**
+     * Exchanges a Google Sign-In ID token for a Firebase Auth session.
+     */
+    public static void signInWithGoogleIdToken(Context ctx, String googleIdToken, CloudCallback cb) {
+        final Context app = ctx.getApplicationContext();
+        EXEC.execute(() -> {
+            try {
+                String apiKey = getFirebaseApiKey(app);
+                String url = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=" + URLEncoder.encode(apiKey, "UTF-8");
+                JSONObject body = new JSONObject();
+                body.put("postBody", "id_token=" + URLEncoder.encode(googleIdToken, "UTF-8") + "&providerId=google.com");
+                body.put("requestUri", "http://localhost");
+                body.put("returnIdpCredential", true);
+                body.put("returnSecureToken", true);
+
+                HttpResult res = httpJson("POST", url, null, body.toString());
+                if (res.code >= 200 && res.code < 300) {
+                    JSONObject obj = new JSONObject(res.body);
+                    saveAuthSession(app, obj);
+                    post(cb, true, "Signed in with Google (" + obj.optString("email", "") + ")");
+                } else {
+                    post(cb, false, parseFirebaseError(res.body, "Google Sign-In failed (" + res.code + ")"));
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+                post(cb, false, "Google Sign-In error: " + e.getMessage());
+            }
+        });
+    }
+
+    private static void saveAuthSession(Context app, JSONObject obj) {
+        long expiresIn = obj.optLong("expiresIn", 3600L);
+        prefs(app).edit()
+                .putString(KEY_UID, obj.optString("localId", ""))
+                .putString(KEY_EMAIL, obj.optString("email", ""))
+                .putString(KEY_ID_TOKEN, obj.optString("idToken", ""))
+                .putString(KEY_REFRESH_TOKEN, obj.optString("refreshToken", ""))
+                .putLong(KEY_TOKEN_EXPIRY, System.currentTimeMillis() + (expiresIn - 120L) * 1000L)
+                .apply();
+    }
+
+    private static String ensureFreshIdToken(Context app) throws Exception {
+        SharedPreferences p = prefs(app);
+        String idToken = p.getString(KEY_ID_TOKEN, "");
+        long expiry = p.getLong(KEY_TOKEN_EXPIRY, 0L);
+        if (!TextUtils.isEmpty(idToken) && System.currentTimeMillis() < expiry) {
+            return idToken;
+        }
+        String refresh = p.getString(KEY_REFRESH_TOKEN, "");
+        String apiKey = getFirebaseApiKey(app);
+        if (TextUtils.isEmpty(refresh) || TextUtils.isEmpty(apiKey)) {
+            throw new IllegalStateException("Please sign in to AuraGram Cloud first.");
+        }
+        String url = "https://securetoken.googleapis.com/v1/token?key=" + URLEncoder.encode(apiKey, "UTF-8");
+        String form = "grant_type=refresh_token&refresh_token=" + URLEncoder.encode(refresh, "UTF-8");
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(12000);
+        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(form.getBytes(StandardCharsets.UTF_8));
+        }
+        int code = conn.getResponseCode();
+        String resp = readStream(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
+        if (code < 200 || code >= 300) {
+            throw new IllegalStateException("Session expired. Please sign in again.");
+        }
+        JSONObject o = new JSONObject(resp);
+        String newToken = o.getString("id_token");
+        long expiresIn = Long.parseLong(o.optString("expires_in", "3600"));
+        p.edit()
+                .putString(KEY_ID_TOKEN, newToken)
+                .putString(KEY_REFRESH_TOKEN, o.optString("refresh_token", refresh))
+                .putLong(KEY_TOKEN_EXPIRY, System.currentTimeMillis() + (expiresIn - 120L) * 1000L)
+                .apply();
+        return newToken;
+    }
+
+    /**
+     * Encrypts and syncs all Telegram account sessions (active + sleeping, compact auth files only)
+     * plus AuraGram settings to the user's private Firestore database under users/{uid}/...
+     */
+    public static void syncAllToCloud(Context ctx, CloudCallback cb) {
+        final Context app = ctx.getApplicationContext();
+        EXEC.execute(() -> {
+            try {
+                String token = ensureFreshIdToken(app);
+                String uid = getSignedInUid(app);
+                String projectId = getFirebaseProjectId(app);
+
+                AuraVaultManager.syncActiveSlotsFromLive(app);
+                List<AuraVaultManager.AccountRecord> accounts = AuraVaultManager.loadAccounts(app);
+                int synced = 0;
+
+                for (AuraVaultManager.AccountRecord rec : accounts) {
+                    byte[] rawZip = packCompactSessionBytes(app, rec);
+                    if (rawZip == null || rawZip.length == 0) continue;
+                    EncryptedBlob enc = encryptAesGcm(rawZip, uid);
+                    if (enc.cipherB64.length() > 750000) continue; // Respect 1 MB Firestore doc limit
+
+                    JSONObject fields = new JSONObject();
+                    fields.put("id", fsString(rec.id));
+                    fields.put("label", fsString(rec.label != null ? rec.label : ""));
+                    fields.put("group", fsString(!TextUtils.isEmpty(rec.group) ? rec.group : AuraVaultManager.DEFAULT_GROUP));
+                    fields.put("displayName", fsString(rec.displayName != null ? rec.displayName : ""));
+                    fields.put("username", fsString(rec.username != null ? rec.username : ""));
+                    fields.put("phone", fsString(rec.phone != null ? rec.phone : ""));
+                    fields.put("userId", fsInt(rec.userId));
+                    fields.put("pinned", fsBool(rec.pinned));
+                    fields.put("colorIndex", fsInt(rec.colorIndex));
+                    fields.put("encryptedSession", fsString(enc.cipherB64));
+                    fields.put("salt", fsString(enc.saltB64));
+                    fields.put("iv", fsString(enc.ivB64));
+                    fields.put("updatedAt", fsInt(System.currentTimeMillis()));
+                    fields.put("version", fsInt(1));
+
+                    JSONObject doc = new JSONObject();
+                    doc.put("fields", fields);
+
+                    String url = "https://firestore.googleapis.com/v1/projects/" + projectId
+                            + "/databases/(default)/documents/users/" + uid + "/vault_accounts/" + URLEncoder.encode(rec.id, "UTF-8");
+                    HttpResult res = httpJson("PATCH", url, token, doc.toString());
+                    if (res.code >= 200 && res.code < 300) {
+                        rec.cloudSyncedMs = System.currentTimeMillis();
+                        synced++;
+                    }
+                }
+                if (synced > 0) {
+                    AuraVaultManager.saveAccounts(app, accounts);
+                }
+
+                // Also sync AuraGram Settings JSON
+                syncSettingsInternal(app, token, uid, projectId);
+                prefs(app).edit().putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis()).apply();
+                post(cb, true, "Synced " + synced + " account(s) & settings to Firebase Cloud");
+            } catch (Throwable e) {
+                FileLog.e(e);
+                post(cb, false, "Cloud sync failed: " + e.getMessage());
+            }
+        });
+    }
+
+    /**
+     * Restores all encrypted Telegram account sessions and AuraGram settings from Firebase Firestore.
+     */
+    public static void restoreAllFromCloud(Context ctx, CloudCallback cb) {
+        final Context app = ctx.getApplicationContext();
+        EXEC.execute(() -> {
+            try {
+                String token = ensureFreshIdToken(app);
+                String uid = getSignedInUid(app);
+                String projectId = getFirebaseProjectId(app);
+
+                String url = "https://firestore.googleapis.com/v1/projects/" + projectId
+                        + "/databases/(default)/documents/users/" + uid + "/vault_accounts?pageSize=200";
+                HttpResult res = httpJson("GET", url, token, null);
+                if (res.code < 200 || res.code >= 300) {
+                    post(cb, false, parseFirebaseError(res.body, "Restore failed (" + res.code + ")"));
+                    return;
+                }
+
+                JSONObject root = new JSONObject(res.body);
+                JSONArray docs = root.optJSONArray("documents");
+                List<AuraVaultManager.AccountRecord> local = AuraVaultManager.loadAccounts(app);
+                int restored = 0;
+
+                if (docs != null) {
+                    for (int i = 0; i < docs.length(); i++) {
+                        JSONObject d = docs.optJSONObject(i);
+                        if (d == null) continue;
+                        JSONObject fields = d.optJSONObject("fields");
+                        if (fields == null) continue;
+
+                        String id = readFsString(fields, "id");
+                        String encB64 = readFsString(fields, "encryptedSession");
+                        String saltB64 = readFsString(fields, "salt");
+                        String ivB64 = readFsString(fields, "iv");
+                        if (TextUtils.isEmpty(id) || TextUtils.isEmpty(encB64)) continue;
+
+                        boolean exists = false;
+                        for (AuraVaultManager.AccountRecord existing : local) {
+                            if (id.equals(existing.id)) {
+                                exists = true;
+                                break;
+                            }
+                        }
+                        if (exists) continue;
+
+                        byte[] rawZip = decryptAesGcm(encB64, saltB64, ivB64, uid);
+                        String restoredNote = unpackCompactSessionBytes(app, id, rawZip);
+
+                        AuraVaultManager.AccountRecord rec = new AuraVaultManager.AccountRecord();
+                        rec.id = id;
+                        rec.label = readFsString(fields, "label");
+                        rec.group = readFsString(fields, "group");
+                        rec.note = restoredNote != null ? restoredNote : "";
+                        rec.displayName = readFsString(fields, "displayName");
+                        rec.username = readFsString(fields, "username");
+                        rec.phone = readFsString(fields, "phone");
+                        rec.userId = readFsLong(fields, "userId");
+                        rec.pinned = readFsBool(fields, "pinned");
+                        rec.colorIndex = (int) readFsLong(fields, "colorIndex");
+                        rec.activeSlot = -1; // Restore safely as sleeping (0 MB RAM)
+                        rec.lastUsedMs = System.currentTimeMillis();
+                        rec.createdMs = System.currentTimeMillis();
+                        rec.cloudSyncedMs = System.currentTimeMillis();
+                        local.add(rec);
+                        restored++;
+                    }
+                    if (restored > 0) {
+                        AuraVaultManager.saveAccounts(app, local);
+                    }
+                }
+
+                restoreSettingsInternal(app, token, uid, projectId);
+                prefs(app).edit().putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis()).apply();
+                post(cb, true, "Restored " + restored + " new account(s) & settings from Firebase Cloud");
+            } catch (Throwable e) {
+                FileLog.e(e);
+                post(cb, false, "Cloud restore failed: " + e.getMessage());
+            }
+        });
+    }
+
+    private static void syncSettingsInternal(Context app, String token, String uid, String projectId) throws Exception {
+        JSONObject payload = new JSONObject();
+        payload.put("maxActiveSlots", AuraConfig.maxActiveSlots);
+        payload.put("autoCleanOnSwitch", AuraConfig.autoCleanOnSwitch);
+        payload.put("perAccountCacheLimitMb", AuraConfig.perAccountCacheLimitMb);
+        payload.put("globalCacheLimitMb", AuraConfig.globalCacheLimitMb);
+        payload.put("autoCleanMaxAgeDays", AuraConfig.autoCleanMaxAgeDays);
+        payload.put("lowRamMode", AuraConfig.lowRamMode);
+        payload.put("blockSponsoredAds", AuraConfig.blockSponsoredAds);
+        payload.put("hidePremiumUpsells", AuraConfig.hidePremiumUpsells);
+        payload.put("translatorProvider", AuraConfig.translatorProvider);
+        payload.put("translatorWithOriginal", AuraConfig.translatorWithOriginal);
+        payload.put("translatorTargetLang", AuraConfig.translatorTargetLang);
+        payload.put("translatorAutoTranslate", AuraConfig.translatorAutoTranslate);
+        payload.put("chatIdDisplayMode", AuraConfig.chatIdDisplayMode);
+        payload.put("hideStoriesBar", AuraConfig.hideStoriesBar);
+        payload.put("disableAttachCamera", AuraConfig.disableAttachCamera);
+        payload.put("keepDeletedMessages", AuraConfig.keepDeletedMessages);
+        payload.put("keepEditHistory", AuraConfig.keepEditHistory);
+        payload.put("forwardNoQuote", AuraConfig.forwardNoQuote);
+        payload.put("doubleTapAction", AuraConfig.doubleTapAction);
+        payload.put("hideJoinLeaveMessages", AuraConfig.hideJoinLeaveMessages);
+        payload.put("hideBlockedMessages", AuraConfig.hideBlockedMessages);
+        payload.put("openArchiveOnPulldown", AuraConfig.openArchiveOnPulldown);
+        payload.put("disableAutoPlayMedia", AuraConfig.disableAutoPlayMedia);
+
+        JSONObject fields = new JSONObject();
+        fields.put("payload", fsString(payload.toString()));
+        fields.put("updatedAt", fsInt(System.currentTimeMillis()));
+        fields.put("version", fsInt(1));
+        JSONObject doc = new JSONObject();
+        doc.put("fields", fields);
+
+        String url = "https://firestore.googleapis.com/v1/projects/" + projectId
+                + "/databases/(default)/documents/users/" + uid + "/settings/auragram";
+        httpJson("PATCH", url, token, doc.toString());
+    }
+
+    private static void restoreSettingsInternal(Context app, String token, String uid, String projectId) {
+        try {
+            String url = "https://firestore.googleapis.com/v1/projects/" + projectId
+                    + "/databases/(default)/documents/users/" + uid + "/settings/auragram";
+            HttpResult res = httpJson("GET", url, token, null);
+            if (res.code >= 200 && res.code < 300) {
+                JSONObject fields = new JSONObject(res.body).optJSONObject("fields");
+                if (fields != null) {
+                    String pStr = readFsString(fields, "payload");
+                    if (!TextUtils.isEmpty(pStr)) {
+                        JSONObject p = new JSONObject(pStr);
+                        AuraConfig.setInt(AuraConfig.KEY_MAX_ACTIVE_SLOTS, p.optInt("maxActiveSlots", 2));
+                        AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_ON_SWITCH, p.optBoolean("autoCleanOnSwitch", true));
+                        AuraConfig.setInt(AuraConfig.KEY_PER_ACCOUNT_CACHE_MB, p.optInt("perAccountCacheLimitMb", 100));
+                        AuraConfig.setInt(AuraConfig.KEY_GLOBAL_CACHE_MB, p.optInt("globalCacheLimitMb", 500));
+                        AuraConfig.setInt(AuraConfig.KEY_AUTO_CLEAN_MAX_AGE_DAYS, p.optInt("autoCleanMaxAgeDays", 3));
+                        AuraConfig.setBoolean(AuraConfig.KEY_LOW_RAM_MODE, p.optBoolean("lowRamMode", true));
+                        AuraConfig.setBoolean(AuraConfig.KEY_BLOCK_SPONSORED_ADS, p.optBoolean("blockSponsoredAds", true));
+                        AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PREMIUM_UPSELLS, p.optBoolean("hidePremiumUpsells", true));
+                        AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_PROVIDER, p.optInt("translatorProvider", 0));
+                        AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_WITH_ORIGINAL, p.optBoolean("translatorWithOriginal", true));
+                        AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_TARGET_LANG, p.optString("translatorTargetLang", "app"));
+                        AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_AUTO, p.optBoolean("translatorAutoTranslate", true));
+                        AuraConfig.setInt(AuraConfig.KEY_CHAT_ID_MODE, p.optInt("chatIdDisplayMode", 1));
+                        AuraConfig.setBoolean(AuraConfig.KEY_HIDE_STORIES_BAR, p.optBoolean("hideStoriesBar", false));
+                        AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_ATTACH_CAMERA, p.optBoolean("disableAttachCamera", true));
+                        AuraConfig.setBoolean(AuraConfig.KEY_KEEP_DELETED_MESSAGES, p.optBoolean("keepDeletedMessages", true));
+                        AuraConfig.setBoolean(AuraConfig.KEY_KEEP_EDIT_HISTORY, p.optBoolean("keepEditHistory", true));
+                        AuraConfig.setBoolean(AuraConfig.KEY_FORWARD_NO_QUOTE, p.optBoolean("forwardNoQuote", false));
+                        AuraConfig.setInt(AuraConfig.KEY_DOUBLE_TAP_ACTION, p.optInt("doubleTapAction", 0));
+                        AuraConfig.setBoolean(AuraConfig.KEY_HIDE_JOIN_LEAVE, p.optBoolean("hideJoinLeaveMessages", false));
+                        AuraConfig.setBoolean(AuraConfig.KEY_HIDE_BLOCKED_MSGS, p.optBoolean("hideBlockedMessages", false));
+                        AuraConfig.setBoolean(AuraConfig.KEY_OPEN_ARCHIVE_PULLDOWN, p.optBoolean("openArchiveOnPulldown", false));
+                        AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTOPLAY_MEDIA, p.optBoolean("disableAutoPlayMedia", true));
+                    }
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
+    /**
+     * Packs ONLY essential lightweight Telegram auth session files (~10-30 KB: tgnet.dat + prefs,
+     * skipping heavy cache4.db/media which Telegram Cloud re-syncs automatically).
+     */
+    private static byte[] packCompactSessionBytes(Context ctx, AuraVaultManager.AccountRecord rec) throws Exception {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        int added = 0;
+        try (ZipOutputStream zos = new ZipOutputStream(baos)) {
+            if (rec.activeSlot >= 0) {
+                try {
+                    UserConfig uc = UserConfig.getInstance(rec.activeSlot);
+                    if (uc != null && uc.isClientActivated()) uc.saveConfig(false);
+                } catch (Throwable ignore) {
+                }
+                File fDir = rec.activeSlot == 0 ? ctx.getFilesDir() : new File(ctx.getFilesDir(), "account" + rec.activeSlot);
+                for (String name : new String[]{"tgnet.dat", "tgnet.dat.bak", "stats2.dat"}) {
+                    File f = new File(fDir, name);
+                    if (f.exists() && f.isFile()) {
+                        addFile(zos, f, "files/" + name);
+                        added++;
+                    }
+                }
+                File pDir = new File(ctx.getFilesDir().getParentFile(), "shared_prefs");
+                File u = new File(pDir, rec.activeSlot == 0 ? "userconfing.xml" : "userconfig" + rec.activeSlot + ".xml");
+                File m = new File(pDir, rec.activeSlot == 0 ? "mainconfig.xml" : "mainconfig" + rec.activeSlot + ".xml");
+                File n = new File(pDir, rec.activeSlot == 0 ? "Notifications.xml" : "Notifications" + rec.activeSlot + ".xml");
+                if (u.exists()) { addFile(zos, u, "prefs/userconfing.xml"); added++; }
+                if (m.exists()) { addFile(zos, m, "prefs/mainconfig.xml"); added++; }
+                if (n.exists()) { addFile(zos, n, "prefs/Notifications.xml"); added++; }
+            } else {
+                File pDir = AuraVaultManager.getProfileDir(ctx, rec.id);
+                File fDir = new File(pDir, "files");
+                for (String name : new String[]{"tgnet.dat", "tgnet.dat.bak", "stats2.dat"}) {
+                    File f = new File(fDir, name);
+                    if (f.exists() && f.isFile()) {
+                        addFile(zos, f, "files/" + name);
+                        added++;
+                    }
+                }
+                File prefDir = new File(pDir, "prefs");
+                for (String name : new String[]{"userconfing.xml", "mainconfig.xml", "Notifications.xml"}) {
+                    File f = new File(prefDir, name);
+                    if (f.exists() && f.isFile()) {
+                        addFile(zos, f, "prefs/" + name);
+                        added++;
+                    }
+                }
+            }
+            if (!TextUtils.isEmpty(rec.note)) {
+                JSONObject meta = new JSONObject();
+                meta.put("note", rec.note);
+                zos.putNextEntry(new ZipEntry("meta.json"));
+                zos.write(meta.toString().getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+            }
+        }
+        return added > 0 ? baos.toByteArray() : null;
+    }
+
+    private static String unpackCompactSessionBytes(Context ctx, String vaultId, byte[] zipBytes) throws Exception {
+        File profileDir = AuraVaultManager.getProfileDir(ctx, vaultId);
+        String canon = profileDir.getCanonicalPath();
+        String restoredNote = "";
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
+            ZipEntry entry;
+            byte[] buf = new byte[8192];
+            while ((entry = zis.getNextEntry()) != null) {
+                if (entry.isDirectory()) continue;
+                if ("meta.json".equals(entry.getName())) {
+                    ByteArrayOutputStream ms = new ByteArrayOutputStream();
+                    int n;
+                    while ((n = zis.read(buf)) > 0) ms.write(buf, 0, n);
+                    try {
+                        restoredNote = new JSONObject(ms.toString("UTF-8")).optString("note", "");
+                    } catch (Throwable ignore) {
+                    }
+                    zis.closeEntry();
+                    continue;
+                }
+                File dest = new File(profileDir, entry.getName());
+                if (!dest.getCanonicalPath().startsWith(canon + File.separator)) continue;
+                if (dest.getParentFile() != null) dest.getParentFile().mkdirs();
+                try (BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(dest))) {
+                    int n;
+                    while ((n = zis.read(buf)) > 0) out.write(buf, 0, n);
+                }
+                zis.closeEntry();
+            }
+        }
+        return restoredNote;
+    }
+
+    private static void addFile(ZipOutputStream zos, File file, String name) throws Exception {
+        zos.putNextEntry(new ZipEntry(name));
+        try (InputStream in = new BufferedInputStream(new FileInputStream(file))) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) zos.write(buf, 0, n);
+        }
+        zos.closeEntry();
+    }
+
+    private static final class EncryptedBlob {
+        String cipherB64;
+        String saltB64;
+        String ivB64;
+    }
+
+    private static EncryptedBlob encryptAesGcm(byte[] plain, String secretSeed) throws Exception {
+        SecureRandom rng = new SecureRandom();
+        byte[] salt = new byte[16];
+        byte[] iv = new byte[12];
+        rng.nextBytes(salt);
+        rng.nextBytes(iv);
+        SecretKeySpec key = deriveKey(secretSeed, salt);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, iv));
+        byte[] out = cipher.doFinal(plain);
+        EncryptedBlob blob = new EncryptedBlob();
+        blob.cipherB64 = Base64.encodeToString(out, Base64.NO_WRAP);
+        blob.saltB64 = Base64.encodeToString(salt, Base64.NO_WRAP);
+        blob.ivB64 = Base64.encodeToString(iv, Base64.NO_WRAP);
+        return blob;
+    }
+
+    private static byte[] decryptAesGcm(String cipherB64, String saltB64, String ivB64, String secretSeed) throws Exception {
+        byte[] salt = Base64.decode(saltB64, Base64.NO_WRAP);
+        byte[] iv = Base64.decode(ivB64, Base64.NO_WRAP);
+        byte[] enc = Base64.decode(cipherB64, Base64.NO_WRAP);
+        SecretKeySpec key = deriveKey(secretSeed, salt);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
+        return cipher.doFinal(enc);
+    }
+
+    private static SecretKeySpec deriveKey(String seed, byte[] salt) throws Exception {
+        PBEKeySpec spec = new PBEKeySpec(("auragram_v1_" + seed).toCharArray(), salt, 10000, 256);
+        byte[] keyBytes = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
+        return new SecretKeySpec(keyBytes, "AES");
+    }
+
+    private static JSONObject fsString(String v) throws Exception {
+        return new JSONObject().put("stringValue", v != null ? v : "");
+    }
+
+    private static JSONObject fsInt(long v) throws Exception {
+        return new JSONObject().put("integerValue", String.valueOf(v));
+    }
+
+    private static JSONObject fsBool(boolean v) throws Exception {
+        return new JSONObject().put("booleanValue", v);
+    }
+
+    private static String readFsString(JSONObject fields, String key) {
+        JSONObject f = fields.optJSONObject(key);
+        return f != null ? f.optString("stringValue", "") : "";
+    }
+
+    private static long readFsLong(JSONObject fields, String key) {
+        JSONObject f = fields.optJSONObject(key);
+        if (f == null) return 0L;
+        try {
+            return Long.parseLong(f.optString("integerValue", "0"));
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    private static boolean readFsBool(JSONObject fields, String key) {
+        JSONObject f = fields.optJSONObject(key);
+        return f != null && f.optBoolean("booleanValue", false);
+    }
+
+    private static final class HttpResult {
+        int code;
+        String body;
+    }
+
+    private static HttpResult httpJson(String method, String urlStr, String bearerToken, String jsonBody) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod(method);
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(15000);
+        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+        if (!TextUtils.isEmpty(bearerToken)) {
+            conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
+        }
+        if (jsonBody != null) {
+            conn.setDoOutput(true);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        HttpResult res = new HttpResult();
+        res.code = conn.getResponseCode();
+        res.body = readStream(res.code >= 400 ? conn.getErrorStream() : conn.getInputStream());
+        return res;
+    }
+
+    private static String readStream(InputStream in) throws Exception {
+        if (in == null) return "";
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line);
+        }
+        return sb.toString();
+    }
+
+    private static String parseFirebaseError(String body, String fallback) {
+        try {
+            JSONObject o = new JSONObject(body);
+            JSONObject err = o.optJSONObject("error");
+            if (err != null) {
+                String msg = err.optString("message", "");
+                if (!TextUtils.isEmpty(msg)) return msg;
+            }
+        } catch (Throwable ignore) {
+        }
+        return fallback;
+    }
+
+    private static void post(CloudCallback cb, boolean ok, String msg) {
+        if (cb != null) {
+            AndroidUtilities.runOnUIThread(() -> cb.onComplete(ok, msg));
+        }
+    }
+}

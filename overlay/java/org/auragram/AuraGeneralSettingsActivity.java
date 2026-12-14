@@ -36,6 +36,15 @@ public class AuraGeneralSettingsActivity extends UniversalFragment {
     private static final int ID_DISABLE_NEXT_CHANNEL = 15;
     private static final int ID_EXACT_SECONDS = 16;
     private static final int ID_SKIP_UNDO = 17;
+    private static final int ID_OPEN_ARCHIVE_PULLDOWN = 18;
+    private static final int ID_DOUBLE_TAP = 19;
+    private static final int ID_FORWARD_NO_QUOTE = 20;
+    private static final int ID_HIDE_JOIN_LEAVE = 21;
+    private static final int ID_HIDE_BLOCKED = 22;
+
+    private static final String[] DOUBLE_TAP_LABELS = new String[]{
+            "Default Reaction", "Reply", "Copy", "Translate", "Save to Saved Messages", "Forward", "Off"
+    };
 
     @Override
     protected boolean useSimpleActionBar() {
@@ -92,11 +101,21 @@ public class AuraGeneralSettingsActivity extends UniversalFragment {
         items.add(UItem.asCheck(ID_HIDE_PHONE, "Hide phone number in Settings").setChecked(AuraConfig.hidePhoneNumber));
         items.add(UItem.asShadow("Telegram API uses IDs as-is, while Bot API adds minus for groups and -100 for channels and supergroups."));
 
-        // 5. General
+        // 5. General & Chat
         items.add(UItem.asHeader("General"));
         items.add(UItem.asCheck(ID_DISABLE_CAMERA, "Disable instant camera").setChecked(AuraConfig.disableAttachCamera));
         items.add(UItem.asCheck(ID_ASK_CALL, "Ask before calling").setChecked(AuraConfig.confirmBeforeCalls));
+        items.add(UItem.asCheck(ID_OPEN_ARCHIVE_PULLDOWN, "Open Archive on pulldown").setChecked(AuraConfig.openArchiveOnPulldown));
         items.add(UItem.asCheck(ID_HIDE_STORIES, "Hide Stories bar").setChecked(AuraConfig.hideStoriesBar));
+        items.add(UItem.asShadow(null));
+
+        // 6. Chat Actions & Filters
+        items.add(UItem.asHeader("Chat Actions"));
+        int dtIdx = Math.max(0, Math.min(DOUBLE_TAP_LABELS.length - 1, AuraConfig.doubleTapAction));
+        items.add(UItem.asButton(ID_DOUBLE_TAP, "Double-tap action", DOUBLE_TAP_LABELS[dtIdx]));
+        items.add(UItem.asCheck(ID_FORWARD_NO_QUOTE, "Forward without quote (hide sender)").setChecked(AuraConfig.forwardNoQuote));
+        items.add(UItem.asCheck(ID_HIDE_JOIN_LEAVE, "Hide group join / leave messages").setChecked(AuraConfig.hideJoinLeaveMessages));
+        items.add(UItem.asCheck(ID_HIDE_BLOCKED, "Hide blocked users' messages in groups").setChecked(AuraConfig.hideBlockedMessages));
         items.add(UItem.asCheck(ID_DISABLE_NEXT_CHANNEL, "Disable swipe to next channel").setChecked(AuraConfig.disableNextChannelSwipe));
         items.add(UItem.asCheck(ID_EXACT_SECONDS, "Exact timestamps with seconds").setChecked(AuraConfig.exactTimestampsSeconds));
         items.add(UItem.asCheck(ID_SKIP_UNDO, "Skip 5-second undo delay").setChecked(AuraConfig.skipUndoDelay));
@@ -229,6 +248,34 @@ public class AuraGeneralSettingsActivity extends UniversalFragment {
                 break;
             case ID_SKIP_UNDO:
                 AuraConfig.setBoolean(AuraConfig.KEY_SKIP_UNDO_DELAY, !AuraConfig.skipUndoDelay);
+                listView.adapter.update(true);
+                break;
+            case ID_OPEN_ARCHIVE_PULLDOWN:
+                AuraConfig.setBoolean(AuraConfig.KEY_OPEN_ARCHIVE_PULLDOWN, !AuraConfig.openArchiveOnPulldown);
+                listView.adapter.update(true);
+                break;
+            case ID_DOUBLE_TAP: {
+                ItemOptions o = ItemOptions.makeOptions(this, view);
+                for (int i = 0; i < DOUBLE_TAP_LABELS.length; i++) {
+                    final int idx = i;
+                    o.addChecked(AuraConfig.doubleTapAction == idx, DOUBLE_TAP_LABELS[idx], () -> {
+                        AuraConfig.setInt(AuraConfig.KEY_DOUBLE_TAP_ACTION, idx);
+                        listView.adapter.update(true);
+                    });
+                }
+                o.setGravity(Gravity.RIGHT).show();
+                break;
+            }
+            case ID_FORWARD_NO_QUOTE:
+                AuraConfig.setBoolean(AuraConfig.KEY_FORWARD_NO_QUOTE, !AuraConfig.forwardNoQuote);
+                listView.adapter.update(true);
+                break;
+            case ID_HIDE_JOIN_LEAVE:
+                AuraConfig.setBoolean(AuraConfig.KEY_HIDE_JOIN_LEAVE, !AuraConfig.hideJoinLeaveMessages);
+                listView.adapter.update(true);
+                break;
+            case ID_HIDE_BLOCKED:
+                AuraConfig.setBoolean(AuraConfig.KEY_HIDE_BLOCKED_MSGS, !AuraConfig.hideBlockedMessages);
                 listView.adapter.update(true);
                 break;
         }

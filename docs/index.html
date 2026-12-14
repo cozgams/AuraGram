@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AuraGram — Lightweight Multi-Account Telegram Client</title>
+  <style>
+    :root {
+      --bg: #f4f7fb;
+      --card: #ffffff;
+      --text: #101828;
+      --muted: #475467;
+      --accent: #1c7ce0;
+      --accent-hover: #1565c0;
+      --border: #e4e9f2;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      padding: 32px 16px 64px;
+    }
+    .container { max-width: 720px; margin: 0 auto; }
+    .hero {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 40px 28px;
+      text-align: center;
+      box-shadow: 0 8px 24px rgba(16, 24, 40, 0.05);
+    }
+    .logo {
+      width: 84px;
+      height: 84px;
+      margin: 0 auto 18px;
+      border-radius: 22px;
+      background: linear-gradient(135deg, #67c7ff, #359cf5 55%, #1c7ce0);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 8px 20px rgba(28, 124, 224, 0.25);
+    }
+    .logo svg { width: 46px; height: 46px; fill: none; stroke: #ffffff; stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
+    h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; }
+    .version { color: var(--muted); font-size: 14px; margin-top: 4px; }
+    .subtitle { color: var(--muted); font-size: 16px; max-width: 520px; margin: 14px auto 26px; }
+    .actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 13px 24px;
+      border-radius: 12px;
+      font-weight: 600;
+      font-size: 15px;
+      text-decoration: none;
+      transition: background 0.15s ease, transform 0.15s ease;
+    }
+    .btn-primary { background: var(--accent); color: #ffffff; }
+    .btn-primary:hover { background: var(--accent-hover); transform: translateY(-1px); }
+    .btn-secondary { background: #eef4fc; color: var(--accent); }
+    .btn-secondary:hover { background: #e1ecfa; }
+    .meta { margin-top: 14px; font-size: 13px; color: var(--muted); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-top: 22px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+    }
+    .card h2 { font-size: 16px; margin-bottom: 6px; color: var(--accent); }
+    .card p { font-size: 14px; color: var(--muted); }
+    footer { text-align: center; margin-top: 32px; font-size: 13px; color: var(--muted); }
+    footer a { color: var(--accent); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <section class="hero">
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 48 48">
+          <path d="M24 8L10 38M24 8L38 38M15 29H33" />
+        </svg>
+      </div>
+      <h1>AuraGram</h1>
+      <div class="version" id="verText">Based on Official Telegram 13.4.6 · Package com.auragram.messenger</div>
+      <p class="subtitle">
+        Personal lightweight Telegram client built for 100+ accounts on 4 GB RAM / 64 GB Android phones,
+        with isolated per-account caches, automatic cleanup, encrypted Firebase Cloud restore, and free pro tools.
+      </p>
+      <div class="actions">
+        <a id="apkBtn" class="btn btn-primary" href="https://github.com/cozgams/AuraGram/releases/latest">Download Latest APK</a>
+        <a class="btn btn-secondary" href="https://github.com/cozgams/AuraGram">View Source on GitHub</a>
+      </div>
+      <div class="meta" id="releaseMeta">Fetching latest release info from GitHub...</div>
+    </section>
+
+    <section class="grid">
+      <div class="card">
+        <h2>100+ Account Vault</h2>
+        <p>Keep only 1–2 accounts active in RAM while 98+ sleep frozen on disk at 0 MB RAM. Search, group, add notes, and switch atomically.</p>
+      </div>
+      <div class="card">
+        <h2>Isolated Cache & Auto-Clean</h2>
+        <p>Every account uses its own separate cache folder with 3-stage automatic cleanup and instant clean-on-switch.</p>
+      </div>
+      <div class="card">
+        <h2>Encrypted Cloud Restore</h2>
+        <p>Sign in with Email or Google to store AES-256 encrypted backups of all sessions & settings on Firebase and restore on any phone.</p>
+      </div>
+      <div class="card">
+        <h2>Free Pro Tools</h2>
+        <p>Multi-engine free translator (Google, Yandex, Microsoft, Lingva, SimplyTranslate), edit & delete history, custom double-tap, ad-free light UI.</p>
+      </div>
+    </section>
+
+    <footer>
+      Built from official <a href="https://github.com/TelegramMessenger/Telegram-Android">Telegram Android 13.4.6</a> ·
+      <a href="https://github.com/cozgams/AuraGram/releases">All Releases</a>
+    </footer>
+  </div>
+
+  <script>
+    fetch('https://api.github.com/repos/cozgams/AuraGram/releases/latest')
+      .then(r => r.ok ? r.json() : null)
+      .then(rel => {
+        if (!rel) return;
+        const apk = (rel.assets || []).find(a => a.name && a.name.endsWith('.apk'));
+        if (apk) {
+          document.getElementById('apkBtn').href = apk.browser_download_url;
+          const mb = (apk.size / (1024 * 1024)).toFixed(1);
+          document.getElementById('releaseMeta').textContent = `Latest: ${rel.tag_name} · ${apk.name} (${mb} MB)`;
+        } else {
+          document.getElementById('releaseMeta').textContent = `Latest release: ${rel.tag_name}`;
+        }
+      })
+      .catch(() => {
+        document.getElementById('releaseMeta').textContent = 'Direct APK available on GitHub Releases.';
+      });
+  </script>
+</body>
+</html>

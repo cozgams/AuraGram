@@ -1,0 +1,152 @@
+package org.auragram;
+
+import android.content.Context;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Toast;
+
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.ItemOptions;
+import org.telegram.ui.Components.RecyclerListView;
+import org.telegram.ui.Components.UItem;
+import org.telegram.ui.Components.UniversalAdapter;
+import org.telegram.ui.Components.UniversalFragment;
+
+import java.util.ArrayList;
+
+/**
+ * Performance, Ad-Free & Privacy Settings on native Telegram 13.4.6 UniversalFragment.
+ */
+public class AuraPrivacyPerfActivity extends UniversalFragment {
+
+    private static final int ID_ACTIVE_SLOTS = 1;
+    private static final int ID_LOW_RAM = 2;
+    private static final int ID_DOWNLOAD_BOOST = 3;
+    private static final int ID_DISABLE_TRENDING = 4;
+    private static final int ID_BLOCK_ADS = 5;
+    private static final int ID_HIDE_UPSELLS = 6;
+    private static final int ID_LIGHT_THEME = 7;
+    private static final int ID_KEEP_DELETED = 8;
+    private static final int ID_GHOST_READ = 9;
+    private static final int ID_HIDE_TYPING = 10;
+    private static final int ID_ANON_STORIES = 11;
+
+    @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
+    public View createView(Context context) {
+        AuraConfig.load(context);
+        setHasOwnBackground(true);
+        View v = super.createView(context);
+        listView.setSections();
+        listView.setSectionsDrawBackground(true);
+        return v;
+    }
+
+    @Override
+    protected CharSequence getTitle() {
+        return "Performance & Privacy";
+    }
+
+    @Override
+    protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
+        items.add(UItem.asHeader("Sandbox & Performance"));
+        items.add(UItem.asButton(ID_ACTIVE_SLOTS, "Active Account Slots", AuraConfig.maxActiveSlots == 1 ? "1 Slot" : "2 Slots"));
+        items.add(UItem.asButtonCheck(ID_LOW_RAM, "Low-RAM 4/64 Turbo Mode", "Tightens bitmap cache and clears memory in background.").setChecked(AuraConfig.lowRamMode));
+        items.add(UItem.asButtonCheck(ID_DOWNLOAD_BOOST, "Download Speed Boost", "Uses larger parallel chunks and 8 connections.").setChecked(AuraConfig.downloadSpeedBoost));
+        items.add(UItem.asCheck(ID_DISABLE_TRENDING, "Disable trending stickers").setChecked(AuraConfig.disableTrendingStickers));
+        items.add(UItem.asShadow("All remaining accounts in your Vault stay frozen on disk using 0 MB RAM."));
+
+        items.add(UItem.asHeader("Clean Experience"));
+        items.add(UItem.asCheck(ID_BLOCK_ADS, "Block sponsored channel ads").setChecked(AuraConfig.blockSponsoredAds));
+        items.add(UItem.asCheck(ID_HIDE_UPSELLS, "Hide all Subscribe & Premium prompts").setChecked(AuraConfig.hidePremiumUpsells));
+        items.add(UItem.asCheck(ID_LIGHT_THEME, "Always use light theme").setChecked(AuraConfig.forceLightTheme));
+        items.add(UItem.asShadow(null));
+
+        items.add(UItem.asHeader("Privacy & Anti-Delete"));
+        items.add(UItem.asButtonCheck(ID_KEEP_DELETED, "Keep deleted messages locally", "Preserves received messages if deleted remotely.").setChecked(AuraConfig.keepDeletedMessages));
+        items.add(UItem.asCheck(ID_GHOST_READ, "Ghost Read Mode (no read ticks)").setChecked(AuraConfig.ghostReadMode));
+        items.add(UItem.asCheck(ID_HIDE_TYPING, "Hide typing & recording status").setChecked(AuraConfig.hideTypingStatus));
+        items.add(UItem.asCheck(ID_ANON_STORIES, "Anonymous story viewing").setChecked(AuraConfig.anonymousStories));
+        items.add(UItem.asShadow(null));
+    }
+
+    @Override
+    protected void onClick(UItem item, View view, int position, float x, float y) {
+        switch (item.id) {
+            case ID_ACTIVE_SLOTS: {
+                ItemOptions o = ItemOptions.makeOptions(this, view);
+                o.addChecked(AuraConfig.maxActiveSlots == 1, "1 Slot (Lowest RAM)", () -> {
+                    AuraConfig.setInt(AuraConfig.KEY_MAX_ACTIVE_SLOTS, 1);
+                    listView.adapter.update(true);
+                });
+                o.addChecked(AuraConfig.maxActiveSlots == 2, "2 Slots (Recommended)", () -> {
+                    AuraConfig.setInt(AuraConfig.KEY_MAX_ACTIVE_SLOTS, 2);
+                    listView.adapter.update(true);
+                });
+                o.setGravity(Gravity.RIGHT).show();
+                break;
+            }
+            case ID_LOW_RAM:
+                AuraConfig.setBoolean(AuraConfig.KEY_LOW_RAM_MODE, !AuraConfig.lowRamMode);
+                listView.adapter.update(true);
+                if (getParentActivity() != null) {
+                    Toast.makeText(getParentActivity(), "Restart AuraGram to apply RAM profile", Toast.LENGTH_SHORT).show();
+                }
+                break;
+            case ID_DOWNLOAD_BOOST:
+                AuraConfig.setBoolean(AuraConfig.KEY_DOWNLOAD_SPEED_BOOST, !AuraConfig.downloadSpeedBoost);
+                listView.adapter.update(true);
+                break;
+            case ID_DISABLE_TRENDING:
+                AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_TRENDING_STICKERS, !AuraConfig.disableTrendingStickers);
+                listView.adapter.update(true);
+                break;
+            case ID_BLOCK_ADS:
+                AuraConfig.setBoolean(AuraConfig.KEY_BLOCK_SPONSORED_ADS, !AuraConfig.blockSponsoredAds);
+                listView.adapter.update(true);
+                break;
+            case ID_HIDE_UPSELLS:
+                AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PREMIUM_UPSELLS, !AuraConfig.hidePremiumUpsells);
+                listView.adapter.update(true);
+                break;
+            case ID_LIGHT_THEME:
+                AuraConfig.setBoolean(AuraConfig.KEY_FORCE_LIGHT_THEME, !AuraConfig.forceLightTheme);
+                if (AuraConfig.forceLightTheme) {
+                    Theme.selectedAutoNightType = Theme.AUTO_NIGHT_TYPE_NONE;
+                    Theme.saveAutoNightThemeConfig();
+                }
+                listView.adapter.update(true);
+                break;
+            case ID_KEEP_DELETED:
+                AuraConfig.setBoolean(AuraConfig.KEY_KEEP_DELETED_MESSAGES, !AuraConfig.keepDeletedMessages);
+                listView.adapter.update(true);
+                break;
+            case ID_GHOST_READ:
+                AuraConfig.setBoolean(AuraConfig.KEY_GHOST_READ_MODE, !AuraConfig.ghostReadMode);
+                listView.adapter.update(true);
+                break;
+            case ID_HIDE_TYPING:
+                AuraConfig.setBoolean(AuraConfig.KEY_HIDE_TYPING_STATUS, !AuraConfig.hideTypingStatus);
+                listView.adapter.update(true);
+                break;
+            case ID_ANON_STORIES:
+                AuraConfig.setBoolean(AuraConfig.KEY_ANONYMOUS_STORIES, !AuraConfig.anonymousStories);
+                listView.adapter.update(true);
+                break;
+        }
+    }
+
+    @Override
+    protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
+        return false;
+    }
+}

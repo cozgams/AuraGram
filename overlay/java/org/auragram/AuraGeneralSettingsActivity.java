@@ -1,0 +1,241 @@
+package org.auragram;
+
+import android.content.Context;
+import android.view.Gravity;
+import android.view.View;
+
+import org.telegram.messenger.LocaleController;
+import org.telegram.ui.Components.ItemOptions;
+import org.telegram.ui.Components.RecyclerListView;
+import org.telegram.ui.Components.UItem;
+import org.telegram.ui.Components.UniversalAdapter;
+import org.telegram.ui.Components.UniversalFragment;
+
+import java.util.ArrayList;
+
+/**
+ * General & Translator Settings — built on Telegram 13.4.6 UniversalFragment with floating glass header,
+ * native rounded section cards, smooth native switches, and floating ItemOptions dropdown menus.
+ */
+public class AuraGeneralSettingsActivity extends UniversalFragment {
+
+    private static final int ID_IPV6 = 1;
+    private static final int ID_TR_TYPE = 2;
+    private static final int ID_TR_ORIGINAL = 3;
+    private static final int ID_TR_PROVIDER = 4;
+    private static final int ID_TR_TARGET = 5;
+    private static final int ID_TR_DNT = 6;
+    private static final int ID_TR_AUTO = 7;
+    private static final int ID_SILENCE_NON_CONTACTS = 8;
+    private static final int ID_NAME_ORDER = 9;
+    private static final int ID_CHAT_ID_MODE = 10;
+    private static final int ID_HIDE_PHONE = 11;
+    private static final int ID_DISABLE_CAMERA = 12;
+    private static final int ID_ASK_CALL = 13;
+    private static final int ID_HIDE_STORIES = 14;
+    private static final int ID_DISABLE_NEXT_CHANNEL = 15;
+    private static final int ID_EXACT_SECONDS = 16;
+    private static final int ID_SKIP_UNDO = 17;
+
+    @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
+    public View createView(Context context) {
+        AuraConfig.load(context);
+        setHasOwnBackground(true);
+        View v = super.createView(context);
+        listView.setSections();
+        listView.setSectionsDrawBackground(true);
+        return v;
+    }
+
+    @Override
+    protected CharSequence getTitle() {
+        return "General";
+    }
+
+    @Override
+    protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
+        // 1. Connection
+        items.add(UItem.asHeader("Connection"));
+        items.add(UItem.asCheck(ID_IPV6, "Prefer connecting through IPv6").setChecked(AuraConfig.preferIpv6));
+        items.add(UItem.asShadow(null));
+
+        // 2. Translator
+        items.add(UItem.asHeader("Translator"));
+        items.add(UItem.asButton(ID_TR_TYPE, "Type", AuraConfig.translatorType == 0 ? "In message" : "Popup"));
+        items.add(UItem.asCheck(ID_TR_ORIGINAL, "With original text").setChecked(AuraConfig.translatorWithOriginal));
+        items.add(UItem.asButton(ID_TR_PROVIDER, "Provider", AuraTranslator.getProviderName(AuraConfig.translatorProvider)));
+        items.add(UItem.asButton(ID_TR_TARGET, "Target language", AuraTranslator.getLanguageDisplayName(AuraConfig.translatorTargetLang)));
+        items.add(UItem.asButton(ID_TR_DNT, "Do Not Translate", AuraTranslator.getLanguageDisplayName(AuraConfig.translatorDoNotTranslate)));
+        items.add(UItem.asButtonCheck(ID_TR_AUTO, "Auto translate", "Automatically translate messages that are in another language.").setChecked(AuraConfig.translatorAutoTranslate));
+        items.add(UItem.asShadow("The 'Translate' button will appear when you tap a text message. Works free across all accounts."));
+
+        // 3. Notifications
+        items.add(UItem.asHeader("Notifications"));
+        items.add(UItem.asCheck(ID_SILENCE_NON_CONTACTS, "Silence Non-Contacts").setChecked(AuraConfig.silenceNonContacts));
+        items.add(UItem.asShadow("Notifications from people that are not your contacts will appear without sound."));
+
+        // 4. Profile
+        items.add(UItem.asHeader("Profile"));
+        items.add(UItem.asButton(ID_NAME_ORDER, "Name order", AuraConfig.nameOrder == 2 ? "Last First" : "First Last"));
+        String idMode = AuraConfig.chatIdDisplayMode == 0 ? "Off" : (AuraConfig.chatIdDisplayMode == 2 ? "Bot API" : "Telegram API");
+        items.add(UItem.asButton(ID_CHAT_ID_MODE, "Chat ID in profile", idMode));
+        items.add(UItem.asCheck(ID_HIDE_PHONE, "Hide phone number in Settings").setChecked(AuraConfig.hidePhoneNumber));
+        items.add(UItem.asShadow("Telegram API uses IDs as-is, while Bot API adds minus for groups and -100 for channels and supergroups."));
+
+        // 5. General
+        items.add(UItem.asHeader("General"));
+        items.add(UItem.asCheck(ID_DISABLE_CAMERA, "Disable instant camera").setChecked(AuraConfig.disableAttachCamera));
+        items.add(UItem.asCheck(ID_ASK_CALL, "Ask before calling").setChecked(AuraConfig.confirmBeforeCalls));
+        items.add(UItem.asCheck(ID_HIDE_STORIES, "Hide Stories bar").setChecked(AuraConfig.hideStoriesBar));
+        items.add(UItem.asCheck(ID_DISABLE_NEXT_CHANNEL, "Disable swipe to next channel").setChecked(AuraConfig.disableNextChannelSwipe));
+        items.add(UItem.asCheck(ID_EXACT_SECONDS, "Exact timestamps with seconds").setChecked(AuraConfig.exactTimestampsSeconds));
+        items.add(UItem.asCheck(ID_SKIP_UNDO, "Skip 5-second undo delay").setChecked(AuraConfig.skipUndoDelay));
+        items.add(UItem.asShadow(null));
+    }
+
+    @Override
+    protected void onClick(UItem item, View view, int position, float x, float y) {
+        switch (item.id) {
+            case ID_IPV6:
+                AuraConfig.setBoolean(AuraConfig.KEY_PREFER_IPV6, !AuraConfig.preferIpv6);
+                listView.adapter.update(true);
+                break;
+            case ID_TR_TYPE: {
+                ItemOptions o = ItemOptions.makeOptions(this, view);
+                o.addChecked(AuraConfig.translatorType == 0, "In message", () -> {
+                    AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_TYPE, 0);
+                    listView.adapter.update(true);
+                });
+                o.addChecked(AuraConfig.translatorType == 1, "Popup", () -> {
+                    AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_TYPE, 1);
+                    listView.adapter.update(true);
+                });
+                o.setGravity(Gravity.RIGHT).show();
+                break;
+            }
+            case ID_TR_ORIGINAL:
+                AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_WITH_ORIGINAL, !AuraConfig.translatorWithOriginal);
+                listView.adapter.update(true);
+                break;
+            case ID_TR_PROVIDER: {
+                ItemOptions o = ItemOptions.makeOptions(this, view);
+                for (int i = 0; i < AuraTranslator.PROVIDER_NAMES.length; i++) {
+                    final int idx = i;
+                    o.addChecked(AuraConfig.translatorProvider == idx, AuraTranslator.PROVIDER_NAMES[idx], () -> {
+                        AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_PROVIDER, idx);
+                        listView.adapter.update(true);
+                    });
+                }
+                o.setGravity(Gravity.RIGHT).show();
+                break;
+            }
+            case ID_TR_TARGET: {
+                ItemOptions o = ItemOptions.makeOptions(this, view);
+                for (int i = 0; i < Math.min(10, AuraTranslator.LANG_NAMES.length); i++) {
+                    final int idx = i;
+                    o.addChecked(AuraTranslator.LANG_CODES[idx].equalsIgnoreCase(AuraConfig.translatorTargetLang), AuraTranslator.LANG_NAMES[idx], () -> {
+                        AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_TARGET_LANG, AuraTranslator.LANG_CODES[idx]);
+                        listView.adapter.update(true);
+                    });
+                }
+                o.setGravity(Gravity.RIGHT).show();
+                break;
+            }
+            case ID_TR_DNT: {
+                ItemOptions o = ItemOptions.makeOptions(this, view);
+                for (int i = 1; i < Math.min(11, AuraTranslator.LANG_NAMES.length); i++) {
+                    final int idx = i;
+                    o.addChecked(AuraTranslator.LANG_CODES[idx].equalsIgnoreCase(AuraConfig.translatorDoNotTranslate), AuraTranslator.LANG_NAMES[idx], () -> {
+                        AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_DO_NOT_TRANSLATE, AuraTranslator.LANG_CODES[idx]);
+                        listView.adapter.update(true);
+                    });
+                }
+                o.setGravity(Gravity.RIGHT).show();
+                break;
+            }
+            case ID_TR_AUTO:
+                AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_AUTO, !AuraConfig.translatorAutoTranslate);
+                listView.adapter.update(true);
+                break;
+            case ID_SILENCE_NON_CONTACTS:
+                AuraConfig.setBoolean(AuraConfig.KEY_SILENCE_NON_CONTACTS, !AuraConfig.silenceNonContacts);
+                listView.adapter.update(true);
+                break;
+            case ID_NAME_ORDER: {
+                ItemOptions o = ItemOptions.makeOptions(this, view);
+                o.addChecked(AuraConfig.nameOrder != 2, "First Last", () -> {
+                    AuraConfig.setInt(AuraConfig.KEY_NAME_ORDER, 1);
+                    LocaleController.nameDisplayOrder = 1;
+                    listView.adapter.update(true);
+                });
+                o.addChecked(AuraConfig.nameOrder == 2, "Last First", () -> {
+                    AuraConfig.setInt(AuraConfig.KEY_NAME_ORDER, 2);
+                    LocaleController.nameDisplayOrder = 2;
+                    listView.adapter.update(true);
+                });
+                o.setGravity(Gravity.RIGHT).show();
+                break;
+            }
+            case ID_CHAT_ID_MODE: {
+                ItemOptions o = ItemOptions.makeOptions(this, view);
+                o.addChecked(AuraConfig.chatIdDisplayMode == 0, "Off", () -> {
+                    AuraConfig.setInt(AuraConfig.KEY_CHAT_ID_MODE, 0);
+                    listView.adapter.update(true);
+                });
+                o.addChecked(AuraConfig.chatIdDisplayMode == 1, "Telegram API", () -> {
+                    AuraConfig.setInt(AuraConfig.KEY_CHAT_ID_MODE, 1);
+                    listView.adapter.update(true);
+                });
+                o.addChecked(AuraConfig.chatIdDisplayMode == 2, "Bot API (-100)", () -> {
+                    AuraConfig.setInt(AuraConfig.KEY_CHAT_ID_MODE, 2);
+                    listView.adapter.update(true);
+                });
+                o.setGravity(Gravity.RIGHT).show();
+                break;
+            }
+            case ID_HIDE_PHONE:
+                AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PHONE_NUMBER, !AuraConfig.hidePhoneNumber);
+                listView.adapter.update(true);
+                break;
+            case ID_DISABLE_CAMERA:
+                AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_ATTACH_CAMERA, !AuraConfig.disableAttachCamera);
+                listView.adapter.update(true);
+                break;
+            case ID_ASK_CALL:
+                AuraConfig.setBoolean(AuraConfig.KEY_CONFIRM_BEFORE_CALLS, !AuraConfig.confirmBeforeCalls);
+                listView.adapter.update(true);
+                break;
+            case ID_HIDE_STORIES:
+                AuraConfig.setBoolean(AuraConfig.KEY_HIDE_STORIES_BAR, !AuraConfig.hideStoriesBar);
+                listView.adapter.update(true);
+                break;
+            case ID_DISABLE_NEXT_CHANNEL:
+                AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_NEXT_CHANNEL, !AuraConfig.disableNextChannelSwipe);
+                listView.adapter.update(true);
+                break;
+            case ID_EXACT_SECONDS:
+                AuraConfig.setBoolean(AuraConfig.KEY_EXACT_TIMESTAMPS, !AuraConfig.exactTimestampsSeconds);
+                listView.adapter.update(true);
+                break;
+            case ID_SKIP_UNDO:
+                AuraConfig.setBoolean(AuraConfig.KEY_SKIP_UNDO_DELAY, !AuraConfig.skipUndoDelay);
+                listView.adapter.update(true);
+                break;
+        }
+    }
+
+    @Override
+    protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
+        return false;
+    }
+}

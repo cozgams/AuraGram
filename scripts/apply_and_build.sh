@@ -75,19 +75,14 @@ new_theme = """        frameContainerView.addView(themeFrameLayout, LayoutHelper
             themeFrameLayout.setVisibility(View.GONE);
         }
         TextView vaultQuickBtn = new TextView(context);
-        vaultQuickBtn.setText("Account Vault");
-        vaultQuickBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        vaultQuickBtn.setText("Vault");
+        vaultQuickBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         vaultQuickBtn.setTypeface(AndroidUtilities.bold());
-        vaultQuickBtn.setTextColor(0xFF1E72CE);
+        vaultQuickBtn.setTextColor(0xFF2481CC);
         vaultQuickBtn.setGravity(Gravity.CENTER);
-        vaultQuickBtn.setPadding(dp(14), dp(8), dp(14), dp(8));
-        GradientDrawable vaultBtnBg = new GradientDrawable();
-        vaultBtnBg.setColor(0xFFEFF6FF);
-        vaultBtnBg.setCornerRadius(dp(18));
-        vaultBtnBg.setStroke(dp(1), 0xFFBFDBFE);
-        vaultQuickBtn.setBackground(vaultBtnBg);
-        vaultQuickBtn.setOnClickListener(v -> presentFragment(new org.auragram.AuraAccountVaultActivity()));
-        frameContainerView.addView(vaultQuickBtn, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT, 0, themeMargin + dp(12), dp(16), 0));"""
+        vaultQuickBtn.setPadding(dp(16), dp(10), dp(16), dp(10));
+        vaultQuickBtn.setOnClickListener(v -> presentFragment(new org.auragram.AuraSettingsActivity()));
+        frameContainerView.addView(vaultQuickBtn, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT, 0, themeMargin + dp(10), dp(12), 0));"""
 assert old_theme in s, "IntroActivity theme hook not found"
 s = s.replace(old_theme, new_theme, 1)
 

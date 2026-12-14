@@ -139,7 +139,79 @@ assert old_cm in s, "ConnectionsManager IPv6 hook not found"
 with open(cm, "w", encoding="utf-8") as f:
     f.write(s.replace(old_cm, new_cm, 1))
 
-print("Applied AuraGram v3 Nekogram-grade hooks cleanly!")
+# 6. Add Shortcuts card (My Profile, Saved Messages, Archived Chats, Contacts, Calls) & Add Account in SettingsActivity
+sa = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java")
+with open(sa, "r", encoding="utf-8") as f:
+    s = f.read()
+old_sa_items = '''        items.add(SettingCell.Factory.of(903, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_power, "AuraGram Settings", "Low-RAM 4/64 mode, Ad-Free, Privacy & Free Tools"));
+        items.add(UItem.asShadow(null));'''
+new_sa_items = '''        items.add(SettingCell.Factory.of(903, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_power, "AuraGram Settings", "Translator, Low-RAM 4/64, Ad-Free & Privacy"));
+        items.add(SettingCell.Factory.of(900, IconBackgroundColors.BLUE_LIGHT.top, IconBackgroundColors.BLUE_LIGHT.bottom, R.drawable.msg_add, "Add Account", "Add another account into your 100+ Vault"));
+        items.add(UItem.asShadow(null));
+
+        items.add(UItem.asHeader("Shortcuts"));
+        items.add(SettingCell.Factory.of(910, IconBackgroundColors.RED.top, IconBackgroundColors.RED.bottom, R.drawable.settings_account, "My Profile"));
+        items.add(SettingCell.Factory.of(911, IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom, R.drawable.msg_saved, "Saved Messages"));
+        items.add(SettingCell.Factory.of(912, IconBackgroundColors.ORANGE.top, IconBackgroundColors.ORANGE.bottom, R.drawable.msg_archive, "Archived Chats"));
+        items.add(SettingCell.Factory.of(913, IconBackgroundColors.ORANGE_DEEP.top, IconBackgroundColors.ORANGE_DEEP.bottom, R.drawable.msg_contacts, "Contacts"));
+        items.add(SettingCell.Factory.of(914, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.msg_calls, "Calls"));
+        items.add(UItem.asShadow(null));'''
+assert old_sa_items in s, "SettingsActivity AuraGram items hook not found"
+s = s.replace(old_sa_items, new_sa_items, 1)
+
+old_sa_click = '''            case 903:
+                presentSettingFragment(new org.auragram.AuraSettingsActivity());
+                break;'''
+new_sa_click = '''            case 900: {
+                int maxSlots = org.auragram.AuraConfig.maxActiveSlots;
+                Integer freeSlot = null;
+                for (int sl = 0; sl < Math.min(maxSlots, UserConfig.MAX_ACCOUNT_COUNT); sl++) {
+                    if (!UserConfig.getInstance(sl).isClientActivated()) {
+                        freeSlot = sl;
+                        break;
+                    }
+                }
+                if (freeSlot != null) {
+                    presentSettingFragment(new LoginActivity(freeSlot));
+                } else {
+                    presentSettingFragment(new org.auragram.AuraAccountVaultActivity());
+                }
+                break;
+            }
+            case 903:
+                presentSettingFragment(new org.auragram.AuraSettingsActivity());
+                break;
+            case 910: {
+                Bundle args = new Bundle();
+                args.putLong("user_id", getUserConfig().getClientUserId());
+                args.putBoolean("my_profile", true);
+                presentSettingFragment(new ProfileActivity(args));
+                break;
+            }
+            case 911: {
+                Bundle args = new Bundle();
+                args.putLong("user_id", getUserConfig().getClientUserId());
+                presentSettingFragment(new ChatActivity(args));
+                break;
+            }
+            case 912: {
+                Bundle args = new Bundle();
+                args.putInt("folderId", 1);
+                presentSettingFragment(new DialogsActivity(args));
+                break;
+            }
+            case 913:
+                presentSettingFragment(new ContactsActivity(null));
+                break;
+            case 914:
+                presentSettingFragment(new CallLogActivity(null));
+                break;'''
+assert old_sa_click in s, "SettingsActivity click hook not found"
+s = s.replace(old_sa_click, new_sa_click, 1)
+with open(sa, "w", encoding="utf-8") as f:
+    f.write(s)
+
+print("Applied AuraGram v5 hooks cleanly!")
 PY
 
 mkdir -p "$SRC_DIR/TMessagesProj/src/main/java/org/auragram"

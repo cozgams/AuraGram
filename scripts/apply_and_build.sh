@@ -74,15 +74,17 @@ new_theme = """        frameContainerView.addView(themeFrameLayout, LayoutHelper
         if (org.auragram.AuraConfig.forceLightTheme) {
             themeFrameLayout.setVisibility(View.GONE);
         }
-        TextView vaultQuickBtn = new TextView(context);
-        vaultQuickBtn.setText("Vault");
-        vaultQuickBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        vaultQuickBtn.setTypeface(AndroidUtilities.bold());
-        vaultQuickBtn.setTextColor(0xFF2481CC);
-        vaultQuickBtn.setGravity(Gravity.CENTER);
-        vaultQuickBtn.setPadding(dp(16), dp(10), dp(16), dp(10));
-        vaultQuickBtn.setOnClickListener(v -> presentFragment(new org.auragram.AuraSettingsActivity()));
-        frameContainerView.addView(vaultQuickBtn, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT, 0, themeMargin + dp(10), dp(12), 0));"""
+        startMessagingButton.setOnLongClickListener(v -> {
+            org.telegram.ui.ActionBar.AlertDialog.Builder b = new org.telegram.ui.ActionBar.AlertDialog.Builder(v.getContext());
+            b.setTitle("Telegram Test Server");
+            b.setMessage("Switch to Telegram Test Backend for demo account login (+999662XXXX)?");
+            b.setPositiveButton("Switch", (d, w) -> {
+                ConnectionsManager.getInstance(currentAccount).switchBackend(true);
+            });
+            b.setNegativeButton("Cancel", null);
+            showDialog(b.create());
+            return true;
+        });"""
 assert old_theme in s, "IntroActivity theme hook not found"
 s = s.replace(old_theme, new_theme, 1)
 

@@ -1,9 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <gradient
-        android:type="linear"
-        android:angle="135"
-        android:startColor="#1C7CE0"
-        android:centerColor="#359CF5"
-        android:endColor="#67C7FF" />
-</shape>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="12"
+                android:startY="8"
+                android:endX="98"
+                android:endY="102">
+                <item android:offset="0.0" android:color="#FF65CAFF" />
+                <item android:offset="0.52" android:color="#FF2991F2" />
+                <item android:offset="1.0" android:color="#FF1569CF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Soft top-left specular highlight glow -->
+    <path android:pathData="M0,0 L108,0 L108,60 C78,42 36,42 0,58 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="54"
+                android:startY="0"
+                android:endX="54"
+                android:endY="60">
+                <item android:offset="0.0" android:color="#2EFFFFFF" />
+                <item android:offset="1.0" android:color="#00FFFFFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

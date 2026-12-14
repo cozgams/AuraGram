@@ -17,7 +17,7 @@ import java.util.ArrayList;
  * General & Translator Settings — built on Telegram 13.4.6 UniversalFragment with floating glass header,
  * native rounded section cards, smooth native switches, and floating ItemOptions dropdown menus.
  */
-public class AuraGeneralSettingsActivity extends UniversalFragment {
+public class AuraGeneralSettingsActivity extends AuraBaseFragment {
 
     private static final int ID_IPV6 = 1;
     private static final int ID_TR_TYPE = 2;
@@ -47,26 +47,6 @@ public class AuraGeneralSettingsActivity extends UniversalFragment {
     };
 
     @Override
-    protected boolean useSimpleActionBar() {
-        return true;
-    }
-
-    @Override
-    protected RecyclerListView getListViewForSimpleGlass() {
-        return listView;
-    }
-
-    @Override
-    public View createView(Context context) {
-        AuraConfig.load(context);
-        setHasOwnBackground(true);
-        View v = super.createView(context);
-        listView.setSections();
-        listView.setSectionsDrawBackground(true);
-        return v;
-    }
-
-    @Override
     protected CharSequence getTitle() {
         return "General";
     }
@@ -85,7 +65,7 @@ public class AuraGeneralSettingsActivity extends UniversalFragment {
         items.add(UItem.asButton(ID_TR_PROVIDER, "Provider", AuraTranslator.getProviderName(AuraConfig.translatorProvider)));
         items.add(UItem.asButton(ID_TR_TARGET, "Target language", AuraTranslator.getLanguageDisplayName(AuraConfig.translatorTargetLang)));
         items.add(UItem.asButton(ID_TR_DNT, "Do Not Translate", AuraTranslator.getLanguageDisplayName(AuraConfig.translatorDoNotTranslate)));
-        items.add(UItem.asButtonCheck(ID_TR_AUTO, "Auto translate", "Automatically translate messages that are in another language.").setChecked(AuraConfig.translatorAutoTranslate));
+        items.add(UItem.asButtonCheck(ID_TR_AUTO, "Auto translate", "Translate foreign messages automatically.").setChecked(AuraConfig.translatorAutoTranslate));
         items.add(UItem.asShadow("The 'Translate' button will appear when you tap a text message. Works free across all accounts."));
 
         // 3. Notifications

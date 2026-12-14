@@ -18,7 +18,7 @@ import java.util.List;
 /**
  * Per-account isolated cache & automatic cleanup center on native Telegram 13.4.6 UniversalFragment.
  */
-public class AuraCacheManagerActivity extends UniversalFragment {
+public class AuraCacheManagerActivity extends AuraBaseFragment {
 
     private static final int ID_CLEAN_SLEEPING = 1;
     private static final int ID_RUN_AUTO = 2;
@@ -32,24 +32,9 @@ public class AuraCacheManagerActivity extends UniversalFragment {
     private List<AuraVaultManager.AccountRecord> cachedAccounts = new ArrayList<>();
 
     @Override
-    protected boolean useSimpleActionBar() {
-        return true;
-    }
-
-    @Override
-    protected RecyclerListView getListViewForSimpleGlass() {
-        return listView;
-    }
-
-    @Override
     public View createView(Context context) {
-        AuraConfig.load(context);
         AuraVaultManager.syncActiveSlotsFromLive(context);
-        setHasOwnBackground(true);
-        View v = super.createView(context);
-        listView.setSections();
-        listView.setSectionsDrawBackground(true);
-        return v;
+        return super.createView(context);
     }
 
     @Override
@@ -81,7 +66,7 @@ public class AuraCacheManagerActivity extends UniversalFragment {
         items.add(UItem.asShadow("Every account stores media in its own isolated folder. Cleaning media never logs you out. Lifetime cleaned: " + AuraCacheManager.formatBytes(AuraConfig.getTotalCleanedBytes(ctx)) + "."));
 
         items.add(UItem.asHeader("Automatic Cleanup"));
-        items.add(UItem.asButtonCheck(ID_AUTO_ON_SWITCH, "Auto-Clean on Account Switch", "Clears temporary media when moving an account to sleep.").setChecked(AuraConfig.autoCleanOnSwitch));
+        items.add(UItem.asButtonCheck(ID_AUTO_ON_SWITCH, "Auto-Clean on Switch", "Clear temp media when sleeping an account.").setChecked(AuraConfig.autoCleanOnSwitch));
         items.add(UItem.asButton(ID_PER_CAP, "Per-Account Cache Limit", AuraConfig.perAccountCacheLimitMb == 0 ? "Unlimited" : AuraConfig.perAccountCacheLimitMb + " MB"));
         items.add(UItem.asButton(ID_GLOBAL_CAP, "Global Storage Guard", AuraConfig.globalCacheLimitMb == 0 ? "Unlimited" : AuraConfig.globalCacheLimitMb + " MB"));
         items.add(UItem.asButton(ID_MAX_AGE, "Auto-Delete Media Older Than", AuraConfig.autoCleanMaxAgeDays == 0 ? "Off" : AuraConfig.autoCleanMaxAgeDays + " Days"));

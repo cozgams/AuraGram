@@ -17,7 +17,7 @@ import java.util.ArrayList;
 /**
  * Performance, Ad-Free & Privacy Settings on native Telegram 13.4.6 UniversalFragment.
  */
-public class AuraPrivacyPerfActivity extends UniversalFragment {
+public class AuraPrivacyPerfActivity extends AuraBaseFragment {
 
     private static final int ID_ACTIVE_SLOTS = 1;
     private static final int ID_LOW_RAM = 2;
@@ -34,26 +34,6 @@ public class AuraPrivacyPerfActivity extends UniversalFragment {
     private static final int ID_ANON_STORIES = 11;
 
     @Override
-    protected boolean useSimpleActionBar() {
-        return true;
-    }
-
-    @Override
-    protected RecyclerListView getListViewForSimpleGlass() {
-        return listView;
-    }
-
-    @Override
-    public View createView(Context context) {
-        AuraConfig.load(context);
-        setHasOwnBackground(true);
-        View v = super.createView(context);
-        listView.setSections();
-        listView.setSectionsDrawBackground(true);
-        return v;
-    }
-
-    @Override
     protected CharSequence getTitle() {
         return "Performance & Privacy";
     }
@@ -62,8 +42,8 @@ public class AuraPrivacyPerfActivity extends UniversalFragment {
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         items.add(UItem.asHeader("Sandbox & Performance"));
         items.add(UItem.asButton(ID_ACTIVE_SLOTS, "Active Account Slots", AuraConfig.maxActiveSlots == 1 ? "1 Slot" : "2 Slots"));
-        items.add(UItem.asButtonCheck(ID_LOW_RAM, "Low-RAM 4/64 Turbo Mode", "Tightens bitmap cache and clears memory in background.").setChecked(AuraConfig.lowRamMode));
-        items.add(UItem.asButtonCheck(ID_DOWNLOAD_BOOST, "Download Speed Boost", "Uses larger parallel chunks and 8 connections.").setChecked(AuraConfig.downloadSpeedBoost));
+        items.add(UItem.asButtonCheck(ID_LOW_RAM, "Low-RAM 4/64 Turbo Mode", "Tightens cache & trims background RAM.").setChecked(AuraConfig.lowRamMode));
+        items.add(UItem.asButtonCheck(ID_DOWNLOAD_BOOST, "Download Speed Boost", "Uses larger chunks & 8 parallel streams.").setChecked(AuraConfig.downloadSpeedBoost));
         items.add(UItem.asCheck(ID_DISABLE_AUTOPLAY, "Disable GIF & video autoplay").setChecked(AuraConfig.disableAutoPlayMedia));
         items.add(UItem.asCheck(ID_DISABLE_TRENDING, "Disable trending stickers").setChecked(AuraConfig.disableTrendingStickers));
         items.add(UItem.asShadow("All remaining accounts in your Vault stay frozen on disk using 0 MB RAM."));
@@ -75,8 +55,8 @@ public class AuraPrivacyPerfActivity extends UniversalFragment {
         items.add(UItem.asShadow(null));
 
         items.add(UItem.asHeader("Privacy & Anti-Delete"));
-        items.add(UItem.asButtonCheck(ID_KEEP_DELETED, "Keep deleted messages locally", "Preserves received messages if deleted remotely.").setChecked(AuraConfig.keepDeletedMessages));
-        items.add(UItem.asButtonCheck(ID_KEEP_EDIT_HISTORY, "Save message edit history", "Keeps original text below edited messages.").setChecked(AuraConfig.keepEditHistory));
+        items.add(UItem.asButtonCheck(ID_KEEP_DELETED, "Keep deleted messages locally", "Preserve messages if deleted remotely.").setChecked(AuraConfig.keepDeletedMessages));
+        items.add(UItem.asButtonCheck(ID_KEEP_EDIT_HISTORY, "Save message edit history", "Keep original text on edited messages.").setChecked(AuraConfig.keepEditHistory));
         items.add(UItem.asCheck(ID_GHOST_READ, "Ghost Read Mode (no read ticks)").setChecked(AuraConfig.ghostReadMode));
         items.add(UItem.asCheck(ID_HIDE_TYPING, "Hide typing & recording status").setChecked(AuraConfig.hideTypingStatus));
         items.add(UItem.asCheck(ID_ANON_STORIES, "Anonymous story viewing").setChecked(AuraConfig.anonymousStories));

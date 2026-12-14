@@ -1,7 +1,10 @@
 package org.auragram;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -20,24 +23,24 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
-import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
-import org.telegram.ui.Components.UniversalFragment;
 
 import java.io.File;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * AuraGram Settings Hub — modeled directly after professional Telegram 13.4.6 clients (Nekogram):
- * - Floating glass back button + top-right Backup/Sync menu
- * - Centered AuraGram geometric squircle icon, title, and build version
- * - Clean monochrome outline icons on native rounded Telegram cards
+ * AuraGram Settings Hub — flagship Telegram 13.4.6 / Nekogram-grade design:
+ * - Frosted floating glass header + top-right Cloud Sync menu
+ * - Centered geometric AuraGram prism emblem + version
+ * - Crisp custom 24dp monochrome outline icons on native rounded cards
  */
-public class AuraSettingsActivity extends UniversalFragment {
+public class AuraSettingsActivity extends AuraBaseFragment {
 
     private static final int MENU_BACKUP = 10;
+    private static final int RC_IMPORT_ZIP = 9511;
 
     private static final int ID_GENERAL = 1;
     private static final int ID_VAULT = 2;
@@ -46,32 +49,18 @@ public class AuraSettingsActivity extends UniversalFragment {
     private static final int ID_CLOUD = 8;
     private static final int ID_EXPORT_ALL = 5;
     private static final int ID_IMPORT_SESSIONS = 6;
-    private static final int ID_SOURCE_CODE = 7;
     private static final int ID_CHECK_UPDATES = 9;
+    private static final int ID_SOURCE_CODE = 7;
 
     private View headerView;
 
     @Override
-    protected boolean useSimpleActionBar() {
-        return true;
-    }
-
-    @Override
-    protected RecyclerListView getListViewForSimpleGlass() {
-        return listView;
-    }
-
-    @Override
     public View createView(Context context) {
-        AuraConfig.load(context);
-        setHasOwnBackground(true);
         View v = super.createView(context);
-        listView.setSections();
-        listView.setSectionsDrawBackground(true);
 
         if (simpleActionBar != null) {
             simpleActionBar.setTitle("");
-            simpleActionBar.createMenu().addItem(MENU_BACKUP, R.drawable.msg_archive);
+            simpleActionBar.createMenu().addItem(MENU_BACKUP, R.drawable.aura_ic_cloud);
             simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
                 @Override
                 public void onItemClick(int id) {
@@ -98,26 +87,25 @@ public class AuraSettingsActivity extends UniversalFragment {
         wrap.setGravity(Gravity.CENTER_HORIZONTAL);
         wrap.setPadding(0, AndroidUtilities.dp(10), 0, AndroidUtilities.dp(18));
 
-        // Crisp 76dp rounded squircle geometric AuraGram logo (zero emojis)
         FrameLayout iconCard = new FrameLayout(ctx);
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF67C7FF, 0xFF359CF5, 0xFF1C7CE0}
+                new int[]{0xFF65CAFF, 0xFF2991F2, 0xFF1569CF}
         );
         bg.setCornerRadius(AndroidUtilities.dp(20));
         iconCard.setBackground(bg);
-        iconCard.setElevation(AndroidUtilities.dp(3));
+        iconCard.setElevation(AndroidUtilities.dp(4));
 
         ImageView fg = new ImageView(ctx);
         fg.setImageResource(R.drawable.auragram_icon_foreground);
         fg.setScaleType(ImageView.ScaleType.CENTER_CROP);
         iconCard.addView(fg, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
-        wrap.addView(iconCard, LayoutHelper.createLinear(76, 76, Gravity.CENTER_HORIZONTAL));
+        wrap.addView(iconCard, LayoutHelper.createLinear(78, 78, Gravity.CENTER_HORIZONTAL));
 
         TextView title = new TextView(ctx);
         title.setText("AuraGram");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 21);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 22);
         title.setTypeface(AndroidUtilities.bold());
         title.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
         title.setGravity(Gravity.CENTER);
@@ -148,18 +136,18 @@ public class AuraSettingsActivity extends UniversalFragment {
         Context ctx = getParentActivity();
         int totalAccounts = ctx != null ? AuraVaultManager.loadAccounts(ctx).size() : 0;
 
-        // Card 1: Clean monochrome outline categories (matching Nekogram 13.4.6)
-        items.add(UItem.asButton(ID_GENERAL, R.drawable.msg_actions, "General"));
-        items.add(UItem.asButton(ID_VAULT, R.drawable.msg_groups, "Account Vault", totalAccounts + " accounts"));
+        // Card 1: Core categories with crisp custom 24dp monochrome outline icons
+        items.add(UItem.asButton(ID_GENERAL, R.drawable.aura_ic_general, "General"));
+        items.add(UItem.asButton(ID_VAULT, R.drawable.aura_ic_vault, "Account Vault", totalAccounts + " accounts"));
         items.add(UItem.asButton(ID_CACHE, R.drawable.msg_clear, "Cache & Auto-Clean", AuraConfig.globalCacheLimitMb > 0 ? AuraConfig.globalCacheLimitMb + " MB" : "Off"));
         items.add(UItem.asButton(ID_PRIVACY_PERF, R.drawable.msg_secret, "Privacy & Performance"));
         items.add(UItem.asShadow(null));
 
-        // Card 2: Firebase Cloud, Session Backup & Info (clean monochrome icons + right-aligned blue values)
+        // Card 2: Cloud Backup, Local ZIP, Updates & Source
         String cloudStatus = (ctx != null && AuraFirebaseCloud.isSignedIn(ctx)) ? "Connected" : "Email / Google";
-        items.add(UItem.asButton(ID_CLOUD, R.drawable.msg_openprofile, "AuraGram Cloud", cloudStatus));
-        items.add(UItem.asButton(ID_EXPORT_ALL, R.drawable.msg_archive, "Export All Sessions", "ZIP"));
-        items.add(UItem.asButton(ID_IMPORT_SESSIONS, R.drawable.msg_openin, "Import Sessions", "Restore"));
+        items.add(UItem.asButton(ID_CLOUD, R.drawable.aura_ic_cloud, "AuraGram Cloud", cloudStatus));
+        items.add(UItem.asButton(ID_EXPORT_ALL, R.drawable.aura_ic_cloud_upload, "Export All Sessions", "ZIP"));
+        items.add(UItem.asButton(ID_IMPORT_SESSIONS, R.drawable.aura_ic_cloud_download, "Import Sessions", "Restore"));
         items.add(UItem.asButton(ID_CHECK_UPDATES, R.drawable.msg_download, "Check for Updates", "GitHub"));
         items.add(UItem.asButton(ID_SOURCE_CODE, R.drawable.msg_link2, "View source code", "GitHub"));
         items.add(UItem.asShadow(null));
@@ -206,24 +194,28 @@ public class AuraSettingsActivity extends UniversalFragment {
         boolean signedIn = AuraFirebaseCloud.isSignedIn(ctx);
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
         if (signedIn) {
-            o.add(R.drawable.msg_archive, "Sync to Cloud", "Upload encrypted vault & settings", () ->
+            o.add(R.drawable.aura_ic_cloud_upload, "Sync to Cloud", "Upload encrypted vault & settings", () ->
                     AuraFirebaseCloud.syncAllToCloud(ctx, (ok, msg) -> Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()));
-            o.add(R.drawable.msg_openin, "Restore from Cloud", "Restore accounts & settings", () ->
+            o.add(R.drawable.aura_ic_cloud_download, "Restore from Cloud", "Restore accounts & settings", () ->
                     AuraFirebaseCloud.restoreAllFromCloud(ctx, (ok, msg) -> {
                         Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
                         if (listView != null && listView.adapter != null) listView.adapter.update(true);
                     }));
             o.addGap();
-            o.addChecked(AuraFirebaseCloud.isAutoSyncEnabled(ctx), "Auto Sync", () -> {
-                AuraFirebaseCloud.setAutoSyncEnabled(ctx, !AuraFirebaseCloud.isAutoSyncEnabled(ctx));
-                Toast.makeText(ctx, "Auto Sync: " + (AuraFirebaseCloud.isAutoSyncEnabled(ctx) ? "ON" : "OFF"), Toast.LENGTH_SHORT).show();
+            boolean autoOn = AuraFirebaseCloud.isAutoSyncEnabled(ctx);
+            o.add(R.drawable.aura_ic_sync, "Auto Sync · " + (autoOn ? "On" : "Off"), () -> {
+                boolean next = !AuraFirebaseCloud.isAutoSyncEnabled(ctx);
+                AuraFirebaseCloud.setAutoSyncEnabled(ctx, next);
+                Toast.makeText(ctx, "Auto Sync: " + (next ? "ON" : "OFF"), Toast.LENGTH_SHORT).show();
             });
-            o.add(R.drawable.msg_openprofile, "Cloud Account", AuraFirebaseCloud.getSignedInEmail(ctx), () -> presentFragment(new AuraCloudActivity()));
+            o.add(R.drawable.aura_ic_cloud, "Cloud Account", AuraFirebaseCloud.getSignedInEmail(ctx), () -> presentFragment(new AuraCloudActivity()));
+            o.addText("Encrypted backups stored in Firebase Cloud.", 12);
         } else {
-            o.add(R.drawable.msg_openprofile, "Sign in to AuraGram Cloud", "Email / Password or Google", () -> presentFragment(new AuraCloudActivity()));
+            o.add(R.drawable.aura_ic_cloud, "Sign in to AuraGram Cloud", "Email / Password or Google", () -> presentFragment(new AuraCloudActivity()));
             o.addGap();
-            o.add(R.drawable.msg_archive, "Export Local Sessions (.zip)", () -> runExportAll(ctx));
-            o.add(R.drawable.msg_openin, "Import Local Sessions (.zip)", () -> runImportPicker(ctx));
+            o.add(R.drawable.aura_ic_cloud_upload, "Export Local Sessions (.zip)", () -> runExportAll(ctx));
+            o.add(R.drawable.aura_ic_cloud_download, "Import Local Sessions (.zip)", () -> runImportPicker(ctx));
+            o.addText("Back up 100+ Telegram sessions encrypted to your Firebase Cloud.", 12);
         }
         o.setGravity(Gravity.RIGHT).show();
     }
@@ -243,25 +235,53 @@ public class AuraSettingsActivity extends UniversalFragment {
 
     private void runImportPicker(Context ctx) {
         List<File> backups = AuraVaultManager.listSessionBackups(ctx);
-        if (backups.isEmpty()) {
-            Toast.makeText(ctx, "No AuraGram_*.zip backups found yet", Toast.LENGTH_LONG).show();
-            return;
-        }
-        String[] names = new String[backups.size()];
-        for (int i = 0; i < backups.size(); i++) {
-            File f = backups.get(i);
-            names[i] = f.getName() + " (" + AuraCacheManager.formatBytes(f.length()) + ")";
-        }
         AlertDialog.Builder pick = new AlertDialog.Builder(ctx);
         pick.setTitle("Import Session Backup");
-        pick.setItems(names, (d, idx) -> {
-            int count = AuraVaultManager.importVaultBackup(ctx, backups.get(idx));
-            Toast.makeText(ctx, "Imported " + count + " account session(s)", Toast.LENGTH_LONG).show();
-            if (listView != null && listView.adapter != null) {
-                listView.adapter.update(true);
+        String[] options = new String[backups.size() + 1];
+        options[0] = "Browse Phone Files (.zip)...";
+        for (int i = 0; i < backups.size(); i++) {
+            File f = backups.get(i);
+            options[i + 1] = f.getName() + " (" + AuraCacheManager.formatBytes(f.length()) + ")";
+        }
+        pick.setItems(options, (d, idx) -> {
+            if (idx == 0) {
+                openSystemZipPicker();
+            } else {
+                int count = AuraVaultManager.importVaultBackup(ctx, backups.get(idx - 1));
+                Toast.makeText(ctx, "Imported " + count + " account session(s)", Toast.LENGTH_LONG).show();
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
             }
         });
         showDialog(pick.create());
+    }
+
+    private void openSystemZipPicker() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
+            startActivityForResult(intent, RC_IMPORT_ZIP);
+        } catch (Throwable e) {
+            if (getParentActivity() != null) {
+                Toast.makeText(getParentActivity(), "File picker unavailable on this device", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    @Override
+    public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        if (requestCode == RC_IMPORT_ZIP && resultCode == Activity.RESULT_OK && data != null && data.getData() != null && getParentActivity() != null) {
+            Context ctx = getParentActivity();
+            Uri uri = data.getData();
+            try (InputStream in = ctx.getContentResolver().openInputStream(uri)) {
+                int count = AuraVaultManager.importVaultBackupStream(ctx, in);
+                Toast.makeText(ctx, count > 0 ? ("Imported " + count + " account session(s)") : "No valid AuraGram sessions found in ZIP", Toast.LENGTH_LONG).show();
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            } catch (Throwable e) {
+                Toast.makeText(ctx, "Import failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        }
     }
 
     @Override

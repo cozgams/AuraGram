@@ -1009,6 +1009,29 @@ public final class AuraVaultManager {
     }
 
     /**
+     * Imports a session ZIP directly from an Android SAF/Document Picker InputStream (Android 11-14 safe).
+     */
+    public static synchronized int importVaultBackupStream(Context ctx, InputStream in) {
+        if (ctx == null || in == null) return 0;
+        File tmpZip = new File(ctx.getCacheDir(), "aura_import_" + System.currentTimeMillis() + ".zip");
+        try {
+            try (BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(tmpZip))) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+            }
+            return importVaultBackup(ctx, tmpZip);
+        } catch (Exception e) {
+            FileLog.e(e);
+            return 0;
+        } finally {
+            tmpZip.delete();
+        }
+    }
+
+    /**
      * Restores account sessions safely from an exported AuraGram Vault or Single-Session ZIP.
      * Existing active slots remain untouched; imported accounts are added as sleeping profiles.
      */

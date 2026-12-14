@@ -36,7 +36,7 @@ import java.util.Locale;
  * & Encrypted Firestore Sync for 100+ Telegram Account Sessions + Settings.
  * Built on official Telegram 13.4.6 UniversalFragment with floating glass header & rounded cards.
  */
-public class AuraCloudActivity extends UniversalFragment {
+public class AuraCloudActivity extends AuraBaseFragment {
 
     private static final int RC_GOOGLE_SIGN_IN = 9412;
 
@@ -52,26 +52,6 @@ public class AuraCloudActivity extends UniversalFragment {
     private boolean busy = false;
 
     @Override
-    protected boolean useSimpleActionBar() {
-        return true;
-    }
-
-    @Override
-    protected RecyclerListView getListViewForSimpleGlass() {
-        return listView;
-    }
-
-    @Override
-    public View createView(Context context) {
-        AuraConfig.load(context);
-        setHasOwnBackground(true);
-        View v = super.createView(context);
-        listView.setSections();
-        listView.setSectionsDrawBackground(true);
-        return v;
-    }
-
-    @Override
     protected CharSequence getTitle() {
         return "AuraGram Cloud";
     }
@@ -84,13 +64,14 @@ public class AuraCloudActivity extends UniversalFragment {
 
         if (!signedIn) {
             items.add(UItem.asHeader("Sign In to AuraGram Cloud"));
-            items.add(UItem.asButton(ID_EMAIL_SIGNIN, R.drawable.msg_openprofile, "Sign in with Email").accent());
+            items.add(UItem.asButton(ID_EMAIL_SIGNIN, R.drawable.aura_ic_email, "Sign in with Email").accent());
             items.add(UItem.asButton(ID_EMAIL_SIGNUP, R.drawable.msg_add, "Create Account with Email"));
-            items.add(UItem.asButton(ID_GOOGLE_SIGNIN, R.drawable.msg_link2, "Continue with Google"));
-            items.add(UItem.asShadow("Sign in with Email or Google to store encrypted backups of your 100+ Telegram account sessions and AuraGram settings in your private Firebase Cloud (aaa-aura)."));
+            items.add(UItem.asButton(ID_GOOGLE_SIGNIN, R.drawable.aura_ic_google, "Continue with Google"));
+            items.add(UItem.asShadow("Sign in with Email or Google to store encrypted backups of your 100+ Telegram account sessions and AuraGram settings in your private Firebase Cloud."));
         } else {
             String email = AuraFirebaseCloud.getSignedInEmail(ctx);
             long lastMs = AuraFirebaseCloud.getLastSyncMs(ctx);
+            int cloudCount = AuraFirebaseCloud.getLastCloudAccountCount(ctx);
             String lastText = lastMs > 0
                     ? new SimpleDateFormat("MMM d, HH:mm", Locale.US).format(new Date(lastMs))
                     : "Never";
@@ -98,14 +79,17 @@ public class AuraCloudActivity extends UniversalFragment {
             items.add(UItem.asHeader("Cloud Account"));
             items.add(UItem.asButton(9001, "Signed in as", !TextUtils.isEmpty(email) ? email : "Firebase User"));
             items.add(UItem.asButton(9002, "Last Sync", lastText));
+            if (cloudCount >= 0) {
+                items.add(UItem.asButton(9003, "Cloud Vault", cloudCount + " account(s)"));
+            }
             items.add(UItem.asShadow(null));
 
-            items.add(UItem.asHeader("Encrypted Telegram Vault Sync"));
-            items.add(UItem.asButton(ID_SYNC_NOW, R.drawable.msg_archive, busy ? "Syncing..." : "Sync Accounts to Cloud").accent());
-            items.add(UItem.asButton(ID_RESTORE_NOW, R.drawable.msg_openin, busy ? "Restoring..." : "Restore Accounts from Cloud"));
-            items.add(UItem.asButton(ID_OPEN_VAULT, R.drawable.msg_openprofile, "Open Account Vault"));
-            items.add(UItem.asButtonCheck(ID_AUTO_SYNC, "Auto Sync", "Keep settings synced with Firebase Cloud.").setChecked(AuraFirebaseCloud.isAutoSyncEnabled(ctx)));
-            items.add(UItem.asShadow("Sessions are AES-256 encrypted before upload and locked strictly to your own Firebase account. Restored accounts load into your Account Vault safely at 0 MB RAM."));
+            items.add(UItem.asHeader("Encrypted Vault Sync"));
+            items.add(UItem.asButton(ID_SYNC_NOW, R.drawable.aura_ic_cloud_upload, busy ? "Syncing..." : "Sync Accounts to Cloud").accent());
+            items.add(UItem.asButton(ID_RESTORE_NOW, R.drawable.aura_ic_cloud_download, busy ? "Restoring..." : "Restore Accounts from Cloud"));
+            items.add(UItem.asButton(ID_OPEN_VAULT, R.drawable.aura_ic_vault, "Open Account Vault"));
+            items.add(UItem.asButtonCheck(ID_AUTO_SYNC, "Auto Sync", "Sync settings automatically.").setChecked(AuraFirebaseCloud.isAutoSyncEnabled(ctx)));
+            items.add(UItem.asShadow("Sessions are AES-256 encrypted before upload and locked strictly to your Firebase account. Restored accounts load into Account Vault at 0 MB RAM."));
 
             items.add(UItem.asButton(ID_SIGN_OUT, R.drawable.msg_leave, "Sign Out of AuraGram Cloud").red());
             items.add(UItem.asShadow(null));

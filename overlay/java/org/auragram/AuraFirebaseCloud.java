@@ -56,8 +56,10 @@ public final class AuraFirebaseCloud {
     private static final String KEY_TOKEN_EXPIRY = "token_expiry";
     private static final String KEY_LAST_SYNC_MS = "last_sync_ms";
     private static final String KEY_AUTO_SYNC = "auto_sync";
+    private static final String KEY_CLOUD_COUNT = "cloud_account_count";
 
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
+    private static Runnable pendingAutoSyncRunnable;
 
     public interface CloudCallback {
         void onComplete(boolean success, String message);
@@ -109,12 +111,44 @@ public final class AuraFirebaseCloud {
         return prefs(ctx).getLong(KEY_LAST_SYNC_MS, 0L);
     }
 
+    public static int getLastCloudAccountCount(Context ctx) {
+        return prefs(ctx).getInt(KEY_CLOUD_COUNT, -1);
+    }
+
     public static boolean isAutoSyncEnabled(Context ctx) {
         return prefs(ctx).getBoolean(KEY_AUTO_SYNC, false);
     }
 
     public static void setAutoSyncEnabled(Context ctx, boolean enabled) {
         prefs(ctx).edit().putBoolean(KEY_AUTO_SYNC, enabled).apply();
+        if (enabled) {
+            scheduleAutoSyncSettings(ctx);
+        }
+    }
+
+    /**
+     * Debounced background settings auto-sync whenever Auto Sync is enabled.
+     */
+    public static void scheduleAutoSyncSettings(Context ctx) {
+        if (ctx == null) return;
+        final Context app = ctx.getApplicationContext();
+        if (!isSignedIn(app) || !isAutoSyncEnabled(app)) return;
+        AndroidUtilities.runOnUIThread(() -> {
+            if (pendingAutoSyncRunnable != null) {
+                AndroidUtilities.cancelRunOnUIThread(pendingAutoSyncRunnable);
+            }
+            pendingAutoSyncRunnable = () -> EXEC.execute(() -> {
+                try {
+                    String token = ensureFreshIdToken(app);
+                    String uid = getSignedInUid(app);
+                    String projectId = getFirebaseProjectId(app);
+                    syncSettingsInternal(app, token, uid, projectId);
+                    prefs(app).edit().putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis()).apply();
+                } catch (Throwable ignore) {
+                }
+            });
+            AndroidUtilities.runOnUIThread(pendingAutoSyncRunnable, 5000L);
+        });
     }
 
     public static void signOut(Context ctx) {
@@ -298,9 +332,12 @@ public final class AuraFirebaseCloud {
                     AuraVaultManager.saveAccounts(app, accounts);
                 }
 
-                // Also sync AuraGram Settings JSON
+                // Also sync AuraGram Settings JSON (verify HTTP 2xx!)
                 syncSettingsInternal(app, token, uid, projectId);
-                prefs(app).edit().putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis()).apply();
+                prefs(app).edit()
+                        .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
+                        .putInt(KEY_CLOUD_COUNT, synced)
+                        .apply();
                 post(cb, true, "Synced " + synced + " account(s) & settings to Firebase Cloud");
             } catch (Throwable e) {
                 FileLog.e(e);
@@ -320,70 +357,82 @@ public final class AuraFirebaseCloud {
                 String uid = getSignedInUid(app);
                 String projectId = getFirebaseProjectId(app);
 
-                String url = "https://firestore.googleapis.com/v1/projects/" + projectId
-                        + "/databases/(default)/documents/users/" + uid + "/vault_accounts?pageSize=200";
-                HttpResult res = httpJson("GET", url, token, null);
-                if (res.code < 200 || res.code >= 300) {
-                    post(cb, false, parseFirebaseError(res.body, "Restore failed (" + res.code + ")"));
-                    return;
-                }
-
-                JSONObject root = new JSONObject(res.body);
-                JSONArray docs = root.optJSONArray("documents");
                 List<AuraVaultManager.AccountRecord> local = AuraVaultManager.loadAccounts(app);
                 int restored = 0;
+                int totalCloudDocs = 0;
+                String pageToken = null;
 
-                if (docs != null) {
-                    for (int i = 0; i < docs.length(); i++) {
-                        JSONObject d = docs.optJSONObject(i);
-                        if (d == null) continue;
-                        JSONObject fields = d.optJSONObject("fields");
-                        if (fields == null) continue;
+                do {
+                    String url = "https://firestore.googleapis.com/v1/projects/" + projectId
+                            + "/databases/(default)/documents/users/" + uid + "/vault_accounts?pageSize=200"
+                            + (!TextUtils.isEmpty(pageToken) ? "&pageToken=" + URLEncoder.encode(pageToken, "UTF-8") : "");
+                    HttpResult res = httpJson("GET", url, token, null);
+                    if (res.code < 200 || res.code >= 300) {
+                        post(cb, false, parseFirebaseError(res.body, "Restore failed (" + res.code + ")"));
+                        return;
+                    }
 
-                        String id = readFsString(fields, "id");
-                        String encB64 = readFsString(fields, "encryptedSession");
-                        String saltB64 = readFsString(fields, "salt");
-                        String ivB64 = readFsString(fields, "iv");
-                        if (TextUtils.isEmpty(id) || TextUtils.isEmpty(encB64)) continue;
+                    JSONObject root = new JSONObject(res.body);
+                    JSONArray docs = root.optJSONArray("documents");
+                    pageToken = root.optString("nextPageToken", "");
 
-                        boolean exists = false;
-                        for (AuraVaultManager.AccountRecord existing : local) {
-                            if (id.equals(existing.id)) {
-                                exists = true;
-                                break;
+                    if (docs != null) {
+                        totalCloudDocs += docs.length();
+                        for (int i = 0; i < docs.length(); i++) {
+                            JSONObject d = docs.optJSONObject(i);
+                            if (d == null) continue;
+                            JSONObject fields = d.optJSONObject("fields");
+                            if (fields == null) continue;
+
+                            String id = readFsString(fields, "id");
+                            String encB64 = readFsString(fields, "encryptedSession");
+                            String saltB64 = readFsString(fields, "salt");
+                            String ivB64 = readFsString(fields, "iv");
+                            if (TextUtils.isEmpty(id) || TextUtils.isEmpty(encB64)) continue;
+
+                            boolean exists = false;
+                            for (AuraVaultManager.AccountRecord existing : local) {
+                                if (id.equals(existing.id)) {
+                                    exists = true;
+                                    break;
+                                }
                             }
+                            if (exists) continue;
+
+                            byte[] rawZip = decryptAesGcm(encB64, saltB64, ivB64, uid);
+                            String restoredNote = unpackCompactSessionBytes(app, id, rawZip);
+
+                            AuraVaultManager.AccountRecord rec = new AuraVaultManager.AccountRecord();
+                            rec.id = id;
+                            rec.label = readFsString(fields, "label");
+                            rec.group = readFsString(fields, "group");
+                            rec.note = restoredNote != null ? restoredNote : "";
+                            rec.displayName = readFsString(fields, "displayName");
+                            rec.username = readFsString(fields, "username");
+                            rec.phone = readFsString(fields, "phone");
+                            rec.userId = readFsLong(fields, "userId");
+                            rec.pinned = readFsBool(fields, "pinned");
+                            rec.colorIndex = (int) readFsLong(fields, "colorIndex");
+                            rec.activeSlot = -1; // Restore safely as sleeping (0 MB RAM)
+                            rec.lastUsedMs = System.currentTimeMillis();
+                            rec.createdMs = System.currentTimeMillis();
+                            rec.cloudSyncedMs = System.currentTimeMillis();
+                            local.add(rec);
+                            restored++;
                         }
-                        if (exists) continue;
-
-                        byte[] rawZip = decryptAesGcm(encB64, saltB64, ivB64, uid);
-                        String restoredNote = unpackCompactSessionBytes(app, id, rawZip);
-
-                        AuraVaultManager.AccountRecord rec = new AuraVaultManager.AccountRecord();
-                        rec.id = id;
-                        rec.label = readFsString(fields, "label");
-                        rec.group = readFsString(fields, "group");
-                        rec.note = restoredNote != null ? restoredNote : "";
-                        rec.displayName = readFsString(fields, "displayName");
-                        rec.username = readFsString(fields, "username");
-                        rec.phone = readFsString(fields, "phone");
-                        rec.userId = readFsLong(fields, "userId");
-                        rec.pinned = readFsBool(fields, "pinned");
-                        rec.colorIndex = (int) readFsLong(fields, "colorIndex");
-                        rec.activeSlot = -1; // Restore safely as sleeping (0 MB RAM)
-                        rec.lastUsedMs = System.currentTimeMillis();
-                        rec.createdMs = System.currentTimeMillis();
-                        rec.cloudSyncedMs = System.currentTimeMillis();
-                        local.add(rec);
-                        restored++;
                     }
-                    if (restored > 0) {
-                        AuraVaultManager.saveAccounts(app, local);
-                    }
+                } while (!TextUtils.isEmpty(pageToken));
+
+                if (restored > 0) {
+                    AuraVaultManager.saveAccounts(app, local);
                 }
 
                 restoreSettingsInternal(app, token, uid, projectId);
-                prefs(app).edit().putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis()).apply();
-                post(cb, true, "Restored " + restored + " new account(s) & settings from Firebase Cloud");
+                prefs(app).edit()
+                        .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
+                        .putInt(KEY_CLOUD_COUNT, totalCloudDocs)
+                        .apply();
+                post(cb, true, "Restored " + restored + " new account(s) (" + totalCloudDocs + " in Cloud) & settings");
             } catch (Throwable e) {
                 FileLog.e(e);
                 post(cb, false, "Cloud restore failed: " + e.getMessage());
@@ -426,7 +475,10 @@ public final class AuraFirebaseCloud {
 
         String url = "https://firestore.googleapis.com/v1/projects/" + projectId
                 + "/databases/(default)/documents/users/" + uid + "/settings/auragram";
-        httpJson("PATCH", url, token, doc.toString());
+        HttpResult res = httpJson("PATCH", url, token, doc.toString());
+        if (res.code < 200 || res.code >= 300) {
+            throw new IllegalStateException(parseFirebaseError(res.body, "Settings sync failed (" + res.code + ")"));
+        }
     }
 
     private static void restoreSettingsInternal(Context app, String token, String uid, String projectId) {

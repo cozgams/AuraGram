@@ -1,6 +1,9 @@
 package org.auragram;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -24,6 +27,7 @@ import org.telegram.ui.LoginActivity;
 import org.telegram.ui.SettingsActivity;
 
 import java.io.File;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -33,7 +37,9 @@ import java.util.Locale;
  * Professional native Telegram 13.4.6 Account Vault built on UniversalFragment + floating glass header
  * + rounded section cards + ItemOptions menus. Supports 100+ isolated accounts & Session Export/Import.
  */
-public class AuraAccountVaultActivity extends UniversalFragment {
+public class AuraAccountVaultActivity extends AuraBaseFragment {
+
+    private static final int RC_IMPORT_ZIP = 9512;
 
     private static final int ID_ADD_ACCOUNT = 1;
     private static final int ID_EXPORT_IMPORT = 2;
@@ -48,24 +54,9 @@ public class AuraAccountVaultActivity extends UniversalFragment {
     private List<AuraVaultManager.AccountRecord> displayedAccounts = new ArrayList<>();
 
     @Override
-    protected boolean useSimpleActionBar() {
-        return true;
-    }
-
-    @Override
-    protected RecyclerListView getListViewForSimpleGlass() {
-        return listView;
-    }
-
-    @Override
     public View createView(Context context) {
-        AuraConfig.load(context);
         AuraVaultManager.syncActiveSlotsFromLive(context);
-        setHasOwnBackground(true);
-        View v = super.createView(context);
-        listView.setSections();
-        listView.setSectionsDrawBackground(true);
-        return v;
+        return super.createView(context);
     }
 
     @Override
@@ -97,7 +88,7 @@ public class AuraAccountVaultActivity extends UniversalFragment {
         // 1. Actions & Tools card
         items.add(UItem.asHeader("Workspace"));
         items.add(UItem.asButton(ID_ADD_ACCOUNT, R.drawable.msg_add, "Add New Account").accent());
-        items.add(UItem.asButton(ID_EXPORT_IMPORT, R.drawable.msg_archive, "Session Export & Import"));
+        items.add(UItem.asButton(ID_EXPORT_IMPORT, R.drawable.aura_ic_cloud_upload, "Session Export & Import"));
         items.add(UItem.asButton(ID_FILTER_GROUP, "Group Filter", selectedGroup));
         items.add(UItem.asButton(ID_SEARCH_PROMPT, "Search Accounts", TextUtils.isEmpty(searchQuery) ? "All" : searchQuery));
         items.add(UItem.asShadow(String.format(Locale.US, "%d accounts total · %d / %d active in RAM · %d sleeping (0 MB RAM).", all.size(), activeCount, AuraConfig.maxActiveSlots, sleepingCount)));
@@ -337,6 +328,17 @@ public class AuraAccountVaultActivity extends UniversalFragment {
             });
             showDialog(pick.create());
         });
+        o.add(R.drawable.aura_ic_cloud_download, "Browse Phone Files (.zip)", () -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
+                startActivityForResult(intent, RC_IMPORT_ZIP);
+            } catch (Throwable e) {
+                Toast.makeText(ctx, "File picker unavailable on this device", Toast.LENGTH_SHORT).show();
+            }
+        });
         o.add(R.drawable.msg_folders, "Import From File Path", () -> {
             EditText pathEdit = new EditText(ctx);
             pathEdit.setHint("/sdcard/Download/AuraGram_Session.zip");
@@ -466,5 +468,20 @@ public class AuraAccountVaultActivity extends UniversalFragment {
         );
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
+    }
+
+    @Override
+    public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        if (requestCode == RC_IMPORT_ZIP && resultCode == Activity.RESULT_OK && data != null && data.getData() != null && getParentActivity() != null) {
+            Context ctx = getParentActivity();
+            Uri uri = data.getData();
+            try (InputStream in = ctx.getContentResolver().openInputStream(uri)) {
+                int count = AuraVaultManager.importVaultBackupStream(ctx, in);
+                Toast.makeText(ctx, count > 0 ? ("Imported " + count + " account session(s)") : "No valid AuraGram sessions found in ZIP", Toast.LENGTH_LONG).show();
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            } catch (Throwable e) {
+                Toast.makeText(ctx, "Import failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        }
     }
 }

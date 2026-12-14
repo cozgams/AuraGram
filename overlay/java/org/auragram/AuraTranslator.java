@@ -103,6 +103,12 @@ public final class AuraTranslator {
         }
         AuraConfig.ensureLoaded();
         final String targetLang = resolveTargetLanguage(toLng);
+        // Respect "Do Not Translate" language setting
+        if (!TextUtils.isEmpty(fromLng) && !TextUtils.isEmpty(AuraConfig.translatorDoNotTranslate)
+                && fromLng.equalsIgnoreCase(AuraConfig.translatorDoNotTranslate)) {
+            AndroidUtilities.runOnUIThread(() -> done.run(text, false));
+            return;
+        }
         final int provider = AuraConfig.translatorProvider;
 
         EXEC.execute(() -> {

@@ -99,7 +99,7 @@ old_ta = """    public static void alternativeTranslate(String text, String from
         if (done == null) return;"""
 new_ta = """    public static void alternativeTranslate(String text, String fromLng, String toLng, Utilities.Callback2<String, Boolean> done) {
         if (done == null) return;
-        if (org.auragram.AuraConfig.freeTranslation) {
+        if (org.auragram.AuraConfig.freeTranslation && org.auragram.AuraConfig.translatorProvider != org.auragram.AuraTranslator.PROVIDER_TELEGRAM) {
             org.auragram.AuraTranslator.translate(text, fromLng, toLng, done);
             return;
         }"""
@@ -161,8 +161,8 @@ new_after_lang = '''        items.add(SettingCell.Factory.of(10, IconBackgroundC
         items.add(UItem.asShadow(null));
 
         int vaultTotal = org.auragram.AuraVaultManager.loadAccounts(getParentActivity() != null ? getParentActivity() : ApplicationLoader.applicationContext).size();
-        items.add(SettingCell.Factory.of(903, 0xFF67C7FF, 0xFF2684E8, R.drawable.settings_power, "AuraGram Settings"));
-        items.add(SettingCell.Factory.of(901, IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom, R.drawable.settings_account, "Account Vault", null, vaultTotal > 0 ? String.valueOf(vaultTotal) : null));
+        items.add(SettingCell.Factory.of(903, 0xFF65CAFF, 0xFF1569CF, R.drawable.aura_ic_general, "AuraGram Settings"));
+        items.add(SettingCell.Factory.of(901, IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom, R.drawable.aura_ic_vault, "Account Vault", null, vaultTotal > 0 ? String.valueOf(vaultTotal) : null));
         items.add(UItem.asShadow(null));
 
         items.add(UItem.asHeader("Shortcuts"));
@@ -398,7 +398,27 @@ s = s.replace(old_filter, new_filter, 1)
 with open(ca, "w", encoding="utf-8") as f:
     f.write(s)
 
-print("Applied AuraGram Firebase + v10 + all pro free features cleanly!")
+# 14. Wire Silence Non-Contacts in NotificationsController.java
+nc = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/messenger/NotificationsController.java")
+with open(nc, "r", encoding="utf-8") as f:
+    s = f.read()
+old_nc = """    private boolean isSilentMessage(MessageObject messageObject) {
+        return messageObject.messageOwner.silent || messageObject.isReactionPush;
+    }"""
+new_nc = """    private boolean isSilentMessage(MessageObject messageObject) {
+        if (org.auragram.AuraConfig.silenceNonContacts && messageObject != null) {
+            long did = messageObject.getDialogId();
+            if (did > 0 && did != getUserConfig().getClientUserId() && getContactsController().contactsDict.get(did) == null) {
+                return true;
+            }
+        }
+        return messageObject.messageOwner.silent || messageObject.isReactionPush;
+    }"""
+assert old_nc in s, "NotificationsController isSilentMessage hook not found"
+with open(nc, "w", encoding="utf-8") as f:
+    f.write(s.replace(old_nc, new_nc, 1))
+
+print("Applied AuraGram Firebase + v12 flagship UI + all verified bug fixes cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
@@ -413,8 +433,7 @@ fi
 
 mkdir -p "$SRC_DIR/TMessagesProj/src/main/java/org/auragram"
 cp "$ROOT_DIR/overlay/java/org/auragram/"*.java "$SRC_DIR/TMessagesProj/src/main/java/org/auragram/"
-cp "$ROOT_DIR/overlay/res/drawable/auragram_icon_foreground.xml" "$SRC_DIR/TMessagesProj/src/main/res/drawable/"
-cp "$ROOT_DIR/overlay/res/drawable/icon_background_sa.xml" "$SRC_DIR/TMessagesProj/src/main/res/drawable/"
+cp "$ROOT_DIR/overlay/res/drawable/"*.xml "$SRC_DIR/TMessagesProj/src/main/res/drawable/"
 cp -r "$ROOT_DIR/overlay/res/standalone/"* "$SRC_DIR/TMessagesProj_AppStandalone/src/main/res/"
 
 echo "==> 5. Wiring API credentials and keystore..."

@@ -154,7 +154,9 @@ public final class AuraConfig {
         preferIpv6 = p.getBoolean(KEY_PREFER_IPV6, false);
         silenceNonContacts = p.getBoolean(KEY_SILENCE_NON_CONTACTS, false);
         nameOrder = p.getInt(KEY_NAME_ORDER, 1);
+        org.telegram.messenger.LocaleController.nameDisplayOrder = nameOrder;
         chatIdDisplayMode = p.getInt(KEY_CHAT_ID_MODE, 1);
+        showIdAndDc = chatIdDisplayMode > 0;
         keepEditHistory = p.getBoolean(KEY_KEEP_EDIT_HISTORY, true);
         forwardNoQuote = p.getBoolean(KEY_FORWARD_NO_QUOTE, false);
         doubleTapAction = p.getInt(KEY_DOUBLE_TAP_ACTION, 0);
@@ -207,6 +209,7 @@ public final class AuraConfig {
                 doubleTapAction = value;
                 break;
         }
+        AuraFirebaseCloud.scheduleAutoSyncSettings(ApplicationLoader.applicationContext);
     }
 
     public static void setString(String key, String value) {
@@ -219,6 +222,7 @@ public final class AuraConfig {
         } else if (KEY_TRANSLATOR_DO_NOT_TRANSLATE.equals(key)) {
             translatorDoNotTranslate = value;
         }
+        AuraFirebaseCloud.scheduleAutoSyncSettings(ApplicationLoader.applicationContext);
     }
 
     public static void setBoolean(String key, boolean value) {
@@ -319,6 +323,7 @@ public final class AuraConfig {
                 disableAutoPlayMedia = value;
                 break;
         }
+        AuraFirebaseCloud.scheduleAutoSyncSettings(ApplicationLoader.applicationContext);
     }
 
     public static long getLastAutoCleanMs(Context ctx) {

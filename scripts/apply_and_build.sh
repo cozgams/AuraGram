@@ -136,14 +136,33 @@ assert old_cm in s, "ConnectionsManager IPv6 hook not found"
 with open(cm, "w", encoding="utf-8") as f:
     f.write(s.replace(old_cm, new_cm, 1))
 
-# 6. Add Shortcuts card (My Profile, Saved Messages, Archived Chats, Contacts, Calls) & Add Account in SettingsActivity
+# 6. Integrate AuraGram Settings cleanly in SettingsActivity (exact Nekogram 13.4.6 slot below Language) + clean Shortcuts card
 sa = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java")
 with open(sa, "r", encoding="utf-8") as f:
     s = f.read()
-old_sa_items = '''        items.add(SettingCell.Factory.of(903, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_power, "AuraGram Settings", "Low-RAM 4/64 mode, Ad-Free, Privacy & Free Tools"));
+
+# Remove the earlier top-of-Settings AuraGram block so official Telegram's main Settings card stays 100% clean at the top!
+old_top_block = '''        // AuraGram Personal Hub (native Telegram cells, zero emojis)
+        items.add(UItem.asHeader("AuraGram"));
+        int vaultTotal = org.auragram.AuraVaultManager.loadAccounts(getParentActivity() != null ? getParentActivity() : ApplicationLoader.applicationContext).size();
+        items.add(SettingCell.Factory.of(901, IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom, R.drawable.settings_account, "Account Vault", vaultTotal + " accounts · max " + org.auragram.AuraConfig.maxActiveSlots + " active in RAM"));
+        items.add(SettingCell.Factory.of(902, IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom, R.drawable.settings_data, "Cache & Auto-Clean", "Separate per-account cache · Auto-cleanup active"));
+        items.add(SettingCell.Factory.of(903, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_power, "AuraGram Settings", "Low-RAM 4/64 mode, Ad-Free, Privacy & Free Tools"));
         items.add(UItem.asShadow(null));'''
-new_sa_items = '''        items.add(SettingCell.Factory.of(903, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_power, "AuraGram Settings", "Translator, Low-RAM 4/64, Ad-Free & Privacy"));
-        items.add(SettingCell.Factory.of(900, IconBackgroundColors.BLUE_LIGHT.top, IconBackgroundColors.BLUE_LIGHT.bottom, R.drawable.msg_add, "Add Account", "Add another account into your 100+ Vault"));
+assert old_top_block in s, "SettingsActivity old top AuraGram block not found"
+s = s.replace(old_top_block, "", 1)
+
+# Insert clean standalone AuraGram Settings + Account Vault card right below Language (exact Neko Settings position!)
+anchor_lang = '''        items.add(SettingCell.Factory.of(10, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_language, getString(R.string.SettingsLanguage), LocaleController.getCurrentLanguageName()));
+
+        items.add(UItem.asShadow(null));'''
+new_after_lang = '''        items.add(SettingCell.Factory.of(10, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_language, getString(R.string.SettingsLanguage), LocaleController.getCurrentLanguageName()));
+
+        items.add(UItem.asShadow(null));
+
+        int vaultTotal = org.auragram.AuraVaultManager.loadAccounts(getParentActivity() != null ? getParentActivity() : ApplicationLoader.applicationContext).size();
+        items.add(SettingCell.Factory.of(903, 0xFF67C7FF, 0xFF2684E8, R.drawable.settings_power, "AuraGram Settings"));
+        items.add(SettingCell.Factory.of(901, IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom, R.drawable.settings_account, "Account Vault", null, vaultTotal > 0 ? String.valueOf(vaultTotal) : null));
         items.add(UItem.asShadow(null));
 
         items.add(UItem.asHeader("Shortcuts"));
@@ -153,29 +172,13 @@ new_sa_items = '''        items.add(SettingCell.Factory.of(903, IconBackgroundCo
         items.add(SettingCell.Factory.of(913, IconBackgroundColors.ORANGE_DEEP.top, IconBackgroundColors.ORANGE_DEEP.bottom, R.drawable.msg_contacts, "Contacts"));
         items.add(SettingCell.Factory.of(914, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.msg_calls, "Calls"));
         items.add(UItem.asShadow(null));'''
-assert old_sa_items in s, "SettingsActivity AuraGram items hook not found"
-s = s.replace(old_sa_items, new_sa_items, 1)
+assert anchor_lang in s, "SettingsActivity Language anchor not found"
+s = s.replace(anchor_lang, new_after_lang, 1)
 
 old_sa_click = '''            case 903:
                 presentSettingFragment(new org.auragram.AuraSettingsActivity());
                 break;'''
-new_sa_click = '''            case 900: {
-                int maxSlots = org.auragram.AuraConfig.maxActiveSlots;
-                Integer freeSlot = null;
-                for (int sl = 0; sl < Math.min(maxSlots, UserConfig.MAX_ACCOUNT_COUNT); sl++) {
-                    if (!UserConfig.getInstance(sl).isClientActivated()) {
-                        freeSlot = sl;
-                        break;
-                    }
-                }
-                if (freeSlot != null) {
-                    presentSettingFragment(new LoginActivity(freeSlot));
-                } else {
-                    presentSettingFragment(new org.auragram.AuraAccountVaultActivity());
-                }
-                break;
-            }
-            case 903:
+new_sa_click = '''            case 903:
                 presentSettingFragment(new org.auragram.AuraSettingsActivity());
                 break;
             case 910: {

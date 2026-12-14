@@ -127,7 +127,7 @@ public class AuraAccountVaultActivity extends UniversalFragment {
 
         items.add(UItem.asHeader("Accounts (" + displayedAccounts.size() + ")"));
         if (displayedAccounts.isEmpty()) {
-            items.add(UItem.asButton(ID_ADD_ACCOUNT, "No accounts in this view", "Tap to add"));
+            items.add(UItem.asButton(ID_ADD_ACCOUNT, "No accounts yet", "Tap to add"));
         } else {
             for (int i = 0; i < displayedAccounts.size(); i++) {
                 AuraVaultManager.AccountRecord rec = displayedAccounts.get(i);

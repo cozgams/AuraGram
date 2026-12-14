@@ -83,8 +83,8 @@ public final class AuraUpdateChecker {
                 AndroidUtilities.runOnUIThread(() -> {
                     if (activity.isFinishing()) return;
                     AlertDialog.Builder b = new AlertDialog.Builder(activity);
-                    b.setTitle("Latest Release: " + finalTitle);
-                    b.setMessage("Tag: " + finalTag + sizeStr + "\nInstalled: AuraGram " + BuildVars.BUILD_VERSION_STRING + " (7421)\n\nTap Download APK to install the latest build.");
+                    b.setTitle("AuraGram Update");
+                    b.setMessage(finalTitle + "\nTag: " + finalTag + sizeStr + "\nInstalled: AuraGram " + BuildVars.BUILD_VERSION_STRING + " (7421)\n\nTap Download APK to install the latest build.");
                     b.setPositiveButton("Download APK", (d, w) -> Browser.openUrl(app, finalApkUrl));
                     b.setNegativeButton("Close", null);
                     b.show();

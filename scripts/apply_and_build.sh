@@ -225,15 +225,15 @@ old_la_spacer = '''            if (bottomMargin > 0 && !AndroidUtilities.isSmall
                 Space bottomSpacer = new Space(context);'''
 new_la_spacer = '''            if (activityMode == MODE_LOGIN) {
                 TextView cloudRestoreBtn = new TextView(context);
-                cloudRestoreBtn.setText("Restore accounts with Email / Google (AuraGram Cloud)");
+                cloudRestoreBtn.setText("Restore via Email / Google (AuraGram Cloud)");
                 cloudRestoreBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
                 cloudRestoreBtn.setTypeface(AndroidUtilities.bold());
                 cloudRestoreBtn.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4));
-                cloudRestoreBtn.setGravity(Gravity.CENTER);
-                cloudRestoreBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+                cloudRestoreBtn.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+                cloudRestoreBtn.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(10));
                 cloudRestoreBtn.setBackground(Theme.createRadSelectorDrawable(Theme.getColor(Theme.key_listSelector), AndroidUtilities.dp(8), AndroidUtilities.dp(8)));
                 cloudRestoreBtn.setOnClickListener(v -> presentFragment(new org.auragram.AuraCloudActivity()));
-                addView(cloudRestoreBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 20, 14, 20, 0));
+                addView(cloudRestoreBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.TOP, 20, 12, 92, 0));
             }
 
             if (bottomMargin > 0 && !AndroidUtilities.isSmallScreen()) {

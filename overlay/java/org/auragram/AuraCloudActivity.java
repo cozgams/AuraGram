@@ -101,10 +101,10 @@ public class AuraCloudActivity extends UniversalFragment {
             items.add(UItem.asShadow(null));
 
             items.add(UItem.asHeader("Encrypted Telegram Vault Sync"));
-            items.add(UItem.asButton(ID_SYNC_NOW, R.drawable.msg_archive, busy ? "Syncing..." : "Sync All Telegram Accounts to Cloud").accent());
-            items.add(UItem.asButton(ID_RESTORE_NOW, R.drawable.msg_openin, busy ? "Restoring..." : "Restore Telegram Accounts from Cloud"));
+            items.add(UItem.asButton(ID_SYNC_NOW, R.drawable.msg_archive, busy ? "Syncing..." : "Sync Accounts to Cloud").accent());
+            items.add(UItem.asButton(ID_RESTORE_NOW, R.drawable.msg_openin, busy ? "Restoring..." : "Restore Accounts from Cloud"));
             items.add(UItem.asButton(ID_OPEN_VAULT, R.drawable.msg_openprofile, "Open Account Vault"));
-            items.add(UItem.asButtonCheck(ID_AUTO_SYNC, "Auto Sync", "Keep AuraGram settings synced with your Firebase Cloud.").setChecked(AuraFirebaseCloud.isAutoSyncEnabled(ctx)));
+            items.add(UItem.asButtonCheck(ID_AUTO_SYNC, "Auto Sync", "Keep settings synced with Firebase Cloud.").setChecked(AuraFirebaseCloud.isAutoSyncEnabled(ctx)));
             items.add(UItem.asShadow("Sessions are AES-256 encrypted before upload and locked strictly to your own Firebase account. Restored accounts load into your Account Vault safely at 0 MB RAM."));
 
             items.add(UItem.asButton(ID_SIGN_OUT, R.drawable.msg_leave, "Sign Out of AuraGram Cloud").red());

@@ -22,14 +22,14 @@ mkdir -p "$SRC_DIR/TMessagesProj/src/main/jniLibs/arm64-v8a" "$SRC_DIR/TMessages
 unzip -j -o "$WORK_DIR/official-telegram.apk" "lib/arm64-v8a/libtmessages.49.so" "lib/arm64-v8a/libtwidget.so" -d "$SRC_DIR/TMessagesProj/src/main/jniLibs/arm64-v8a/"
 unzip -j -o "$WORK_DIR/official-telegram.apk" "lib/armeabi-v7a/libtmessages.49.so" "lib/armeabi-v7a/libtwidget.so" -d "$SRC_DIR/TMessagesProj/src/main/jniLibs/armeabi-v7a/"
 
-echo "==> 4. Applying AuraGram overlay and official-source patch..."
+echo "==> 4. Applying AuraGram official-source patch and overlay..."
+(cd "$SRC_DIR" && git apply --whitespace=nowarn "$ROOT_DIR/patches/telegram-13.4.6-auragram.patch")
+
 mkdir -p "$SRC_DIR/TMessagesProj/src/main/java/org/auragram"
 cp "$ROOT_DIR/overlay/java/org/auragram/"*.java "$SRC_DIR/TMessagesProj/src/main/java/org/auragram/"
 cp "$ROOT_DIR/overlay/res/drawable/auragram_icon_foreground.xml" "$SRC_DIR/TMessagesProj/src/main/res/drawable/"
 cp "$ROOT_DIR/overlay/res/drawable/icon_background_sa.xml" "$SRC_DIR/TMessagesProj/src/main/res/drawable/"
 cp -r "$ROOT_DIR/overlay/res/standalone/"* "$SRC_DIR/TMessagesProj_AppStandalone/src/main/res/"
-
-(cd "$SRC_DIR" && git apply --whitespace=nowarn "$ROOT_DIR/patches/telegram-13.4.6-auragram.patch")
 
 echo "==> 5. Wiring API credentials and keystore..."
 cat << EOF > "$WORK_DIR/.env"

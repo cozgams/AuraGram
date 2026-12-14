@@ -208,7 +208,17 @@ s = s.replace(old_sa_click, new_sa_click, 1)
 with open(sa, "w", encoding="utf-8") as f:
     f.write(s)
 
-print("Applied AuraGram v5 hooks cleanly!")
+# 7. Allow +99966XYYYY test numbers when user explicitly switches to Telegram Test Backend
+la = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java")
+with open(la, "r", encoding="utf-8") as f:
+    s = f.read()
+old_la = '} else if (countryState == COUNTRY_STATE_INVALID && !BuildVars.DEBUG_VERSION && !(TEST_BACKEND_IN_STORE && !BuildConfig.BUNDLE)) {'
+new_la = '} else if (countryState == COUNTRY_STATE_INVALID && !BuildVars.DEBUG_VERSION && !getConnectionsManager().isTestBackend() && !(TEST_BACKEND_IN_STORE && !BuildConfig.BUNDLE)) {'
+assert old_la in s, "LoginActivity test backend country check not found"
+with open(la, "w", encoding="utf-8") as f:
+    f.write(s.replace(old_la, new_la, 1))
+
+print("Applied AuraGram v8 hooks cleanly!")
 PY
 
 mkdir -p "$SRC_DIR/TMessagesProj/src/main/java/org/auragram"

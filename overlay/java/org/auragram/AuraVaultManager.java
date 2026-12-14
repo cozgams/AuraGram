@@ -1,0 +1,877 @@
+package org.auragram;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Environment;
+import android.os.Process;
+import android.text.TextUtils;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.telegram.messenger.FileLog;
+import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.UserConfig;
+import org.telegram.tgnet.TLRPC;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+/**
+ * AuraGram Active-Slot Sandbox Vault.
+ * Supports 100+ accounts on low-RAM devices by keeping only 1-2 active slots in memory
+ * while storing all remaining accounts frozen in isolated disk sandboxes (0 MB RAM).
+ */
+public final class AuraVaultManager {
+
+    private static final String VAULT_DIR_NAME = "auragram_vault";
+    private static final String PROFILES_DIR_NAME = "profiles";
+    private static final String INDEX_FILE_NAME = "vault_index.json";
+    private static final String PENDING_SWAP_FILE_NAME = "pending_swap.json";
+    private static final String BOOT_STATE_FILE_NAME = "boot_state.json";
+
+    public static final String ACTION_ACTIVATE = "activate";
+    public static final String ACTION_ADD_NEW = "add_new";
+    public static final String ACTION_SLEEP_SLOT = "sleep_slot";
+
+    public static final String DEFAULT_GROUP = "General";
+
+    public static class AccountRecord {
+        public String id;
+        public String label;
+        public String group;
+        public String displayName;
+        public String username;
+        public String phone;
+        public long userId;
+        public int activeSlot; // 0, 1, or -1 (sleeping)
+        public boolean pinned;
+        public int colorIndex;
+        public long lastUsedMs;
+        public long createdMs;
+
+        public String getEffectiveTitle() {
+            if (!TextUtils.isEmpty(label)) {
+                return label;
+            }
+            if (!TextUtils.isEmpty(displayName)) {
+                return displayName;
+            }
+            if (!TextUtils.isEmpty(phone)) {
+                return phone;
+            }
+            return "Account " + (id != null && id.length() > 4 ? id.substring(id.length() - 4) : "");
+        }
+
+        public String getEffectiveSubtitle() {
+            StringBuilder sb = new StringBuilder();
+            if (!TextUtils.isEmpty(label) && !TextUtils.isEmpty(displayName) && !label.equals(displayName)) {
+                sb.append(displayName);
+            }
+            if (!TextUtils.isEmpty(username)) {
+                if (sb.length() > 0) sb.append(" · ");
+                sb.append("@").append(username);
+            }
+            if (!TextUtils.isEmpty(phone)) {
+                if (sb.length() > 0) sb.append(" · ");
+                sb.append(phone.startsWith("+") ? phone : "+" + phone);
+            }
+            if (sb.length() == 0) {
+                sb.append("ID ").append(userId > 0 ? userId : "Pending Login");
+            }
+            return sb.toString();
+        }
+
+        public JSONObject toJson() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("id", id);
+                o.put("label", label != null ? label : "");
+                o.put("group", !TextUtils.isEmpty(group) ? group : DEFAULT_GROUP);
+                o.put("displayName", displayName != null ? displayName : "");
+                o.put("username", username != null ? username : "");
+                o.put("phone", phone != null ? phone : "");
+                o.put("userId", userId);
+                o.put("activeSlot", activeSlot);
+                o.put("pinned", pinned);
+                o.put("colorIndex", colorIndex);
+                o.put("lastUsedMs", lastUsedMs);
+                o.put("createdMs", createdMs);
+            } catch (Exception ignore) {
+            }
+            return o;
+        }
+
+        public static AccountRecord fromJson(JSONObject o) {
+            AccountRecord r = new AccountRecord();
+            r.id = o.optString("id", "");
+            r.label = o.optString("label", "");
+            r.group = o.optString("group", DEFAULT_GROUP);
+            r.displayName = o.optString("displayName", "");
+            r.username = o.optString("username", "");
+            r.phone = o.optString("phone", "");
+            r.userId = o.optLong("userId", 0L);
+            r.activeSlot = o.optInt("activeSlot", -1);
+            r.pinned = o.optBoolean("pinned", false);
+            r.colorIndex = o.optInt("colorIndex", 0);
+            r.lastUsedMs = o.optLong("lastUsedMs", 0L);
+            r.createdMs = o.optLong("createdMs", System.currentTimeMillis());
+            return r;
+        }
+    }
+
+    private AuraVaultManager() {
+    }
+
+    public static File getVaultRoot(Context ctx) {
+        File dataDir = ctx.getFilesDir().getParentFile();
+        File root = new File(dataDir, VAULT_DIR_NAME);
+        if (!root.exists()) {
+            root.mkdirs();
+        }
+        return root;
+    }
+
+    public static File getProfilesDir(Context ctx) {
+        File dir = new File(getVaultRoot(ctx), PROFILES_DIR_NAME);
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    public static File getProfileDir(Context ctx, String vaultId) {
+        File dir = new File(getProfilesDir(ctx), vaultId);
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    public static synchronized List<AccountRecord> loadAccounts(Context ctx) {
+        List<AccountRecord> result = new ArrayList<>();
+        File indexFile = new File(getVaultRoot(ctx), INDEX_FILE_NAME);
+        if (!indexFile.exists()) {
+            return result;
+        }
+        try {
+            String raw = readTextFile(indexFile);
+            if (!TextUtils.isEmpty(raw)) {
+                JSONObject root = new JSONObject(raw);
+                JSONArray arr = root.optJSONArray("accounts");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject item = arr.optJSONObject(i);
+                        if (item != null) {
+                            AccountRecord rec = AccountRecord.fromJson(item);
+                            if (!TextUtils.isEmpty(rec.id)) {
+                                result.add(rec);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+        return result;
+    }
+
+    public static synchronized void saveAccounts(Context ctx, List<AccountRecord> accounts) {
+        try {
+            JSONObject root = new JSONObject();
+            root.put("version", 1);
+            JSONArray arr = new JSONArray();
+            for (AccountRecord r : accounts) {
+                arr.put(r.toJson());
+            }
+            root.put("accounts", arr);
+            File indexFile = new File(getVaultRoot(ctx), INDEX_FILE_NAME);
+            File tmp = new File(getVaultRoot(ctx), INDEX_FILE_NAME + ".tmp");
+            writeTextFile(tmp, root.toString(2));
+            if (indexFile.exists()) {
+                indexFile.delete();
+            }
+            tmp.renameTo(indexFile);
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    /**
+     * Synchronizes currently live Telegram active slots (0..maxActiveSlots-1) into vault_index.json.
+     */
+    public static synchronized void syncActiveSlotsFromLive(Context ctx) {
+        if (ctx == null) return;
+        AuraConfig.ensureLoaded();
+        List<AccountRecord> accounts = loadAccounts(ctx);
+        boolean changed = false;
+
+        Set<Integer> liveActiveSlots = new HashSet<>();
+        for (int slot = 0; slot < Math.min(2, UserConfig.MAX_ACCOUNT_COUNT); slot++) {
+            try {
+                UserConfig uc = UserConfig.getInstance(slot);
+                if (uc != null && uc.isClientActivated()) {
+                    liveActiveSlots.add(slot);
+                    TLRPC.User user = uc.getCurrentUser();
+                    long uid = uc.getClientUserId();
+                    String displayName = buildDisplayName(user);
+                    String username = user != null && user.username != null ? user.username : "";
+                    String phone = user != null && user.phone != null ? user.phone : "";
+
+                    AccountRecord existing = findByUserIdOrSlot(accounts, uid, slot);
+                    if (existing == null) {
+                        existing = new AccountRecord();
+                        existing.id = generateVaultId(accounts.size());
+                        existing.group = DEFAULT_GROUP;
+                        existing.colorIndex = Math.abs((int) (uid % 8));
+                        existing.createdMs = System.currentTimeMillis();
+                        accounts.add(existing);
+                        changed = true;
+                    }
+
+                    // Ensure no other record claims this active slot
+                    for (AccountRecord other : accounts) {
+                        if (other != existing && other.activeSlot == slot) {
+                            other.activeSlot = -1;
+                            changed = true;
+                        }
+                    }
+
+                    if (existing.activeSlot != slot) {
+                        existing.activeSlot = slot;
+                        changed = true;
+                    }
+                    if (uid > 0 && existing.userId != uid) {
+                        existing.userId = uid;
+                        changed = true;
+                    }
+                    if (!TextUtils.isEmpty(displayName) && !displayName.equals(existing.displayName)) {
+                        existing.displayName = displayName;
+                        changed = true;
+                    }
+                    if (!username.equals(existing.username)) {
+                        existing.username = username;
+                        changed = true;
+                    }
+                    if (!TextUtils.isEmpty(phone) && !phone.equals(existing.phone)) {
+                        existing.phone = phone;
+                        changed = true;
+                    }
+                    if (slot == UserConfig.selectedAccount) {
+                        existing.lastUsedMs = System.currentTimeMillis();
+                        changed = true;
+                    }
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+
+        // Clear activeSlot for records whose slot is no longer activated
+        for (AccountRecord rec : accounts) {
+            if (rec.activeSlot >= 0 && !liveActiveSlots.contains(rec.activeSlot)) {
+                // Only mark sleeping if its profile directory exists on disk
+                File pFiles = new File(getProfileDir(ctx, rec.id), "files");
+                if (pFiles.exists() && pFiles.list() != null && pFiles.list().length > 0) {
+                    rec.activeSlot = -1;
+                    changed = true;
+                }
+            }
+        }
+
+        if (changed) {
+            saveAccounts(ctx, accounts);
+        }
+    }
+
+    private static AccountRecord findByUserIdOrSlot(List<AccountRecord> accounts, long uid, int slot) {
+        if (uid > 0) {
+            for (AccountRecord r : accounts) {
+                if (r.userId == uid) {
+                    return r;
+                }
+            }
+        }
+        for (AccountRecord r : accounts) {
+            if (r.activeSlot == slot) {
+                return r;
+            }
+        }
+        return null;
+    }
+
+    private static String buildDisplayName(TLRPC.User user) {
+        if (user == null) return "";
+        String first = user.first_name != null ? user.first_name.trim() : "";
+        String last = user.last_name != null ? user.last_name.trim() : "";
+        if (!TextUtils.isEmpty(first) && !TextUtils.isEmpty(last)) {
+            return first + " " + last;
+        }
+        return !TextUtils.isEmpty(first) ? first : last;
+    }
+
+    private static String generateVaultId(int hint) {
+        return "acc_" + System.currentTimeMillis() + "_" + (hint + 1);
+    }
+
+    public static List<String> getAvailableGroups(Context ctx) {
+        List<AccountRecord> accounts = loadAccounts(ctx);
+        Set<String> set = new HashSet<>();
+        set.add("General");
+        set.add("Main");
+        set.add("Work");
+        set.add("Personal");
+        for (AccountRecord r : accounts) {
+            if (!TextUtils.isEmpty(r.group)) {
+                set.add(r.group);
+            }
+        }
+        List<String> list = new ArrayList<>(set);
+        Collections.sort(list);
+        return list;
+    }
+
+    public static synchronized void updateAccountMetadata(Context ctx, String vaultId, String label, String group, boolean pinned) {
+        List<AccountRecord> accounts = loadAccounts(ctx);
+        for (AccountRecord r : accounts) {
+            if (vaultId.equals(r.id)) {
+                r.label = label != null ? label.trim() : "";
+                r.group = !TextUtils.isEmpty(group) ? group.trim() : DEFAULT_GROUP;
+                r.pinned = pinned;
+                break;
+            }
+        }
+        saveAccounts(ctx, accounts);
+    }
+
+    public static synchronized boolean deleteSleepingAccount(Context ctx, String vaultId) {
+        List<AccountRecord> accounts = loadAccounts(ctx);
+        AccountRecord target = null;
+        for (AccountRecord r : accounts) {
+            if (vaultId.equals(r.id)) {
+                target = r;
+                break;
+            }
+        }
+        if (target == null || target.activeSlot >= 0) {
+            return false;
+        }
+        accounts.remove(target);
+        saveAccounts(ctx, accounts);
+        deleteRecursive(getProfileDir(ctx, vaultId));
+        return true;
+    }
+
+    /**
+     * Picks the best target slot (0 or 1) to load a sleeping account or new login into,
+     * respecting AuraConfig.maxActiveSlots (1 or 2).
+     */
+    public static int pickTargetSlot(Context ctx) {
+        AuraConfig.ensureLoaded();
+        int maxSlots = AuraConfig.maxActiveSlots;
+        if (maxSlots <= 1) {
+            return 0;
+        }
+        // Prefer an empty slot first
+        for (int slot = 0; slot < maxSlots; slot++) {
+            if (!UserConfig.getInstance(slot).isClientActivated()) {
+                return slot;
+            }
+        }
+        // Otherwise replace the slot NOT currently focused so the current account stays warm
+        return UserConfig.selectedAccount == 0 ? 1 : 0;
+    }
+
+    public static void requestActivateAccount(Activity activity, String vaultId, int targetSlot) {
+        Context ctx = activity.getApplicationContext();
+        syncActiveSlotsFromLive(ctx);
+        try {
+            JSONObject req = new JSONObject();
+            req.put("action", ACTION_ACTIVATE);
+            req.put("vaultId", vaultId);
+            req.put("targetSlot", Math.max(0, Math.min(1, targetSlot)));
+            req.put("timestamp", System.currentTimeMillis());
+            writePendingSwap(ctx, req);
+            launchSwapTrampoline(activity, "Switching workspace...");
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    public static void requestAddNewAccount(Activity activity, int targetSlot, String initialLabel, String initialGroup) {
+        Context ctx = activity.getApplicationContext();
+        syncActiveSlotsFromLive(ctx);
+        try {
+            JSONObject req = new JSONObject();
+            req.put("action", ACTION_ADD_NEW);
+            req.put("targetSlot", Math.max(0, Math.min(1, targetSlot)));
+            req.put("label", initialLabel != null ? initialLabel.trim() : "");
+            req.put("group", !TextUtils.isEmpty(initialGroup) ? initialGroup.trim() : DEFAULT_GROUP);
+            req.put("timestamp", System.currentTimeMillis());
+            writePendingSwap(ctx, req);
+            launchSwapTrampoline(activity, "Preparing new account slot...");
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    public static void requestSleepSlot(Activity activity, int slot) {
+        Context ctx = activity.getApplicationContext();
+        syncActiveSlotsFromLive(ctx);
+        try {
+            JSONObject req = new JSONObject();
+            req.put("action", ACTION_SLEEP_SLOT);
+            req.put("targetSlot", Math.max(0, Math.min(1, slot)));
+            req.put("timestamp", System.currentTimeMillis());
+            writePendingSwap(ctx, req);
+            launchSwapTrampoline(activity, "Moving account to Vault...");
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    private static void launchSwapTrampoline(Activity activity, String statusMessage) {
+        try {
+            // Flush current account's UserConfig before killing main process
+            for (int slot = 0; slot < Math.min(2, UserConfig.MAX_ACCOUNT_COUNT); slot++) {
+                try {
+                    UserConfig uc = UserConfig.getInstance(slot);
+                    if (uc != null && uc.isClientActivated()) {
+                        uc.saveConfig(false);
+                    }
+                } catch (Throwable ignore) {
+                }
+            }
+            Intent intent = new Intent(activity, AuraSwapActivity.class);
+            intent.putExtra(AuraSwapActivity.EXTRA_MAIN_PID, Process.myPid());
+            intent.putExtra(AuraSwapActivity.EXTRA_STATUS_TEXT, statusMessage);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            activity.startActivity(intent);
+            activity.overridePendingTransition(0, 0);
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
+    }
+
+    private static void writePendingSwap(Context ctx, JSONObject req) throws Exception {
+        File f = new File(getVaultRoot(ctx), PENDING_SWAP_FILE_NAME);
+        File tmp = new File(getVaultRoot(ctx), PENDING_SWAP_FILE_NAME + ".tmp");
+        writeTextFile(tmp, req.toString());
+        if (f.exists()) f.delete();
+        tmp.renameTo(f);
+    }
+
+    /**
+     * Executes any pending sandbox swap cleanly BEFORE Telegram opens SQLite/tgnet/SharedPreferences.
+     * Safe to invoke from AuraSwapActivity (:swap process) and as a fallback in ApplicationLoader.onCreate().
+     */
+    public static synchronized boolean processPendingSwapSync(Context ctx) {
+        if (ctx == null) return false;
+        File pendingFile = new File(getVaultRoot(ctx), PENDING_SWAP_FILE_NAME);
+        if (!pendingFile.exists()) {
+            return false;
+        }
+        try {
+            String raw = readTextFile(pendingFile);
+            pendingFile.delete();
+            if (TextUtils.isEmpty(raw)) {
+                return false;
+            }
+            JSONObject req = new JSONObject(raw);
+            String action = req.optString("action", "");
+            int targetSlot = Math.max(0, Math.min(1, req.optInt("targetSlot", 0)));
+
+            AuraConfig.load(ctx);
+            List<AccountRecord> accounts = loadAccounts(ctx);
+
+            // 1. Park whoever is currently occupying targetSlot into the Vault
+            AccountRecord occupant = findByActiveSlot(accounts, targetSlot);
+            if (occupant != null) {
+                parkSlotToVault(ctx, targetSlot, occupant.id, AuraConfig.autoCleanOnSwitch);
+                occupant.activeSlot = -1;
+            } else if (slotHasLiveData(ctx, targetSlot)) {
+                // Safety net: slot has data not yet in index -> preserve it!
+                AccountRecord rescued = new AccountRecord();
+                rescued.id = generateVaultId(accounts.size());
+                rescued.group = DEFAULT_GROUP;
+                rescued.displayName = "Saved Account " + (accounts.size() + 1);
+                rescued.activeSlot = -1;
+                rescued.createdMs = System.currentTimeMillis();
+                rescued.lastUsedMs = System.currentTimeMillis();
+                parkSlotToVault(ctx, targetSlot, rescued.id, AuraConfig.autoCleanOnSwitch);
+                accounts.add(rescued);
+            } else {
+                // Ensure target slot is clean
+                clearLiveSlot(ctx, targetSlot);
+            }
+
+            JSONObject bootState = new JSONObject();
+
+            if (ACTION_ACTIVATE.equals(action)) {
+                String targetVaultId = req.optString("vaultId", "");
+                AccountRecord incoming = findById(accounts, targetVaultId);
+                if (incoming != null) {
+                    restoreVaultToSlot(ctx, incoming.id, targetSlot);
+                    incoming.activeSlot = targetSlot;
+                    incoming.lastUsedMs = System.currentTimeMillis();
+                    bootState.put("selectSlot", targetSlot);
+                    bootState.put("openLoginSlot", -1);
+                }
+            } else if (ACTION_ADD_NEW.equals(action)) {
+                clearLiveSlot(ctx, targetSlot);
+                bootState.put("selectSlot", targetSlot);
+                bootState.put("openLoginSlot", targetSlot);
+                bootState.put("pendingLabel", req.optString("label", ""));
+                bootState.put("pendingGroup", req.optString("group", DEFAULT_GROUP));
+            } else if (ACTION_SLEEP_SLOT.equals(action)) {
+                clearLiveSlot(ctx, targetSlot);
+                int otherSlot = targetSlot == 0 ? 1 : 0;
+                bootState.put("selectSlot", findByActiveSlot(accounts, otherSlot) != null ? otherSlot : 0);
+                bootState.put("openLoginSlot", -1);
+            }
+
+            saveAccounts(ctx, accounts);
+            writeBootState(ctx, bootState);
+            return true;
+        } catch (Throwable e) {
+            FileLog.e(e);
+            return false;
+        }
+    }
+
+    private static void writeBootState(Context ctx, JSONObject state) {
+        try {
+            File f = new File(getVaultRoot(ctx), BOOT_STATE_FILE_NAME);
+            writeTextFile(f, state.toString());
+        } catch (Exception ignore) {
+        }
+    }
+
+    public static synchronized JSONObject consumeBootState(Context ctx) {
+        File f = new File(getVaultRoot(ctx), BOOT_STATE_FILE_NAME);
+        if (!f.exists()) {
+            return null;
+        }
+        try {
+            String raw = readTextFile(f);
+            f.delete();
+            if (!TextUtils.isEmpty(raw)) {
+                return new JSONObject(raw);
+            }
+        } catch (Exception ignore) {
+        }
+        return null;
+    }
+
+    private static AccountRecord findByActiveSlot(List<AccountRecord> list, int slot) {
+        for (AccountRecord r : list) {
+            if (r.activeSlot == slot) return r;
+        }
+        return null;
+    }
+
+    private static AccountRecord findById(List<AccountRecord> list, String id) {
+        for (AccountRecord r : list) {
+            if (id != null && id.equals(r.id)) return r;
+        }
+        return null;
+    }
+
+    private static boolean slotHasLiveData(Context ctx, int slot) {
+        File prefsDir = new File(ctx.getFilesDir().getParentFile(), "shared_prefs");
+        File userPref = new File(prefsDir, slot == 0 ? "userconfing.xml" : "userconfig" + slot + ".xml");
+        if (userPref.exists() && userPref.length() > 64) {
+            return true;
+        }
+        File slotFiles = slot == 0 ? ctx.getFilesDir() : new File(ctx.getFilesDir(), "account" + slot);
+        return new File(slotFiles, "tgnet.dat").exists() || new File(slotFiles, "cache4.db").exists();
+    }
+
+    private static void parkSlotToVault(Context ctx, int slot, String vaultId, boolean autoCleanCache) {
+        File profileDir = getProfileDir(ctx, vaultId);
+        File dstFiles = new File(profileDir, "files");
+        File dstPrefs = new File(profileDir, "prefs");
+        File dstCache = new File(profileDir, "cache");
+
+        deleteRecursive(dstFiles);
+        deleteRecursive(dstPrefs);
+        dstFiles.mkdirs();
+        dstPrefs.mkdirs();
+
+        // 1. Move account data files
+        if (slot == 0) {
+            File filesDir = ctx.getFilesDir();
+            File[] children = filesDir.listFiles();
+            if (children != null) {
+                for (File f : children) {
+                    if (f.isFile() && isSlot0AccountFile(f.getName())) {
+                        moveFileOrDir(f, new File(dstFiles, f.getName()));
+                    }
+                }
+            }
+        } else {
+            File srcDir = new File(ctx.getFilesDir(), "account" + slot);
+            if (srcDir.exists()) {
+                File[] children = srcDir.listFiles();
+                if (children != null) {
+                    for (File f : children) {
+                        moveFileOrDir(f, new File(dstFiles, f.getName()));
+                    }
+                }
+            }
+        }
+
+        // 2. Move account SharedPreferences (canonicalized names inside vault/prefs/)
+        File prefsDir = new File(ctx.getFilesDir().getParentFile(), "shared_prefs");
+        movePrefIfPresent(prefsDir, slot == 0 ? "userconfing.xml" : "userconfig" + slot + ".xml", dstPrefs, "userconfing.xml");
+        movePrefIfPresent(prefsDir, slot == 0 ? "mainconfig.xml" : "mainconfig" + slot + ".xml", dstPrefs, "mainconfig.xml");
+        movePrefIfPresent(prefsDir, slot == 0 ? "Notifications.xml" : "Notifications" + slot + ".xml", dstPrefs, "Notifications.xml");
+
+        // 3. Move isolated per-account media cache
+        File liveCache = AuraCacheManager.getSlotCacheRoot(ctx, slot);
+        if (liveCache.exists()) {
+            deleteRecursive(dstCache);
+            moveFileOrDir(liveCache, dstCache);
+            liveCache.mkdirs();
+        }
+
+        if (autoCleanCache && dstCache.exists()) {
+            AuraCacheManager.cleanDirectoryContents(dstCache);
+        }
+    }
+
+    private static void restoreVaultToSlot(Context ctx, String vaultId, int slot) {
+        clearLiveSlot(ctx, slot);
+
+        File profileDir = getProfileDir(ctx, vaultId);
+        File srcFiles = new File(profileDir, "files");
+        File srcPrefs = new File(profileDir, "prefs");
+        File srcCache = new File(profileDir, "cache");
+
+        // 1. Restore files
+        File dstFilesDir = slot == 0 ? ctx.getFilesDir() : new File(ctx.getFilesDir(), "account" + slot);
+        if (!dstFilesDir.exists()) dstFilesDir.mkdirs();
+        if (srcFiles.exists()) {
+            File[] children = srcFiles.listFiles();
+            if (children != null) {
+                for (File f : children) {
+                    moveFileOrDir(f, new File(dstFilesDir, f.getName()));
+                }
+            }
+        }
+
+        // 2. Restore canonicalized SharedPreferences into slot-specific names
+        File prefsDir = new File(ctx.getFilesDir().getParentFile(), "shared_prefs");
+        if (!prefsDir.exists()) prefsDir.mkdirs();
+        movePrefIfPresent(srcPrefs, "userconfing.xml", prefsDir, slot == 0 ? "userconfing.xml" : "userconfig" + slot + ".xml");
+        movePrefIfPresent(srcPrefs, "mainconfig.xml", prefsDir, slot == 0 ? "mainconfig.xml" : "mainconfig" + slot + ".xml");
+        movePrefIfPresent(srcPrefs, "Notifications.xml", prefsDir, slot == 0 ? "Notifications.xml" : "Notifications" + slot + ".xml");
+
+        // 3. Restore isolated per-account media cache
+        File liveCache = AuraCacheManager.getSlotCacheRoot(ctx, slot);
+        deleteRecursive(liveCache);
+        if (srcCache.exists()) {
+            moveFileOrDir(srcCache, liveCache);
+        }
+        if (!liveCache.exists()) {
+            liveCache.mkdirs();
+        }
+    }
+
+    private static void clearLiveSlot(Context ctx, int slot) {
+        if (slot == 0) {
+            File filesDir = ctx.getFilesDir();
+            File[] children = filesDir.listFiles();
+            if (children != null) {
+                for (File f : children) {
+                    if (f.isFile() && isSlot0AccountFile(f.getName())) {
+                        f.delete();
+                    }
+                }
+            }
+        } else {
+            deleteRecursive(new File(ctx.getFilesDir(), "account" + slot));
+        }
+
+        File prefsDir = new File(ctx.getFilesDir().getParentFile(), "shared_prefs");
+        new File(prefsDir, slot == 0 ? "userconfing.xml" : "userconfig" + slot + ".xml").delete();
+        new File(prefsDir, slot == 0 ? "mainconfig.xml" : "mainconfig" + slot + ".xml").delete();
+        new File(prefsDir, slot == 0 ? "Notifications.xml" : "Notifications" + slot + ".xml").delete();
+
+        File liveCache = AuraCacheManager.getSlotCacheRoot(ctx, slot);
+        deleteRecursive(liveCache);
+        liveCache.mkdirs();
+    }
+
+    private static boolean isSlot0AccountFile(String name) {
+        if (name == null) return false;
+        return name.startsWith("tgnet")
+            || name.startsWith("cache4.db")
+            || name.startsWith("stats2.dat")
+            || name.startsWith("dc")
+            || name.startsWith("auth")
+            || name.startsWith("file_paths.db")
+            || name.startsWith("localstorage.db")
+            || name.startsWith("bot_storage")
+            || name.startsWith("stories")
+            || name.startsWith("account_");
+    }
+
+    private static void movePrefIfPresent(File srcDir, String srcName, File dstDir, String dstName) {
+        File src = new File(srcDir, srcName);
+        if (src.exists()) {
+            File dst = new File(dstDir, dstName);
+            if (dst.exists()) dst.delete();
+            moveFileOrDir(src, dst);
+        }
+    }
+
+    private static void moveFileOrDir(File src, File dst) {
+        if (!src.exists()) return;
+        if (dst.getParentFile() != null && !dst.getParentFile().exists()) {
+            dst.getParentFile().mkdirs();
+        }
+        if (src.renameTo(dst)) {
+            return;
+        }
+        copyRecursive(src, dst);
+        deleteRecursive(src);
+    }
+
+    private static void copyRecursive(File src, File dst) {
+        try {
+            if (src.isDirectory()) {
+                dst.mkdirs();
+                File[] children = src.listFiles();
+                if (children != null) {
+                    for (File c : children) {
+                        copyRecursive(c, new File(dst, c.getName()));
+                    }
+                }
+            } else {
+                try (InputStream in = new BufferedInputStream(new FileInputStream(src));
+                     BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(dst))) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    public static void deleteRecursive(File f) {
+        if (f == null || !f.exists()) return;
+        if (f.isDirectory()) {
+            File[] children = f.listFiles();
+            if (children != null) {
+                for (File c : children) {
+                    deleteRecursive(c);
+                }
+            }
+        }
+        f.delete();
+    }
+
+    private static String readTextFile(File file) throws Exception {
+        byte[] data = new byte[(int) file.length()];
+        try (FileInputStream fis = new FileInputStream(file)) {
+            int offset = 0;
+            while (offset < data.length) {
+                int r = fis.read(data, offset, data.length - offset);
+                if (r < 0) break;
+                offset += r;
+            }
+        }
+        return new String(data, StandardCharsets.UTF_8);
+    }
+
+    private static void writeTextFile(File file, String content) throws Exception {
+        try (FileOutputStream fos = new FileOutputStream(file)) {
+            fos.write(content.getBytes(StandardCharsets.UTF_8));
+            fos.getFD().sync();
+        }
+    }
+
+    /**
+     * Exports all vault metadata and account sessions (excluding bulky media cache)
+     * into a compact ZIP archive in app-external / Downloads storage.
+     */
+    public static File exportVaultBackup(Context ctx) {
+        syncActiveSlotsFromLive(ctx);
+        try {
+            File baseDir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (baseDir == null) {
+                baseDir = new File(ctx.getFilesDir(), "backups");
+            }
+            if (!baseDir.exists()) baseDir.mkdirs();
+            String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+            File zipFile = new File(baseDir, "AuraGram_Vault_" + stamp + ".zip");
+
+            try (ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(zipFile)))) {
+                File vaultRoot = getVaultRoot(ctx);
+                File idx = new File(vaultRoot, INDEX_FILE_NAME);
+                if (idx.exists()) {
+                    addFileToZip(zos, idx, INDEX_FILE_NAME);
+                }
+                File profilesDir = getProfilesDir(ctx);
+                File[] profiles = profilesDir.listFiles();
+                if (profiles != null) {
+                    for (File p : profiles) {
+                        if (!p.isDirectory()) continue;
+                        File pFiles = new File(p, "files");
+                        File pPrefs = new File(p, "prefs");
+                        if (pFiles.exists()) addDirToZip(zos, pFiles, "profiles/" + p.getName() + "/files");
+                        if (pPrefs.exists()) addDirToZip(zos, pPrefs, "profiles/" + p.getName() + "/prefs");
+                    }
+                }
+            }
+            return zipFile;
+        } catch (Exception e) {
+            FileLog.e(e);
+            return null;
+        }
+    }
+
+    private static void addDirToZip(ZipOutputStream zos, File dir, String prefix) throws Exception {
+        File[] children = dir.listFiles();
+        if (children == null) return;
+        for (File c : children) {
+            if (c.isDirectory()) {
+                addDirToZip(zos, c, prefix + "/" + c.getName());
+            } else {
+                addFileToZip(zos, c, prefix + "/" + c.getName());
+            }
+        }
+    }
+
+    private static void addFileToZip(ZipOutputStream zos, File file, String entryName) throws Exception {
+        zos.putNextEntry(new ZipEntry(entryName));
+        try (InputStream in = new BufferedInputStream(new FileInputStream(file))) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                zos.write(buf, 0, n);
+            }
+        }
+        zos.closeEntry();
+    }
+}

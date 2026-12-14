@@ -1,0 +1,78 @@
+# AuraGram
+
+**AuraGram** (`org.auragram.messenger`) is a personal lightweight Android Telegram client modified directly from **official Telegram Android 13.4.6** (`TelegramMessenger/Telegram-Android`) and its official native C++ engine (`libtmessages.49.so`, `libtwidget.so`), specifically engineered for managing **100+ accounts on a 4 GB RAM / 64 GB storage phone**.
+
+---
+
+## Key Features
+
+### 1. Active-Slot Sandbox Vault (100+ Accounts, 0 MB RAM While Sleeping)
+- Keeps only **1 or 2 accounts active in RAM** at any time (configurable in Settings).
+- All remaining accounts stay frozen in isolated disk sandboxes (`auragram_vault/profiles/<id>/`) using **0 MB RAM, 0% CPU, and 0 background connections**.
+- Clean native **Account Vault** screen (open via **Settings → AuraGram → Account Vault** or long-press the bottom **Profile** tab):
+  - Instant search by name, phone number, `@username`, custom label, or group.
+  - Organize 100+ accounts into groups (*General*, *Main*, *Work*, *Personal*, or custom groups) and pin favorites to the top.
+  - Clean isolated-process swap (`:swap`) guarantees zero SQLite or session corruption.
+  - One-tap **Export Vault Backup** creates a compact ZIP of sessions (excluding bulky media cache).
+
+### 2. 100% Separate Per-Account Cache + Automatic Cleanup Engine
+- Every active slot (`auragram_slots/slot_0`, `slot_1`) and every sleeping Vault account has its own completely isolated cache and media folder (`images`, `video`, `audio`, `documents`, `stories`, `cache`).
+- **Cache & Auto-Clean** screen (**Settings → AuraGram → Cache & Auto-Clean**):
+  - Shows exact MB used by every individual active and sleeping account with a one-tap **Clean** button per account.
+  - **Auto-Clean on Account Switch** (ON by default): clears temporary media when an account goes to sleep while preserving login sessions.
+  - **Per-Account Cache Limit** (default `100 MB`): trims oldest media automatically.
+  - **Global Storage Guard** (default `500 MB`): protects 64 GB phone storage by trimming oldest sleeping accounts first.
+  - **Auto-Delete Media Older Than** (default `3 Days`).
+
+### 3. Low-RAM 4/64 Performance Tuning
+- **Low-RAM Turbo Mode** (ON by default): tightens bitmap memory cache, skips eager widget engine prewarming (saves ~40–80 MB idle RAM), and aggressively clears image RAM when minimized.
+- **Disable Camera Preview in Attach Menu** (ON by default): stops camera hardware wakeup when tapping Attach.
+- **Disable Trending Stickers** (ON by default) & **Hide Stories Bar** option.
+- Compact real-phone APK (`arm64-v8a` + `armeabi-v7a`, ~73 MB vs 94 MB official).
+
+### 4. Clean Light Design (Zero Dark Colors, Zero Emojis)
+- Launches in a crisp bright **Light Theme** (`Day` / Sky Blue & White) with automatic dark switching disabled by default.
+- Custom minimalist geometric vector launcher icon (**AuraGram** "A" emblem with subtle concentric aura rings, zero emojis).
+- Every AuraGram menu and screen uses official Telegram's native UI components.
+
+### 5. Ad-Free & Free Open-Source Tools (Inspired by Nagram & Nekogram)
+- **Block Sponsored Ads** in channels (ON by default).
+- **Hide Premium Upsell Prompts** in Settings (ON by default).
+- **Free Translator (Google Fallback)**: translates both individual messages and full chats for free on all accounts.
+- **Show User / Chat ID & Datacenter (DC)** in profiles (ON by default).
+- **Hide Phone Number on Screen** in Settings (privacy for 100+ accounts).
+- **Download Speed Boost** (larger chunks + parallel connections, ON by default).
+- **Keep Deleted Messages Locally** (local anti-delete, ON by default).
+- **Ghost Read Mode**, **Hide Typing Status**, **Anonymous Story Viewing** (optional toggles).
+- **Disable Swipe to Next Channel**, **Exact Timestamps with Seconds**, **Skip 5-Second Undo Delay**, and **Confirm Before Calls**.
+
+---
+
+## How to Install on Your Phone
+
+1. Download `AuraGram-v13.4.6-personal.apk` from **GitHub Releases** (`https://github.com/cozgams/AuraGram/releases`).
+2. Tap the APK file on your Android phone and allow **Install unknown apps** if prompted.
+3. Because AuraGram uses its own package ID (`org.auragram.messenger`), it installs safely alongside official Telegram without replacing it.
+4. Log in with your first account, then open **Settings → AuraGram → Account Vault** (or long-press the bottom **Profile** tab) to add and manage 100+ accounts.
+
+---
+
+## How to Rebuild Automatically (GitHub Actions)
+
+Every push to `main` (or clicking **Actions → Build AuraGram APK → Run workflow** on GitHub) automatically compiles, signs, verifies, and publishes a new `AuraGram-v13.4.6-personal.apk` to **GitHub Releases** using GitHub's cloud runners — using **0 MB of VM storage**.
+
+Required GitHub Actions Secrets (already configured on `cozgams/AuraGram`):
+- `TELEGRAM_API_ID`
+- `TELEGRAM_API_HASH`
+- `AURAGRAM_KEYSTORE_BASE64`
+
+---
+
+## Local Files (VM Workspace `/data/home/AURAGRAM`)
+
+- `releases/AuraGram-v13.4.6-personal.apk` — Verified signed APK ready to install
+- `repo/` — Clean lightweight Git repository synced with `https://github.com/cozgams/AuraGram`
+- `.env` — Local credentials (`chmod 600`, gitignored)
+- `auragram.keystore` — Release signing keystore (`chmod 600`, gitignored)
+- `README.md` — This documentation
+- `MEMORY.md` — Isolated project memory

@@ -1,0 +1,233 @@
+package org.auragram;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.telegram.messenger.ApplicationLoader;
+
+public final class AuraConfig {
+
+    private static final String PREFS_NAME = "auragram_config";
+
+    public static final String KEY_MAX_ACTIVE_SLOTS = "max_active_slots";
+    public static final String KEY_AUTO_CLEAN_ON_SWITCH = "auto_clean_on_switch";
+    public static final String KEY_PER_ACCOUNT_CACHE_MB = "per_account_cache_mb";
+    public static final String KEY_GLOBAL_CACHE_MB = "global_cache_mb";
+    public static final String KEY_AUTO_CLEAN_MAX_AGE_DAYS = "auto_clean_max_age_days";
+    public static final String KEY_LOW_RAM_MODE = "low_ram_mode";
+    public static final String KEY_BLOCK_SPONSORED_ADS = "block_sponsored_ads";
+    public static final String KEY_HIDE_PREMIUM_UPSELLS = "hide_premium_upsells";
+    public static final String KEY_GHOST_READ_MODE = "ghost_read_mode";
+    public static final String KEY_HIDE_TYPING_STATUS = "hide_typing_status";
+    public static final String KEY_ANONYMOUS_STORIES = "anonymous_stories";
+    public static final String KEY_KEEP_DELETED_MESSAGES = "keep_deleted_messages";
+    public static final String KEY_DOWNLOAD_SPEED_BOOST = "download_speed_boost";
+    public static final String KEY_FREE_TRANSLATION = "free_translation";
+    public static final String KEY_FORCE_LIGHT_THEME = "force_light_theme";
+    public static final String KEY_CONFIRM_BEFORE_CALLS = "confirm_before_calls";
+    public static final String KEY_HIDE_PHONE_NUMBER = "hide_phone_number";
+    public static final String KEY_SHOW_ID_AND_DC = "show_id_and_dc";
+    public static final String KEY_HIDE_STORIES_BAR = "hide_stories_bar";
+    public static final String KEY_DISABLE_ATTACH_CAMERA = "disable_attach_camera";
+    public static final String KEY_DISABLE_NEXT_CHANNEL = "disable_next_channel";
+    public static final String KEY_EXACT_TIMESTAMPS = "exact_timestamps";
+    public static final String KEY_DISABLE_TRENDING_STICKERS = "disable_trending_stickers";
+    public static final String KEY_SKIP_UNDO_DELAY = "skip_undo_delay";
+    public static final String KEY_LAST_AUTO_CLEAN_MS = "last_auto_clean_ms";
+    public static final String KEY_TOTAL_CLEANED_BYTES = "total_cleaned_bytes";
+
+    private static volatile SharedPreferences prefs;
+
+    // Cached fast-path flags (defaults tuned for 4GB RAM / 64GB storage)
+    public static volatile int maxActiveSlots = 2;
+    public static volatile boolean autoCleanOnSwitch = true;
+    public static volatile int perAccountCacheLimitMb = 100;
+    public static volatile int globalCacheLimitMb = 500;
+    public static volatile int autoCleanMaxAgeDays = 3;
+    public static volatile boolean lowRamMode = true;
+    public static volatile boolean blockSponsoredAds = true;
+    public static volatile boolean hidePremiumUpsells = true;
+    public static volatile boolean ghostReadMode = false;
+    public static volatile boolean hideTypingStatus = false;
+    public static volatile boolean anonymousStories = false;
+    public static volatile boolean keepDeletedMessages = true;
+    public static volatile boolean downloadSpeedBoost = true;
+    public static volatile boolean freeTranslation = true;
+    public static volatile boolean forceLightTheme = true;
+    public static volatile boolean confirmBeforeCalls = true;
+    public static volatile boolean hidePhoneNumber = false;
+    public static volatile boolean showIdAndDc = true;
+    public static volatile boolean hideStoriesBar = false;
+    public static volatile boolean disableAttachCamera = true;
+    public static volatile boolean disableNextChannelSwipe = true;
+    public static volatile boolean exactTimestampsSeconds = false;
+    public static volatile boolean disableTrendingStickers = true;
+    public static volatile boolean skipUndoDelay = false;
+
+    private static volatile boolean loaded = false;
+
+    private AuraConfig() {
+    }
+
+    public static SharedPreferences getPrefs(Context ctx) {
+        if (prefs == null) {
+            Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+            if (app != null) {
+                prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            }
+        }
+        return prefs;
+    }
+
+    public static synchronized void load(Context ctx) {
+        if (loaded) {
+            return;
+        }
+        SharedPreferences p = getPrefs(ctx);
+        if (p == null) {
+            return;
+        }
+        maxActiveSlots = Math.max(1, Math.min(2, p.getInt(KEY_MAX_ACTIVE_SLOTS, 2)));
+        autoCleanOnSwitch = p.getBoolean(KEY_AUTO_CLEAN_ON_SWITCH, true);
+        perAccountCacheLimitMb = p.getInt(KEY_PER_ACCOUNT_CACHE_MB, 100);
+        globalCacheLimitMb = p.getInt(KEY_GLOBAL_CACHE_MB, 500);
+        autoCleanMaxAgeDays = p.getInt(KEY_AUTO_CLEAN_MAX_AGE_DAYS, 3);
+        lowRamMode = p.getBoolean(KEY_LOW_RAM_MODE, true);
+        blockSponsoredAds = p.getBoolean(KEY_BLOCK_SPONSORED_ADS, true);
+        hidePremiumUpsells = p.getBoolean(KEY_HIDE_PREMIUM_UPSELLS, true);
+        ghostReadMode = p.getBoolean(KEY_GHOST_READ_MODE, false);
+        hideTypingStatus = p.getBoolean(KEY_HIDE_TYPING_STATUS, false);
+        anonymousStories = p.getBoolean(KEY_ANONYMOUS_STORIES, false);
+        keepDeletedMessages = p.getBoolean(KEY_KEEP_DELETED_MESSAGES, true);
+        downloadSpeedBoost = p.getBoolean(KEY_DOWNLOAD_SPEED_BOOST, true);
+        freeTranslation = p.getBoolean(KEY_FREE_TRANSLATION, true);
+        forceLightTheme = p.getBoolean(KEY_FORCE_LIGHT_THEME, true);
+        confirmBeforeCalls = p.getBoolean(KEY_CONFIRM_BEFORE_CALLS, true);
+        hidePhoneNumber = p.getBoolean(KEY_HIDE_PHONE_NUMBER, false);
+        showIdAndDc = p.getBoolean(KEY_SHOW_ID_AND_DC, true);
+        hideStoriesBar = p.getBoolean(KEY_HIDE_STORIES_BAR, false);
+        disableAttachCamera = p.getBoolean(KEY_DISABLE_ATTACH_CAMERA, true);
+        disableNextChannelSwipe = p.getBoolean(KEY_DISABLE_NEXT_CHANNEL, true);
+        exactTimestampsSeconds = p.getBoolean(KEY_EXACT_TIMESTAMPS, false);
+        disableTrendingStickers = p.getBoolean(KEY_DISABLE_TRENDING_STICKERS, true);
+        skipUndoDelay = p.getBoolean(KEY_SKIP_UNDO_DELAY, false);
+        loaded = true;
+    }
+
+    public static void ensureLoaded() {
+        if (!loaded) {
+            load(ApplicationLoader.applicationContext);
+        }
+    }
+
+    public static void setInt(String key, int value) {
+        SharedPreferences p = getPrefs(null);
+        if (p != null) {
+            p.edit().putInt(key, value).apply();
+        }
+        switch (key) {
+            case KEY_MAX_ACTIVE_SLOTS:
+                maxActiveSlots = Math.max(1, Math.min(2, value));
+                break;
+            case KEY_PER_ACCOUNT_CACHE_MB:
+                perAccountCacheLimitMb = value;
+                break;
+            case KEY_GLOBAL_CACHE_MB:
+                globalCacheLimitMb = value;
+                break;
+            case KEY_AUTO_CLEAN_MAX_AGE_DAYS:
+                autoCleanMaxAgeDays = value;
+                break;
+        }
+    }
+
+    public static void setBoolean(String key, boolean value) {
+        SharedPreferences p = getPrefs(null);
+        if (p != null) {
+            p.edit().putBoolean(key, value).apply();
+        }
+        switch (key) {
+            case KEY_AUTO_CLEAN_ON_SWITCH:
+                autoCleanOnSwitch = value;
+                break;
+            case KEY_LOW_RAM_MODE:
+                lowRamMode = value;
+                break;
+            case KEY_BLOCK_SPONSORED_ADS:
+                blockSponsoredAds = value;
+                break;
+            case KEY_HIDE_PREMIUM_UPSELLS:
+                hidePremiumUpsells = value;
+                break;
+            case KEY_GHOST_READ_MODE:
+                ghostReadMode = value;
+                break;
+            case KEY_HIDE_TYPING_STATUS:
+                hideTypingStatus = value;
+                break;
+            case KEY_ANONYMOUS_STORIES:
+                anonymousStories = value;
+                break;
+            case KEY_KEEP_DELETED_MESSAGES:
+                keepDeletedMessages = value;
+                break;
+            case KEY_DOWNLOAD_SPEED_BOOST:
+                downloadSpeedBoost = value;
+                break;
+            case KEY_FREE_TRANSLATION:
+                freeTranslation = value;
+                break;
+            case KEY_FORCE_LIGHT_THEME:
+                forceLightTheme = value;
+                break;
+            case KEY_CONFIRM_BEFORE_CALLS:
+                confirmBeforeCalls = value;
+                break;
+            case KEY_HIDE_PHONE_NUMBER:
+                hidePhoneNumber = value;
+                break;
+            case KEY_SHOW_ID_AND_DC:
+                showIdAndDc = value;
+                break;
+            case KEY_HIDE_STORIES_BAR:
+                hideStoriesBar = value;
+                break;
+            case KEY_DISABLE_ATTACH_CAMERA:
+                disableAttachCamera = value;
+                break;
+            case KEY_DISABLE_NEXT_CHANNEL:
+                disableNextChannelSwipe = value;
+                break;
+            case KEY_EXACT_TIMESTAMPS:
+                exactTimestampsSeconds = value;
+                break;
+            case KEY_DISABLE_TRENDING_STICKERS:
+                disableTrendingStickers = value;
+                break;
+            case KEY_SKIP_UNDO_DELAY:
+                skipUndoDelay = value;
+                break;
+        }
+    }
+
+    public static long getLastAutoCleanMs(Context ctx) {
+        SharedPreferences p = getPrefs(ctx);
+        return p != null ? p.getLong(KEY_LAST_AUTO_CLEAN_MS, 0L) : 0L;
+    }
+
+    public static void recordCleanup(Context ctx, long freedBytes) {
+        SharedPreferences p = getPrefs(ctx);
+        if (p != null) {
+            long prev = p.getLong(KEY_TOTAL_CLEANED_BYTES, 0L);
+            p.edit()
+                .putLong(KEY_LAST_AUTO_CLEAN_MS, System.currentTimeMillis())
+                .putLong(KEY_TOTAL_CLEANED_BYTES, prev + Math.max(0L, freedBytes))
+                .apply();
+        }
+    }
+
+    public static long getTotalCleanedBytes(Context ctx) {
+        SharedPreferences p = getPrefs(ctx);
+        return p != null ? p.getLong(KEY_TOTAL_CLEANED_BYTES, 0L) : 0L;
+    }
+}

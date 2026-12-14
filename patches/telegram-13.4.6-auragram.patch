@@ -1,0 +1,1098 @@
+diff --git a/TMessagesProj/build.gradle b/TMessagesProj/build.gradle
+index 1bbc8b8..13b7d38 100644
+--- a/TMessagesProj/build.gradle
++++ b/TMessagesProj/build.gradle
+@@ -129,14 +129,8 @@ dependencies {
+ android {
+     compileSdk 36
+     buildToolsVersion '36.0.0'
+-    ndkVersion "27.2.12479018"
+ 
+-
+-    externalNativeBuild {
+-        cmake {
+-            path 'jni/CMakeLists.txt'
+-        }
+-    }
++    // Native C++ libraries (libtmessages.49.so, libtwidget.so) are prebuilt from official Telegram 13.4.6 APK in src/main/jniLibs/
+ 
+     // IWidgetEngine: the widget engine's isolated process (WidgetEngineService).
+     buildFeatures {
+@@ -162,13 +156,9 @@ android {
+ 
+         multiDexEnabled true
+ 
+-        externalNativeBuild {
+-            cmake {
+-                version '3.22.1'
+-                arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23' //, '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+-                targets 'tmessages.49', 'twidget'
+-            }
+-        }
++        def auraEnv = getAuraEnv()
++        buildConfigField "int", "AURAGRAM_API_ID", auraEnv.getOrDefault("TELEGRAM_API_ID", "4")
++        buildConfigField "String", "AURAGRAM_API_HASH", "\"" + auraEnv.getOrDefault("TELEGRAM_API_HASH", "014b35b6184100b085b0d0572f9b5103") + "\""
+     }
+ 
+     buildTypes {
+@@ -255,6 +245,21 @@ android {
+ }
+ 
+ 
++def getAuraEnv() {
++    def envMap = [:]
++    def envFile = new File(rootProject.projectDir.parentFile, ".env")
++    if (envFile.exists()) {
++        envFile.eachLine { line ->
++            def trimmed = line.trim()
++            if (trimmed && !trimmed.startsWith("#") && trimmed.contains("=")) {
++                def idx = trimmed.indexOf("=")
++                envMap[trimmed.substring(0, idx).trim()] = trimmed.substring(idx + 1).trim()
++            }
++        }
++    }
++    return envMap
++}
++
+ def getProps(String propName) {
+     def propsFile = rootProject.file('local.properties')
+     if (propsFile.exists()) {
+diff --git a/TMessagesProj/google-services.json b/TMessagesProj/google-services.json
+index 640e841..5f03e29 100644
+--- a/TMessagesProj/google-services.json
++++ b/TMessagesProj/google-services.json
+@@ -10,7 +10,7 @@
+       "client_info": {
+         "mobilesdk_app_id": "1:760348033671:android:f6afd7b67eae3860",
+         "android_client_info": {
+-          "package_name": "org.telegram.messenger"
++          "package_name": "org.auragram.messenger"
+         }
+       },
+       "oauth_client": [
+diff --git a/TMessagesProj/src/main/AndroidManifest.xml b/TMessagesProj/src/main/AndroidManifest.xml
+index b5f91de..6c6f7c5 100644
+--- a/TMessagesProj/src/main/AndroidManifest.xml
++++ b/TMessagesProj/src/main/AndroidManifest.xml
+@@ -743,6 +743,13 @@
+             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+             android:value="org.telegram.messenger.chromecast.ChromecastOptionsProvider" />
+ 
++        <activity
++            android:name="org.auragram.AuraSwapActivity"
++            android:process=":swap"
++            android:exported="false"
++            android:excludeFromRecents="true"
++            android:theme="@android:style/Theme.Light.NoTitleBar" />
++
+     </application>
+ 
+ </manifest>
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java b/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
+index 6898ab9..4c1b83d 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
+@@ -277,11 +277,14 @@ public class ApplicationLoader extends Application {
+             DownloadController.getInstance(a);
+         }
+         BillingController.getInstance().startConnection();
+-        // HTML widgets: the isolated engine's process up front, after the app's own start, so that a widget's first
+-        // frame does not wait for it.
++        // HTML widgets: skip eager prewarm in AuraGram Low-RAM mode to save 40-80 MB idle RAM.
+         AndroidUtilities.runOnUIThread(() -> Utilities.globalQueue.postRunnable(() -> {
+-            org.telegram.utils.twidget.WidgetSandboxSession.prewarmEngine(applicationContext);
+-            org.telegram.ui.Dictation.DictationLid.ensureOnStartup(applicationContext);
++            if (!org.auragram.AuraConfig.lowRamMode) {
++                org.telegram.utils.twidget.WidgetSandboxSession.prewarmEngine(applicationContext);
++                org.telegram.ui.Dictation.DictationLid.ensureOnStartup(applicationContext);
++            }
++            org.auragram.AuraVaultManager.syncActiveSlotsFromLive(applicationContext);
++            org.auragram.AuraCacheManager.scheduleAutoCleanupAsync(applicationContext, false);
+         }), 3000);
+     }
+ 
+@@ -300,11 +303,32 @@ public class ApplicationLoader extends Application {
+ 
+         super.onCreate();
+ 
++        // AuraGram dedicated :swap process must not initialize Telegram engines or open DBs
++        try {
++            String procName = null;
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
++                procName = android.app.Application.getProcessName();
++            } else {
++                java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader("/proc/self/cmdline"));
++                procName = br.readLine();
++                br.close();
++                if (procName != null) procName = procName.trim();
++            }
++            if (procName != null && procName.endsWith(":swap")) {
++                return;
++            }
++        } catch (Throwable ignore) {
++        }
++
+         // The widget engine's isolated process has no files, network or accounts: none of the client starts there.
+         if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()) {
+             return;
+         }
+ 
++        // AuraGram: load config and execute any pending atomic Vault swap BEFORE Telegram opens SQLite/tgnet
++        org.auragram.AuraConfig.load(applicationContext != null ? applicationContext : this);
++        org.auragram.AuraVaultManager.processPendingSwapSync(applicationContext != null ? applicationContext : this);
++
+         // AndroidUtilities must be initialized before FileLog
+         final String helloWorld = AndroidUtilities.getHelloWorld();
+ 
+@@ -353,6 +377,10 @@ public class ApplicationLoader extends Application {
+                 if (wasInBackground) {
+                     ensureCurrentNetworkGet(true);
+                     SimBindController.onAppForeground();
++                    Utilities.globalQueue.postRunnable(() -> {
++                        org.auragram.AuraVaultManager.syncActiveSlotsFromLive(applicationContext);
++                        org.auragram.AuraCacheManager.scheduleAutoCleanupAsync(applicationContext, false);
++                    });
+                 }
+             }
+ 
+@@ -362,6 +390,12 @@ public class ApplicationLoader extends Application {
+                 super.onActivityStopped(activity);
+                 if (!wasInBackground && isBackground()) {
+                     SimBindController.onAppBackground();
++                    if (org.auragram.AuraConfig.lowRamMode) {
++                        try {
++                            ImageLoader.getInstance().clearMemory();
++                        } catch (Throwable ignore) {
++                        }
++                    }
+                 }
+             }
+         };
+@@ -408,6 +442,17 @@ public class ApplicationLoader extends Application {
+         }
+     }
+ 
++    @Override
++    public void onTrimMemory(int level) {
++        super.onTrimMemory(level);
++        if (org.auragram.AuraConfig.lowRamMode && level >= TRIM_MEMORY_UI_HIDDEN) {
++            try {
++                ImageLoader.getInstance().clearMemory();
++            } catch (Throwable ignore) {
++            }
++        }
++    }
++
+     @Override
+     public void onConfigurationChanged(Configuration newConfig) {
+         super.onConfigurationChanged(newConfig);
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java b/TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
+index c4a3632..6cdc295 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
+@@ -22,27 +22,27 @@ public class BuildVars {
+     public static boolean LOGS_ENABLED = BuildConfig.DEBUG_VERSION;
+     public static boolean DEBUG_PRIVATE_VERSION = BuildConfig.DEBUG_PRIVATE_VERSION;
+     public static boolean USE_CLOUD_STRINGS = true;
+-    public static boolean CHECK_UPDATES = true;
++    public static boolean CHECK_UPDATES = false;
+     public static boolean NO_SCOPED_STORAGE = Build.VERSION.SDK_INT <= 29;
+     public static String BUILD_VERSION_STRING = BuildConfig.BUILD_VERSION_STRING;
+ 
+-    public static int APP_ID = 4;
+-    public static String APP_HASH = "014b35b6184100b085b0d0572f9b5103";
++    public static int APP_ID = BuildConfig.AURAGRAM_API_ID;
++    public static String APP_HASH = BuildConfig.AURAGRAM_API_HASH;
+ 
+     // SafetyNet key for Google Identity SDK, set it to empty to disable
+-    public static String SAFETYNET_KEY = "AIzaSyDqt8P-7F7CPCseMkOiVRgb1LY8RN1bvH8";
+-    public static String PLAYSTORE_APP_URL = "https://play.google.com/store/apps/details?id=org.telegram.messenger";
+-    public static String HUAWEI_STORE_URL = "https://appgallery.huawei.com/app/C101184875";
+-    public static String GOOGLE_AUTH_CLIENT_ID = "760348033671-81kmi3pi84p11ub8hp9a1funsv0rn2p9.apps.googleusercontent.com";
++    public static String SAFETYNET_KEY = "";
++    public static String PLAYSTORE_APP_URL = "";
++    public static String HUAWEI_STORE_URL = "";
++    public static String GOOGLE_AUTH_CLIENT_ID = "";
+ 
+-    public static String HUAWEI_APP_ID = "101184875";
++    public static String HUAWEI_APP_ID = "";
+ 
+-    // You can use this flag to disable Google Play Billing (If you're making fork and want it to be in Google Play)
+-    public static boolean IS_BILLING_UNAVAILABLE = false;
++    // Disable Google Play Billing for standalone personal client
++    public static boolean IS_BILLING_UNAVAILABLE = true;
+ 
+-    // works only on official app ids, disable on your forks
+-    public static boolean SUPPORTS_PASSKEYS = true;
+-    public static boolean SUPPORTS_FPNV = true;
++    // works only on official app ids, disable on forks
++    public static boolean SUPPORTS_PASSKEYS = false;
++    public static boolean SUPPORTS_FPNV = false;
+ 
+     static {
+         if (ApplicationLoader.applicationContext != null) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoadOperation.java b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoadOperation.java
+index 2006a96..744f9aa 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoadOperation.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoadOperation.java
+@@ -299,7 +299,7 @@ public class FileLoadOperation {
+     }
+ 
+     private void updateParams() {
+-        if ((preloadPrefixSize > 0 || MessagesController.getInstance(currentAccount).config.getfileExperimentalParams.get()) && !forceSmallChunk) {
++        if ((org.auragram.AuraConfig.downloadSpeedBoost || preloadPrefixSize > 0 || MessagesController.getInstance(currentAccount).config.getfileExperimentalParams.get()) && !forceSmallChunk) {
+             downloadChunkSizeBig = 1024 * 512;
+             maxDownloadRequests = 8;
+             maxDownloadRequestsBig = 8;
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
+index ad8d00a..a0af0e6 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
+@@ -258,10 +258,18 @@ public class FileLoader extends BaseController {
+     }
+ 
+     public static File checkDirectory(int type) {
++        File isolated = org.auragram.AuraCacheManager.getIsolatedDirectory(ApplicationLoader.applicationContext, UserConfig.selectedAccount, type);
++        if (isolated != null) {
++            return isolated;
++        }
+         return mediaDirs.get(type);
+     }
+ 
+     public static File getDirectory(int type) {
++        File isolated = org.auragram.AuraCacheManager.getIsolatedDirectory(ApplicationLoader.applicationContext, UserConfig.selectedAccount, type);
++        if (isolated != null) {
++            return isolated;
++        }
+         File dir = mediaDirs.get(type);
+         if (dir == null && type != FileLoader.MEDIA_DIR_CACHE) {
+             dir = mediaDirs.get(FileLoader.MEDIA_DIR_CACHE);
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/ImageLoader.java b/TMessagesProj/src/main/java/org/telegram/messenger/ImageLoader.java
+index 082cd9d..840caf6 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/ImageLoader.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/ImageLoader.java
+@@ -2119,13 +2119,18 @@ public class ImageLoader {
+         thumbGeneratingQueue.setPriority(Thread.MIN_PRIORITY);
+ 
+         int memoryClass = ((ActivityManager) ApplicationLoader.applicationContext.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryClass();
++        org.auragram.AuraConfig.ensureLoaded();
+         int maxSize;
+-        if (canForce8888 = memoryClass >= 192) {
++        if (org.auragram.AuraConfig.lowRamMode) {
++            canForce8888 = false;
++            maxSize = 14;
++        } else if (canForce8888 = memoryClass >= 192) {
+             maxSize = 30;
+         } else {
+             maxSize = 15;
+         }
+-        int cacheSize = DEBUG_MODE ? 1 : Math.min(maxSize, memoryClass / 7) * 1024 * 1024;
++        int divisor = org.auragram.AuraConfig.lowRamMode ? 12 : 7;
++        int cacheSize = DEBUG_MODE ? 1 : Math.min(maxSize, Math.max(8, memoryClass / divisor)) * 1024 * 1024;
+ 
+         int commonCacheSize =  DEBUG_MODE ? 1 : (int) (cacheSize * 0.8f);
+         int smallImagesCacheSize =   DEBUG_MODE ? 1 : (int) (cacheSize * 0.2f);
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/LocaleController.java b/TMessagesProj/src/main/java/org/telegram/messenger/LocaleController.java
+index fae1442..b5e0bcc 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/LocaleController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/LocaleController.java
+@@ -82,6 +82,9 @@ public class LocaleController {
+ 
+     private volatile FastDateFormat formatterDay;
+     public FastDateFormat getFormatterDay() {
++        if (org.auragram.AuraConfig.exactTimestampsSeconds) {
++            return getFormatterDayWithSeconds();
++        }
+         if (formatterDay == null) {
+             synchronized (this) {
+                 if (formatterDay == null) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MediaDataController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MediaDataController.java
+index 2750d4c..f35b020 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MediaDataController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MediaDataController.java
+@@ -2271,6 +2271,9 @@ public class MediaDataController extends BaseController {
+     }
+ 
+     public void loadFeaturedStickers(boolean emoji, boolean cache) {
++        if (org.auragram.AuraConfig.disableTrendingStickers) {
++            return;
++        }
+         if (loadingFeaturedStickers[emoji ? 1 : 0]) {
+             return;
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+index 5e8a3a7..47bc123 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+@@ -9544,6 +9544,9 @@ public class MessagesController extends BaseController implements NotificationCe
+                 }
+             }
+         }
++        if (org.auragram.AuraConfig.hideTypingStatus) {
++            return false;
++        }
+         LongSparseArray<LongSparseArray<Boolean>> dialogs = sendingTypings[action];
+         if (dialogs == null) {
+             dialogs = sendingTypings[action] = new LongSparseArray<>();
+@@ -12841,6 +12844,9 @@ public class MessagesController extends BaseController implements NotificationCe
+     }
+ 
+     public void markDialogAsRead(long dialogId, int maxPositiveId, int maxNegativeId, int maxDate, boolean popup, long threadId, int countDiff, boolean readNow, int scheduledCount) {
++        if (org.auragram.AuraConfig.ghostReadMode) {
++            return;
++        }
+         boolean createReadTask;
+ 
+         if (threadId != 0) {
+@@ -19904,6 +19910,9 @@ public class MessagesController extends BaseController implements NotificationCe
+     }
+ 
+     public SponsoredMessagesInfo getSponsoredMessages(long dialogId) {
++        if (org.auragram.AuraConfig.blockSponsoredAds) {
++            return null;
++        }
+         SponsoredMessagesInfo info = sponsoredMessages.get(dialogId);
+         if (info != null && (info.loading || Math.abs(SystemClock.elapsedRealtime() - info.loadTime) <= 5 * 60 * 1000)) {
+             return info;
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
+index f6c12ca..a7fd317 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
+@@ -15465,6 +15465,9 @@ public class MessagesStorage extends BaseController {
+     }
+ 
+     private ArrayList<Long> markMessagesAsDeletedInternal(long dialogId, ArrayList<Integer> messages, boolean deleteFiles, int mode, int threadMessageId) {
++        if (org.auragram.AuraConfig.keepDeletedMessages && mode == 0) {
++            return new ArrayList<>();
++        }
+         SQLiteCursor cursor = null;
+         SQLitePreparedStatement state = null;
+         try {
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/TranslateController.java b/TMessagesProj/src/main/java/org/telegram/messenger/TranslateController.java
+index 6e43132..52648cd 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/TranslateController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/TranslateController.java
+@@ -91,7 +91,7 @@ public class TranslateController extends BaseController {
+     }
+ 
+     public boolean isFeatureAvailable() {
+-        return isChatTranslateEnabled() && UserConfig.getInstance(currentAccount).isPremium();
++        return isChatTranslateEnabled() && (org.auragram.AuraConfig.freeTranslation || UserConfig.getInstance(currentAccount).isPremium());
+     }
+ 
+     public boolean isFeatureAvailable(long dialogId) {
+@@ -100,6 +100,7 @@ public class TranslateController extends BaseController {
+         }
+         final TLRPC.Chat chat = getMessagesController().getChat(-dialogId);
+         return (
++            org.auragram.AuraConfig.freeTranslation ||
+             UserConfig.getInstance(currentAccount).isPremium() ||
+             chat != null && chat.autotranslation
+         );
+@@ -284,7 +285,7 @@ public class TranslateController extends BaseController {
+             newsTranslations.put(dialogId + "_" + m.id, t);
+         }
+         android.util.Log.d("NEWSTR", "premium=" + getUserConfig().isPremium() + " chatTr=" + isChatTranslateEnabled() + " avail=" + isFeatureAvailable(dialogId) + " hasSetting=" + translatingDialogs.indexOfKey(dialogId) + " hidden=" + isTranslateDialogHidden(dialogId) + " restricted=" + isLanguageRestricted(from) + " chatTo=" + getDialogTranslateTo(dialogId));
+-        if (!getUserConfig().isPremium() || !isChatTranslateEnabled() || !isFeatureAvailable(dialogId)) return;
++        if ((!org.auragram.AuraConfig.freeTranslation && !getUserConfig().isPremium()) || !isChatTranslateEnabled() || !isFeatureAvailable(dialogId)) return;
+         if (translatingDialogs.indexOfKey(dialogId) >= 0 || isTranslateDialogHidden(dialogId) || isLanguageRestricted(from)) return;
+         synchronized (this) {
+             translatableDialogs.add(dialogId);
+@@ -1266,7 +1267,7 @@ public class TranslateController extends BaseController {
+                         for (int i = 0; i < count; ++i) {
+                             callbacks.get(i).run(isTranscription, ids.get(i), TranslateAlert2.preprocess(texts.get(i), translated.get(i)), toLanguage);
+                         }
+-                    } else if (err != null && "TRANSLATIONS_DISABLED_ALT".equalsIgnoreCase(err.text)) {
++                    } else if (err != null && ("TRANSLATIONS_DISABLED_ALT".equalsIgnoreCase(err.text) || org.auragram.AuraConfig.freeTranslation)) {
+                         for (int i = 0; i < ids.size(); ++i) {
+                             final int id = ids.get(i);
+                             final Utilities.Callback4<Boolean, Integer, TLRPC.TL_textWithEntities, String> _callback = callbacks.get(i);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java b/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java
+index 9a79225..8c2186c 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java
+@@ -3712,7 +3712,7 @@ public class Theme {
+                 new int[]    {          0,                             52,                            46,                            57,                            45,                            64,                            52,                            35,                            36,                            41,                            50,                            50,                            35,                            38,                            37,                            30 }
+                 );
+         sortAccents(themeInfo);
+-        themes.add(currentDayTheme = defaultTheme = themeInfo);
++        themes.add(themeInfo);
+         themesDict.put("Blue", themeInfo);
+ 
+         themeInfo = new ThemeInfo();
+@@ -3767,24 +3767,26 @@ public class Theme {
+         themeInfo.name = "Day";
+         themeInfo.assetName = "day.attheme";
+         themeInfo.previewBackgroundColor = 0xffffffff;
+-        themeInfo.previewInColor = 0xffebeef4;
+-        themeInfo.previewOutColor = 0xff7cb2fe;
+-        themeInfo.sortIndex = 2;
++        themeInfo.previewInColor = 0xffedf3fa;
++        themeInfo.previewOutColor = 0xff2b88e8;
++        themeInfo.firstAccentIsDefault = true;
++        themeInfo.currentAccentId = DEFALT_THEME_ACCENT_ID;
++        themeInfo.sortIndex = 0;
+         themeInfo.setAccentColorOptions(
+-                new int[]    { 0xFF56A2C9, 0xFFCC6E83, 0xFFD08E47, 0xFFCC6462, 0xFF867CD2, 0xFF4C91DF, 0xFF57B4D9, 0xFF54B169, 0xFFD9BF3F, 0xFFCC6462, 0xFFCC6E83, 0xFF9B7BD2, 0xFFD79144, 0xFF7B88AB },
+-                new int[]    { 0xFF6580DC, 0xFF6C6DD2, 0xFFCB5481, 0xFFC34A4A, 0xFF5C8EDF, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },
+-                new int[]    { 0xFF3EC1D6, 0xFFC86994, 0xFFDBA12F, 0xFFD08E3B, 0xFF51B5CB, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },
++                new int[]    { 0xFF2684E8, 0xFF1F9D7A, 0xFF56A2C9, 0xFF54B169, 0xFF867CD2, 0xFF4C91DF, 0xFF57B4D9, 0xFFCC6E83, 0xFFD08E47, 0xFFCC6462, 0xFFD9BF3F, 0xFF9B7BD2, 0xFFD79144, 0xFF7B88AB },
++                new int[]    { 0xFF2B88E8, 0xFF1F9D7A, 0xFF6580DC, 0xFF6C6DD2, 0xFF5C8EDF, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },
++                new int[]    { 0xFF4FB6F5, 0xFF39C09A, 0xFF3EC1D6, 0xFFC86994, 0xFF51B5CB, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },
+                 new int[]    { 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },
+                 new int[]    { 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },
+                 null,
+                 null,
+-                new int[]    {          9,         10,         11,         12,         13,          0,          1,          2,          3,          4,          5,          6,          7,          8 },
++                new int[]    {         99,          9,         10,         11,         12,          0,          1,          2,          3,          4,          5,          6,          7,          8 },
+                 new String[] {         "",         "",         "",         "",         "",         "",         "",         "",         "",         "",         "",         "",         "",         "" },
+                 new int[]    {          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0 },
+                 new int[]    {          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0,          0 }
+                 );
+         sortAccents(themeInfo);
+-        themes.add(themeInfo);
++        themes.add(currentDayTheme = defaultTheme = themeInfo);
+         themesDict.put("Day", themeInfo);
+ 
+         themeInfo = new ThemeInfo();
+@@ -4050,7 +4052,7 @@ public class Theme {
+                 oldEditorNew.commit();
+             }
+ 
+-            selectedAutoNightType = preferences.getInt("selectedAutoNightType", Build.VERSION.SDK_INT >= 29 ? AUTO_NIGHT_TYPE_SYSTEM : AUTO_NIGHT_TYPE_NONE);
++            selectedAutoNightType = preferences.getInt("selectedAutoNightType", AUTO_NIGHT_TYPE_NONE);
+             autoNightScheduleByLocation = preferences.getBoolean("autoNightScheduleByLocation", false);
+             autoNightBrighnessThreshold = preferences.getFloat("autoNightBrighnessThreshold", 0.25f);
+             autoNightDayStartTime = preferences.getInt("autoNightDayStartTime", 22 * 60);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+index 64cc01d..133578e 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -6853,7 +6853,7 @@ public class ChatActivity extends BaseFragment implements
+                 if (!foundTopView) {
+                     scrolled = super.scrollVerticallyBy(dy, recycler, state);
+                 }
+-                final boolean allowPullingDownScroll = !isInPollAddOptionMode() && !hasSelectedMessages();
++                final boolean allowPullingDownScroll = !org.auragram.AuraConfig.disableNextChannelSwipe && !isInPollAddOptionMode() && !hasSelectedMessages();
+                 if (allowPullingDownScroll && dy > 0 && scrolled == 0 && (ChatObject.isChannel(currentChat) && !currentChat.megagroup || isTopic && !UserObject.isBotForum(currentUser)) && chatMode != MODE_SAVED && chatMode != MODE_WELCOME_MESSAGES && chatMode != MODE_SCHEDULED && chatListView.getScrollState() == RecyclerView.SCROLL_STATE_DRAGGING && !chatListView.isFastScrollAnimationRunning() && !chatListView.isMultiselect() && !isReport()) {
+                     if (pullingDownOffset == 0 && pullingDownDrawable != null) {
+                         if (nextChannels != null && !nextChannels.isEmpty()) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertPhotoLayout.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertPhotoLayout.java
+index 358e4c4..e4136f3 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertPhotoLayout.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertPhotoLayout.java
+@@ -2829,6 +2829,9 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
+     }
+ 
+     public void showCamera() {
++        if (org.auragram.AuraConfig.disableAttachCamera) {
++            return;
++        }
+         if (parentAlert.paused || !mediaEnabled || !CameraView.isCameraAllowed()) {
+             return;
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/UndoView.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/UndoView.java
+index 808ce32..1f7a3b0 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/UndoView.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/UndoView.java
+@@ -555,7 +555,7 @@ public class UndoView extends FrameLayout implements Theme.Colorable {
+         currentDialogIds = dialogIds;
+         long did = dialogIds.get(0);
+         currentAction = action;
+-        timeLeft = 5000;
++        timeLeft = org.auragram.AuraConfig.skipUndoDelay ? 100 : 5000;
+         currentInfoObject = infoObject;
+         currentInfoObject2 = infoObject2;
+         lastUpdateTime = SystemClock.elapsedRealtime();
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/voip/VoIPHelper.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/voip/VoIPHelper.java
+index cb6f2e2..7848d94 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/voip/VoIPHelper.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/voip/VoIPHelper.java
+@@ -117,6 +117,13 @@ public class VoIPHelper {
+ 			} else {
+ 				activity.requestPermissions(permissions.toArray(new String[0]), videoCall ? 102 : 101);
+ 			}
++		} else if (org.auragram.AuraConfig.confirmBeforeCalls && activity != null) {
++			new AlertDialog.Builder(activity)
++				.setTitle(videoCall ? "Start Video Call" : "Start Voice Call")
++				.setMessage("Call " + org.telegram.messenger.UserObject.getUserName(user) + "?")
++				.setPositiveButton("Call", (d, w) -> initiateCall(user, null, null, videoCall, canVideoCall, false, null, activity, null, accountInstance))
++				.setNegativeButton("Cancel", null)
++				.show();
+ 		} else {
+ 			initiateCall(user, null, null, videoCall, canVideoCall, false, null, activity, null, accountInstance);
+ 		}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+index 52638cf..a99d63d 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+@@ -417,7 +417,28 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
+         instance = this;
+         ApplicationLoader.postInitApplication();
+         AndroidUtilities.checkDisplaySize(this, getResources().getConfiguration());
++        org.json.JSONObject auraBootState = org.auragram.AuraVaultManager.consumeBootState(this);
++        int auraPendingLoginSlot = -1;
++        if (auraBootState != null) {
++            int selSlot = auraBootState.optInt("selectSlot", -1);
++            auraPendingLoginSlot = auraBootState.optInt("openLoginSlot", -1);
++            if (selSlot >= 0 && selSlot < UserConfig.MAX_ACCOUNT_COUNT) {
++                UserConfig.selectedAccount = selSlot;
++                UserConfig.getInstance(0).saveConfig(false);
++            }
++        }
+         currentAccount = UserConfig.selectedAccount;
++        if (auraPendingLoginSlot >= 0 && auraPendingLoginSlot < UserConfig.MAX_ACCOUNT_COUNT) {
++            final int loginSlotFinal = auraPendingLoginSlot;
++            AndroidUtilities.runOnUIThread(() -> {
++                try {
++                    if (!UserConfig.getInstance(loginSlotFinal).isClientActivated()) {
++                        presentFragment(new LoginActivity(loginSlotFinal));
++                    }
++                } catch (Throwable ignore) {
++                }
++            }, 350);
++        }
+         if (BuildVars.DEBUG_VERSION || BuildVars.DEBUG_PRIVATE_VERSION) {
+             registerDebugThemeReceiver();
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/MainTabsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/MainTabsActivity.java
+index ff1bbd6..25fd2d1 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/MainTabsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/MainTabsActivity.java
+@@ -697,28 +697,22 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
+         });
+ 
+         ItemOptions o = ItemOptions.makeOptions(this, button);
+-        if (UserConfig.getActivatedAccountsCount() < UserConfig.MAX_ACCOUNT_COUNT) {
+-            o.add(R.drawable.msg_addbot, getString(R.string.AddAccount), () -> {
+-                int freeAccounts = 0;
+-                Integer availableAccount = null;
+-                for (int a = UserConfig.MAX_ACCOUNT_COUNT - 1; a >= 0; a--) {
+-                    if (!UserConfig.getInstance(a).isClientActivated()) {
+-                        freeAccounts++;
+-                        if (availableAccount == null) {
+-                            availableAccount = a;
+-                        }
+-                    }
+-                }
+-                if (!UserConfig.hasPremiumOnAccounts()) {
+-                    freeAccounts -= (UserConfig.MAX_ACCOUNT_COUNT - UserConfig.MAX_ACCOUNT_DEFAULT_COUNT);
++        o.add(R.drawable.msg_groups, "Account Vault (100+)", () -> presentFragment(new org.auragram.AuraAccountVaultActivity()));
++        o.add(R.drawable.msg_addbot, getString(R.string.AddAccount), () -> {
++            int maxSlots = org.auragram.AuraConfig.maxActiveSlots;
++            Integer availableSlot = null;
++            for (int a = 0; a < Math.min(maxSlots, UserConfig.MAX_ACCOUNT_COUNT); a++) {
++                if (!UserConfig.getInstance(a).isClientActivated()) {
++                    availableSlot = a;
++                    break;
+                 }
+-                if (freeAccounts > 0 && availableAccount != null) {
+-                    presentFragment(new LoginActivity(availableAccount));
+-                } else if (!UserConfig.hasPremiumOnAccounts()) {
+-                    showDialog(new LimitReachedBottomSheet(this, getContext(), TYPE_ACCOUNTS, currentAccount, null));
+-                }
+-            });
+-        }
++            }
++            if (availableSlot != null) {
++                presentFragment(new LoginActivity(availableSlot));
++            } else {
++                presentFragment(new org.auragram.AuraAccountVaultActivity());
++            }
++        });
+ 
+         if (BuildConfig.DEBUG_PRIVATE_VERSION) {
+             o.add(R.drawable.menu_download_round, "Dump Canvas", () -> AndroidUtilities.runOnUIThread(this::dumpCanvas, 1000));
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
+index 9c844fe..d6fef5d 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
+@@ -12582,6 +12582,15 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+                 description.setSpan(new DotDividerSpan(), newString2.length() + 1, newString2.length() + 2, 0);
+                 photoDescriptionText = description;
+             }
++            if (org.auragram.AuraConfig.showIdAndDc && user != null) {
++                StringBuilder idDc = new StringBuilder(newString2 != null ? newString2 : "");
++                if (idDc.length() > 0) idDc.append(" · ");
++                idDc.append("ID ").append(user.id);
++                if (user.photo != null && user.photo.dc_id > 0) {
++                    idDc.append(" · DC").append(user.photo.dc_id);
++                }
++                newString2 = idDc.toString();
++            }
+             profileStatusText = newString2;
+             updateOnlineText(true);
+ 
+@@ -12770,6 +12779,15 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+                 } else {
+                     nameTextView.setLeftDrawable(null);
+                 }
++                if (org.auragram.AuraConfig.showIdAndDc && chat != null) {
++                    StringBuilder idDc = new StringBuilder(profileStatusString != null ? profileStatusString : "");
++                    if (idDc.length() > 0) idDc.append(" · ");
++                    idDc.append("ID ").append(chat.id);
++                    if (chat.photo != null && chat.photo.dc_id > 0) {
++                        idDc.append(" · DC").append(chat.photo.dc_id);
++                    }
++                    profileStatusString = idDc.toString();
++                }
+                 profileStatusText = appendCommunityHiddenRow(profileStatusString);
+                 photoDescriptionText = null;
+                 updateOnlineText(true);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+index 6c90195..4bf864a 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+@@ -529,7 +529,11 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+         titleView.setText(UserObject.getUserName(user));
+         final StringBuilder sb = new StringBuilder();
+         if (user != null) {
+-            sb.append(PhoneFormat.getInstance().format("+" + user.phone));
++            if (org.auragram.AuraConfig.hidePhoneNumber) {
++                sb.append("Phone hidden");
++            } else {
++                sb.append(PhoneFormat.getInstance().format("+" + user.phone));
++            }
+         }
+         final String username = UserObject.getPublicUsername(user);
+         if (username != null) {
+@@ -537,7 +541,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+         }
+         subtitleView.setText(sb);
+ 
+-        versionView.setText(getVersionName());
++        versionView.setText("AuraGram " + BuildVars.BUILD_VERSION_STRING + " · Personal Edition");
+     }
+ 
+ 
+@@ -787,6 +791,14 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+             items.add(UItem.asShadow(null));
+         }
+ 
++        // AuraGram Personal Hub (native Telegram cells, zero emojis)
++        items.add(UItem.asHeader("AuraGram"));
++        int vaultTotal = org.auragram.AuraVaultManager.loadAccounts(getParentActivity() != null ? getParentActivity() : ApplicationLoader.applicationContext).size();
++        items.add(SettingCell.Factory.of(901, IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom, R.drawable.settings_account, "Account Vault", vaultTotal + " accounts · max " + org.auragram.AuraConfig.maxActiveSlots + " active in RAM"));
++        items.add(SettingCell.Factory.of(902, IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom, R.drawable.settings_data, "Cache & Auto-Clean", "Separate per-account cache · Auto-cleanup active"));
++        items.add(SettingCell.Factory.of(903, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_power, "AuraGram Settings", "Low-RAM 4/64 mode, Ad-Free, Privacy & Free Tools"));
++        items.add(UItem.asShadow(null));
++
+         final boolean walletAbove = getConnectionsManager().getCurrentTime() - 1791538462 < 4 * 7 * 24 * 60 * 60;
+         if (walletAbove && getMessagesController().config.walletAvailable.get()) {
+             final GramWallet wallet = GramWallet.getInstance(currentAccount);
+@@ -811,10 +823,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+             items.add(UItem.asShadow(null));
+         }
+ 
+-        if (!getMessagesController().premiumFeaturesBlocked()) {
++        if (!org.auragram.AuraConfig.hidePremiumUpsells && !getMessagesController().premiumFeaturesBlocked()) {
+             items.add(SettingCell.Factory.of(11, 0xFFB659FF, 0xFF617CFF, R.drawable.settings_premium, getString(R.string.TelegramPremium)));
+         }
+-        if (getMessagesController().starsPurchaseAvailable()) {
++        if (!org.auragram.AuraConfig.hidePremiumUpsells && getMessagesController().starsPurchaseAvailable()) {
+             StarsController c = StarsController.getInstance(currentAccount);
+             long balance = c.getBalance().amount;
+             items.add(SettingCell.Factory.of(12, 0xFFEFA612, 0xFFE77512, R.drawable.settings_stars, getString(R.string.TelegramStars), null, c.balanceAvailable() && balance > 0 ? StarsIntroActivity.formatStarsAmount(c.getBalance(), 0.85f, ' ') : ""));
+@@ -825,10 +837,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+             items.add(SettingCell.Factory.of(13, 0xFF1BA4ED, 0xFF1488E1, R.drawable.filled_gram_earnings, getString(R.string.GramEarnings), null, StarsIntroActivity.formatStarsAmount(tonBalance, 0.85f, ' ')));
+         }
+ 
+-        if (!getMessagesController().premiumFeaturesBlocked()) {
++        if (!org.auragram.AuraConfig.hidePremiumUpsells && !getMessagesController().premiumFeaturesBlocked()) {
+             items.add(SettingCell.Factory.of(15, 0xFFF45255, 0xFFDF3955, R.drawable.settings_business, getString(R.string.TelegramBusiness)));
+         }
+-        if (!getMessagesController().premiumPurchaseBlocked()) {
++        if (!org.auragram.AuraConfig.hidePremiumUpsells && !getMessagesController().premiumPurchaseBlocked()) {
+             items.add(SettingCell.Factory.of(16, 0xFFF38B31, 0xFFE26314, R.drawable.settings_gift, getString(R.string.SendAGift)));
+         }
+         if (items.get(items.size() - 1).viewType != UniversalAdapter.VIEW_TYPE_SHADOW)
+@@ -907,6 +919,15 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+             return;
+         }
+         switch (item.id) {
++            case 901:
++                presentSettingFragment(new org.auragram.AuraAccountVaultActivity());
++                break;
++            case 902:
++                presentSettingFragment(new org.auragram.AuraCacheManagerActivity());
++                break;
++            case 903:
++                presentSettingFragment(new org.auragram.AuraSettingsActivity());
++                break;
+             case 1:
+                 presentSettingFragment(new UserInfoActivity());
+                 break;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Stories/StoriesController.java b/TMessagesProj/src/main/java/org/telegram/ui/Stories/StoriesController.java
+index 3e0b6b5..093bb2c 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Stories/StoriesController.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Stories/StoriesController.java
+@@ -281,6 +281,9 @@ public class StoriesController {
+     }
+ 
+     public boolean hasStories() {
++        if (org.auragram.AuraConfig.hideStoriesBar) {
++            return false;
++        }
+         return (dialogListStories != null && dialogListStories.size() > 0) || hasSelfStories();
+     }
+ 
+@@ -1326,6 +1329,9 @@ public class StoriesController {
+     }
+ 
+     public boolean markStoryAsRead(TL_stories.PeerStories userStories, TL_stories.StoryItem storyItem, boolean profile) {
++        if (org.auragram.AuraConfig.anonymousStories) {
++            return false;
++        }
+         if (storyItem == null || userStories == null) {
+             return false;
+         }
+diff --git a/TMessagesProj/src/main/res/drawable/icon_background_sa.xml b/TMessagesProj/src/main/res/drawable/icon_background_sa.xml
+index d3a1ae4..d63a83f 100644
+--- a/TMessagesProj/src/main/res/drawable/icon_background_sa.xml
++++ b/TMessagesProj/src/main/res/drawable/icon_background_sa.xml
+@@ -2,7 +2,8 @@
+ <shape xmlns:android="http://schemas.android.com/apk/res/android">
+     <gradient
+         android:type="linear"
+-        android:angle="90"
+-        android:startColor="#289AD1"
+-        android:endColor="#38AEEB" />
+-</shape>
+\ No newline at end of file
++        android:angle="135"
++        android:startColor="#1C7CE0"
++        android:centerColor="#359CF5"
++        android:endColor="#67C7FF" />
++</shape>
+diff --git a/TMessagesProj/src/main/res/values-ar/strings.xml b/TMessagesProj/src/main/res/values-ar/strings.xml
+index 8b87004..5de93a2 100644
+--- a/TMessagesProj/src/main/res/values-ar/strings.xml
++++ b/TMessagesProj/src/main/res/values-ar/strings.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="AppName">تيليجرام</string>
+-    <string name="AppNameBeta">(Beta) تيليجرام</string>
++    <string name="AppName">AuraGram</string>
++    <string name="AppNameBeta">AuraGram</string>
+     <string name="LanguageName">العربية</string>
+     <string name="English">الإنجليزية</string>
+     <string name="LanguageNameInEnglish">Arabic</string>
+diff --git a/TMessagesProj/src/main/res/values-de/strings.xml b/TMessagesProj/src/main/res/values-de/strings.xml
+index 9054784..e406e17 100644
+--- a/TMessagesProj/src/main/res/values-de/strings.xml
++++ b/TMessagesProj/src/main/res/values-de/strings.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="AppName">Telegram</string>
+-    <string name="AppNameBeta">Telegram Beta</string>
++    <string name="AppName">AuraGram</string>
++    <string name="AppNameBeta">AuraGram</string>
+     <string name="LanguageName">Deutsch</string>
+     <string name="English">Englisch</string>
+     <string name="LanguageNameInEnglish">German</string>
+diff --git a/TMessagesProj/src/main/res/values-es/strings.xml b/TMessagesProj/src/main/res/values-es/strings.xml
+index 4779808..0ffe296 100644
+--- a/TMessagesProj/src/main/res/values-es/strings.xml
++++ b/TMessagesProj/src/main/res/values-es/strings.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="AppName">Telegram</string>
+-    <string name="AppNameBeta">Telegram Beta</string>
++    <string name="AppName">AuraGram</string>
++    <string name="AppNameBeta">AuraGram</string>
+     <string name="LanguageName">Español</string>
+     <string name="English">Inglés</string>
+     <string name="LanguageNameInEnglish">Spanish</string>
+diff --git a/TMessagesProj/src/main/res/values-it/strings.xml b/TMessagesProj/src/main/res/values-it/strings.xml
+index 3e7688d..41e91da 100644
+--- a/TMessagesProj/src/main/res/values-it/strings.xml
++++ b/TMessagesProj/src/main/res/values-it/strings.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="AppName">Telegram</string>
+-    <string name="AppNameBeta">Telegram Beta</string>
++    <string name="AppName">AuraGram</string>
++    <string name="AppNameBeta">AuraGram</string>
+     <string name="LanguageName">Italiano</string>
+     <string name="English">Inglese</string>
+     <string name="LanguageNameInEnglish">Italian</string>
+diff --git a/TMessagesProj/src/main/res/values-ko/strings.xml b/TMessagesProj/src/main/res/values-ko/strings.xml
+index 6f75e2e..a05d212 100644
+--- a/TMessagesProj/src/main/res/values-ko/strings.xml
++++ b/TMessagesProj/src/main/res/values-ko/strings.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="AppName">텔레그램</string>
+-    <string name="AppNameBeta">텔레그램</string>
++    <string name="AppName">AuraGram</string>
++    <string name="AppNameBeta">AuraGram</string>
+     <string name="LanguageName">한국어</string>
+     <string name="English">영어</string>
+     <string name="LanguageNameInEnglish">한국어</string>
+diff --git a/TMessagesProj/src/main/res/values-night/styles.xml b/TMessagesProj/src/main/res/values-night/styles.xml
+index e5a85d9..bfaddbc 100644
+--- a/TMessagesProj/src/main/res/values-night/styles.xml
++++ b/TMessagesProj/src/main/res/values-night/styles.xml
+@@ -11,24 +11,24 @@
+ 
+     <!--THEMES-->
+ 
+-    <style name="Theme.TMessages.Start" parent="Theme.AppCompat.DayNight">
++    <style name="Theme.TMessages.Start" parent="Theme.AppCompat.Light">
+         <item name="android:windowActionBar">false</item>
+         <item name="android:windowNoTitle">true</item>
+         <item name="android:actionBarStyle">@style/ActionBar.Transparent.TMessages.Start</item>
+-        <item name="android:colorBackground">#1f2732</item>
+-        <item name="android:windowBackground">#1f2732</item>
++        <item name="android:colorBackground">#ffffff</item>
++        <item name="android:windowBackground">#ffffff</item>
+         <item name="android:windowContentOverlay">@null</item>
+-        <item name="android:colorPrimaryDark">#1c242e</item>
+-        <item name="android:colorPrimary">#232d3a</item>
+-        <item name="android:navigationBarColor">#000000</item>
++        <item name="android:colorPrimaryDark">#1E72CE</item>
++        <item name="android:colorPrimary">#2684E8</item>
++        <item name="android:navigationBarColor">#ffffff</item>
+         <item name="android:forceDarkAllowed">false</item>
+-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/tg_splash_320</item>
++        <item name="android:windowSplashScreenAnimatedIcon">@drawable/auragram_icon_foreground</item>
+         <item name="android:windowSplashScreenAnimationDuration">@integer/splash_screen_duration</item>
+-        <item name="android:windowSplashScreenBackground">#1f2732</item>
++        <item name="android:windowSplashScreenBackground">#ffffff</item>
+     </style>
+ 
+     <style name="ActionBar.Transparent.TMessages.Start" parent="android:style/Widget.Material.Light.ActionBar">
+-        <item name="android:background">#ff232d3a</item>
++        <item name="android:background">#ff2684e8</item>
+         <item name="android:textColor">#ffffff</item>
+         <item name="android:logo">@drawable/transparent</item>
+         <item name="android:title">""</item>
+diff --git a/TMessagesProj/src/main/res/values-nl/strings.xml b/TMessagesProj/src/main/res/values-nl/strings.xml
+index f3df87e..5d4cb7d 100644
+--- a/TMessagesProj/src/main/res/values-nl/strings.xml
++++ b/TMessagesProj/src/main/res/values-nl/strings.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="AppName">Telegram</string>
+-    <string name="AppNameBeta">Telegram-bèta</string>
++    <string name="AppName">AuraGram</string>
++    <string name="AppNameBeta">AuraGram</string>
+     <string name="LanguageName">Nederlands</string>
+     <string name="English">Engels</string>
+     <string name="LanguageNameInEnglish">Dutch</string>
+diff --git a/TMessagesProj/src/main/res/values-pt-rBR/strings.xml b/TMessagesProj/src/main/res/values-pt-rBR/strings.xml
+index 03d0ba3..066d1c1 100644
+--- a/TMessagesProj/src/main/res/values-pt-rBR/strings.xml
++++ b/TMessagesProj/src/main/res/values-pt-rBR/strings.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="AppName">Telegram</string>
+-    <string name="AppNameBeta">Telegram Beta</string>
++    <string name="AppName">AuraGram</string>
++    <string name="AppNameBeta">AuraGram</string>
+     <string name="LanguageName">Português (Brasil)</string>
+     <string name="English">Inglês</string>
+     <string name="LanguageNameInEnglish">Portuguese (Brazil)</string>
+diff --git a/TMessagesProj/src/main/res/values-ru/strings.xml b/TMessagesProj/src/main/res/values-ru/strings.xml
+index 24c5629..0450653 100644
+--- a/TMessagesProj/src/main/res/values-ru/strings.xml
++++ b/TMessagesProj/src/main/res/values-ru/strings.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="AppName">Telegram</string>
+-    <string name="AppNameBeta">Telegram Beta</string>
++    <string name="AppName">AuraGram</string>
++    <string name="AppNameBeta">AuraGram</string>
+     <string name="LanguageName">Русский</string>
+     <string name="English">Английский</string>
+     <string name="LanguageNameInEnglish">Russian</string>
+diff --git a/TMessagesProj/src/main/res/values-uk/strings.xml b/TMessagesProj/src/main/res/values-uk/strings.xml
+index d468344..78dc36e 100644
+--- a/TMessagesProj/src/main/res/values-uk/strings.xml
++++ b/TMessagesProj/src/main/res/values-uk/strings.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="AppName">Telegram</string>
+-    <string name="AppNameBeta">Telegram Beta</string>
++    <string name="AppName">AuraGram</string>
++    <string name="AppNameBeta">AuraGram</string>
+     <string name="LanguageName">Українська</string>
+     <string name="English">Англійська</string>
+     <string name="LanguageNameInEnglish">Ukrainian</string>
+diff --git a/TMessagesProj/src/main/res/values/strings.xml b/TMessagesProj/src/main/res/values/strings.xml
+index da8c1b7..94f9e3e 100644
+--- a/TMessagesProj/src/main/res/values/strings.xml
++++ b/TMessagesProj/src/main/res/values/strings.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="AppName">Telegram</string>
+-    <string name="AppNameBeta">Telegram Beta</string>
++    <string name="AppName">AuraGram</string>
++    <string name="AppNameBeta">AuraGram</string>
+     <string name="LanguageName">English</string>
+     <string name="English">English</string>
+     <string name="LanguageNameInEnglish">English</string>
+diff --git a/TMessagesProj_AppStandalone/build.gradle b/TMessagesProj_AppStandalone/build.gradle
+index 1d54701..9270b82 100644
+--- a/TMessagesProj_AppStandalone/build.gradle
++++ b/TMessagesProj_AppStandalone/build.gradle
+@@ -48,14 +48,14 @@ android {
+ 
+     signingConfigs {
+         debug {
+-            storeFile file("../TMessagesProj/config/release.keystore")
++            storeFile file("../../auragram.keystore")
+             storePassword RELEASE_STORE_PASSWORD
+             keyAlias RELEASE_KEY_ALIAS
+             keyPassword RELEASE_KEY_PASSWORD
+         }
+ 
+         release {
+-            storeFile file("../TMessagesProj/config/release.keystore")
++            storeFile file("../../auragram.keystore")
+             storePassword RELEASE_STORE_PASSWORD
+             keyAlias RELEASE_KEY_ALIAS
+             keyPassword RELEASE_KEY_PASSWORD
+@@ -71,25 +71,21 @@ android {
+     buildTypes {
+         debug {
+             debuggable true
+-            jniDebuggable true
++            jniDebuggable false
+             signingConfig signingConfigs.debug
+-            applicationIdSuffix ".web"
+             minifyEnabled false
+             multiDexEnabled true
+             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), '../TMessagesProj/proguard-rules.pro'
+-            ndk.debugSymbolLevel = 'FULL'
+         }
+         standalone {
+             matchingFallbacks = ['release']
+             debuggable false
+             jniDebuggable false
+             signingConfig signingConfigs.release
+-            applicationIdSuffix ".web"
+-            minifyEnabled true
+-            shrinkResources true
++            minifyEnabled false
++            shrinkResources false
+             multiDexEnabled true
+             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), '../TMessagesProj/proguard-rules.pro'
+-            ndk.debugSymbolLevel = 'FULL'
+         }
+     }
+ 
+@@ -105,7 +101,7 @@ android {
+     productFlavors {
+         afat {
+             ndk {
+-                abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"
++                abiFilters "armeabi-v7a", "arm64-v8a"
+             }
+             sourceSets.standalone {
+                 manifest.srcFile '../TMessagesProj/config/release/AndroidManifest_standalone.xml'
+@@ -119,19 +115,10 @@ android {
+         minSdk 23
+         targetSdk 36
+         versionName APP_VERSION_NAME
+-        ndkVersion "27.2.12479018"
+ 
+         multiDexEnabled true
+ 
+         vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']
+-
+-        externalNativeBuild {
+-            cmake {
+-                version '3.22.1'
+-                arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23' //, '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+-                targets 'tmessages.49', 'twidget'
+-            }
+-        }
+     }
+ 
+     buildFeatures {
+@@ -146,7 +133,7 @@ android {
+ 
+ // Version code digit by flavor and the variant filter are in TelegramBuildAppPlugin.
+ telegramApp {
+-    apkName = "app.apk"
++    apkName = "AuraGram.apk"
+ }
+ 
+ apply plugin: 'com.google.gms.google-services'
+diff --git a/TMessagesProj_AppStandalone/google-services.json b/TMessagesProj_AppStandalone/google-services.json
+index 640e841..4135c26 100644
+--- a/TMessagesProj_AppStandalone/google-services.json
++++ b/TMessagesProj_AppStandalone/google-services.json
+@@ -68,7 +68,7 @@
+       "client_info": {
+         "mobilesdk_app_id": "1:760348033671:android:7396e651423888c3f66e22",
+         "android_client_info": {
+-          "package_name": "org.telegram.messenger.web"
++          "package_name": "org.auragram.messenger"
+         }
+       },
+       "oauth_client": [
+diff --git a/TMessagesProj_AppStandalone/src/main/res/mipmap-anydpi-v26/ic_launcher_sa.xml b/TMessagesProj_AppStandalone/src/main/res/mipmap-anydpi-v26/ic_launcher_sa.xml
+index d352677..b8c3e68 100644
+--- a/TMessagesProj_AppStandalone/src/main/res/mipmap-anydpi-v26/ic_launcher_sa.xml
++++ b/TMessagesProj_AppStandalone/src/main/res/mipmap-anydpi-v26/ic_launcher_sa.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+     <background android:drawable="@drawable/icon_background_sa" />
+-    <foreground android:drawable="@mipmap/icon_foreground_sa" />
+-    <monochrome android:drawable="@drawable/icon_plane" />
+-</adaptive-icon>
+\ No newline at end of file
++    <foreground android:drawable="@drawable/auragram_icon_foreground" />
++    <monochrome android:drawable="@drawable/auragram_icon_foreground" />
++</adaptive-icon>
+diff --git a/gradle.properties b/gradle.properties
+index bc4d48b..28446eb 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -15,12 +15,12 @@
+ #Sat Mar 12 05:53:50 MSK 2016
+ APP_VERSION_CODE=7421
+ APP_VERSION_NAME=13.4.6
+-APP_PACKAGE=org.telegram.messenger
++APP_PACKAGE=org.auragram.messenger
+ IS_PRIVATE=false
+-RELEASE_KEY_PASSWORD=android
+-RELEASE_KEY_ALIAS=androidkey
+-RELEASE_STORE_PASSWORD=android
+-org.gradle.jvmargs=-Xmx8g -XX:MaxMetaspaceSize=1g
++RELEASE_KEY_PASSWORD=auragram_release_2026
++RELEASE_KEY_ALIAS=auragram
++RELEASE_STORE_PASSWORD=auragram_release_2026
++org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=768m
+ org.gradle.daemon=true
+ org.gradle.parallel=true
+ org.gradle.configureondemand=false
+diff --git a/settings.gradle b/settings.gradle
+index 0b2d7b2..ab2d99c 100644
+--- a/settings.gradle
++++ b/settings.gradle
+@@ -8,11 +8,7 @@ plugins {
+ }
+ 
+ include ':TMessagesProj'
+-include ':TMessagesProj_App'
+-include ':TMessagesProj_AppHuawei'
+-include ':TMessagesProj_AppHockeyApp'
+ include ':TMessagesProj_AppStandalone'
+-include ':TMessagesProj_AppTests'
+ // Third-party modules, kept in TMessagesProj_Modules (media3 is an included build there, below).
+ include ':TMessagesProj_Modules:webrtc'
+ include ':TMessagesProj_Modules:jlatexmath'

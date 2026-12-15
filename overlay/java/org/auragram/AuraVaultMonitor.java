@@ -318,7 +318,7 @@ public final class AuraVaultMonitor {
                 if (rec.activeSlot >= 0) continue;
                 AccountHealth h = s.byId.get(rec.id);
                 if (h != null && h.bloatedCache) {
-                    autoFreed += AuraCacheManager.cleanSleepingVaultCache(app, rec.id);
+                    autoFreed += AuraCacheManager.cleanAccountCache(app, rec);
                 }
             }
             if (autoFreed > 0) {

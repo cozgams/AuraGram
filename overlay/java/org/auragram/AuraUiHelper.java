@@ -733,7 +733,7 @@ public final class AuraUiHelper {
 
         View divider = new View(ctx);
         divider.setBackgroundColor(dividerCol());
-        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(LinearLayout.MATCH_PARENT, 1);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1);
         divLp.leftMargin = AndroidUtilities.dp(54);
         divLp.rightMargin = AndroidUtilities.dp(12);
         card.addView(divider, divLp);

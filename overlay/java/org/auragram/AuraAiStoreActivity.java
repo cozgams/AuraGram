@@ -233,13 +233,15 @@ public class AuraAiStoreActivity extends BaseFragment {
     }
 
     @Override
-    public boolean onBackPressed() {
+    public boolean onBackPressed(boolean invoked) {
         if (activeCategory != null) {
-            activeCategory = null;
-            if (getParentActivity() != null) rebuildRows(getParentActivity());
+            if (invoked) {
+                activeCategory = null;
+                if (getParentActivity() != null) rebuildRows(getParentActivity());
+            }
             return false;
         }
-        return super.onBackPressed();
+        return super.onBackPressed(invoked);
     }
 
     private void rebuildTabs(Context ctx) {

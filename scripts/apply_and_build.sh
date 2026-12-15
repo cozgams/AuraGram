@@ -141,7 +141,7 @@ sa = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/SettingsActi
 with open(sa, "r", encoding="utf-8") as f:
     s = f.read()
 
-# Remove the earlier top-of-Settings AuraGram block so official Telegram's main Settings card stays 100% clean at the top!
+# Replace top AuraGram hub block in SettingsActivity with sleek iMe/Telegraph-style Quick Accounts card
 old_top_block = '''        // AuraGram Personal Hub (native Telegram cells, zero emojis)
         items.add(UItem.asHeader("AuraGram"));
         int vaultTotal = org.auragram.AuraVaultManager.loadAccounts(getParentActivity() != null ? getParentActivity() : ApplicationLoader.applicationContext).size();
@@ -149,8 +149,28 @@ old_top_block = '''        // AuraGram Personal Hub (native Telegram cells, zero
         items.add(SettingCell.Factory.of(902, IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom, R.drawable.settings_data, "Cache & Auto-Clean", "Separate per-account cache · Auto-cleanup active"));
         items.add(SettingCell.Factory.of(903, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_power, "AuraGram Settings", "Low-RAM 4/64 mode, Ad-Free, Privacy & Free Tools"));
         items.add(UItem.asShadow(null));'''
+new_top_block = '''        if (getParentActivity() != null) {
+            items.add(UItem.asCustomShadow(org.auragram.AuraUiHelper.createSettingsAccountsCard(
+                    getParentActivity(),
+                    () -> presentSettingFragment(new org.auragram.AuraAccountVaultActivity()),
+                    () -> {
+                        int openSlot = -1;
+                        for (int sIdx = 0; sIdx < org.auragram.AuraConfig.maxActiveSlots; sIdx++) {
+                            if (!org.telegram.messenger.UserConfig.getInstance(sIdx).isClientActivated()) {
+                                openSlot = sIdx;
+                                break;
+                            }
+                        }
+                        if (openSlot >= 0) {
+                            presentSettingFragment(new org.telegram.ui.LoginActivity(openSlot));
+                        } else {
+                            presentSettingFragment(new org.auragram.AuraAccountVaultActivity(true));
+                        }
+                    }
+            )));
+        }'''
 assert old_top_block in s, "SettingsActivity old top AuraGram block not found"
-s = s.replace(old_top_block, "", 1)
+s = s.replace(old_top_block, new_top_block, 1)
 
 # Insert clean standalone AuraGram Settings + Account Vault card right below Language (exact Neko Settings position!)
 anchor_lang = '''        items.add(SettingCell.Factory.of(10, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_language, getString(R.string.SettingsLanguage), LocaleController.getCurrentLanguageName()));
@@ -423,7 +443,8 @@ mta = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/MainTabsAct
 with open(mta, "r", encoding="utf-8") as f:
     s = f.read()
 old_mta = 'o.add(R.drawable.msg_groups, "Account Vault (100+)", () -> presentFragment(new org.auragram.AuraAccountVaultActivity()));'
-new_mta = 'o.add(R.drawable.aura_ic_vault, "Account Vault", () -> presentFragment(new org.auragram.AuraAccountVaultActivity()));'
+new_mta = '''o.add(R.drawable.aura_ic_vault, "Account Vault", () -> presentFragment(new org.auragram.AuraAccountVaultActivity()));
+        o.add(R.drawable.msg_search, "Quick Switcher", () -> org.auragram.AuraUiHelper.showQuickAccountSwitcherSheet(getParentActivity(), () -> presentFragment(new org.auragram.AuraAccountVaultActivity())));'''
 assert old_mta in s, "MainTabsActivity vault switcher hook not found"
 s = s.replace(old_mta, new_mta, 1)
 
@@ -918,7 +939,7 @@ s = s.replace(old_ca_proc, new_ca_proc, 1)
 with open(ca, "w", encoding="utf-8") as f:
     f.write(s)
 
-# 22. Register AuraBackgroundService in AndroidManifest.xml (foregroundServiceType="dataSync")
+# 22. Register AuraBackgroundService, AuraRemoteTileService, AuraVaultMonitorJobService & AuraMcpOAuthActivity
 mf = os.path.join(src, "TMessagesProj/src/main/AndroidManifest.xml")
 with open(mf, "r", encoding="utf-8") as f:
     s = f.read()
@@ -930,6 +951,12 @@ if "org.auragram.AuraBackgroundService" not in s:
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="dataSync"
+        />
+        <service
+            android:name="org.auragram.AuraVaultMonitorJobService"
+            android:enabled="true"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"
         />
         <service
             android:name="org.auragram.AuraRemoteTileService"
@@ -945,10 +972,65 @@ if "org.auragram.AuraBackgroundService" not in s:
         <service
             android:name=".NotificationsService\""""
     assert old_mf in s, "AndroidManifest NotificationsService hook not found"
-    with open(mf, "w", encoding="utf-8") as f:
-        f.write(s.replace(old_mf, new_mf, 1))
+    s = s.replace(old_mf, new_mf, 1)
 
-print("Applied AuraGram v24 (Workers AI Streaming SSE + UTF-8 MCP + Deadlock/Security/Keep-Alive/Sync/Team Fixes) cleanly!")
+if "org.auragram.AuraMcpOAuthActivity" not in s:
+    old_act_end = "    </application>"
+    new_act_end = """        <activity
+            android:name="org.auragram.AuraMcpOAuthActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="auragram" android:host="mcp-oauth" />
+            </intent-filter>
+        </activity>
+
+    </application>"""
+    assert old_act_end in s, "AndroidManifest </application> hook not found"
+    s = s.replace(old_act_end, new_act_end, 1)
+
+with open(mf, "w", encoding="utf-8") as f:
+    f.write(s)
+
+# 23. Handle Keep-Alive Queue auto-resume after :swap reboot in LaunchActivity.java
+laj = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java")
+with open(laj, "r", encoding="utf-8") as f:
+    s = f.read()
+old_laj = """        int auraPendingLoginSlot = -1;
+        if (auraBootState != null) {
+            int selSlot = auraBootState.optInt("selectSlot", -1);
+            auraPendingLoginSlot = auraBootState.optInt("openLoginSlot", -1);"""
+new_laj = """        int auraPendingLoginSlot = -1;
+        boolean auraOpenKeepAlive = false;
+        if (auraBootState != null) {
+            int selSlot = auraBootState.optInt("selectSlot", -1);
+            auraPendingLoginSlot = auraBootState.optInt("openLoginSlot", -1);
+            auraOpenKeepAlive = auraBootState.optBoolean("openVaultKeepAlive", false);"""
+assert old_laj in s, "LaunchActivity keep-alive state hook not found"
+s = s.replace(old_laj, new_laj, 1)
+
+old_laj_post = """        currentAccount = UserConfig.selectedAccount;
+        if (auraPendingLoginSlot >= 0 && auraPendingLoginSlot < UserConfig.MAX_ACCOUNT_COUNT) {"""
+new_laj_post = """        currentAccount = UserConfig.selectedAccount;
+        if (auraOpenKeepAlive) {
+            AndroidUtilities.runOnUIThread(() -> {
+                try {
+                    presentFragment(new org.auragram.AuraAccountVaultActivity(false, true));
+                } catch (Throwable ignore) {
+                }
+            }, 650);
+        }
+        if (auraPendingLoginSlot >= 0 && auraPendingLoginSlot < UserConfig.MAX_ACCOUNT_COUNT) {"""
+assert old_laj_post in s, "LaunchActivity keep-alive fragment launch hook not found"
+s = s.replace(old_laj_post, new_laj_post, 1)
+with open(laj, "w", encoding="utf-8") as f:
+    f.write(s)
+
+print("Applied AuraGram v25 (Telegraph 100+ Vault + Auto Monitor + Keep-Alive Queue + Unified Aura Store) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

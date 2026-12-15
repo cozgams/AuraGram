@@ -73,11 +73,12 @@ public final class AuraAppKnowledge {
         }
         int bmCount = AuraWebAppHelper.loadBookmarks(ctx).size();
         int mcpTools = AuraMcpClient.countActiveTools(ctx);
+        int storePlugins = AuraBuiltInPlugins.countEnabled(ctx) + AuraAiWorkspace.loadCustomPlugins(ctx).size();
         sb.append("Mini App Bookmarks: ").append(bmCount)
-                .append(" | External MCP Tools: ").append(mcpTools)
+                .append(" | Aura Store: ").append(mcpTools).append(" MCP tools, ").append(storePlugins).append(" plugins")
                 .append(" | Configured External Keys: ").append(AuraAiKeyRouter.getEnabledCount(ctx))
                 .append(" (+ 3 built-in free Cloudflare specialists)\n");
-        sb.append("Knowledge: You know all AuraGram features (100+ Vault, :swap, Auto-Clean Firewall protecting aura_workspace/, Firebase AES-256 Cloud, Mini App Keep-Alive & Mute Audio, Live Preview Studio, 57 MCP tools including Remote MTProto Login, and Multi-Model AI Team).\n");
+        sb.append("Knowledge: You know all AuraGram features (100+ Vault, :swap, Auto Monitor & Keep-Alive Queue, Auto-Clean Firewall protecting aura_workspace/, Firebase AES-256 Cloud, Mini App Keep-Alive & Mute Audio, Live Preview Studio, Aura Store MCP/Plugins/Skills, and Multi-Model AI Team).\n");
         return sb.toString();
     }
 
@@ -105,6 +106,7 @@ public final class AuraAppKnowledge {
         }
         sb.append("Workspace: ").append(AuraAiWorkspace.getActiveWorkspace(ctx))
                 .append(" (").append(AuraCacheManager.formatBytes(AuraAiWorkspace.computeWorkspaceSize(ctx))).append(")\n");
+        sb.append("Vault Auto Monitor: ").append(AuraVaultMonitor.buildHealthReport(ctx)).append("\n");
         sb.append("AI Team Roster: ").append(AuraAiTeam.describeRoster(ctx)).append("\n");
         sb.append("Mini App Open Live: ").append(AuraWebAppHelper.hasActiveWebView() ? "YES (tg_webapp_eval_js ready)" : "No").append("\n");
         sb.append("Knowledge Files: ").append(countKnowledgeFiles(ctx));

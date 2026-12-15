@@ -1,0 +1,425 @@
+package org.auragram;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.telegram.messenger.ApplicationLoader;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Real Free Built-In API Plugins for Aura AI (Zero API keys required):
+ * - Web Search (DuckDuckGo + Wikipedia)
+ * - Web Page Reader (clean text extraction)
+ * - YouTube Research (metadata, channel, description lookup via oEmbed/watch page)
+ * - Scientific Research (arXiv preprints + PubMed biomedical abstracts)
+ * - Crypto & Market Prices (CoinGecko real-time USD + 24h change)
+ * - Weather & Forecast (Open-Meteo worldwide geocoding + 3-day outlook)
+ * - GitHub Public Explorer (repos, stars, latest releases via GitHub API)
+ */
+public final class AuraBuiltInPlugins {
+
+    public static final String ID_WEB_SEARCH = "web_search";
+    public static final String ID_WEB_FETCH = "web_fetch";
+    public static final String ID_YOUTUBE = "youtube_research";
+    public static final String ID_PAPERS = "research_papers";
+    public static final String ID_CRYPTO = "crypto_prices";
+    public static final String ID_WEATHER = "weather_forecast";
+    public static final String ID_GITHUB = "github_public";
+
+    public static final String[] ALL_IDS = new String[]{
+            ID_WEB_SEARCH, ID_WEB_FETCH, ID_YOUTUBE, ID_PAPERS, ID_CRYPTO, ID_WEATHER, ID_GITHUB
+    };
+
+    private static final String PREFS = "auragram_builtin_plugins";
+    private static final String KEY_GITHUB_PAT = "github_optional_pat";
+    private static final ExecutorService EXEC = Executors.newFixedThreadPool(2);
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+    private static final Map<String, String> COIN_ALIASES = new HashMap<>();
+    static {
+        COIN_ALIASES.put("btc", "bitcoin");
+        COIN_ALIASES.put("eth", "ethereum");
+        COIN_ALIASES.put("ton", "the-open-network");
+        COIN_ALIASES.put("toncoin", "the-open-network");
+        COIN_ALIASES.put("sol", "solana");
+        COIN_ALIASES.put("not", "notcoin");
+        COIN_ALIASES.put("dogs", "dogs-2");
+        COIN_ALIASES.put("usdt", "tether");
+        COIN_ALIASES.put("bnb", "binancecoin");
+        COIN_ALIASES.put("trx", "tron");
+        COIN_ALIASES.put("doge", "dogecoin");
+    }
+
+    public interface TestCallback {
+        void onResult(String output);
+    }
+
+    private AuraBuiltInPlugins() {
+    }
+
+    private static SharedPreferences prefs(Context ctx) {
+        Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        return app != null ? app.getSharedPreferences(PREFS, Context.MODE_PRIVATE) : null;
+    }
+
+    public static boolean isEnabled(Context ctx, String pluginId) {
+        if (ID_WEB_SEARCH.equals(pluginId)) return AuraAiWorkspace.isWebSearchEnabled(ctx);
+        if (ID_WEB_FETCH.equals(pluginId)) return AuraAiWorkspace.isWebFetchEnabled(ctx);
+        SharedPreferences p = prefs(ctx);
+        // YouTube, Papers, Crypto, Weather, GitHub default OFF until 1-tap '+' in Aura Store (or keep enabled if toggled)
+        return p != null && p.getBoolean("on_" + pluginId, false);
+    }
+
+    public static void setEnabled(Context ctx, String pluginId, boolean on) {
+        if (ID_WEB_SEARCH.equals(pluginId)) {
+            AuraAiWorkspace.setWebSearchEnabled(ctx, on);
+            return;
+        }
+        if (ID_WEB_FETCH.equals(pluginId)) {
+            AuraAiWorkspace.setWebFetchEnabled(ctx, on);
+            return;
+        }
+        SharedPreferences p = prefs(ctx);
+        if (p != null) p.edit().putBoolean("on_" + pluginId, on).apply();
+    }
+
+    public static int countEnabled(Context ctx) {
+        int n = 0;
+        for (String id : ALL_IDS) {
+            if (isEnabled(ctx, id)) n++;
+        }
+        return n;
+    }
+
+    public static String getGitHubToken(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p != null ? p.getString(KEY_GITHUB_PAT, "") : "";
+    }
+
+    public static void setGitHubToken(Context ctx, String pat) {
+        SharedPreferences p = prefs(ctx);
+        if (p != null) p.edit().putString(KEY_GITHUB_PAT, pat != null ? pat.trim() : "").apply();
+    }
+
+    public static JSONObject exportSettingsJson(Context ctx) {
+        JSONObject o = new JSONObject();
+        try {
+            for (String id : ALL_IDS) {
+                o.put(id, isEnabled(ctx, id));
+            }
+        } catch (Throwable ignore) {
+        }
+        return o;
+    }
+
+    public static void importSettingsJson(Context ctx, JSONObject o) {
+        if (ctx == null || o == null) return;
+        for (String id : ALL_IDS) {
+            if (o.has(id)) {
+                setEnabled(ctx, id, o.optBoolean(id, false));
+            }
+        }
+    }
+
+    public static void testPluginAsync(Context ctx, String pluginId, String sampleQuery, TestCallback cb) {
+        final Context app = ctx.getApplicationContext();
+        EXEC.execute(() -> {
+            String out;
+            if (ID_WEB_SEARCH.equals(pluginId)) {
+                out = AuraAiWorkspace.webSearch(TextUtils.isEmpty(sampleQuery) ? "Telegram Mini Apps" : sampleQuery);
+            } else if (ID_WEB_FETCH.equals(pluginId)) {
+                out = AuraAiWorkspace.webFetch(TextUtils.isEmpty(sampleQuery) ? "https://core.telegram.org/bots/webapps" : sampleQuery);
+            } else if (ID_YOUTUBE.equals(pluginId)) {
+                out = youtubeResearch(TextUtils.isEmpty(sampleQuery) ? "https://www.youtube.com/watch?v=dQw4w9WgXcQ" : sampleQuery);
+            } else if (ID_PAPERS.equals(pluginId)) {
+                out = researchPapers(TextUtils.isEmpty(sampleQuery) ? "large language model agents" : sampleQuery, "both");
+            } else if (ID_CRYPTO.equals(pluginId)) {
+                out = cryptoPrices(TextUtils.isEmpty(sampleQuery) ? "bitcoin,toncoin" : sampleQuery);
+            } else if (ID_WEATHER.equals(pluginId)) {
+                out = weatherForecast(TextUtils.isEmpty(sampleQuery) ? "Dhaka" : sampleQuery);
+            } else if (ID_GITHUB.equals(pluginId)) {
+                out = githubPublic(app, TextUtils.isEmpty(sampleQuery) ? "telegram android" : sampleQuery, "");
+            } else {
+                out = "Unknown built-in plugin: " + pluginId;
+            }
+            if (cb != null) MAIN.post(() -> cb.onResult(out));
+        });
+    }
+
+    // ---- 1. YouTube Research ----
+    public static String youtubeResearch(String urlOrQuery) {
+        if (TextUtils.isEmpty(urlOrQuery)) return "Provide a YouTube URL or search query.";
+        String q = urlOrQuery.trim();
+        if (!q.startsWith("http://") && !q.startsWith("https://")) {
+            return "YouTube search via web:\n" + AuraAiWorkspace.webSearch("site:youtube.com " + q);
+        }
+        try {
+            String oeUrl = "https://www.youtube.com/oembed?url=" + URLEncoder.encode(q, "UTF-8") + "&format=json";
+            String oeRaw = httpGet(oeUrl, 16_384, null);
+            JSONObject oe = new JSONObject(oeRaw);
+            StringBuilder sb = new StringBuilder();
+            sb.append("YouTube Video:\n");
+            sb.append("- Title: ").append(oe.optString("title", "Unknown")).append("\n");
+            sb.append("- Channel: ").append(oe.optString("author_name", "")).append("\n");
+            sb.append("- Channel URL: ").append(oe.optString("author_url", "")).append("\n");
+
+            // Try extracting shortDescription cleanly from watch HTML
+            try {
+                String html = httpGet(q, 131_072, null);
+                Matcher dm = Pattern.compile("\"shortDescription\":\"((?:\\\\.|[^\"\\\\])*)\"").matcher(html);
+                if (dm.find()) {
+                    String desc = unescapeJsonString(dm.group(1));
+                    if (desc.length() > 1400) desc = desc.substring(0, 1400) + "...";
+                    sb.append("- Description:\n").append(desc);
+                }
+            } catch (Throwable ignore) {
+            }
+            return sb.toString().trim();
+        } catch (Throwable e) {
+            return "YouTube lookup failed: " + e.getMessage();
+        }
+    }
+
+    // ---- 2. Scientific Research (arXiv + PubMed) ----
+    public static String researchPapers(String query, String source) {
+        if (TextUtils.isEmpty(query)) return "Provide a scientific research query.";
+        String src = source != null ? source.trim().toLowerCase(Locale.US) : "both";
+        StringBuilder sb = new StringBuilder();
+
+        if (!"pubmed".equals(src)) {
+            try {
+                String url = "https://export.arxiv.org/api/query?search_query=all:"
+                        + URLEncoder.encode(query.trim(), "UTF-8") + "&max_results=4";
+                String xml = httpGet(url, 65_536, null);
+                Matcher entryM = Pattern.compile("<entry>([\\s\\S]*?)</entry>").matcher(xml);
+                int idx = 0;
+                sb.append("arXiv Papers:\n");
+                while (entryM.find() && idx < 4) {
+                    idx++;
+                    String block = entryM.group(1);
+                    String title = extractXmlTag(block, "title").replaceAll("\\s+", " ");
+                    String id = extractXmlTag(block, "id");
+                    String sum = extractXmlTag(block, "summary").replaceAll("\\s+", " ");
+                    if (sum.length() > 260) sum = sum.substring(0, 260) + "...";
+                    sb.append(idx).append(". ").append(title).append("\n   ").append(id).append("\n   ").append(sum).append("\n");
+                }
+                if (idx == 0) sb.append("(No arXiv matches)\n");
+            } catch (Throwable e) {
+                sb.append("arXiv error: ").append(e.getMessage()).append("\n");
+            }
+        }
+
+        if (!"arxiv".equals(src)) {
+            try {
+                String esUrl = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term="
+                        + URLEncoder.encode(query.trim(), "UTF-8") + "&retmax=4&retmode=json";
+                JSONObject es = new JSONObject(httpGet(esUrl, 32_768, null));
+                JSONArray ids = es.optJSONObject("esearchresult") != null
+                        ? es.optJSONObject("esearchresult").optJSONArray("idlist") : null;
+                if (ids != null && ids.length() > 0) {
+                    StringBuilder joined = new StringBuilder();
+                    for (int i = 0; i < ids.length(); i++) {
+                        if (i > 0) joined.append(",");
+                        joined.append(ids.optString(i));
+                    }
+                    String sumUrl = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id="
+                            + joined + "&retmode=json";
+                    JSONObject sumObj = new JSONObject(httpGet(sumUrl, 65_536, null)).optJSONObject("result");
+                    if (sb.length() > 0) sb.append("\n");
+                    sb.append("PubMed Literature:\n");
+                    for (int i = 0; i < ids.length(); i++) {
+                        String pid = ids.optString(i);
+                        JSONObject item = sumObj != null ? sumObj.optJSONObject(pid) : null;
+                        if (item == null) continue;
+                        sb.append(i + 1).append(". ").append(item.optString("title", "Untitled"))
+                                .append(" (").append(item.optString("source", "")).append(" ")
+                                .append(item.optString("pubdate", "")).append(")")
+                                .append("\n   https://pubmed.ncbi.nlm.nih.gov/").append(pid).append("/\n");
+                    }
+                }
+            } catch (Throwable e) {
+                sb.append("PubMed error: ").append(e.getMessage()).append("\n");
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    // ---- 3. Crypto & Market Prices (CoinGecko) ----
+    public static String cryptoPrices(String coins) {
+        String input = TextUtils.isEmpty(coins) ? "bitcoin,ethereum,the-open-network,solana" : coins.trim().toLowerCase(Locale.US);
+        String[] parts = input.split("[,\\s]+");
+        StringBuilder resolved = new StringBuilder();
+        for (String p : parts) {
+            if (p.isEmpty()) continue;
+            String mapped = COIN_ALIASES.containsKey(p) ? COIN_ALIASES.get(p) : p;
+            if (resolved.length() > 0) resolved.append(",");
+            resolved.append(mapped);
+        }
+        try {
+            String url = "https://api.coingecko.com/api/v3/simple/price?ids="
+                    + URLEncoder.encode(resolved.toString(), "UTF-8")
+                    + "&vs_currencies=usd&include_24hr_change=true";
+            JSONObject obj = new JSONObject(httpGet(url, 32_768, null));
+            if (obj.length() == 0) return "No CoinGecko results for: " + resolved;
+            StringBuilder sb = new StringBuilder("Live Crypto Prices (USD):\n");
+            Iterator<String> keys = obj.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                JSONObject row = obj.optJSONObject(k);
+                if (row == null) continue;
+                double price = row.optDouble("usd", 0.0);
+                double chg = row.optDouble("usd_24h_change", 0.0);
+                sb.append("- ").append(k).append(": $")
+                        .append(price >= 1.0 ? String.format(Locale.US, "%,.2f", price) : String.format(Locale.US, "%.6f", price))
+                        .append(String.format(Locale.US, " (%+.2f%% 24h)", chg)).append("\n");
+            }
+            return sb.toString().trim();
+        } catch (Throwable e) {
+            return "CoinGecko error: " + e.getMessage();
+        }
+    }
+
+    // ---- 4. Weather & Forecast (Open-Meteo) ----
+    public static String weatherForecast(String city) {
+        if (TextUtils.isEmpty(city)) return "Provide a city name (e.g. Dhaka, London, Tokyo).";
+        try {
+            String geoUrl = "https://geocoding-api.open-meteo.com/v1/search?name="
+                    + URLEncoder.encode(city.trim(), "UTF-8") + "&count=1&format=json";
+            JSONObject geo = new JSONObject(httpGet(geoUrl, 16_384, null));
+            JSONArray results = geo.optJSONArray("results");
+            if (results == null || results.length() == 0) return "City not found: " + city;
+            JSONObject loc = results.getJSONObject(0);
+            double lat = loc.getDouble("latitude");
+            double lon = loc.getDouble("longitude");
+            String place = loc.optString("name", city) + ", " + loc.optString("country", "");
+
+            String fcUrl = String.format(Locale.US,
+                    "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current_weather=true&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&timezone=auto&forecast_days=3",
+                    lat, lon);
+            JSONObject fc = new JSONObject(httpGet(fcUrl, 32_768, null));
+            JSONObject cur = fc.optJSONObject("current_weather");
+            JSONObject daily = fc.optJSONObject("daily");
+            StringBuilder sb = new StringBuilder("Weather for " + place + ":\n");
+            if (cur != null) {
+                sb.append("- Now: ").append(cur.optDouble("temperature")).append(" C · Wind ")
+                        .append(cur.optDouble("windspeed")).append(" km/h\n");
+            }
+            if (daily != null) {
+                JSONArray dates = daily.optJSONArray("time");
+                JSONArray highs = daily.optJSONArray("temperature_2m_max");
+                JSONArray lows = daily.optJSONArray("temperature_2m_min");
+                if (dates != null && highs != null && lows != null) {
+                    for (int i = 0; i < dates.length(); i++) {
+                        sb.append("- ").append(dates.optString(i)).append(": ")
+                                .append(lows.optDouble(i)).append("..").append(highs.optDouble(i)).append(" C\n");
+                    }
+                }
+            }
+            return sb.toString().trim();
+        } catch (Throwable e) {
+            return "Weather lookup failed: " + e.getMessage();
+        }
+    }
+
+    // ---- 5. GitHub Public Explorer ----
+    public static String githubPublic(Context ctx, String query, String repo) {
+        try {
+            String pat = getGitHubToken(ctx);
+            if (!TextUtils.isEmpty(repo)) {
+                String cleanRepo = repo.trim().replaceAll("^/+|/+$", "");
+                JSONObject rObj = new JSONObject(httpGet("https://api.github.com/repos/" + cleanRepo, 65_536, pat));
+                StringBuilder sb = new StringBuilder();
+                sb.append("GitHub Repo: ").append(rObj.optString("full_name", cleanRepo)).append("\n");
+                sb.append("- Stars: ").append(rObj.optInt("stargazers_count", 0))
+                        .append(" · Forks: ").append(rObj.optInt("forks_count", 0))
+                        .append(" · Language: ").append(rObj.optString("language", "N/A")).append("\n");
+                sb.append("- Description: ").append(rObj.optString("description", "")).append("\n");
+                try {
+                    JSONObject rel = new JSONObject(httpGet("https://api.github.com/repos/" + cleanRepo + "/releases/latest", 32_768, pat));
+                    sb.append("- Latest Release: ").append(rel.optString("tag_name", ""))
+                            .append(" (").append(rel.optString("published_at", "")).append(")");
+                } catch (Throwable ignore) {
+                }
+                return sb.toString().trim();
+            }
+            String url = "https://api.github.com/search/repositories?q="
+                    + URLEncoder.encode(!TextUtils.isEmpty(query) ? query.trim() : "telegram", "UTF-8")
+                    + "&per_page=5";
+            JSONObject res = new JSONObject(httpGet(url, 65_536, pat));
+            JSONArray items = res.optJSONArray("items");
+            if (items == null || items.length() == 0) return "No GitHub repos found.";
+            StringBuilder sb = new StringBuilder("GitHub Search Results:\n");
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject it = items.getJSONObject(i);
+                sb.append(i + 1).append(". ").append(it.optString("full_name"))
+                        .append(" (").append(it.optInt("stargazers_count")).append(" stars)\n   ")
+                        .append(it.optString("description", "")).append("\n   ")
+                        .append(it.optString("html_url")).append("\n");
+            }
+            return sb.toString().trim();
+        } catch (Throwable e) {
+            return "GitHub query failed: " + e.getMessage();
+        }
+    }
+
+    private static String extractXmlTag(String block, String tag) {
+        Matcher m = Pattern.compile("<" + tag + "[^>]*>([\\s\\S]*?)</" + tag + ">").matcher(block);
+        return m.find() ? m.group(1).trim() : "";
+    }
+
+    private static String unescapeJsonString(String s) {
+        return s.replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\");
+    }
+
+    private static String httpGet(String urlStr, int maxChars, String bearerPat) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", "AuraGram/25.0");
+            if (!TextUtils.isEmpty(bearerPat)) {
+                conn.setRequestProperty("Authorization", "Bearer " + bearerPat.trim());
+            }
+            int code = conn.getResponseCode();
+            InputStream is = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+            if (is == null) throw new Exception("HTTP " + code);
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                char[] buf = new char[4096];
+                int n;
+                while ((n = br.read(buf)) > 0 && sb.length() < maxChars) {
+                    sb.append(buf, 0, Math.min(n, maxChars - sb.length()));
+                }
+            }
+            if (code < 200 || code >= 300) {
+                throw new Exception("HTTP " + code);
+            }
+            return sb.toString();
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+}

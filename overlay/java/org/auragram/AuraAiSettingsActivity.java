@@ -33,8 +33,8 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     private static final int ID_MAX_STEPS = 5;
     private static final int ID_AUTO_COMPACT = 6;
     private static final int ID_PERSONA = 7;
-    private static final int ID_MCP = 8;
-    private static final int ID_SKILLS_PLUGINS = 9;
+    private static final int ID_STORE = 8;
+    private static final int ID_LOOPS = 9;
     private static final int ID_BRIDGE_URL = 10;
     private static final int ID_BRIDGE_SCRIPT = 11;
     private static final int ID_OPEN_COLAB = 12;
@@ -95,10 +95,12 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
 
         // 3. Extensions & Compute (uniform monochrome icons on every row)
         items.add(UItem.asHeader("Extensions & Compute"));
-        int mcpTools = AuraMcpClient.countActiveTools(ctx);
-        items.add(UItem.asButton(ID_MCP, R.drawable.aura_ic_mcp, "MCP Servers", mcpTools + " tools"));
+        int mcpCount = AuraMcpClient.countEnabledServers(ctx);
+        int plugCount = AuraBuiltInPlugins.countEnabled(ctx) + AuraAiWorkspace.loadCustomPlugins(ctx).size();
         int skillCount = AuraAiWorkspace.listSkillFiles(ctx).size();
-        items.add(UItem.asButton(ID_SKILLS_PLUGINS, R.drawable.aura_ic_general, "Skills, Plugins & Loops", skillCount + " skills"));
+        items.add(UItem.asButton(ID_STORE, R.drawable.aura_ic_store, "Aura Store · MCP, Plugins & Skills", (mcpCount + plugCount + skillCount) + " active").accent());
+        int loopCount = AuraAiWorkspace.loadLoops(ctx).size();
+        items.add(UItem.asButton(ID_LOOPS, R.drawable.aura_ic_timer, "Saved Automations (/loop)", loopCount + " saved"));
         String bUrl = AuraAiWorkspace.getRemoteBridgeUrl(ctx);
         items.add(UItem.asButton(ID_BRIDGE_URL, R.drawable.aura_ic_terminal, "Remote Compute Bridge", TextUtils.isEmpty(bUrl) ? "Local sh" : "Connected"));
         items.add(UItem.asButton(ID_BRIDGE_SCRIPT, R.drawable.msg_copy, "Copy Colab Bridge", "Script"));
@@ -193,11 +195,11 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     listView.adapter.update(true);
                 });
                 break;
-            case ID_MCP:
-                presentFragment(new AuraAiMcpActivity());
+            case ID_STORE:
+                presentFragment(new AuraAiStoreActivity(AuraAiStoreActivity.TAB_DISCOVER));
                 break;
-            case ID_SKILLS_PLUGINS:
-                presentFragment(new AuraAiSkillsPluginsActivity());
+            case ID_LOOPS:
+                presentFragment(new AuraAiStoreActivity(AuraAiStoreActivity.TAB_SKILLS));
                 break;
             case ID_BRIDGE_URL:
                 showBridgeDialog(ctx);

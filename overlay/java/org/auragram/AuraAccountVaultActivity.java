@@ -3,141 +3,780 @@ package org.auragram;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
+import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.ActionBarMenu;
+import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
-import org.telegram.ui.Components.IconBackgroundColors;
+import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.ItemOptions;
-import org.telegram.ui.Components.RecyclerListView;
-import org.telegram.ui.Components.UItem;
-import org.telegram.ui.Components.UniversalAdapter;
-import org.telegram.ui.Components.UniversalFragment;
+import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.LoginActivity;
-import org.telegram.ui.SettingsActivity;
 
 import java.io.File;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Professional native Telegram 13.4.6 Account Vault built on UniversalFragment + floating glass header
- * + rounded section cards + ItemOptions menus. Supports 100+ isolated accounts & Session Export/Import.
+ * Telegraph-Style 100+ Account Vault with All-Account Auto Monitor, Keep-Alive Queue & Daily Routine Tracker:
+ * - Supports Detailed Card view & Compact Dense view (10-12 accounts per screen) for 100+ accounts
+ * - Real cached profile photos (0 MB idle RAM) + 8-color monogram fallback
+ * - Lock Main Account in Slot 1 + Active RAM Slots strip + Next Account & Next Undone cyclers
+ * - Collapsible 4-Tile Auto Monitor Dashboard + Scheduled Audit + Guided Keep-Alive Queue
+ * - Long-press Multi-Select Batch Mode + Off-UI-thread ZIP & Cache operations
+ * - Full Light & Dark Telegram Theme adaptive
  */
-public class AuraAccountVaultActivity extends AuraBaseFragment {
+public class AuraAccountVaultActivity extends BaseFragment {
 
     private static final int RC_IMPORT_ZIP = 9512;
+    private static final String VAULT_UI_PREFS = "auragram_vault_ui";
+    private static final String KEY_COMPACT_MODE = "compact_view_mode";
+    private static final String KEY_MONITOR_COLLAPSED = "monitor_collapsed";
 
-    private static final int ID_ADD_ACCOUNT = 1;
-    private static final int ID_EXPORT_IMPORT = 2;
-    private static final int ID_FILTER_GROUP = 3;
-    private static final int ID_SEARCH_PROMPT = 4;
-    private static final int ID_OPEN_CACHE = 5;
-    private static final int ID_OPEN_SETTINGS = 6;
-    private static final int ID_ACCOUNT_BASE = 2000;
+    private static final int MENU_DENSITY = 1;
+    private static final int MENU_SORT = 2;
+    private static final int MENU_MONITOR_SETTINGS = 3;
+    private static final int MENU_KEEP_ALIVE_QUEUE = 4;
+    private static final int MENU_DUPLICATES = 5;
+    private static final int MENU_SYNC_CLOUD = 6;
+    private static final int MENU_RESTORE_CLOUD = 7;
+    private static final int MENU_EXPORT_ALL = 8;
+    private static final int MENU_IMPORT_ZIP = 9;
+    private static final int MENU_CLEAN_SLEEPING = 10;
+    private static final int MENU_CACHE_SETTINGS = 11;
 
-    private static final ExecutorService SIZE_EXEC = Executors.newSingleThreadExecutor();
+    private static final int SORT_DEFAULT = 0;
+    private static final int SORT_IDLE = 1;
+    private static final int SORT_UNREAD = 2;
+    private static final int SORT_NAME = 3;
+    private static final int SORT_RECENT = 4;
+    private static final int SORT_SWITCHED = 5;
+    private static final int SORT_CACHE = 6;
+    private static final int SORT_CUSTOM = 7;
+    private static final String[] SORT_LABELS = new String[]{
+            "Default (Active & Pinned)",
+            "Most Idle First (Inactivity Guard)",
+            "Most Unread First",
+            "Name (A to Z)",
+            "Recently Used",
+            "Most Switched",
+            "Largest Storage First",
+            "Custom Manual Order"
+    };
+
+    private static final ExecutorService SCAN_EXEC = Executors.newSingleThreadExecutor();
     private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor();
-    private final ConcurrentHashMap<String, Long> cacheSizeMap = new ConcurrentHashMap<>();
+
+    private final boolean openAddOnStart;
+    private final boolean resumeKeepAlive;
+    private boolean handledStartAdd = false;
+
     private String selectedGroup = "All";
     private String searchQuery = "";
-    private List<AuraVaultManager.AccountRecord> displayedAccounts = new ArrayList<>();
+    private int sortMode = SORT_DEFAULT;
+    private boolean compactMode = false;
+    private boolean monitorCollapsed = false;
 
-    private void refreshCacheSizesAsync(Context ctx, List<AuraVaultManager.AccountRecord> list) {
-        if (ctx == null || list == null || list.isEmpty()) return;
-        final Context app = ctx.getApplicationContext();
-        final List<AuraVaultManager.AccountRecord> copy = new ArrayList<>(list);
-        SIZE_EXEC.execute(() -> {
-            boolean changed = false;
-            for (AuraVaultManager.AccountRecord r : copy) {
-                long b = AuraCacheManager.getAccountCacheBytes(app, r);
-                Long prev = cacheSizeMap.put(r.id, b);
-                if (prev == null || prev != b) changed = true;
-            }
-            if (changed) {
-                AndroidUtilities.runOnUIThread(() -> {
-                    if (listView != null && listView.adapter != null && getParentActivity() != null) {
-                        listView.adapter.update(false);
-                    }
-                });
-            }
-        });
+    private boolean batchMode = false;
+    private final Set<String> selectedIds = new HashSet<>();
+
+    private List<AuraVaultManager.AccountRecord> allAccounts = new ArrayList<>();
+    private final List<AuraVaultManager.AccountRecord> displayedAccounts = new ArrayList<>();
+    private AuraVaultMonitor.VaultSummary monitorSummary = new AuraVaultMonitor.VaultSummary();
+
+    private EditText searchBox;
+    private TextView clearSearchBtn;
+    private LinearLayout groupTabsContainer;
+    private LinearLayout dailyStrip;
+    private TextView dailyProgressTv;
+    private LinearLayout keepAliveBanner;
+    private TextView keepAliveTitleTv;
+    private TextView keepAliveTimerTv;
+    private TextView keepAliveToggleBtn;
+    private LinearLayout batchBar;
+    private TextView batchCountTv;
+    private RecyclerView recyclerView;
+    private VaultAdapter adapter;
+
+    private final Handler keepAliveHandler = new Handler(Looper.getMainLooper());
+    private int keepAliveCountdownSec = 0;
+    private Runnable keepAliveTickRunnable;
+
+    public AuraAccountVaultActivity() {
+        this(false, false);
+    }
+
+    public AuraAccountVaultActivity(boolean openAddOnStart) {
+        this(openAddOnStart, false);
+    }
+
+    public AuraAccountVaultActivity(boolean openAddOnStart, boolean resumeKeepAlive) {
+        this.openAddOnStart = openAddOnStart;
+        this.resumeKeepAlive = resumeKeepAlive;
+    }
+
+    private SharedPreferences uiPrefs(Context ctx) {
+        return ctx.getSharedPreferences(VAULT_UI_PREFS, Context.MODE_PRIVATE);
     }
 
     @Override
     public View createView(Context context) {
-        AuraVaultManager.syncActiveSlotsFromLive(context);
-        return super.createView(context);
+        compactMode = uiPrefs(context).getBoolean(KEY_COMPACT_MODE, false);
+        monitorCollapsed = uiPrefs(context).getBoolean(KEY_MONITOR_COLLAPSED, false);
+
+        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        actionBar.setAllowOverlayTitle(false);
+        actionBar.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+        actionBar.setTitleColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        actionBar.setSubtitleColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        actionBar.setItemsColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText), false);
+        actionBar.setTitle("Account Vault");
+        actionBar.setSubtitle("Scanning accounts...");
+
+        ActionBarMenu menu = actionBar.createMenu();
+        menu.addItem(MENU_DENSITY, R.drawable.aura_ic_density);
+        menu.addItem(MENU_SORT, R.drawable.aura_ic_general);
+        ActionBarMenuItem more = menu.addItem(0, R.drawable.ic_ab_other);
+        more.addSubItem(MENU_MONITOR_SETTINGS, R.drawable.aura_ic_monitor, "Auto Monitor Rules & Log");
+        more.addSubItem(MENU_KEEP_ALIVE_QUEUE, R.drawable.aura_ic_keepalive, "Start Keep-Alive Queue");
+        more.addSubItem(MENU_DUPLICATES, R.drawable.aura_ic_shield, "Find Duplicates & Ghosts");
+        more.addSubItem(MENU_SYNC_CLOUD, R.drawable.aura_ic_cloud_upload, "Sync All to Firebase Cloud");
+        more.addSubItem(MENU_RESTORE_CLOUD, R.drawable.aura_ic_cloud_download, "Restore from Firebase Cloud");
+        more.addSubItem(MENU_EXPORT_ALL, R.drawable.msg_archive, "Export All Sessions (.zip)");
+        more.addSubItem(MENU_IMPORT_ZIP, R.drawable.msg_folders, "Import Sessions (.zip)");
+        more.addSubItem(MENU_CLEAN_SLEEPING, R.drawable.msg_clear, "Clean Sleeping Caches");
+        more.addSubItem(MENU_CACHE_SETTINGS, R.drawable.settings_data, "Cache & Auto-Clean Settings");
+
+        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+            @Override
+            public void onItemClick(int id) {
+                Context act = getParentActivity();
+                if (id == -1) {
+                    if (batchMode) {
+                        exitBatchMode();
+                    } else {
+                        finishFragment();
+                    }
+                    return;
+                }
+                if (act == null) return;
+                switch (id) {
+                    case MENU_DENSITY:
+                        compactMode = !compactMode;
+                        uiPrefs(act).edit().putBoolean(KEY_COMPACT_MODE, compactMode).apply();
+                        Toast.makeText(act, compactMode ? "Compact 100+ View" : "Detailed Card View", Toast.LENGTH_SHORT).show();
+                        if (adapter != null) adapter.notifyDataSetChanged();
+                        break;
+                    case MENU_SORT:
+                        showSortDialog(act);
+                        break;
+                    case MENU_MONITOR_SETTINGS:
+                        showAutoMonitorDialog(act);
+                        break;
+                    case MENU_KEEP_ALIVE_QUEUE:
+                        showKeepAliveSetupDialog(act);
+                        break;
+                    case MENU_DUPLICATES:
+                        showDuplicatesAndGhostsDialog(act);
+                        break;
+                    case MENU_SYNC_CLOUD:
+                        triggerCloudSync(act);
+                        break;
+                    case MENU_RESTORE_CLOUD:
+                        triggerCloudRestore(act);
+                        break;
+                    case MENU_EXPORT_ALL:
+                        runExportAllAsync(act);
+                        break;
+                    case MENU_IMPORT_ZIP:
+                        showImportOptions(act);
+                        break;
+                    case MENU_CLEAN_SLEEPING:
+                        runCleanSleepingAsync(act);
+                        break;
+                    case MENU_CACHE_SETTINGS:
+                        presentFragment(new AuraCacheManagerActivity());
+                        break;
+                }
+            }
+        });
+
+        FrameLayout root = new FrameLayout(context);
+        root.setBackgroundColor(AuraUiHelper.pageBg());
+
+        LinearLayout contentCol = new LinearLayout(context);
+        contentCol.setOrientation(LinearLayout.VERTICAL);
+
+        // 1. Pinned Search + Telegraph Group Tabs + Daily Routine Strip
+        contentCol.addView(buildTopControlsBar(context), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        // 2. Keep-Alive Active Queue Banner
+        keepAliveBanner = buildKeepAliveBanner(context);
+        keepAliveBanner.setVisibility(View.GONE);
+        contentCol.addView(keepAliveBanner, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        // 3. Multi-Select Batch Action Bar
+        batchBar = buildBatchBar(context);
+        batchBar.setVisibility(View.GONE);
+        contentCol.addView(batchBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        // 4. Recycling List for 100+ accounts
+        recyclerView = new RecyclerView(context);
+        recyclerView.setLayoutManager(new LinearLayoutManager(context));
+        recyclerView.setClipToPadding(false);
+        recyclerView.setPadding(0, AndroidUtilities.dp(8), 0, AndroidUtilities.dp(88));
+        adapter = new VaultAdapter();
+        recyclerView.setAdapter(adapter);
+        contentCol.addView(recyclerView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        root.addView(contentCol, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+
+        // 5. Floating Action Button (+ Add Account)
+        FrameLayout fab = new FrameLayout(context);
+        GradientDrawable fabBg = new GradientDrawable();
+        fabBg.setShape(GradientDrawable.OVAL);
+        fabBg.setColor(0xFF1E88E5);
+        fab.setBackground(fabBg);
+        fab.setElevation(AndroidUtilities.dp(5));
+        ImageView fabIv = new ImageView(context);
+        fabIv.setImageResource(R.drawable.msg_add);
+        fabIv.setColorFilter(Color.WHITE);
+        fab.addView(fabIv, LayoutHelper.createFrame(24, 24, Gravity.CENTER));
+        fab.setOnClickListener(v -> showAddAccountDialog());
+        root.addView(fab, LayoutHelper.createFrame(54, 54, Gravity.BOTTOM | Gravity.RIGHT, 0, 0, 18, 18));
+
+        fragmentView = root;
+        refreshVaultAsync(context);
+        return fragmentView;
     }
 
     @Override
     public void onResume() {
         super.onResume();
-        if (getParentActivity() != null && listView != null && listView.adapter != null) {
-            AuraVaultManager.syncActiveSlotsFromLive(getParentActivity());
-            refreshCacheSizesAsync(getParentActivity(), AuraVaultManager.loadAccounts(getParentActivity()));
-            listView.adapter.update(true);
+        Activity act = getParentActivity();
+        if (act != null) {
+            refreshVaultAsync(act);
+            syncKeepAliveBanner(act);
+            if (openAddOnStart && !handledStartAdd) {
+                handledStartAdd = true;
+                AndroidUtilities.runOnUIThread(this::showAddAccountDialog, 150);
+            }
         }
     }
 
     @Override
-    protected CharSequence getTitle() {
-        return "Account Vault";
+    public void onPause() {
+        super.onPause();
+        stopKeepAliveTicker();
     }
 
     @Override
-    protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
-        Context ctx = getParentActivity();
+    public void onFragmentDestroy() {
+        stopKeepAliveTicker();
+        super.onFragmentDestroy();
+    }
+
+    private LinearLayout buildTopControlsBar(Context ctx) {
+        LinearLayout bar = new LinearLayout(ctx);
+        bar.setOrientation(LinearLayout.VERTICAL);
+        bar.setBackgroundColor(AuraUiHelper.cardBg());
+
+        // Search pill
+        LinearLayout searchWrap = new LinearLayout(ctx);
+        searchWrap.setOrientation(LinearLayout.HORIZONTAL);
+        searchWrap.setGravity(Gravity.CENTER_VERTICAL);
+        searchWrap.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 12));
+        searchWrap.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(2), AndroidUtilities.dp(8), AndroidUtilities.dp(2));
+
+        ImageView sIcon = new ImageView(ctx);
+        sIcon.setImageResource(R.drawable.msg_search);
+        sIcon.setColorFilter(AuraUiHelper.textSecondary());
+        searchWrap.addView(sIcon, LayoutHelper.createLinear(18, 18, Gravity.CENTER_VERTICAL));
+
+        searchBox = new EditText(ctx);
+        searchBox.setHint("Search name, @username, phone, group, note...");
+        searchBox.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        searchBox.setTextColor(AuraUiHelper.textPrimary());
+        searchBox.setHintTextColor(AuraUiHelper.textSecondary());
+        searchBox.setBackground(null);
+        searchBox.setSingleLine(true);
+        searchBox.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(7), AndroidUtilities.dp(6), AndroidUtilities.dp(7));
+        searchBox.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                searchQuery = s != null ? s.toString().trim() : "";
+                if (clearSearchBtn != null) {
+                    clearSearchBtn.setVisibility(TextUtils.isEmpty(searchQuery) ? View.GONE : View.VISIBLE);
+                }
+                applyFiltersAndNotify();
+            }
+        });
+        searchWrap.addView(searchBox, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        clearSearchBtn = new TextView(ctx);
+        clearSearchBtn.setText("\u2715");
+        clearSearchBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        clearSearchBtn.setTextColor(AuraUiHelper.textSecondary());
+        clearSearchBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(4), AndroidUtilities.dp(6), AndroidUtilities.dp(4));
+        clearSearchBtn.setVisibility(View.GONE);
+        clearSearchBtn.setOnClickListener(v -> {
+            if (searchBox != null) searchBox.setText("");
+        });
+        searchWrap.addView(clearSearchBtn);
+
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        swLp.setMargins(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
+        bar.addView(searchWrap, swLp);
+
+        // Telegraph horizontal group pills
+        HorizontalScrollView tabsScroll = new HorizontalScrollView(ctx);
+        tabsScroll.setHorizontalScrollBarEnabled(false);
+        groupTabsContainer = new LinearLayout(ctx);
+        groupTabsContainer.setOrientation(LinearLayout.HORIZONTAL);
+        groupTabsContainer.setGravity(Gravity.CENTER_VERTICAL);
+        groupTabsContainer.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(2), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
+        tabsScroll.addView(groupTabsContainer, new HorizontalScrollView.LayoutParams(
+                HorizontalScrollView.LayoutParams.WRAP_CONTENT, HorizontalScrollView.LayoutParams.WRAP_CONTENT));
+        bar.addView(tabsScroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        // Subtle Daily Routine strip
+        dailyStrip = new LinearLayout(ctx);
+        dailyStrip.setOrientation(LinearLayout.HORIZONTAL);
+        dailyStrip.setGravity(Gravity.CENTER_VERTICAL);
+        dailyStrip.setBackgroundColor(AuraUiHelper.surfaceAltBg());
+        dailyStrip.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(6), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
+        dailyProgressTv = new TextView(ctx);
+        dailyProgressTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        dailyProgressTv.setTypeface(AndroidUtilities.bold());
+        dailyProgressTv.setTextColor(AuraUiHelper.textSecondary());
+        dailyStrip.addView(dailyProgressTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView nextUndoneBtn = new TextView(ctx);
+        nextUndoneBtn.setText("Next Undone \u203A");
+        nextUndoneBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        nextUndoneBtn.setTypeface(AndroidUtilities.bold());
+        nextUndoneBtn.setTextColor(AuraUiHelper.softBlueText());
+        nextUndoneBtn.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 10));
+        nextUndoneBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(3), AndroidUtilities.dp(10), AndroidUtilities.dp(3));
+        nextUndoneBtn.setOnClickListener(v -> jumpNextUndone(ctx));
+        dailyStrip.addView(nextUndoneBtn);
+        dailyStrip.setVisibility(View.GONE);
+        bar.addView(dailyStrip, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        View divider = new View(ctx);
+        divider.setBackgroundColor(AuraUiHelper.dividerCol());
+        bar.addView(divider, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1));
+        return bar;
+    }
+
+    private LinearLayout buildKeepAliveBanner(Context ctx) {
+        LinearLayout wrap = new LinearLayout(ctx);
+        wrap.setOrientation(LinearLayout.HORIZONTAL);
+        wrap.setGravity(Gravity.CENTER_VERTICAL);
+        wrap.setBackgroundColor(AuraUiHelper.softAmberBg());
+        wrap.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(8));
+
+        LinearLayout textCol = new LinearLayout(ctx);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+
+        keepAliveTitleTv = new TextView(ctx);
+        keepAliveTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        keepAliveTitleTv.setTypeface(AndroidUtilities.bold());
+        keepAliveTitleTv.setTextColor(AuraUiHelper.softAmberText());
+        keepAliveTitleTv.setSingleLine(true);
+        keepAliveTitleTv.setEllipsize(TextUtils.TruncateAt.END);
+        textCol.addView(keepAliveTitleTv);
+
+        keepAliveTimerTv = new TextView(ctx);
+        keepAliveTimerTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        keepAliveTimerTv.setTextColor(AuraUiHelper.textSecondary());
+        textCol.addView(keepAliveTimerTv);
+
+        wrap.addView(textCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        keepAliveToggleBtn = makeActionChip(ctx, "Auto", AuraUiHelper.cardBg(), AuraUiHelper.softAmberText(), v -> {
+            boolean next = !AuraVaultMonitor.isKeepAliveAutoCycle(ctx);
+            AuraVaultMonitor.setKeepAliveAutoCycle(ctx, next);
+            syncKeepAliveBanner(ctx);
+        });
+        wrap.addView(keepAliveToggleBtn);
+
+        wrap.addView(makeActionChip(ctx, "Next \u203A", 0xFFD97706, Color.WHITE, v -> advanceKeepAliveStep(ctx)));
+        wrap.addView(makeActionChip(ctx, "Stop", AuraUiHelper.softRedBg(), AuraUiHelper.softRedText(), v -> {
+            AuraVaultMonitor.stopKeepAliveQueue(ctx);
+            stopKeepAliveTicker();
+            syncKeepAliveBanner(ctx);
+        }));
+        return wrap;
+    }
+
+    private void syncKeepAliveBanner(Context ctx) {
+        if (keepAliveBanner == null) return;
+        if (!AuraVaultMonitor.isKeepAliveActive(ctx)) {
+            keepAliveBanner.setVisibility(View.GONE);
+            stopKeepAliveTicker();
+            return;
+        }
+        keepAliveBanner.setVisibility(View.VISIBLE);
+        int[] prog = AuraVaultMonitor.getKeepAliveProgress(ctx);
+        String curId = AuraVaultMonitor.getKeepAliveCurrentId(ctx);
+        String title = curId;
+        for (AuraVaultManager.AccountRecord r : allAccounts) {
+            if (curId.equals(r.id)) {
+                title = r.getEffectiveTitle();
+                break;
+            }
+        }
+        keepAliveTitleTv.setText("Keep-Alive Queue · " + prog[0] + "/" + prog[1] + " · " + title);
+        boolean auto = AuraVaultMonitor.isKeepAliveAutoCycle(ctx);
+        keepAliveToggleBtn.setText(auto ? "Auto" : "Paused");
+
+        if (keepAliveTickRunnable == null && (resumeKeepAlive || auto)) {
+            keepAliveCountdownSec = AuraVaultMonitor.getKeepAliveDelaySec(ctx);
+            startKeepAliveTicker(ctx);
+        } else {
+            keepAliveTimerTv.setText(auto ? ("Syncing dialogs · " + keepAliveCountdownSec + "s") : "Paused · Tap Next when ready");
+        }
+    }
+
+    private void startKeepAliveTicker(Context ctx) {
+        stopKeepAliveTicker();
+        final Context app = ctx.getApplicationContext();
+        keepAliveTickRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (!AuraVaultMonitor.isKeepAliveActive(app) || getParentActivity() == null) {
+                    stopKeepAliveTicker();
+                    return;
+                }
+                if (!AuraVaultMonitor.isKeepAliveAutoCycle(app)) {
+                    if (keepAliveTimerTv != null) keepAliveTimerTv.setText("Paused · Tap Next when ready");
+                    return;
+                }
+                if (keepAliveCountdownSec > 0) {
+                    if (keepAliveTimerTv != null) {
+                        keepAliveTimerTv.setText("Refreshing Telegram session · " + keepAliveCountdownSec + "s");
+                    }
+                    keepAliveCountdownSec--;
+                    keepAliveHandler.postDelayed(this, 1000L);
+                } else {
+                    advanceKeepAliveStep(app);
+                }
+            }
+        };
+        keepAliveHandler.post(keepAliveTickRunnable);
+    }
+
+    private void stopKeepAliveTicker() {
+        if (keepAliveTickRunnable != null) {
+            keepAliveHandler.removeCallbacks(keepAliveTickRunnable);
+            keepAliveTickRunnable = null;
+        }
+    }
+
+    private void advanceKeepAliveStep(Context ctx) {
+        stopKeepAliveTicker();
+        String curId = AuraVaultMonitor.getKeepAliveCurrentId(ctx);
+        if (!TextUtils.isEmpty(curId)) {
+            AuraVaultManager.syncActiveSlotsFromLive(ctx);
+            List<AuraVaultManager.AccountRecord> list = AuraVaultManager.loadAccounts(ctx);
+            for (AuraVaultManager.AccountRecord r : list) {
+                if (curId.equals(r.id)) {
+                    r.lastUsedMs = System.currentTimeMillis();
+                    break;
+                }
+            }
+            AuraVaultManager.saveAccounts(ctx, list);
+        }
+        String nextId = AuraVaultMonitor.markKeepAliveCurrentDoneAndPeekNext(ctx);
+        Activity act = getParentActivity();
+        if (TextUtils.isEmpty(nextId)) {
+            if (act != null) {
+                Toast.makeText(act, "Keep-Alive Queue finished!", Toast.LENGTH_LONG).show();
+                refreshVaultAsync(act);
+                syncKeepAliveBanner(act);
+            }
+            return;
+        }
+        if (act != null) {
+            int slot = AuraVaultManager.pickTargetSlot(act);
+            AuraVaultManager.requestActivateForKeepAlive(act, nextId, slot);
+        }
+    }
+
+    private LinearLayout buildBatchBar(Context ctx) {
+        LinearLayout wrap = new LinearLayout(ctx);
+        wrap.setOrientation(LinearLayout.HORIZONTAL);
+        wrap.setGravity(Gravity.CENTER_VERTICAL);
+        wrap.setBackgroundColor(AuraUiHelper.softBlueBg());
+        wrap.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
+
+        batchCountTv = new TextView(ctx);
+        batchCountTv.setText("0 sel");
+        batchCountTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        batchCountTv.setTypeface(AndroidUtilities.bold());
+        batchCountTv.setTextColor(AuraUiHelper.softBlueText());
+        wrap.addView(batchCountTv, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 8, 0));
+
+        HorizontalScrollView actionsScroll = new HorizontalScrollView(ctx);
+        actionsScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout actions = new LinearLayout(ctx);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.addView(makeActionChip(ctx, "All", AuraUiHelper.cardBg(), AuraUiHelper.softBlueText(), v -> {
+            for (AuraVaultManager.AccountRecord r : displayedAccounts) selectedIds.add(r.id);
+            updateBatchUi();
+        }));
+        actions.addView(makeActionChip(ctx, "Overdue", AuraUiHelper.cardBg(), AuraUiHelper.softAmberText(), v -> {
+            for (AuraVaultManager.AccountRecord r : allAccounts) {
+                AuraVaultMonitor.AccountHealth h = monitorSummary.byId.get(r.id);
+                if (h != null && h.idleWarning) selectedIds.add(r.id);
+            }
+            updateBatchUi();
+        }));
+        actions.addView(makeActionChip(ctx, "Unsynced", AuraUiHelper.cardBg(), AuraUiHelper.softBlueText(), v -> {
+            for (AuraVaultManager.AccountRecord r : allAccounts) {
+                if (r.cloudSyncedMs <= 0) selectedIds.add(r.id);
+            }
+            updateBatchUi();
+        }));
+        actions.addView(makeActionChip(ctx, "Group", AuraUiHelper.cardBg(), AuraUiHelper.softBlueText(), v -> batchMoveGroupDialog(ctx)));
+        actions.addView(makeActionChip(ctx, "Pin", AuraUiHelper.cardBg(), AuraUiHelper.softBlueText(), v -> {
+            int n = AuraVaultManager.batchSetPinned(ctx, selectedIds, true);
+            Toast.makeText(ctx, "Pinned " + n + " account(s)", Toast.LENGTH_SHORT).show();
+            exitBatchMode();
+            refreshVaultAsync(ctx);
+        }));
+        actions.addView(makeActionChip(ctx, "Done \u2713", AuraUiHelper.softGreenBg(), AuraUiHelper.softGreenText(), v -> {
+            int n = AuraVaultManager.batchSetDoneToday(ctx, selectedIds, true);
+            Toast.makeText(ctx, "Marked " + n + " done today", Toast.LENGTH_SHORT).show();
+            exitBatchMode();
+            refreshVaultAsync(ctx);
+        }));
+        actions.addView(makeActionChip(ctx, "Clean", AuraUiHelper.cardBg(), AuraUiHelper.softBlueText(), v -> batchCleanCachesAsync(ctx)));
+        actions.addView(makeActionChip(ctx, "Export ZIP", AuraUiHelper.cardBg(), AuraUiHelper.softBlueText(), v -> batchExportAsync(ctx)));
+        actions.addView(makeActionChip(ctx, "Delete", AuraUiHelper.softRedBg(), AuraUiHelper.softRedText(), v -> batchDeleteDialog(ctx)));
+        actions.addView(makeActionChip(ctx, "Exit", 0xFF1E88E5, Color.WHITE, v -> exitBatchMode()));
+
+        actionsScroll.addView(actions);
+        wrap.addView(actionsScroll, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        return wrap;
+    }
+
+    private TextView makeActionChip(Context ctx, String label, int bgCol, int txtCol, View.OnClickListener onClick) {
+        TextView tv = new TextView(ctx);
+        tv.setText(label);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        tv.setTypeface(AndroidUtilities.bold());
+        tv.setTextColor(txtCol);
+        tv.setBackground(AuraUiHelper.makeRoundedDrawable(bgCol, AuraUiHelper.cardBorder(), 10));
+        tv.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(5), AndroidUtilities.dp(10), AndroidUtilities.dp(5));
+        tv.setOnClickListener(onClick);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = AndroidUtilities.dp(6);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private void refreshVaultAsync(Context ctx) {
         if (ctx == null) return;
-        List<AuraVaultManager.AccountRecord> all = AuraVaultManager.loadAccounts(ctx);
+        final Context app = ctx.getApplicationContext();
+        SCAN_EXEC.execute(() -> {
+            AuraVaultManager.syncActiveSlotsFromLive(app);
+            List<AuraVaultManager.AccountRecord> loaded = AuraVaultManager.loadAccounts(app);
+            AuraVaultMonitor.VaultSummary sum = AuraVaultMonitor.scanAllSync(app);
+            AuraVaultMonitor.maybePostIdleAlertAsync(app);
+            AndroidUtilities.runOnUIThread(() -> {
+                Activity act = getParentActivity();
+                if (act == null || act.isFinishing()) return;
+                allAccounts = loaded;
+                monitorSummary = sum;
+                if (actionBar != null) {
+                    String sub = sum.totalCount + (sum.totalCount == 1 ? " account" : " accounts")
+                            + " · " + sum.activeCount + "/" + AuraConfig.maxActiveSlots + " in RAM"
+                            + " · " + AuraCacheManager.formatBytes(sum.totalCacheBytes + sum.totalDbBytes);
+                    actionBar.setSubtitle(sub);
+                }
+                if (dailyStrip != null) {
+                    if (allAccounts.size() > 0) {
+                        dailyStrip.setVisibility(View.VISIBLE);
+                        dailyProgressTv.setText("Daily Routine: " + sum.doneTodayCount + " / " + sum.totalCount + " done today");
+                    } else {
+                        dailyStrip.setVisibility(View.GONE);
+                    }
+                }
+                rebuildGroupTabs(act);
+                applyFiltersAndNotify();
+                syncKeepAliveBanner(act);
+            });
+        });
+    }
 
-        int activeCount = 0;
-        for (AuraVaultManager.AccountRecord r : all) {
-            if (r.activeSlot >= 0) activeCount++;
+    private void rebuildGroupTabs(Context ctx) {
+        if (groupTabsContainer == null) return;
+        groupTabsContainer.removeAllViews();
+
+        int pinnedCount = 0;
+        int undoneCount = 0;
+        Map<String, Integer> groupCounts = new LinkedHashMap<>();
+        for (AuraVaultManager.AccountRecord r : allAccounts) {
+            if (r.pinned) pinnedCount++;
+            if (!AuraVaultManager.isDoneToday(ctx, r)) undoneCount++;
+            String g = TextUtils.isEmpty(r.group) ? AuraVaultManager.DEFAULT_GROUP : r.group;
+            Integer cur = groupCounts.get(g);
+            groupCounts.put(g, cur == null ? 1 : cur + 1);
         }
-        int sleepingCount = Math.max(0, all.size() - activeCount);
 
-        // 1. Actions & Tools card
-        items.add(UItem.asHeader("Workspace"));
-        items.add(UItem.asButton(ID_ADD_ACCOUNT, R.drawable.msg_add, "Add New Account").accent());
-        items.add(UItem.asButton(ID_EXPORT_IMPORT, R.drawable.aura_ic_cloud_upload, "Session Export & Import"));
-        items.add(UItem.asButton(ID_FILTER_GROUP, "Group Filter", selectedGroup));
-        items.add(UItem.asButton(ID_SEARCH_PROMPT, "Search Accounts", TextUtils.isEmpty(searchQuery) ? "All" : searchQuery));
-        String countLabel = all.size() == 1 ? "1 account total" : (all.size() + " accounts total");
-        items.add(UItem.asShadow(String.format(Locale.US, "%s · %d / %d active in RAM · %d sleeping (0 MB RAM).", countLabel, activeCount, AuraConfig.maxActiveSlots, sleepingCount)));
+        addGroupTab(ctx, "All", "All (" + allAccounts.size() + ")", false);
+        addGroupTab(ctx, "Active", "Active (" + monitorSummary.activeCount + ")", false);
+        addGroupTab(ctx, "Pinned", "Pinned (" + pinnedCount + ")", false);
 
-        // 2. Filtered Accounts card
-        displayedAccounts = new ArrayList<>();
-        for (AuraVaultManager.AccountRecord r : all) {
+        int attn = monitorSummary.attentionCount();
+        if (attn > 0 || "Attention".equals(selectedGroup)) {
+            addGroupTab(ctx, "Attention", "Attention (" + attn + ")", true);
+        }
+        addGroupTab(ctx, "Undone", "Undone (" + undoneCount + ")", false);
+        if (monitorSummary.unsyncedCount > 0 || "Unsynced".equals(selectedGroup)) {
+            addGroupTab(ctx, "Unsynced", "Unsynced (" + monitorSummary.unsyncedCount + ")", false);
+        }
+        for (Map.Entry<String, Integer> e : groupCounts.entrySet()) {
+            addGroupTab(ctx, e.getKey(), e.getKey() + " (" + e.getValue() + ")", false);
+        }
+
+        TextView newGrp = new TextView(ctx);
+        newGrp.setText("+ Group");
+        newGrp.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        newGrp.setTypeface(AndroidUtilities.bold());
+        newGrp.setTextColor(AuraUiHelper.softBlueText());
+        newGrp.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 15));
+        newGrp.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
+        newGrp.setOnClickListener(v -> promptCreateGroupFilter(ctx));
+        groupTabsContainer.addView(newGrp);
+    }
+
+    private void addGroupTab(Context ctx, String key, String label, boolean warningStyle) {
+        boolean sel = key.equalsIgnoreCase(selectedGroup);
+        TextView tv = new TextView(ctx);
+        tv.setText(label);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        tv.setTypeface(sel ? AndroidUtilities.bold() : Typeface.DEFAULT);
+        int bgCol = sel
+                ? (warningStyle ? 0xFFD97706 : AuraUiHelper.accentBlue())
+                : (warningStyle ? AuraUiHelper.softAmberBg() : AuraUiHelper.surfaceAltBg());
+        int txtCol = sel
+                ? Color.WHITE
+                : (warningStyle ? AuraUiHelper.softAmberText() : AuraUiHelper.textPrimary());
+        int strokeCol = sel ? bgCol : AuraUiHelper.cardBorder();
+        tv.setTextColor(txtCol);
+        tv.setBackground(AuraUiHelper.makeRoundedDrawable(bgCol, strokeCol, 15));
+        tv.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
+        tv.setOnClickListener(v -> {
+            selectedGroup = key;
+            rebuildGroupTabs(ctx);
+            applyFiltersAndNotify();
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = AndroidUtilities.dp(6);
+        groupTabsContainer.addView(tv, lp);
+    }
+
+    private void applyFiltersAndNotify() {
+        Context ctx = getParentActivity();
+        displayedAccounts.clear();
+        String q = searchQuery != null ? searchQuery.toLowerCase(Locale.US) : "";
+        for (AuraVaultManager.AccountRecord r : allAccounts) {
+            AuraVaultMonitor.AccountHealth h = monitorSummary.byId.get(r.id);
             if ("Active".equals(selectedGroup) && r.activeSlot < 0) continue;
             if ("Pinned".equals(selectedGroup) && !r.pinned) continue;
-            if (!"All".equals(selectedGroup) && !"Active".equals(selectedGroup) && !"Pinned".equals(selectedGroup)) {
+            if ("Attention".equals(selectedGroup) && (h == null || !h.needsAttention())) continue;
+            if ("Undone".equals(selectedGroup) && ctx != null && AuraVaultManager.isDoneToday(ctx, r)) continue;
+            if ("Unsynced".equals(selectedGroup) && r.cloudSyncedMs > 0) continue;
+            if (!"All".equals(selectedGroup) && !"Active".equals(selectedGroup) && !"Pinned".equals(selectedGroup)
+                    && !"Attention".equals(selectedGroup) && !"Undone".equals(selectedGroup) && !"Unsynced".equals(selectedGroup)) {
                 String g = TextUtils.isEmpty(r.group) ? AuraVaultManager.DEFAULT_GROUP : r.group;
                 if (!selectedGroup.equalsIgnoreCase(g)) continue;
             }
-            if (!TextUtils.isEmpty(searchQuery)) {
-                String hay = (r.getEffectiveTitle() + " " + r.displayName + " " + r.username + " " + r.phone + " " + r.group + " " + (r.note != null ? r.note : "")).toLowerCase(Locale.US);
-                if (!hay.contains(searchQuery.toLowerCase(Locale.US))) continue;
+            if (!q.isEmpty()) {
+                String hay = (r.getEffectiveTitle() + " " + r.displayName + " " + r.username + " "
+                        + r.phone + " " + r.group + " " + (r.note != null ? r.note : "")).toLowerCase(Locale.US);
+                if (!hay.contains(q)) continue;
             }
             displayedAccounts.add(r);
         }
+
         Collections.sort(displayedAccounts, (a, b) -> {
+            AuraVaultMonitor.AccountHealth ha = monitorSummary.byId.get(a.id);
+            AuraVaultMonitor.AccountHealth hb = monitorSummary.byId.get(b.id);
+            if (sortMode == SORT_CUSTOM) {
+                return Integer.compare(a.sortOrder, b.sortOrder);
+            }
+            if (sortMode == SORT_NAME) {
+                return a.getEffectiveTitle().compareToIgnoreCase(b.getEffectiveTitle());
+            }
+            if (sortMode == SORT_IDLE) {
+                int ia = ha != null ? ha.idleDays : 0;
+                int ib = hb != null ? hb.idleDays : 0;
+                if (ia != ib) return Integer.compare(ib, ia);
+            }
+            if (sortMode == SORT_UNREAD) {
+                int ua = ha != null ? ha.unreadCount : a.lastUnreadCount;
+                int ub = hb != null ? hb.unreadCount : b.lastUnreadCount;
+                if (ua != ub) return Integer.compare(ub, ua);
+            }
+            if (sortMode == SORT_SWITCHED) {
+                if (a.switchCount != b.switchCount) return Integer.compare(b.switchCount, a.switchCount);
+            }
+            if (sortMode == SORT_CACHE) {
+                long ca = ha != null ? (ha.cacheBytes + ha.dbBytes) : 0L;
+                long cb = hb != null ? (hb.cacheBytes + hb.dbBytes) : 0L;
+                if (ca != cb) return Long.compare(cb, ca);
+            }
+            if (sortMode == SORT_RECENT) {
+                return Long.compare(b.lastUsedMs, a.lastUsedMs);
+            }
             boolean aAct = a.activeSlot >= 0;
             boolean bAct = b.activeSlot >= 0;
             if (aAct != bAct) return aAct ? -1 : 1;
@@ -145,153 +784,1061 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
             return Long.compare(b.lastUsedMs, a.lastUsedMs);
         });
 
-        items.add(UItem.asHeader("Accounts (" + displayedAccounts.size() + ")"));
-        if (displayedAccounts.isEmpty()) {
-            items.add(UItem.asButton(ID_ADD_ACCOUNT, "No accounts yet", "Tap to add"));
-        } else {
-            for (int i = 0; i < displayedAccounts.size(); i++) {
-                AuraVaultManager.AccountRecord rec = displayedAccounts.get(i);
-                Long cachedSz = cacheSizeMap.get(rec.id);
-                String szStr = cachedSz != null ? AuraCacheManager.formatBytes(cachedSz) : "...";
-                String grp = TextUtils.isEmpty(rec.group) ? AuraVaultManager.DEFAULT_GROUP : rec.group;
-                String syncTag = rec.cloudSyncedMs > 0 ? "Synced" : "Local";
-                String state = rec.activeSlot >= 0 ? ("Slot " + (rec.activeSlot + 1) + " · " + syncTag) : ("Sleeping · " + syncTag);
-                String notePart = !TextUtils.isEmpty(rec.note) ? (" · " + rec.note) : "";
-                String sub = rec.getEffectiveSubtitle() + " · " + grp + notePart + " · " + szStr;
-                IconBackgroundColors col = colorForIndex(rec.colorIndex);
-                items.add(SettingsActivity.SettingCell.Factory.of(
-                        ID_ACCOUNT_BASE + i,
-                        col.top,
-                        col.bottom,
-                        rec.pinned ? R.drawable.msg_pin : R.drawable.settings_account,
-                        rec.getEffectiveTitle(),
-                        sub,
-                        state
-                ));
+        if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    private void exitBatchMode() {
+        batchMode = false;
+        selectedIds.clear();
+        updateBatchUi();
+    }
+
+    private void updateBatchUi() {
+        if (batchBar != null) {
+            batchBar.setVisibility(batchMode ? View.VISIBLE : View.GONE);
+        }
+        if (batchCountTv != null) {
+            batchCountTv.setText(selectedIds.size() + " sel");
+        }
+        if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    // ---- Adapter ----
+    private class VaultAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+
+        private static final int TYPE_HEADER = 0;
+        private static final int TYPE_ACCOUNT_DETAILED = 1;
+        private static final int TYPE_ACCOUNT_COMPACT = 2;
+        private static final int TYPE_EMPTY = 3;
+
+        @Override
+        public int getItemCount() {
+            return 1 + Math.max(1, displayedAccounts.size());
+        }
+
+        @Override
+        public int getItemViewType(int position) {
+            if (position == 0) return TYPE_HEADER;
+            if (displayedAccounts.isEmpty()) return TYPE_EMPTY;
+            return compactMode ? TYPE_ACCOUNT_COMPACT : TYPE_ACCOUNT_DETAILED;
+        }
+
+        @NonNull
+        @Override
+        public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            Context ctx = parent.getContext();
+            if (viewType == TYPE_HEADER) return new SimpleHolder(buildDashboardHeader(ctx));
+            if (viewType == TYPE_EMPTY) return new SimpleHolder(buildEmptyView(ctx));
+            if (viewType == TYPE_ACCOUNT_COMPACT) return new CompactHolder(ctx);
+            return new AccountHolder(ctx);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+            int type = getItemViewType(position);
+            if (type == TYPE_HEADER) {
+                bindDashboardHeader((LinearLayout) holder.itemView);
+            } else if (type == TYPE_EMPTY) {
+                bindEmptyView((LinearLayout) holder.itemView);
+            } else if (type == TYPE_ACCOUNT_COMPACT) {
+                ((CompactHolder) holder).bind(displayedAccounts.get(position - 1));
+            } else {
+                ((AccountHolder) holder).bind(displayedAccounts.get(position - 1));
             }
         }
-        items.add(UItem.asShadow("Tap an account to switch or manage. Sleeping accounts consume zero RAM and keep isolated cache."));
-
-        // 3. Quick links
-        items.add(UItem.asHeader("Manage"));
-        items.add(SettingsActivity.SettingCell.Factory.of(ID_OPEN_CACHE, IconBackgroundColors.BLUE_DEEP.top, IconBackgroundColors.BLUE_DEEP.bottom, R.drawable.settings_data, "Cache & Auto-Clean", "Manage per-account storage"));
-        items.add(SettingsActivity.SettingCell.Factory.of(ID_OPEN_SETTINGS, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_power, "AuraGram Settings", "Translator, Low-RAM & Privacy"));
-        items.add(UItem.asShadow(null));
     }
 
-    private static IconBackgroundColors colorForIndex(int idx) {
-        IconBackgroundColors[] palette = new IconBackgroundColors[]{
-                IconBackgroundColors.BLUE,
-                IconBackgroundColors.GREEN,
-                IconBackgroundColors.CYAN,
-                IconBackgroundColors.PURPLE,
-                IconBackgroundColors.ORANGE,
-                IconBackgroundColors.BLUE_ALT,
-                IconBackgroundColors.BLUE_DEEP,
-                IconBackgroundColors.RED
-        };
-        return palette[Math.abs(idx) % palette.length];
+    private static class SimpleHolder extends RecyclerView.ViewHolder {
+        SimpleHolder(@NonNull View itemView) {
+            super(itemView);
+        }
     }
 
-    @Override
-    protected void onClick(UItem item, View view, int position, float x, float y) {
-        Context ctx = getParentActivity();
-        if (ctx == null) return;
+    private View buildDashboardHeader(Context ctx) {
+        LinearLayout wrap = new LinearLayout(ctx);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(2), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
+        return wrap;
+    }
 
-        if (item.id >= ID_ACCOUNT_BASE && item.id < ID_ACCOUNT_BASE + displayedAccounts.size()) {
-            AuraVaultManager.AccountRecord rec = displayedAccounts.get(item.id - ID_ACCOUNT_BASE);
-            showAccountItemOptions(view, rec);
+    private void bindDashboardHeader(LinearLayout wrap) {
+        Context ctx = wrap.getContext();
+        wrap.removeAllViews();
+
+        // Card 1: Active RAM Slots + Slot-1 Lock + Next Account
+        LinearLayout slotsCard = new LinearLayout(ctx);
+        slotsCard.setOrientation(LinearLayout.VERTICAL);
+        slotsCard.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 16));
+        slotsCard.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(12));
+
+        LinearLayout scTop = new LinearLayout(ctx);
+        scTop.setOrientation(LinearLayout.HORIZONTAL);
+        scTop.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView scTitle = new TextView(ctx);
+        scTitle.setText("Active Slots (" + monitorSummary.activeCount + "/" + AuraConfig.maxActiveSlots + ")");
+        scTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        scTitle.setTypeface(AndroidUtilities.bold());
+        scTitle.setTextColor(AuraUiHelper.textPrimary());
+        scTop.addView(scTitle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (AuraConfig.maxActiveSlots >= 2) {
+            boolean locked = AuraVaultManager.isSlotOneLocked(ctx);
+            TextView lockBtn = new TextView(ctx);
+            lockBtn.setText(locked ? "Slot 1 Locked" : "Lock Slot 1");
+            lockBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+            lockBtn.setTypeface(AndroidUtilities.bold());
+            lockBtn.setTextColor(locked ? AuraUiHelper.softGreenText() : AuraUiHelper.textSecondary());
+            lockBtn.setBackground(AuraUiHelper.makeRoundedDrawable(
+                    locked ? AuraUiHelper.softGreenBg() : AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 10));
+            lockBtn.setPadding(AndroidUtilities.dp(9), AndroidUtilities.dp(4), AndroidUtilities.dp(9), AndroidUtilities.dp(4));
+            lockBtn.setOnClickListener(v -> {
+                AuraVaultManager.setSlotOneLocked(ctx, !locked);
+                Toast.makeText(ctx, !locked ? "Main Slot 1 locked · accounts rotate in Slot 2" : "Slot 1 unlocked", Toast.LENGTH_SHORT).show();
+                adapter.notifyItemChanged(0);
+            });
+            LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT);
+            lLp.rightMargin = AndroidUtilities.dp(6);
+            scTop.addView(lockBtn, lLp);
+        }
+
+        TextView nextBtn = new TextView(ctx);
+        nextBtn.setText("Next \u203A");
+        nextBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        nextBtn.setTypeface(AndroidUtilities.bold());
+        nextBtn.setTextColor(AuraUiHelper.softBlueText());
+        nextBtn.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 10));
+        nextBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(4));
+        nextBtn.setOnClickListener(v -> cycleNextInGroup(ctx));
+        scTop.addView(nextBtn);
+        slotsCard.addView(scTop, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        LinearLayout slotTilesRow = new LinearLayout(ctx);
+        slotTilesRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        srLp.topMargin = AndroidUtilities.dp(10);
+
+        int maxSlots = Math.max(1, Math.min(2, AuraConfig.maxActiveSlots));
+        boolean slot1Locked = AuraVaultManager.isSlotOneLocked(ctx);
+        for (int s = 0; s < maxSlots; s++) {
+            final int slotIdx = s;
+            final AuraVaultManager.AccountRecord slotRec = findRecordInSlot(slotIdx);
+            LinearLayout tile = new LinearLayout(ctx);
+            tile.setOrientation(LinearLayout.HORIZONTAL);
+            tile.setGravity(Gravity.CENTER_VERTICAL);
+            boolean isFocused = slotRec != null && slotIdx == UserConfig.selectedAccount;
+            tile.setBackground(AuraUiHelper.makeRoundedDrawable(
+                    isFocused ? AuraUiHelper.softGreenBg() : AuraUiHelper.surfaceAltBg(),
+                    isFocused ? 0xFF22C55E : AuraUiHelper.cardBorder(), 12));
+            tile.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(8));
+
+            if (slotRec != null) {
+                tile.addView(AuraUiHelper.createAccountAvatar(ctx, slotRec, 32, true, slotIdx == 0 && slot1Locked, 0),
+                        LayoutHelper.createLinear(32, 32, Gravity.CENTER_VERTICAL));
+
+                LinearLayout tc = new LinearLayout(ctx);
+                tc.setOrientation(LinearLayout.VERTICAL);
+                TextView tName = new TextView(ctx);
+                tName.setText(slotRec.getEffectiveTitle());
+                tName.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+                tName.setTypeface(AndroidUtilities.bold());
+                tName.setTextColor(AuraUiHelper.textPrimary());
+                tName.setSingleLine(true);
+                tName.setEllipsize(TextUtils.TruncateAt.END);
+                tc.addView(tName);
+
+                TextView tSub = new TextView(ctx);
+                String tag = (slotIdx == 0 && slot1Locked) ? " · Locked" : (isFocused ? " · Current" : " · Warm");
+                tSub.setText("Slot " + (slotIdx + 1) + tag);
+                tSub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+                tSub.setTextColor(AuraUiHelper.softGreenText());
+                tSub.setSingleLine(true);
+                tc.addView(tSub);
+
+                LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                tcLp.leftMargin = AndroidUtilities.dp(8);
+                tile.addView(tc, tcLp);
+                tile.setOnClickListener(v -> activateAccount(slotRec));
+            } else {
+                TextView emptyTv = new TextView(ctx);
+                emptyTv.setText("+ Slot " + (slotIdx + 1) + " Empty\nTap to login");
+                emptyTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+                emptyTv.setTextColor(AuraUiHelper.textSecondary());
+                tile.addView(emptyTv);
+                tile.setOnClickListener(v -> presentFragment(new LoginActivity(slotIdx)));
+            }
+
+            LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (s > 0) tLp.leftMargin = AndroidUtilities.dp(8);
+            slotTilesRow.addView(tile, tLp);
+        }
+        slotsCard.addView(slotTilesRow, srLp);
+        wrap.addView(slotsCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        // Card 2: Collapsible All-Account Auto Monitor Card
+        int warnDays = AuraVaultMonitor.getIdleWarnDays(ctx);
+        int attnCount = monitorSummary.attentionCount();
+        boolean hasIssues = attnCount > 0;
+
+        LinearLayout monCard = new LinearLayout(ctx);
+        monCard.setOrientation(LinearLayout.VERTICAL);
+        monCard.setBackground(AuraUiHelper.makeRoundedDrawable(
+                AuraUiHelper.cardBg(),
+                hasIssues ? 0xFFF59E0B : AuraUiHelper.cardBorder(), 16));
+        monCard.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(12));
+
+        LinearLayout mTop = new LinearLayout(ctx);
+        mTop.setOrientation(LinearLayout.HORIZONTAL);
+        mTop.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView mTitle = new TextView(ctx);
+        mTitle.setText("Auto Monitor");
+        mTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        mTitle.setTypeface(AndroidUtilities.bold());
+        mTitle.setTextColor(AuraUiHelper.textPrimary());
+        mTop.addView(mTitle);
+
+        TextView mStatus = new TextView(ctx);
+        mStatus.setText(hasIssues ? (attnCount + " Alert") : "All Healthy");
+        mStatus.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+        mStatus.setTypeface(AndroidUtilities.bold());
+        mStatus.setTextColor(hasIssues ? AuraUiHelper.softAmberText() : AuraUiHelper.softGreenText());
+        mStatus.setBackground(AuraUiHelper.makeRoundedDrawable(hasIssues ? AuraUiHelper.softAmberBg() : AuraUiHelper.softGreenBg(), 0, 9));
+        mStatus.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(2), AndroidUtilities.dp(8), AndroidUtilities.dp(2));
+        LinearLayout.LayoutParams msLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        msLp.leftMargin = AndroidUtilities.dp(8);
+        mTop.addView(mStatus, msLp);
+
+        View mSpacer = new View(ctx);
+        mTop.addView(mSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        TextView cfgBtn = new TextView(ctx);
+        cfgBtn.setText("Rules & Log");
+        cfgBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        cfgBtn.setTypeface(AndroidUtilities.bold());
+        cfgBtn.setTextColor(AuraUiHelper.softBlueText());
+        cfgBtn.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(3), AndroidUtilities.dp(6), AndroidUtilities.dp(3));
+        cfgBtn.setOnClickListener(v -> showAutoMonitorDialog(ctx));
+        mTop.addView(cfgBtn);
+
+        TextView collapseBtn = new TextView(ctx);
+        collapseBtn.setText(monitorCollapsed ? "\u25BC" : "\u25B2");
+        collapseBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        collapseBtn.setTextColor(AuraUiHelper.textSecondary());
+        collapseBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(3), AndroidUtilities.dp(2), AndroidUtilities.dp(3));
+        collapseBtn.setOnClickListener(v -> {
+            monitorCollapsed = !monitorCollapsed;
+            uiPrefs(ctx).edit().putBoolean(KEY_MONITOR_COLLAPSED, monitorCollapsed).apply();
+            adapter.notifyItemChanged(0);
+        });
+        mTop.addView(collapseBtn);
+        monCard.addView(mTop, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        if (!monitorCollapsed) {
+            LinearLayout metricsRow = new LinearLayout(ctx);
+            metricsRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams mrLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            mrLp.topMargin = AndroidUtilities.dp(10);
+
+            int syncedCount = Math.max(0, monitorSummary.totalCount - monitorSummary.unsyncedCount);
+            metricsRow.addView(makeMetricTile(
+                    ctx,
+                    monitorSummary.idleWarnCount > 0 ? (monitorSummary.idleWarnCount + " due") : "0 due",
+                    warnDays + "d Guard",
+                    monitorSummary.idleWarnCount > 0 ? AuraUiHelper.softAmberText() : AuraUiHelper.softGreenText(),
+                    v -> {
+                        selectedGroup = monitorSummary.idleWarnCount > 0 ? "Attention" : "All";
+                        rebuildGroupTabs(ctx);
+                        applyFiltersAndNotify();
+                    }), createMetricLp(false));
+
+            int sessAlerts = monitorSummary.sessionIssueCount + monitorSummary.duplicateGhostCount;
+            metricsRow.addView(makeMetricTile(
+                    ctx,
+                    sessAlerts == 0 ? (monitorSummary.totalCount + " OK") : (sessAlerts + " Issue"),
+                    "Sessions",
+                    sessAlerts > 0 ? AuraUiHelper.softRedText() : AuraUiHelper.softGreenText(),
+                    v -> {
+                        if (monitorSummary.duplicateGhostCount > 0) {
+                            showDuplicatesAndGhostsDialog(ctx);
+                        } else {
+                            refreshVaultAsync(ctx);
+                            Toast.makeText(ctx, "Rescanned " + monitorSummary.totalCount + " accounts", Toast.LENGTH_SHORT).show();
+                        }
+                    }), createMetricLp(true));
+
+            metricsRow.addView(makeMetricTile(
+                    ctx,
+                    syncedCount + "/" + monitorSummary.totalCount,
+                    "Cloud Sync",
+                    AuraUiHelper.softBlueText(),
+                    v -> {
+                        if (AuraFirebaseCloud.isSignedIn(ctx)) {
+                            triggerCloudSync(ctx);
+                        } else {
+                            presentFragment(new AuraCloudActivity());
+                        }
+                    }), createMetricLp(true));
+
+            metricsRow.addView(makeMetricTile(
+                    ctx,
+                    AuraCacheManager.formatBytes(monitorSummary.totalCacheBytes + monitorSummary.totalDbBytes),
+                    "Vault Size",
+                    AuraUiHelper.textPrimary(),
+                    v -> runCleanSleepingAsync(ctx)), createMetricLp(true));
+
+            monCard.addView(metricsRow, mrLp);
+
+            // Action row: Start Keep-Alive Queue + Overdue rescue
+            LinearLayout kaRow = new LinearLayout(ctx);
+            kaRow.setOrientation(LinearLayout.HORIZONTAL);
+            kaRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams kaLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            kaLp.topMargin = AndroidUtilities.dp(10);
+
+            TextView kaBtn = new TextView(ctx);
+            kaBtn.setText(monitorSummary.idleWarnCount > 0
+                    ? ("Keep-Alive Queue (" + monitorSummary.idleWarnCount + " due)")
+                    : "Keep-Alive Queue");
+            kaBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            kaBtn.setTypeface(AndroidUtilities.bold());
+            kaBtn.setTextColor(monitorSummary.idleWarnCount > 0 ? AuraUiHelper.softAmberText() : AuraUiHelper.softBlueText());
+            kaBtn.setBackground(AuraUiHelper.makeRoundedDrawable(
+                    monitorSummary.idleWarnCount > 0 ? AuraUiHelper.softAmberBg() : AuraUiHelper.softBlueBg(), 0, 10));
+            kaBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(6), AndroidUtilities.dp(10), AndroidUtilities.dp(6));
+            kaBtn.setOnClickListener(v -> showKeepAliveSetupDialog(ctx));
+            kaRow.addView(kaBtn);
+
+            View sp2 = new View(ctx);
+            kaRow.addView(sp2, new LinearLayout.LayoutParams(0, 1, 1f));
+
+            TextView scanNow = new TextView(ctx);
+            String lastStr = monitorSummary.lastScanMs > 0 ? AuraVaultMonitor.formatRelativeTime(monitorSummary.lastScanMs) : "Now";
+            scanNow.setText("Scan · " + lastStr);
+            scanNow.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+            scanNow.setTextColor(AuraUiHelper.textSecondary());
+            scanNow.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(4), AndroidUtilities.dp(2), AndroidUtilities.dp(4));
+            scanNow.setOnClickListener(v -> {
+                SCAN_EXEC.execute(() -> {
+                    AuraVaultMonitor.runScheduledAuditSync(ctx.getApplicationContext());
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (getParentActivity() != null) {
+                            refreshVaultAsync(getParentActivity());
+                            Toast.makeText(getParentActivity(), "Audit scan complete", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                });
+            });
+            kaRow.addView(scanNow);
+            monCard.addView(kaRow, kaLp);
+        }
+
+        LinearLayout.LayoutParams mcLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        mcLp.topMargin = AndroidUtilities.dp(8);
+        wrap.addView(monCard, mcLp);
+    }
+
+    private LinearLayout.LayoutParams createMetricLp(boolean leftGap) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        if (leftGap) lp.leftMargin = AndroidUtilities.dp(6);
+        return lp;
+    }
+
+    private LinearLayout makeMetricTile(Context ctx, String value, String label, int valColor, View.OnClickListener onClick) {
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 10));
+        box.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(8), AndroidUtilities.dp(4), AndroidUtilities.dp(8));
+        box.setOnClickListener(onClick);
+
+        TextView vTv = new TextView(ctx);
+        vTv.setText(value);
+        vTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        vTv.setTypeface(AndroidUtilities.bold());
+        vTv.setTextColor(valColor);
+        vTv.setSingleLine(true);
+        vTv.setGravity(Gravity.CENTER);
+        box.addView(vTv);
+
+        TextView lTv = new TextView(ctx);
+        lTv.setText(label);
+        lTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f);
+        lTv.setTextColor(AuraUiHelper.textSecondary());
+        lTv.setSingleLine(true);
+        lTv.setGravity(Gravity.CENTER);
+        lTv.setPadding(0, AndroidUtilities.dp(2), 0, 0);
+        box.addView(lTv);
+        return box;
+    }
+
+    private View buildEmptyView(Context ctx) {
+        LinearLayout empty = new LinearLayout(ctx);
+        empty.setOrientation(LinearLayout.VERTICAL);
+        empty.setGravity(Gravity.CENTER_HORIZONTAL);
+        empty.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(36), AndroidUtilities.dp(24), AndroidUtilities.dp(24));
+
+        TextView t1 = new TextView(ctx);
+        t1.setText("No matching accounts");
+        t1.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        t1.setTypeface(AndroidUtilities.bold());
+        t1.setTextColor(AuraUiHelper.textPrimary());
+        empty.addView(t1);
+
+        TextView t2 = new TextView(ctx);
+        t2.setText("Clear your search or filter tabs above, or tap + to add a Telegram account.");
+        t2.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        t2.setTextColor(AuraUiHelper.textSecondary());
+        t2.setGravity(Gravity.CENTER);
+        t2.setPadding(0, AndroidUtilities.dp(6), 0, 0);
+        empty.addView(t2);
+        return empty;
+    }
+
+    private void bindEmptyView(LinearLayout empty) {
+        TextView t1 = (TextView) empty.getChildAt(0);
+        t1.setText(allAccounts.isEmpty() ? "No accounts in Vault yet" : "No accounts match \"" + selectedGroup + "\"");
+    }
+
+    // ---- Detailed Card Holder (Zero Clipping) ----
+    private class AccountHolder extends RecyclerView.ViewHolder {
+        final LinearLayout card;
+        final FrameLayout avatarSlot;
+        final TextView titleTv;
+        final TextView groupPill;
+        final TextView doneBtn;
+        final TextView subTv;
+        final LinearLayout pillsRow;
+        final TextView noteTv;
+        final TextView actionBtn;
+        final TextView moreBtn;
+
+        AccountHolder(Context ctx) {
+            super(new FrameLayout(ctx));
+            FrameLayout outer = (FrameLayout) itemView;
+            outer.setLayoutParams(new RecyclerView.LayoutParams(
+                    RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT));
+            outer.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(12), AndroidUtilities.dp(4));
+
+            card = new LinearLayout(ctx);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(11), AndroidUtilities.dp(8), AndroidUtilities.dp(11));
+
+            avatarSlot = new FrameLayout(ctx);
+            card.addView(avatarSlot, LayoutHelper.createLinear(46, 46, Gravity.CENTER_VERTICAL));
+
+            LinearLayout center = new LinearLayout(ctx);
+            center.setOrientation(LinearLayout.VERTICAL);
+
+            LinearLayout titleRow = new LinearLayout(ctx);
+            titleRow.setOrientation(LinearLayout.HORIZONTAL);
+            titleRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            titleTv = new TextView(ctx);
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f);
+            titleTv.setTypeface(AndroidUtilities.bold());
+            titleTv.setTextColor(AuraUiHelper.textPrimary());
+            titleTv.setSingleLine(true);
+            titleTv.setEllipsize(TextUtils.TruncateAt.END);
+            titleRow.addView(titleTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            groupPill = new TextView(ctx);
+            groupPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f);
+            groupPill.setTypeface(AndroidUtilities.bold());
+            groupPill.setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(2), AndroidUtilities.dp(7), AndroidUtilities.dp(2));
+            LinearLayout.LayoutParams gpLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            gpLp.leftMargin = AndroidUtilities.dp(6);
+            titleRow.addView(groupPill, gpLp);
+
+            doneBtn = new TextView(ctx);
+            doneBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+            doneBtn.setTypeface(AndroidUtilities.bold());
+            doneBtn.setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(2), AndroidUtilities.dp(7), AndroidUtilities.dp(2));
+            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            dLp.leftMargin = AndroidUtilities.dp(5);
+            titleRow.addView(doneBtn, dLp);
+
+            center.addView(titleRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            subTv = new TextView(ctx);
+            subTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+            subTv.setTextColor(AuraUiHelper.textSecondary());
+            subTv.setSingleLine(true);
+            subTv.setEllipsize(TextUtils.TruncateAt.END);
+            subTv.setPadding(0, AndroidUtilities.dp(2), 0, 0);
+            center.addView(subTv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            pillsRow = new LinearLayout(ctx);
+            pillsRow.setOrientation(LinearLayout.HORIZONTAL);
+            pillsRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            prLp.topMargin = AndroidUtilities.dp(5);
+            center.addView(pillsRow, prLp);
+
+            noteTv = new TextView(ctx);
+            noteTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            noteTv.setTextColor(AuraUiHelper.textSecondary());
+            noteTv.setSingleLine(true);
+            noteTv.setEllipsize(TextUtils.TruncateAt.END);
+            noteTv.setPadding(0, AndroidUtilities.dp(4), 0, 0);
+            center.addView(noteTv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            cLp.leftMargin = AndroidUtilities.dp(12);
+            cLp.rightMargin = AndroidUtilities.dp(8);
+            card.addView(center, cLp);
+
+            actionBtn = new TextView(ctx);
+            actionBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            actionBtn.setTypeface(AndroidUtilities.bold());
+            actionBtn.setSingleLine(true);
+            actionBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(6), AndroidUtilities.dp(10), AndroidUtilities.dp(6));
+            card.addView(actionBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
+
+            moreBtn = new TextView(ctx);
+            moreBtn.setText("\u22EE");
+            moreBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+            moreBtn.setTypeface(AndroidUtilities.bold());
+            moreBtn.setTextColor(AuraUiHelper.textSecondary());
+            moreBtn.setGravity(Gravity.CENTER);
+            moreBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(4), AndroidUtilities.dp(4), AndroidUtilities.dp(4));
+            card.addView(moreBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
+
+            outer.addView(card, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        }
+
+        void bind(final AuraVaultManager.AccountRecord rec) {
+            Context ctx = card.getContext();
+            boolean isSel = batchMode && selectedIds.contains(rec.id);
+            AuraVaultMonitor.AccountHealth health = monitorSummary.byId.get(rec.id);
+
+            int cardFill = isSel ? AuraUiHelper.softBlueBg() : AuraUiHelper.cardBg();
+            int cardStroke = isSel ? AuraUiHelper.accentBlue() : AuraUiHelper.cardBorder();
+            card.setBackground(AuraUiHelper.makeRoundedDrawable(cardFill, cardStroke, 14));
+
+            int alertDot = 0;
+            if (health != null) {
+                if (!health.sessionValid) alertDot = 0xFFEF4444;
+                else if (health.idleWarning || health.isDuplicateOrGhost) alertDot = 0xFFF59E0B;
+            }
+            avatarSlot.removeAllViews();
+            avatarSlot.addView(AuraUiHelper.createAccountAvatar(ctx, rec, 46, rec.activeSlot >= 0, rec.pinned, alertDot),
+                    LayoutHelper.createFrame(46, 46, Gravity.CENTER));
+            if (isSel) {
+                TextView chk = new TextView(ctx);
+                chk.setText("\u2713");
+                chk.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+                chk.setTypeface(AndroidUtilities.bold());
+                chk.setTextColor(Color.WHITE);
+                chk.setGravity(Gravity.CENTER);
+                GradientDrawable cb = new GradientDrawable();
+                cb.setShape(GradientDrawable.OVAL);
+                cb.setColor(0xDD1E88E5);
+                chk.setBackground(cb);
+                avatarSlot.addView(chk, LayoutHelper.createFrame(46, 46, Gravity.CENTER));
+            }
+
+            titleTv.setText(rec.getEffectiveTitle());
+            titleTv.setTextColor(AuraUiHelper.textPrimary());
+
+            groupPill.setText(TextUtils.isEmpty(rec.group) ? AuraVaultManager.DEFAULT_GROUP : rec.group);
+            groupPill.setTextColor(AuraUiHelper.softGrayText());
+            groupPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softGrayBg(), 0, 8));
+
+            final boolean done = AuraVaultManager.isDoneToday(ctx, rec);
+            doneBtn.setText(done ? "\u2713 Done" : "\u25CB");
+            doneBtn.setTextColor(done ? AuraUiHelper.softGreenText() : AuraUiHelper.textSecondary());
+            doneBtn.setBackground(AuraUiHelper.makeRoundedDrawable(
+                    done ? AuraUiHelper.softGreenBg() : AuraUiHelper.surfaceAltBg(), 0, 8));
+            doneBtn.setOnClickListener(v -> {
+                AuraVaultManager.setDoneToday(ctx, rec.id, !done);
+                refreshVaultAsync(ctx);
+            });
+
+            String sub = rec.getEffectiveSubtitle();
+            if (rec.switchCount > 0) {
+                sub = sub + " · " + rec.switchCount + "x";
+            }
+            subTv.setText(sub);
+            subTv.setTextColor(AuraUiHelper.textSecondary());
+
+            pillsRow.removeAllViews();
+            if (rec.activeSlot >= 0) {
+                addMetaPill(ctx, pillsRow, "Slot " + (rec.activeSlot + 1), AuraUiHelper.softGreenBg(), AuraUiHelper.softGreenText());
+            } else {
+                addMetaPill(ctx, pillsRow, "Sleeping", AuraUiHelper.softGrayBg(), AuraUiHelper.softGrayText());
+            }
+            addMetaPill(ctx, pillsRow, rec.cloudSyncedMs > 0 ? "Cloud" : "Local",
+                    rec.cloudSyncedMs > 0 ? AuraUiHelper.softBlueBg() : AuraUiHelper.softGrayBg(),
+                    rec.cloudSyncedMs > 0 ? AuraUiHelper.softBlueText() : AuraUiHelper.textSecondary());
+
+            if (health != null) {
+                if (!health.sessionValid) {
+                    addMetaPill(ctx, pillsRow, "No Session", AuraUiHelper.softRedBg(), AuraUiHelper.softRedText());
+                } else if (health.isDuplicateOrGhost) {
+                    addMetaPill(ctx, pillsRow, "Duplicate", AuraUiHelper.softAmberBg(), AuraUiHelper.softAmberText());
+                } else if (health.idleWarning) {
+                    addMetaPill(ctx, pillsRow, health.idleDays + "d idle",
+                            health.idleCritical ? AuraUiHelper.softRedBg() : AuraUiHelper.softAmberBg(),
+                            health.idleCritical ? AuraUiHelper.softRedText() : AuraUiHelper.softAmberText());
+                } else if (health.bloatedCache) {
+                    addMetaPill(ctx, pillsRow, "Large Cache", AuraUiHelper.softAmberBg(), AuraUiHelper.softAmberText());
+                }
+            }
+
+            long bytes = health != null ? (health.cacheBytes + health.dbBytes) : 0L;
+            String when = rec.activeSlot >= 0 ? "Active" : AuraVaultMonitor.formatRelativeTime(rec.lastUsedMs > 0 ? rec.lastUsedMs : rec.createdMs);
+            TextView tail = new TextView(ctx);
+            tail.setText(AuraCacheManager.formatBytes(bytes) + " · " + when);
+            tail.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+            tail.setTextColor(AuraUiHelper.textSecondary());
+            tail.setSingleLine(true);
+            tail.setEllipsize(TextUtils.TruncateAt.END);
+            pillsRow.addView(tail, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
+
+            if (!TextUtils.isEmpty(rec.note)) {
+                noteTv.setVisibility(View.VISIBLE);
+                noteTv.setText(rec.note);
+            } else {
+                noteTv.setVisibility(View.GONE);
+            }
+
+            int unread = health != null ? health.unreadCount : rec.lastUnreadCount;
+            if (rec.activeSlot >= 0) {
+                if (unread > 0) {
+                    actionBtn.setText(unread + " new");
+                    actionBtn.setTextColor(Color.WHITE);
+                    actionBtn.setBackground(AuraUiHelper.makeRoundedDrawable(0xFF229ED9, 0, 10));
+                } else {
+                    actionBtn.setText(rec.activeSlot == UserConfig.selectedAccount ? "Current" : "Open");
+                    actionBtn.setTextColor(AuraUiHelper.softGreenText());
+                    actionBtn.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softGreenBg(), 0, 10));
+                }
+            } else {
+                actionBtn.setText("Switch");
+                actionBtn.setTextColor(AuraUiHelper.softBlueText());
+                actionBtn.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 10));
+            }
+            actionBtn.setOnClickListener(v -> activateAccount(rec));
+
+            moreBtn.setOnClickListener(v -> showAccountItemOptions(moreBtn, rec));
+            card.setOnClickListener(v -> handleCardClick(rec));
+            card.setOnLongClickListener(v -> handleCardLongClick(rec));
+        }
+    }
+
+    // ---- Compact Dense Holder (100+ Accounts Fast Scan) ----
+    private class CompactHolder extends RecyclerView.ViewHolder {
+        final LinearLayout row;
+        final FrameLayout avatarSlot;
+        final TextView nameTv;
+        final TextView statusPill;
+        final TextView actionBtn;
+        final TextView moreBtn;
+
+        CompactHolder(Context ctx) {
+            super(new FrameLayout(ctx));
+            FrameLayout outer = (FrameLayout) itemView;
+            outer.setLayoutParams(new RecyclerView.LayoutParams(
+                    RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT));
+            outer.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(2.5f), AndroidUtilities.dp(12), AndroidUtilities.dp(2.5f));
+
+            row = new LinearLayout(ctx);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
+
+            avatarSlot = new FrameLayout(ctx);
+            row.addView(avatarSlot, LayoutHelper.createLinear(34, 34, Gravity.CENTER_VERTICAL));
+
+            nameTv = new TextView(ctx);
+            nameTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+            nameTv.setTypeface(AndroidUtilities.bold());
+            nameTv.setSingleLine(true);
+            nameTv.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            nLp.leftMargin = AndroidUtilities.dp(10);
+            nLp.rightMargin = AndroidUtilities.dp(6);
+            row.addView(nameTv, nLp);
+
+            statusPill = new TextView(ctx);
+            statusPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f);
+            statusPill.setTypeface(AndroidUtilities.bold());
+            statusPill.setSingleLine(true);
+            statusPill.setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(3), AndroidUtilities.dp(7), AndroidUtilities.dp(3));
+            LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            sLp.rightMargin = AndroidUtilities.dp(6);
+            row.addView(statusPill, sLp);
+
+            actionBtn = new TextView(ctx);
+            actionBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+            actionBtn.setTypeface(AndroidUtilities.bold());
+            actionBtn.setSingleLine(true);
+            actionBtn.setPadding(AndroidUtilities.dp(9), AndroidUtilities.dp(4), AndroidUtilities.dp(9), AndroidUtilities.dp(4));
+            row.addView(actionBtn);
+
+            moreBtn = new TextView(ctx);
+            moreBtn.setText("\u22EE");
+            moreBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
+            moreBtn.setTextColor(AuraUiHelper.textSecondary());
+            moreBtn.setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(2), AndroidUtilities.dp(3), AndroidUtilities.dp(2));
+            row.addView(moreBtn);
+
+            outer.addView(row, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        }
+
+        void bind(final AuraVaultManager.AccountRecord rec) {
+            Context ctx = row.getContext();
+            boolean isSel = batchMode && selectedIds.contains(rec.id);
+            AuraVaultMonitor.AccountHealth health = monitorSummary.byId.get(rec.id);
+            row.setBackground(AuraUiHelper.makeRoundedDrawable(
+                    isSel ? AuraUiHelper.softBlueBg() : AuraUiHelper.cardBg(),
+                    isSel ? AuraUiHelper.accentBlue() : AuraUiHelper.cardBorder(), 11));
+
+            avatarSlot.removeAllViews();
+            int alertDot = (health != null && !health.sessionValid) ? 0xFFEF4444
+                    : ((health != null && health.idleWarning) ? 0xFFF59E0B : 0);
+            avatarSlot.addView(AuraUiHelper.createAccountAvatar(ctx, rec, 34, rec.activeSlot >= 0, rec.pinned, alertDot),
+                    LayoutHelper.createFrame(34, 34, Gravity.CENTER));
+
+            nameTv.setText(rec.getEffectiveTitle());
+            nameTv.setTextColor(AuraUiHelper.textPrimary());
+
+            boolean done = AuraVaultManager.isDoneToday(ctx, rec);
+            if (health != null && !health.sessionValid) {
+                statusPill.setText("Alert");
+                statusPill.setTextColor(AuraUiHelper.softRedText());
+                statusPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softRedBg(), 0, 8));
+            } else if (health != null && health.idleWarning) {
+                statusPill.setText(health.idleDays + "d idle");
+                statusPill.setTextColor(AuraUiHelper.softAmberText());
+                statusPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softAmberBg(), 0, 8));
+            } else if (done) {
+                statusPill.setText("\u2713 Done");
+                statusPill.setTextColor(AuraUiHelper.softGreenText());
+                statusPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softGreenBg(), 0, 8));
+            } else {
+                statusPill.setText(TextUtils.isEmpty(rec.group) ? "General" : rec.group);
+                statusPill.setTextColor(AuraUiHelper.softGrayText());
+                statusPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softGrayBg(), 0, 8));
+            }
+
+            if (rec.activeSlot >= 0) {
+                int unread = health != null ? health.unreadCount : 0;
+                actionBtn.setText(unread > 0 ? String.valueOf(unread) : ("S" + (rec.activeSlot + 1)));
+                actionBtn.setTextColor(unread > 0 ? Color.WHITE : AuraUiHelper.softGreenText());
+                actionBtn.setBackground(AuraUiHelper.makeRoundedDrawable(unread > 0 ? 0xFF229ED9 : AuraUiHelper.softGreenBg(), 0, 8));
+            } else {
+                actionBtn.setText("Wake");
+                actionBtn.setTextColor(AuraUiHelper.softBlueText());
+                actionBtn.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 8));
+            }
+            actionBtn.setOnClickListener(v -> activateAccount(rec));
+            moreBtn.setOnClickListener(v -> showAccountItemOptions(moreBtn, rec));
+            row.setOnClickListener(v -> handleCardClick(rec));
+            row.setOnLongClickListener(v -> handleCardLongClick(rec));
+        }
+    }
+
+    private void handleCardClick(AuraVaultManager.AccountRecord rec) {
+        if (batchMode) {
+            if (selectedIds.contains(rec.id)) selectedIds.remove(rec.id);
+            else selectedIds.add(rec.id);
+            updateBatchUi();
+        } else {
+            activateAccount(rec);
+        }
+    }
+
+    private boolean handleCardLongClick(AuraVaultManager.AccountRecord rec) {
+        if (!batchMode) batchMode = true;
+        if (selectedIds.contains(rec.id)) selectedIds.remove(rec.id);
+        else selectedIds.add(rec.id);
+        updateBatchUi();
+        return true;
+    }
+
+    private void addMetaPill(Context ctx, LinearLayout row, String text, int bgCol, int txtCol) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f);
+        tv.setTypeface(AndroidUtilities.bold());
+        tv.setTextColor(txtCol);
+        tv.setSingleLine(true);
+        tv.setBackground(AuraUiHelper.makeRoundedDrawable(bgCol, 0, 7));
+        tv.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(2), AndroidUtilities.dp(6), AndroidUtilities.dp(2));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = AndroidUtilities.dp(5);
+        row.addView(tv, lp);
+    }
+
+    // ---- Actions & Dialogs ----
+    private AuraVaultManager.AccountRecord findRecordInSlot(int slot) {
+        for (AuraVaultManager.AccountRecord r : allAccounts) {
+            if (r.activeSlot == slot) return r;
+        }
+        return null;
+    }
+
+    private void cycleNextInGroup(Context ctx) {
+        List<AuraVaultManager.AccountRecord> pool = displayedAccounts.isEmpty() ? allAccounts : displayedAccounts;
+        if (pool.size() <= 1) {
+            Toast.makeText(ctx, "Add more accounts to cycle between them", Toast.LENGTH_SHORT).show();
             return;
         }
-
-        switch (item.id) {
-            case ID_ADD_ACCOUNT:
-                showAddAccountDialog();
+        int curIdx = -1;
+        for (int i = 0; i < pool.size(); i++) {
+            if (pool.get(i).activeSlot == UserConfig.selectedAccount) {
+                curIdx = i;
                 break;
-            case ID_EXPORT_IMPORT:
-                showExportImportOptions(view);
-                break;
-            case ID_FILTER_GROUP:
-                showGroupFilterOptions(view);
-                break;
-            case ID_SEARCH_PROMPT:
-                showSearchDialog();
-                break;
-            case ID_OPEN_CACHE:
-                presentFragment(new AuraCacheManagerActivity());
-                break;
-            case ID_OPEN_SETTINGS:
-                presentFragment(new AuraSettingsActivity());
-                break;
+            }
         }
+        AuraVaultManager.AccountRecord next = pool.get((curIdx + 1) % pool.size());
+        activateAccount(next);
     }
 
-    @Override
-    protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
-        if (item.id >= ID_ACCOUNT_BASE && item.id < ID_ACCOUNT_BASE + displayedAccounts.size()) {
-            showAccountItemOptions(view, displayedAccounts.get(item.id - ID_ACCOUNT_BASE));
-            return true;
+    private void jumpNextUndone(Context ctx) {
+        AuraVaultManager.AccountRecord next = AuraVaultManager.pickNextUndoneAccount(ctx, selectedGroup);
+        if (next == null) {
+            Toast.makeText(ctx, "All accounts are marked Done today!", Toast.LENGTH_SHORT).show();
+            return;
         }
-        return false;
+        activateAccount(next);
     }
 
-    private void showGroupFilterOptions(View anchor) {
-        Context ctx = getParentActivity();
-        if (ctx == null) return;
-        List<String> groups = new ArrayList<>();
-        groups.add("All");
-        groups.add("Active");
-        groups.add("Pinned");
-        for (String g : AuraVaultManager.getAvailableGroups(ctx)) {
-            if (!groups.contains(g)) groups.add(g);
+    private void activateAccount(AuraVaultManager.AccountRecord rec) {
+        Activity act = getParentActivity();
+        if (act == null || rec == null) return;
+        if (rec.activeSlot >= 0) {
+            if (rec.activeSlot == UserConfig.selectedAccount) {
+                finishFragment();
+            } else if (LaunchActivity.instance != null) {
+                LaunchActivity.instance.switchToAccount(rec.activeSlot, true);
+            }
+            return;
         }
-        ItemOptions o = ItemOptions.makeOptions(this, anchor);
-        for (String g : groups) {
-            o.addChecked(g.equals(selectedGroup), g, () -> {
-                selectedGroup = g;
-                listView.adapter.update(true);
-            });
-        }
-        o.setGravity(Gravity.RIGHT).show();
+        int targetSlot = AuraVaultManager.pickTargetSlot(act);
+        AuraVaultManager.requestActivateAccount(act, rec.id, targetSlot);
     }
 
-    private void showSearchDialog() {
-        Context ctx = getParentActivity();
-        if (ctx == null) return;
-        EditText edit = AuraUiHelper.createStyledInput(ctx, "Name, phone, @username, label, or group", searchQuery, false);
+    private void showSortDialog(Context ctx) {
+        String[] items = new String[SORT_LABELS.length];
+        for (int i = 0; i < SORT_LABELS.length; i++) {
+            items[i] = (i == sortMode ? "\u25CF " : "   ") + SORT_LABELS[i];
+        }
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-        b.setTitle("Search Accounts");
-        b.setView(AuraUiHelper.wrapDialogField(ctx, edit));
-        b.setPositiveButton("Search", (d, w) -> {
-            searchQuery = edit.getText().toString().trim();
-            listView.adapter.update(true);
-        });
-        b.setNeutralButton("Clear", (d, w) -> {
-            searchQuery = "";
-            listView.adapter.update(true);
+        b.setTitle("Sort Accounts");
+        b.setItems(items, (d, which) -> {
+            sortMode = which;
+            applyFiltersAndNotify();
         });
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
     }
 
-    private void showAccountItemOptions(View anchor, AuraVaultManager.AccountRecord rec) {
-        Context ctx = getParentActivity();
+    private void showAutoMonitorDialog(Context ctx) {
+        boolean on = AuraVaultMonitor.isAutoMonitorEnabled(ctx);
+        int days = AuraVaultMonitor.getIdleWarnDays(ctx);
+        int hrs = AuraVaultMonitor.getScanIntervalHours(ctx);
+        boolean autoClean = AuraVaultMonitor.isAutoCleanSleepingCacheEnabled(ctx);
+        boolean utcReset = AuraVaultManager.isDailyResetUtc(ctx);
+
+        String[] opts = new String[]{
+                (on ? "\u25CF " : "   ") + "Background Auto Monitor: " + (on ? "ON" : "OFF"),
+                "Idle Warning Threshold: " + days + " days (tap to cycle 7/14/30/60/90)",
+                "Background Scan Interval: Every " + hrs + "h (tap to toggle 12h/24h)",
+                (autoClean ? "\u25CF " : "   ") + "Auto-Clean Bloated Sleeping Caches: " + (autoClean ? "ON" : "OFF"),
+                "Daily Check-In Reset: " + (utcReset ? "00:00 UTC" : "Local Midnight"),
+                "Run Full Audit Scan Now",
+                "View Monitor Activity Log",
+                "Start Keep-Alive Queue"
+        };
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("All-Account Auto Monitor");
+        b.setItems(opts, (d, which) -> {
+            if (which == 0) {
+                AuraVaultMonitor.setAutoMonitorEnabled(ctx, !on);
+            } else if (which == 1) {
+                int next = days == 7 ? 14 : (days == 14 ? 30 : (days == 30 ? 60 : (days == 60 ? 90 : 7)));
+                AuraVaultMonitor.setIdleWarnDays(ctx, next);
+            } else if (which == 2) {
+                AuraVaultMonitor.setScanIntervalHours(ctx, hrs <= 12 ? 24 : 12);
+            } else if (which == 3) {
+                AuraVaultMonitor.setAutoCleanSleepingCacheEnabled(ctx, !autoClean);
+            } else if (which == 4) {
+                AuraVaultManager.setDailyResetUtc(ctx, !utcReset);
+            } else if (which == 5) {
+                SCAN_EXEC.execute(() -> {
+                    AuraVaultMonitor.runScheduledAuditSync(ctx.getApplicationContext());
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (getParentActivity() != null) {
+                            refreshVaultAsync(getParentActivity());
+                            Toast.makeText(getParentActivity(), "Audit scan finished", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                });
+                return;
+            } else if (which == 6) {
+                showMonitorLogsDialog(ctx);
+                return;
+            } else if (which == 7) {
+                showKeepAliveSetupDialog(ctx);
+                return;
+            }
+            refreshVaultAsync(ctx);
+            Toast.makeText(ctx, "Auto Monitor settings updated", Toast.LENGTH_SHORT).show();
+        });
+        b.setNegativeButton("Close", null);
+        showDialog(b.create());
+    }
+
+    private void showMonitorLogsDialog(Context ctx) {
+        List<String> logs = AuraVaultMonitor.loadLogs(ctx);
+        String msg = logs.isEmpty() ? "No Auto Monitor activity logged yet." : TextUtils.join("\n\n", logs);
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Auto Monitor Activity Log");
+        b.setMessage(msg);
+        b.setNeutralButton("Clear Log", (d, w) -> {
+            AuraVaultMonitor.clearLogs(ctx);
+            Toast.makeText(ctx, "Activity log cleared", Toast.LENGTH_SHORT).show();
+        });
+        b.setPositiveButton("OK", null);
+        showDialog(b.create());
+    }
+
+    private void showKeepAliveSetupDialog(Context ctx) {
+        final List<String> overdueIds = new ArrayList<>();
+        final List<String> groupIds = new ArrayList<>();
+        for (AuraVaultManager.AccountRecord r : allAccounts) {
+            AuraVaultMonitor.AccountHealth h = monitorSummary.byId.get(r.id);
+            if (r.activeSlot < 0 && h != null && h.idleWarning) {
+                overdueIds.add(r.id);
+            }
+        }
+        for (AuraVaultManager.AccountRecord r : displayedAccounts) {
+            if (r.activeSlot < 0) groupIds.add(r.id);
+        }
+
+        String[] opts = new String[]{
+                "Refresh Overdue Accounts (" + overdueIds.size() + ") · Auto-Cycle (12s each)",
+                "Refresh Overdue Accounts (" + overdueIds.size() + ") · Manual Next Step",
+                "Refresh Current Tab Sleeping (" + groupIds.size() + ") · Auto-Cycle (12s)"
+        };
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Safe Keep-Alive Queue");
+        b.setItems(opts, (d, which) -> {
+            List<String> target = which == 2 ? groupIds : overdueIds;
+            boolean auto = which != 1;
+            if (target.isEmpty()) {
+                Toast.makeText(ctx, "No sleeping accounts need Keep-Alive right now!", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            AuraVaultMonitor.startKeepAliveQueue(ctx, target, auto, 12);
+            Activity act = getParentActivity();
+            if (act != null) {
+                AuraVaultManager.requestActivateForKeepAlive(act, target.get(0), AuraVaultManager.pickTargetSlot(act));
+            }
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
+    }
+
+    private void showDuplicatesAndGhostsDialog(Context ctx) {
+        Set<String> flagged = AuraVaultManager.findDuplicateOrGhostIds(ctx);
+        if (flagged.isEmpty()) {
+            Toast.makeText(ctx, "Zero duplicates or ghost entries found!", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Duplicates & Ghosts (" + flagged.size() + ")");
+        b.setMessage("Found " + flagged.size() + " sleeping duplicate or empty pending-login ghost account(s). Safely clean up sleeping ghosts without touching active accounts?");
+        b.setPositiveButton("Clean Now", (d, w) -> {
+            int n = AuraVaultManager.cleanGhostAccounts(ctx);
+            AuraVaultMonitor.appendLog(ctx, "Cleaned " + n + " duplicate/ghost entries");
+            Toast.makeText(ctx, "Cleaned " + n + " account(s)", Toast.LENGTH_SHORT).show();
+            refreshVaultAsync(ctx);
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
+    }
+
+    private void promptCreateGroupFilter(Context ctx) {
+        EditText et = AuraUiHelper.createStyledInput(ctx, "Group name (e.g. Mini Apps, Work)", "", false);
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Filter or View Group");
+        b.setView(AuraUiHelper.wrapDialogField(ctx, et));
+        b.setPositiveButton("Apply", (d, w) -> {
+            String g = et.getText().toString().trim();
+            if (!g.isEmpty()) {
+                selectedGroup = g;
+                rebuildGroupTabs(ctx);
+                applyFiltersAndNotify();
+            }
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
+    }
+
+    private void showAccountItemOptions(View anchor, final AuraVaultManager.AccountRecord rec) {
+        final Context ctx = getParentActivity();
         if (ctx == null) return;
+        AuraVaultMonitor.AccountHealth health = monitorSummary.byId.get(rec.id);
+        final boolean doneToday = AuraVaultManager.isDoneToday(ctx, rec);
+
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
         if (rec.activeSlot < 0) {
             o.add(R.drawable.msg_openin, "Switch to Account", () -> activateAccount(rec));
             if (AuraConfig.maxActiveSlots >= 2) {
-                o.add(R.drawable.msg_groups, "Load in Active Slot 1", () -> AuraVaultManager.requestActivateAccount(getParentActivity(), rec.id, 0));
-                o.add(R.drawable.msg_groups, "Load in Active Slot 2", () -> AuraVaultManager.requestActivateAccount(getParentActivity(), rec.id, 1));
+                o.add(R.drawable.msg_groups, "Load in Slot 1", () -> AuraVaultManager.requestActivateAccount(getParentActivity(), rec.id, 0));
+                o.add(R.drawable.msg_groups, "Load in Slot 2", () -> AuraVaultManager.requestActivateAccount(getParentActivity(), rec.id, 1));
             }
         } else {
             o.add(R.drawable.msg_openin, "Open Chats", () -> activateAccount(rec));
             o.add(R.drawable.msg_archive, "Put to Sleep (0 MB RAM)", () -> AuraVaultManager.requestSleepSlot(getParentActivity(), rec.activeSlot));
         }
-        o.add(R.drawable.msg_edit, "Edit Label, Group & Note", () -> showEditMetadataDialog(rec));
+        o.add(R.drawable.aura_ic_skill, doneToday ? "Mark Undone Today" : "Mark Done Today \u2713", () -> {
+            AuraVaultManager.setDoneToday(ctx, rec.id, !doneToday);
+            refreshVaultAsync(ctx);
+        });
+        o.add(R.drawable.msg_edit, "Edit Label, Group, Note & Color", () -> showEditMetadataDialog(rec));
         o.add(R.drawable.msg_pin, rec.pinned ? "Unpin Account" : "Pin to Top", () -> {
             AuraVaultManager.updateAccountMetadata(ctx, rec.id, rec.label, rec.group, !rec.pinned);
-            listView.adapter.update(true);
+            refreshVaultAsync(ctx);
+        });
+        o.add(R.drawable.aura_ic_general, "Move Up in Custom Order", () -> {
+            AuraVaultManager.moveAccountOrder(ctx, rec.id, true);
+            sortMode = SORT_CUSTOM;
+            refreshVaultAsync(ctx);
+        });
+        o.add(R.drawable.aura_ic_monitor, "Account Health Details", () -> {
+            StringBuilder info = new StringBuilder();
+            info.append("Title: ").append(rec.getEffectiveTitle()).append("\n");
+            info.append("State: ").append(rec.activeSlot >= 0 ? ("Active Slot " + (rec.activeSlot + 1)) : "Sleeping Vault").append("\n");
+            info.append("Session Valid: ").append(health == null || health.sessionValid ? "Yes" : "Missing / Alert").append("\n");
+            if (health != null) {
+                info.append("Idle Days: ").append(health.idleDays).append("d\n");
+                info.append("Unread Snapshot: ").append(health.unreadCount).append("\n");
+                info.append("Storage: ").append(AuraCacheManager.formatBytes(health.cacheBytes + health.dbBytes)).append("\n");
+            }
+            info.append("Cloud Backup: ").append(rec.cloudSyncedMs > 0 ? "Synced" : "Not synced yet").append("\n");
+            info.append("Switches: ").append(rec.switchCount).append("\n");
+            info.append("Done Today: ").append(doneToday ? "Yes" : "No");
+            AlertDialog.Builder hb = new AlertDialog.Builder(ctx);
+            hb.setTitle("Account Health");
+            hb.setMessage(info.toString());
+            hb.setPositiveButton("OK", null);
+            showDialog(hb.create());
         });
         o.add(R.drawable.msg_archive, "Export Session (.zip)", () -> {
             final Context app = ctx.getApplicationContext();
@@ -313,7 +1860,7 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
                 });
             });
         });
-        o.add(R.drawable.msg_copy, "Copy Account Info (ID / Phone)", () -> {
+        o.add(R.drawable.msg_copy, "Copy Account Info", () -> {
             StringBuilder info = new StringBuilder();
             info.append("Name: ").append(rec.getEffectiveTitle());
             if (rec.userId > 0) info.append("\nUser ID: ").append(rec.userId);
@@ -324,10 +1871,16 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
             Toast.makeText(ctx, "Copied account details", Toast.LENGTH_SHORT).show();
         });
         o.add(R.drawable.msg_clear, "Clean Account Cache", () -> {
-            long freed = AuraCacheManager.cleanAccountCache(ctx, rec);
-            cacheSizeMap.put(rec.id, 0L);
-            Toast.makeText(ctx, "Cleaned " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
-            listView.adapter.update(true);
+            final Context app = ctx.getApplicationContext();
+            IO_EXEC.execute(() -> {
+                long freed = AuraCacheManager.cleanAccountCache(app, rec);
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity act = getParentActivity();
+                    if (act == null) return;
+                    Toast.makeText(act, "Cleaned " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
+                    refreshVaultAsync(act);
+                });
+            });
         });
         if (rec.activeSlot < 0) {
             o.add(R.drawable.msg_delete, "Remove from Vault", true, () -> confirmDeleteSleepingAccount(rec));
@@ -335,144 +1888,84 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
         o.setGravity(Gravity.RIGHT).show();
     }
 
-    private void showExportImportOptions(View anchor) {
-        Context ctx = getParentActivity();
-        if (ctx == null) return;
-        List<File> backups = AuraVaultManager.listSessionBackups(ctx);
-        ItemOptions o = ItemOptions.makeOptions(this, anchor);
-        o.add(R.drawable.msg_archive, "Export All Sessions (.zip)", () -> {
-            final Context app = ctx.getApplicationContext();
-            Toast.makeText(ctx, "Exporting all sessions...", Toast.LENGTH_SHORT).show();
-            IO_EXEC.execute(() -> {
-                File out = AuraVaultManager.exportVaultBackup(app);
-                AndroidUtilities.runOnUIThread(() -> {
-                    Activity act = getParentActivity();
-                    if (act == null || act.isFinishing()) return;
-                    if (out != null) {
-                        AlertDialog.Builder b = new AlertDialog.Builder(act);
-                        b.setTitle("All Sessions Exported");
-                        b.setMessage("Saved backup (" + AuraCacheManager.formatBytes(out.length()) + ") to:\n" + out.getAbsolutePath());
-                        b.setPositiveButton("OK", null);
-                        showDialog(b.create());
-                    } else {
-                        Toast.makeText(act, "Export failed", Toast.LENGTH_SHORT).show();
-                    }
-                });
-            });
-        });
-        o.add(R.drawable.msg_openin, "Import Saved Backups (" + backups.size() + ")", () -> {
-            if (backups.isEmpty()) {
-                Toast.makeText(ctx, "No AuraGram_*.zip backups found", Toast.LENGTH_LONG).show();
-                return;
-            }
-            String[] names = new String[backups.size()];
-            for (int i = 0; i < backups.size(); i++) {
-                File f = backups.get(i);
-                names[i] = f.getName() + " (" + AuraCacheManager.formatBytes(f.length()) + ")";
-            }
-            AlertDialog.Builder pick = new AlertDialog.Builder(ctx);
-            pick.setTitle("Import Session Backup");
-            pick.setItems(names, (d2, idx) -> {
-                final File targetZip = backups.get(idx);
-                final Context app = ctx.getApplicationContext();
-                Toast.makeText(ctx, "Importing backup...", Toast.LENGTH_SHORT).show();
-                IO_EXEC.execute(() -> {
-                    int count = AuraVaultManager.importVaultBackup(app, targetZip);
-                    AndroidUtilities.runOnUIThread(() -> {
-                        Activity act = getParentActivity();
-                        if (act != null) Toast.makeText(act, "Imported " + count + " account session(s)", Toast.LENGTH_LONG).show();
-                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
-                    });
-                });
-            });
-            showDialog(pick.create());
-        });
-        o.add(R.drawable.aura_ic_cloud_download, "Browse Phone Files (.zip)", () -> {
-            try {
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("*/*");
-                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
-                startActivityForResult(intent, RC_IMPORT_ZIP);
-            } catch (Throwable e) {
-                Toast.makeText(ctx, "File picker unavailable on this device", Toast.LENGTH_SHORT).show();
-            }
-        });
-        o.add(R.drawable.msg_folders, "Import From File Path", () -> {
-            EditText pathEdit = AuraUiHelper.createStyledInput(ctx, "/sdcard/Download/AuraGram_Session.zip", "", false);
-            AlertDialog.Builder inp = new AlertDialog.Builder(ctx);
-            inp.setTitle("Import Session ZIP");
-            inp.setView(AuraUiHelper.wrapDialogField(ctx, pathEdit));
-            inp.setPositiveButton("Import", (d2, w2) -> {
-                File f = new File(pathEdit.getText().toString().trim());
-                if (!f.exists()) {
-                    Toast.makeText(ctx, "File not found", Toast.LENGTH_LONG).show();
-                    return;
-                }
-                final Context app = ctx.getApplicationContext();
-                Toast.makeText(ctx, "Importing backup...", Toast.LENGTH_SHORT).show();
-                IO_EXEC.execute(() -> {
-                    int count = AuraVaultManager.importVaultBackup(app, f);
-                    AndroidUtilities.runOnUIThread(() -> {
-                        Activity act = getParentActivity();
-                        if (act != null) Toast.makeText(act, "Imported " + count + " account session(s)", Toast.LENGTH_LONG).show();
-                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
-                    });
-                });
-            });
-            inp.setNegativeButton("Cancel", null);
-            showDialog(inp.create());
-        });
-        o.setGravity(Gravity.RIGHT).show();
-    }
-
-    private void activateAccount(AuraVaultManager.AccountRecord rec) {
-        if (getParentActivity() == null) return;
-        if (rec.activeSlot >= 0) {
-            if (rec.activeSlot == UserConfig.selectedAccount) {
-                finishFragment();
-            } else if (LaunchActivity.instance != null) {
-                LaunchActivity.instance.switchToAccount(rec.activeSlot, true);
-            }
-            return;
-        }
-        int targetSlot = AuraVaultManager.pickTargetSlot(getParentActivity());
-        AuraVaultManager.requestActivateAccount(getParentActivity(), rec.id, targetSlot);
-    }
-
-    private void showEditMetadataDialog(AuraVaultManager.AccountRecord rec) {
-        Context ctx = getParentActivity();
+    private void showEditMetadataDialog(final AuraVaultManager.AccountRecord rec) {
+        final Context ctx = getParentActivity();
         if (ctx == null) return;
         EditText labelEdit = AuraUiHelper.createStyledInput(ctx, "Custom Label", rec.label != null ? rec.label : "", false);
-        EditText groupEdit = AuraUiHelper.createStyledInput(ctx, "Group (Main, Work, Personal)", TextUtils.isEmpty(rec.group) ? AuraVaultManager.DEFAULT_GROUP : rec.group, false);
-        EditText noteEdit = AuraUiHelper.createStyledInput(ctx, "Private Note (optional, synced encrypted)", rec.note != null ? rec.note : "", false);
+        EditText groupEdit = AuraUiHelper.createStyledInput(ctx, "Group (General, Mini Apps, Work)", TextUtils.isEmpty(rec.group) ? AuraVaultManager.DEFAULT_GROUP : rec.group, false);
+        EditText noteEdit = AuraUiHelper.createStyledInput(ctx, "Note (optional, synced encrypted)", rec.note != null ? rec.note : "", false);
+
+        final int[] chosenColor = new int[]{Math.abs(rec.colorIndex) % AuraUiHelper.AVATAR_GRADIENTS.length};
+        LinearLayout box = AuraUiHelper.wrapDialogField(ctx, labelEdit, groupEdit, noteEdit);
+
+        LinearLayout swatchRow = new LinearLayout(ctx);
+        swatchRow.setOrientation(LinearLayout.HORIZONTAL);
+        swatchRow.setGravity(Gravity.CENTER_VERTICAL);
+        swatchRow.setPadding(0, AndroidUtilities.dp(10), 0, AndroidUtilities.dp(2));
+        final View[] dots = new View[AuraUiHelper.AVATAR_GRADIENTS.length];
+        for (int i = 0; i < AuraUiHelper.AVATAR_GRADIENTS.length; i++) {
+            final int idx = i;
+            View d = new View(ctx);
+            swatchRow.addView(d, LayoutHelper.createLinear(26, 26, 0, 0, 8, 0));
+            dots[i] = d;
+            d.setOnClickListener(v -> {
+                chosenColor[0] = idx;
+                updateSwatches(dots, idx);
+            });
+        }
+        updateSwatches(dots, chosenColor[0]);
+        box.addView(swatchRow);
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Edit Account");
-        b.setView(AuraUiHelper.wrapDialogField(ctx, labelEdit, groupEdit, noteEdit));
+        b.setView(box);
         b.setPositiveButton("Save", (d, w) -> {
-            AuraVaultManager.updateAccountMetadata(ctx, rec.id, labelEdit.getText().toString(), groupEdit.getText().toString(), noteEdit.getText().toString(), rec.pinned);
-            listView.adapter.update(true);
+            AuraVaultManager.updateAccountMetadata(
+                    ctx, rec.id,
+                    labelEdit.getText().toString(),
+                    groupEdit.getText().toString(),
+                    noteEdit.getText().toString(),
+                    rec.pinned,
+                    chosenColor[0]
+            );
+            refreshVaultAsync(ctx);
         });
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
     }
 
-    private void confirmDeleteSleepingAccount(AuraVaultManager.AccountRecord rec) {
-        if (getParentActivity() == null) return;
-        AlertDialog.Builder b = new AlertDialog.Builder(getParentActivity());
+    private void updateSwatches(View[] dots, int selected) {
+        int ringCol = AuraUiHelper.textPrimary();
+        for (int i = 0; i < dots.length; i++) {
+            int[] cols = AuraUiHelper.AVATAR_GRADIENTS[i];
+            GradientDrawable gd = new GradientDrawable(GradientDrawable.Orientation.TL_BR, cols);
+            gd.setShape(GradientDrawable.OVAL);
+            if (i == selected) {
+                gd.setStroke(AndroidUtilities.dp(3), ringCol);
+            }
+            dots[i].setBackground(gd);
+        }
+    }
+
+    private void confirmDeleteSleepingAccount(final AuraVaultManager.AccountRecord rec) {
+        final Context ctx = getParentActivity();
+        if (ctx == null) return;
+        String extra = rec.cloudSyncedMs <= 0
+                ? "\n\nWarning: This account has NOT been synced to Firebase Cloud yet!"
+                : "";
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Remove Account");
-        b.setMessage("Remove " + rec.getEffectiveTitle() + " from this device? Cloud chats remain safe on Telegram.");
+        b.setMessage("Remove " + rec.getEffectiveTitle() + " from this device? Cloud chats remain safe on Telegram." + extra);
         b.setPositiveButton("Remove", (d, w) -> {
-            AuraVaultManager.deleteSleepingAccount(getParentActivity(), rec.id);
-            listView.adapter.update(true);
+            AuraVaultManager.deleteSleepingAccount(ctx, rec.id);
+            refreshVaultAsync(ctx);
         });
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
     }
 
     private void showAddAccountDialog() {
-        Context ctx = getParentActivity();
+        final Context ctx = getParentActivity();
         if (ctx == null) return;
         for (int s = 0; s < AuraConfig.maxActiveSlots; s++) {
             if (!UserConfig.getInstance(s).isClientActivated()) {
@@ -480,20 +1973,228 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
                 return;
             }
         }
-        EditText labelEdit = AuraUiHelper.createStyledInput(ctx, "Optional Label (e.g., Work #15)", "", false);
-        EditText groupEdit = AuraUiHelper.createStyledInput(ctx, "Group (General, Work, Personal)",
-                !"All".equals(selectedGroup) && !"Active".equals(selectedGroup) && !"Pinned".equals(selectedGroup) ? selectedGroup : AuraVaultManager.DEFAULT_GROUP, false);
+        EditText labelEdit = AuraUiHelper.createStyledInput(ctx, "Optional Label (e.g., Mini App #15)", "", false);
+        String defaultGroup = (!"All".equals(selectedGroup) && !"Active".equals(selectedGroup)
+                && !"Pinned".equals(selectedGroup) && !"Attention".equals(selectedGroup)
+                && !"Undone".equals(selectedGroup) && !"Unsynced".equals(selectedGroup))
+                ? selectedGroup : AuraVaultManager.DEFAULT_GROUP;
+        EditText groupEdit = AuraUiHelper.createStyledInput(ctx, "Group (General, Mini Apps, Work)", defaultGroup, false);
 
-        int targetSlot = AuraVaultManager.pickTargetSlot(ctx);
+        final int targetSlot = AuraVaultManager.pickTargetSlot(ctx);
+        AuraVaultManager.AccountRecord occupant = findRecordInSlot(targetSlot);
+        String occName = occupant != null ? occupant.getEffectiveTitle() : ("Slot " + (targetSlot + 1));
+
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Add Account to Vault");
-        b.setMessage("Active slots are full (" + AuraConfig.maxActiveSlots + "/" + AuraConfig.maxActiveSlots + "). One active account will move safely into the sleeping Vault (0 MB RAM).");
+        b.setMessage("Active RAM slots are full (" + AuraConfig.maxActiveSlots + "/" + AuraConfig.maxActiveSlots
+                + "). " + occName + " will move safely to the sleeping Vault (0 MB RAM).");
         b.setView(AuraUiHelper.wrapDialogField(ctx, labelEdit, groupEdit));
-        b.setPositiveButton("Continue to Login", (d, w) ->
+        b.setPositiveButton("Sleep " + occName + " & Add", (d, w) ->
                 AuraVaultManager.requestAddNewAccount(getParentActivity(), targetSlot, labelEdit.getText().toString(), groupEdit.getText().toString())
         );
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
+    }
+
+    // ---- Batch Actions ----
+    private void batchMoveGroupDialog(final Context ctx) {
+        if (selectedIds.isEmpty()) return;
+        EditText et = AuraUiHelper.createStyledInput(ctx, "Target Group (e.g. Mini Apps, Work)", AuraVaultManager.DEFAULT_GROUP, false);
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Move " + selectedIds.size() + " Account(s) to Group");
+        b.setView(AuraUiHelper.wrapDialogField(ctx, et));
+        b.setPositiveButton("Move", (d, w) -> {
+            int n = AuraVaultManager.batchMoveGroup(ctx, selectedIds, et.getText().toString());
+            Toast.makeText(ctx, "Moved " + n + " account(s)", Toast.LENGTH_SHORT).show();
+            exitBatchMode();
+            refreshVaultAsync(ctx);
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
+    }
+
+    private void batchCleanCachesAsync(final Context ctx) {
+        if (selectedIds.isEmpty()) return;
+        final Set<String> copy = new HashSet<>(selectedIds);
+        final Context app = ctx.getApplicationContext();
+        Toast.makeText(ctx, "Cleaning selected caches...", Toast.LENGTH_SHORT).show();
+        IO_EXEC.execute(() -> {
+            long freed = 0L;
+            for (AuraVaultManager.AccountRecord r : AuraVaultManager.loadAccounts(app)) {
+                if (copy.contains(r.id)) freed += AuraCacheManager.cleanAccountCache(app, r);
+            }
+            final long total = freed;
+            AndroidUtilities.runOnUIThread(() -> {
+                Activity act = getParentActivity();
+                if (act != null) Toast.makeText(act, "Freed " + AuraCacheManager.formatBytes(total), Toast.LENGTH_SHORT).show();
+                exitBatchMode();
+                refreshVaultAsync(app);
+            });
+        });
+    }
+
+    private void batchExportAsync(final Context ctx) {
+        if (selectedIds.isEmpty()) return;
+        final Set<String> copy = new HashSet<>(selectedIds);
+        final Context app = ctx.getApplicationContext();
+        Toast.makeText(ctx, "Exporting " + copy.size() + " session(s)...", Toast.LENGTH_SHORT).show();
+        IO_EXEC.execute(() -> {
+            File out = AuraVaultManager.exportSelectedAccounts(app, copy);
+            AndroidUtilities.runOnUIThread(() -> {
+                Activity act = getParentActivity();
+                if (act == null || act.isFinishing()) return;
+                if (out != null) {
+                    AlertDialog.Builder ok = new AlertDialog.Builder(act);
+                    ok.setTitle("Selected Sessions Exported");
+                    ok.setMessage("Saved " + copy.size() + " account(s) (" + AuraCacheManager.formatBytes(out.length()) + ") to:\n" + out.getAbsolutePath());
+                    ok.setPositiveButton("OK", null);
+                    showDialog(ok.create());
+                } else {
+                    Toast.makeText(act, "Export failed", Toast.LENGTH_SHORT).show();
+                }
+                exitBatchMode();
+            });
+        });
+    }
+
+    private void batchDeleteDialog(final Context ctx) {
+        if (selectedIds.isEmpty()) return;
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Remove Sleeping Accounts");
+        b.setMessage("Remove selected sleeping accounts from this device? Active RAM slots stay untouched.");
+        b.setPositiveButton("Remove", (d, w) -> {
+            int n = AuraVaultManager.batchDeleteSleeping(ctx, selectedIds);
+            Toast.makeText(ctx, "Removed " + n + " sleeping account(s)", Toast.LENGTH_SHORT).show();
+            exitBatchMode();
+            refreshVaultAsync(ctx);
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
+    }
+
+    // ---- Cloud Sync & Import / Export Async ----
+    private void triggerCloudSync(final Context ctx) {
+        if (!AuraFirebaseCloud.isSignedIn(ctx)) {
+            presentFragment(new AuraCloudActivity());
+            return;
+        }
+        Toast.makeText(ctx, "Syncing Vault to encrypted Cloud...", Toast.LENGTH_SHORT).show();
+        AuraFirebaseCloud.syncAllToCloud(ctx, (ok, msg) -> {
+            Activity act = getParentActivity();
+            if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+            if (ok && act != null) refreshVaultAsync(act);
+        });
+    }
+
+    private void triggerCloudRestore(final Context ctx) {
+        if (!AuraFirebaseCloud.isSignedIn(ctx)) {
+            presentFragment(new AuraCloudActivity());
+            return;
+        }
+        Toast.makeText(ctx, "Restoring from encrypted Cloud...", Toast.LENGTH_SHORT).show();
+        AuraFirebaseCloud.restoreAllFromCloud(ctx, (ok, msg) -> {
+            Activity act = getParentActivity();
+            if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+            if (act != null) refreshVaultAsync(act);
+        });
+    }
+
+    private void runCleanSleepingAsync(final Context ctx) {
+        final Context app = ctx.getApplicationContext();
+        Toast.makeText(ctx, "Cleaning sleeping account caches...", Toast.LENGTH_SHORT).show();
+        IO_EXEC.execute(() -> {
+            long freed = AuraCacheManager.cleanAllSleepingCaches(app);
+            if (AuraConfig.trimSleepingDb) {
+                freed += AuraCacheManager.trimSleepingChatDatabases(app);
+            }
+            if (freed > 0) {
+                AuraVaultMonitor.appendLog(app, "Manual clean freed " + AuraCacheManager.formatBytes(freed));
+            }
+            final long total = freed;
+            AndroidUtilities.runOnUIThread(() -> {
+                Activity act = getParentActivity();
+                if (act != null) Toast.makeText(act, "Cleaned " + AuraCacheManager.formatBytes(total), Toast.LENGTH_SHORT).show();
+                refreshVaultAsync(app);
+            });
+        });
+    }
+
+    private void runExportAllAsync(final Context ctx) {
+        final Context app = ctx.getApplicationContext();
+        Toast.makeText(ctx, "Exporting all sessions...", Toast.LENGTH_SHORT).show();
+        IO_EXEC.execute(() -> {
+            File out = AuraVaultManager.exportVaultBackup(app);
+            AndroidUtilities.runOnUIThread(() -> {
+                Activity act = getParentActivity();
+                if (act == null || act.isFinishing()) return;
+                if (out != null) {
+                    AlertDialog.Builder b = new AlertDialog.Builder(act);
+                    b.setTitle("All Sessions Exported");
+                    b.setMessage("Saved backup (" + AuraCacheManager.formatBytes(out.length()) + ") to:\n" + out.getAbsolutePath());
+                    b.setPositiveButton("OK", null);
+                    showDialog(b.create());
+                } else {
+                    Toast.makeText(act, "Export failed", Toast.LENGTH_SHORT).show();
+                }
+            });
+        });
+    }
+
+    private void showImportOptions(final Context ctx) {
+        final List<File> backups = AuraVaultManager.listSessionBackups(ctx);
+        String[] opts = new String[backups.size() + 2];
+        opts[0] = "Browse Phone Files (.zip)...";
+        opts[1] = "Enter Custom File Path...";
+        for (int i = 0; i < backups.size(); i++) {
+            File f = backups.get(i);
+            opts[i + 2] = f.getName() + " (" + AuraCacheManager.formatBytes(f.length()) + ")";
+        }
+        AlertDialog.Builder pick = new AlertDialog.Builder(ctx);
+        pick.setTitle("Import Sessions (.zip)");
+        pick.setItems(opts, (d, idx) -> {
+            if (idx == 0) {
+                try {
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
+                    startActivityForResult(intent, RC_IMPORT_ZIP);
+                } catch (Throwable e) {
+                    Toast.makeText(ctx, "File picker unavailable on this device", Toast.LENGTH_SHORT).show();
+                }
+            } else if (idx == 1) {
+                EditText pathEdit = AuraUiHelper.createStyledInput(ctx, "/sdcard/Download/AuraGram_Session.zip", "", false);
+                AlertDialog.Builder inp = new AlertDialog.Builder(ctx);
+                inp.setTitle("Import Session ZIP");
+                inp.setView(AuraUiHelper.wrapDialogField(ctx, pathEdit));
+                inp.setPositiveButton("Import", (d2, w2) -> {
+                    File f = new File(pathEdit.getText().toString().trim());
+                    if (!f.exists()) {
+                        Toast.makeText(ctx, "File not found", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    importZipFileAsync(ctx, f);
+                });
+                inp.setNegativeButton("Cancel", null);
+                showDialog(inp.create());
+            } else {
+                importZipFileAsync(ctx, backups.get(idx - 2));
+            }
+        });
+        showDialog(pick.create());
+    }
+
+    private void importZipFileAsync(final Context ctx, final File zipFile) {
+        final Context app = ctx.getApplicationContext();
+        Toast.makeText(ctx, "Importing backup...", Toast.LENGTH_SHORT).show();
+        IO_EXEC.execute(() -> {
+            int count = AuraVaultManager.importVaultBackup(app, zipFile);
+            AndroidUtilities.runOnUIThread(() -> {
+                Activity act = getParentActivity();
+                if (act != null) Toast.makeText(act, "Imported " + count + " account session(s)", Toast.LENGTH_LONG).show();
+                refreshVaultAsync(app);
+            });
+        });
     }
 
     @Override
@@ -508,8 +2209,10 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
                     int count = AuraVaultManager.importVaultBackupStream(app, in);
                     AndroidUtilities.runOnUIThread(() -> {
                         Activity act = getParentActivity();
-                        if (act != null) Toast.makeText(act, count > 0 ? ("Imported " + count + " account session(s)") : "No valid AuraGram sessions found in ZIP", Toast.LENGTH_LONG).show();
-                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                        if (act != null) {
+                            Toast.makeText(act, count > 0 ? ("Imported " + count + " account session(s)") : "No valid AuraGram sessions found in ZIP", Toast.LENGTH_LONG).show();
+                        }
+                        refreshVaultAsync(app);
                     });
                 } catch (Throwable e) {
                     AndroidUtilities.runOnUIThread(() -> {

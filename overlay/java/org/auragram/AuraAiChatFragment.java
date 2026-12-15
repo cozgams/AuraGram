@@ -71,7 +71,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     private static final int MENU_SESSIONS = 1;
     private static final int MENU_NEW_CHAT = 2;
-    private static final int MENU_SETTINGS = 3;
+    private static final int MENU_STORE = 3;
+    private static final int MENU_SETTINGS = 4;
     private static final int RC_VOICE = 9601;
     private static final int RC_ATTACH = 9602;
     private static final Pattern CODE_BLOCK_RE = Pattern.compile("```(?:[a-zA-Z0-9_-]+)?\\n([\\s\\S]*?)```");
@@ -160,6 +161,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         org.telegram.ui.ActionBar.ActionBarMenu menu = actionBar.createMenu();
         menu.addItem(MENU_SESSIONS, R.drawable.msg_folders);
         menu.addItem(MENU_NEW_CHAT, R.drawable.msg_edit);
+        menu.addItem(MENU_STORE, R.drawable.aura_ic_store);
         menu.addItem(MENU_SETTINGS, R.drawable.msg_settings);
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
@@ -176,6 +178,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     reloadSession(context);
                     updateSendButtonState();
                     Toast.makeText(context, "New chat started", Toast.LENGTH_SHORT).show();
+                } else if (id == MENU_STORE) {
+                    openSubFragment(new AuraAiStoreActivity());
                 } else if (id == MENU_SETTINGS) {
                     openSubFragment(new AuraAiSettingsActivity());
                 }

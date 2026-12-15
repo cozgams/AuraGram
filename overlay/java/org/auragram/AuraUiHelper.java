@@ -1,33 +1,680 @@
 package org.auragram;
 
+import android.app.Activity;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Outline;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewOutlineProvider;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
+import org.telegram.messenger.UserConfig;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.LaunchActivity;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
 
 /**
- * Shared Telegram 13.4.6-grade UI styling helpers for dialogs, form inputs,
- * Login page action cards, and section status hero cards.
+ * Shared Telegram 13.4.6-grade UI styling helpers (Light & Dark Theme adaptive):
+ * - Theme palette helpers so every card/chip/sheet adapts cleanly to Light & Dark themes
+ * - Cached profile photo thumbnails + 8-color monogram avatars
+ * - Settings Screen quick "Accounts" card (matching iMe/Telegraph layout)
+ * - Floating Quick Account Switcher sheet (accessible from anywhere)
+ * - Styled dialog inputs, Login shortcuts card, and Status Hero cards
  */
 public final class AuraUiHelper {
+
+    public static final int[][] AVATAR_GRADIENTS = new int[][]{
+            {0xFF56C25A, 0xFF349D3B}, // Green
+            {0xFF42A5F5, 0xFF1569CF}, // Telegram Blue
+            {0xFFE95C8A, 0xFFD63B70}, // Pink
+            {0xFF9C6ADE, 0xFF713EBE}, // Purple
+            {0xFFFF9838, 0xFFE56C17}, // Orange
+            {0xFF26C6DA, 0xFF0097A7}, // Cyan
+            {0xFF5C6BC0, 0xFF3949AB}, // Indigo
+            {0xFF26A69A, 0xFF00796B}  // Teal
+    };
 
     private AuraUiHelper() {
     }
 
+    // ---- Shared Light & Dark Theme Palette Helpers ----
+    public static boolean isDarkSurface() {
+        try {
+            int bg = Theme.getColor(Theme.key_windowBackgroundWhite);
+            int r = (bg >> 16) & 0xFF;
+            int g = (bg >> 8) & 0xFF;
+            int b = bg & 0xFF;
+            return ((r * 299) + (g * 587) + (b * 114)) / 1000 < 128;
+        } catch (Throwable ignore) {
+            return false;
+        }
+    }
+
+    public static int pageBg() {
+        return isDarkSurface() ? 0xFF12161D : 0xFFF3F5F8;
+    }
+
+    public static int cardBg() {
+        try {
+            int c = Theme.getColor(Theme.key_windowBackgroundWhite);
+            if (c != 0) return c;
+        } catch (Throwable ignore) {
+        }
+        return isDarkSurface() ? 0xFF1B212C : 0xFFFFFFFF;
+    }
+
+    public static int cardBorder() {
+        return isDarkSurface() ? 0xFF2B3544 : 0xFFE5EAF2;
+    }
+
+    public static int surfaceAltBg() {
+        return isDarkSurface() ? 0xFF222A37 : 0xFFF7F9FC;
+    }
+
+    public static int dividerCol() {
+        return isDarkSurface() ? 0xFF27313F : 0xFFEDF1F6;
+    }
+
+    public static int textPrimary() {
+        try {
+            int c = Theme.getColor(Theme.key_windowBackgroundWhiteBlackText);
+            if (c != 0) return c;
+        } catch (Throwable ignore) {
+        }
+        return isDarkSurface() ? 0xFFF1F5F9 : 0xFF111827;
+    }
+
+    public static int textSecondary() {
+        try {
+            int c = Theme.getColor(Theme.key_windowBackgroundWhiteGrayText);
+            if (c != 0) return c;
+        } catch (Throwable ignore) {
+        }
+        return isDarkSurface() ? 0xFF94A3B8 : 0xFF64748B;
+    }
+
+    public static int accentBlue() {
+        return isDarkSurface() ? 0xFF4CA8FF : 0xFF1E88E5;
+    }
+
+    public static int softBlueBg() {
+        return isDarkSurface() ? 0xFF19304B : 0xFFEAF3FF;
+    }
+
+    public static int softBlueText() {
+        return isDarkSurface() ? 0xFF7EC2FF : 0xFF1569CF;
+    }
+
+    public static int softGreenBg() {
+        return isDarkSurface() ? 0xFF133322 : 0xFFDCFCE7;
+    }
+
+    public static int softGreenText() {
+        return isDarkSurface() ? 0xFF4ADE80 : 0xFF15803D;
+    }
+
+    public static int softAmberBg() {
+        return isDarkSurface() ? 0xFF3A2910 : 0xFFFEF3C7;
+    }
+
+    public static int softAmberText() {
+        return isDarkSurface() ? 0xFFFBBF24 : 0xFFB45309;
+    }
+
+    public static int softRedBg() {
+        return isDarkSurface() ? 0xFF3D191E : 0xFFFEE2E2;
+    }
+
+    public static int softRedText() {
+        return isDarkSurface() ? 0xFFF87171 : 0xFFB91C1C;
+    }
+
+    public static int softGrayBg() {
+        return isDarkSurface() ? 0xFF28313E : 0xFFF1F5F9;
+    }
+
+    public static int softGrayText() {
+        return isDarkSurface() ? 0xFFCBD5E1 : 0xFF475569;
+    }
+
+    public static GradientDrawable makeRoundedDrawable(int fill, int border, int radiusDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(fill);
+        gd.setCornerRadius(AndroidUtilities.dp(radiusDp));
+        if (border != 0) {
+            gd.setStroke(AndroidUtilities.dp(1), border);
+        }
+        return gd;
+    }
+
+    // ---- Avatars (Real Profile Photo Thumbnail + Gradient Monogram Fallback) ----
+    public static FrameLayout createMonogramAvatar(Context ctx, String initials, int colorIndex, int sizeDp,
+                                                   boolean activeRing, boolean pinnedDot) {
+        return createAvatarInternal(ctx, null, initials, colorIndex, sizeDp, activeRing, pinnedDot, 0);
+    }
+
+    public static FrameLayout createAccountAvatar(Context ctx, AuraVaultManager.AccountRecord rec, int sizeDp,
+                                                  boolean activeRing, boolean pinnedDot, int alertDotColor) {
+        Bitmap bmp = rec != null ? AuraVaultManager.loadAvatarThumbBitmap(ctx, rec.id) : null;
+        String initials = AuraVaultManager.getInitials(rec);
+        int cIdx = rec != null ? rec.colorIndex : 0;
+        return createAvatarInternal(ctx, bmp, initials, cIdx, sizeDp, activeRing, pinnedDot, alertDotColor);
+    }
+
+    private static FrameLayout createAvatarInternal(Context ctx, Bitmap bmp, String initials, int colorIndex, int sizeDp,
+                                                    boolean activeRing, boolean pinnedDot, int alertDotColor) {
+        FrameLayout box = new FrameLayout(ctx);
+        int[][] pal = AVATAR_GRADIENTS;
+        int[] cols = pal[Math.abs(colorIndex) % pal.length];
+
+        if (bmp != null && !bmp.isRecycled()) {
+            FrameLayout photoWrap = new FrameLayout(ctx);
+            if (activeRing) {
+                GradientDrawable ring = new GradientDrawable();
+                ring.setShape(GradientDrawable.OVAL);
+                ring.setColor(Color.TRANSPARENT);
+                ring.setStroke(AndroidUtilities.dp(2), 0xFF22C55E);
+                photoWrap.setBackground(ring);
+                photoWrap.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2));
+            }
+            ImageView iv = new ImageView(ctx);
+            iv.setImageBitmap(bmp);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setClipToOutline(true);
+            iv.setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    outline.setOval(0, 0, view.getWidth(), view.getHeight());
+                }
+            });
+            photoWrap.addView(iv, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+            box.addView(photoWrap, LayoutHelper.createFrame(sizeDp, sizeDp, Gravity.CENTER));
+        } else {
+            TextView tv = new TextView(ctx);
+            tv.setText(!TextUtils.isEmpty(initials) ? initials : "A");
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, sizeDp >= 44 ? 16 : 13.5f);
+            tv.setTypeface(AndroidUtilities.bold());
+            tv.setTextColor(Color.WHITE);
+            tv.setGravity(Gravity.CENTER);
+
+            GradientDrawable circle = new GradientDrawable(GradientDrawable.Orientation.TL_BR, cols);
+            circle.setShape(GradientDrawable.OVAL);
+            if (activeRing) {
+                circle.setStroke(AndroidUtilities.dp(2), 0xFF22C55E);
+            }
+            tv.setBackground(circle);
+            box.addView(tv, LayoutHelper.createFrame(sizeDp, sizeDp, Gravity.CENTER));
+        }
+
+        int surfaceCol = cardBg();
+        if (activeRing) {
+            box.addView(makeStatusDot(ctx, 0xFF22C55E, surfaceCol), LayoutHelper.createFrame(11, 11, Gravity.RIGHT | Gravity.BOTTOM));
+        } else if (pinnedDot) {
+            box.addView(makeStatusDot(ctx, 0xFF1E88E5, surfaceCol), LayoutHelper.createFrame(10, 10, Gravity.RIGHT | Gravity.TOP));
+        }
+        if (alertDotColor != 0) {
+            box.addView(makeStatusDot(ctx, alertDotColor, surfaceCol), LayoutHelper.createFrame(10, 10, Gravity.LEFT | Gravity.BOTTOM));
+        }
+        return box;
+    }
+
+    private static View makeStatusDot(Context ctx, int fillCol, int strokeCol) {
+        View dot = new View(ctx);
+        GradientDrawable db = new GradientDrawable();
+        db.setShape(GradientDrawable.OVAL);
+        db.setColor(fillCol);
+        db.setStroke(AndroidUtilities.dp(1.5f), strokeCol);
+        dot.setBackground(db);
+        return dot;
+    }
+
+    // ---- Settings Screen Quick "Accounts" Card ----
+    public static View createSettingsAccountsCard(Activity act, Runnable onOpenVault, Runnable onAddAccount) {
+        FrameLayout outer = new FrameLayout(act);
+        outer.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(6), AndroidUtilities.dp(16), AndroidUtilities.dp(8));
+
+        LinearLayout card = new LinearLayout(act);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(makeRoundedDrawable(cardBg(), cardBorder(), 16));
+        card.setClipToOutline(true);
+
+        AuraVaultManager.syncActiveSlotsFromLive(act);
+        List<AuraVaultManager.AccountRecord> all = AuraVaultManager.loadAccounts(act);
+        AuraVaultMonitor.VaultSummary mon = AuraVaultMonitor.scanAllSync(act);
+        int warnDays = AuraVaultMonitor.getIdleWarnDays(act);
+        int attentionCount = mon.attentionCount();
+
+        // Header: "Accounts" + alert/total shortcut
+        LinearLayout headerRow = new LinearLayout(act);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        headerRow.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(4));
+
+        TextView hdr = new TextView(act);
+        hdr.setText("Accounts");
+        hdr.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        hdr.setTypeface(AndroidUtilities.bold());
+        hdr.setTextColor(accentBlue());
+        headerRow.addView(hdr, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView vaultLink = new TextView(act);
+        vaultLink.setText(attentionCount > 0 ? (attentionCount + " Alert \u203A") : ("Vault (" + all.size() + ") \u203A"));
+        vaultLink.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        vaultLink.setTypeface(AndroidUtilities.bold());
+        vaultLink.setTextColor(attentionCount > 0 ? softAmberText() : textSecondary());
+        vaultLink.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2));
+        vaultLink.setOnClickListener(v -> {
+            if (onOpenVault != null) onOpenVault.run();
+        });
+        headerRow.addView(vaultLink);
+        card.addView(headerRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        // Sort top 4 quick-switch accounts: non-selected active first, then pinned, then recently used, then selected
+        List<AuraVaultManager.AccountRecord> ordered = new ArrayList<>(all);
+        final int curSlot = UserConfig.selectedAccount;
+        Collections.sort(ordered, (a, b) -> {
+            boolean aAct = a.activeSlot >= 0;
+            boolean bAct = b.activeSlot >= 0;
+            if (aAct != bAct) return aAct ? -1 : 1;
+            if (aAct && bAct) {
+                if (a.activeSlot == curSlot && b.activeSlot != curSlot) return 1;
+                if (b.activeSlot == curSlot && a.activeSlot != curSlot) return -1;
+            }
+            if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+            return Long.compare(b.lastUsedMs, a.lastUsedMs);
+        });
+
+        int limit = Math.min(4, ordered.size());
+        for (int i = 0; i < limit; i++) {
+            final AuraVaultManager.AccountRecord rec = ordered.get(i);
+            AuraVaultMonitor.AccountHealth health = mon.byId.get(rec.id);
+            int alertDot = 0;
+            if (health != null) {
+                if (!health.sessionValid) alertDot = 0xFFEF4444;
+                else if (health.idleWarning || health.isDuplicateOrGhost) alertDot = 0xFFF59E0B;
+            }
+
+            LinearLayout row = new LinearLayout(act);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(9), AndroidUtilities.dp(14), AndroidUtilities.dp(9));
+            row.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 2));
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setOnClickListener(v -> {
+                if (rec.activeSlot >= 0) {
+                    if (rec.activeSlot != UserConfig.selectedAccount && LaunchActivity.instance != null) {
+                        LaunchActivity.instance.switchToAccount(rec.activeSlot, true);
+                    } else if (onOpenVault != null) {
+                        onOpenVault.run();
+                    }
+                } else {
+                    AuraVaultManager.requestActivateAccount(act, rec.id, AuraVaultManager.pickTargetSlot(act));
+                }
+            });
+            row.setOnLongClickListener(v -> {
+                if (onOpenVault != null) onOpenVault.run();
+                return true;
+            });
+
+            FrameLayout avatar = createAccountAvatar(act, rec, 38, rec.activeSlot >= 0, rec.pinned, alertDot);
+            row.addView(avatar, LayoutHelper.createLinear(38, 38, Gravity.CENTER_VERTICAL));
+
+            TextView nameTv = new TextView(act);
+            nameTv.setText(rec.getEffectiveTitle());
+            nameTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f);
+            nameTv.setTypeface(rec.activeSlot == curSlot ? AndroidUtilities.bold() : Typeface.DEFAULT);
+            nameTv.setTextColor(textPrimary());
+            nameTv.setSingleLine(true);
+            nameTv.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            nameLp.leftMargin = AndroidUtilities.dp(14);
+            nameLp.rightMargin = AndroidUtilities.dp(8);
+            row.addView(nameTv, nameLp);
+
+            // Right unread / slot / idle pill (blue for live active unread, soft gray for cached sleeping unread)
+            String badgeText;
+            int badgeBgCol;
+            int badgeTxtCol;
+            if (rec.activeSlot >= 0) {
+                int unread = AuraVaultManager.getActiveSlotUnreadCount(rec.activeSlot);
+                if (unread > 0) {
+                    badgeText = String.valueOf(unread);
+                    badgeBgCol = 0xFF229ED9;
+                    badgeTxtCol = Color.WHITE;
+                } else {
+                    badgeText = rec.activeSlot == curSlot ? "Current" : ("Slot " + (rec.activeSlot + 1));
+                    badgeBgCol = softGreenBg();
+                    badgeTxtCol = softGreenText();
+                }
+            } else if (health != null && !health.sessionValid) {
+                badgeText = "Alert";
+                badgeBgCol = softRedBg();
+                badgeTxtCol = softRedText();
+            } else if (health != null && health.idleDays >= warnDays) {
+                badgeText = health.idleDays + "d idle";
+                badgeBgCol = softAmberBg();
+                badgeTxtCol = softAmberText();
+            } else if (rec.lastUnreadCount > 0) {
+                badgeText = String.valueOf(rec.lastUnreadCount);
+                badgeBgCol = softGrayBg();
+                badgeTxtCol = softGrayText();
+            } else if (!TextUtils.isEmpty(rec.group) && !"General".equalsIgnoreCase(rec.group)) {
+                badgeText = rec.group;
+                badgeBgCol = softBlueBg();
+                badgeTxtCol = softBlueText();
+            } else {
+                badgeText = "Sleep";
+                badgeBgCol = softGrayBg();
+                badgeTxtCol = softGrayText();
+            }
+
+            TextView badgeTv = new TextView(act);
+            badgeTv.setText(badgeText);
+            badgeTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+            badgeTv.setTypeface(AndroidUtilities.bold());
+            badgeTv.setTextColor(badgeTxtCol);
+            badgeTv.setSingleLine(true);
+            GradientDrawable bBg = new GradientDrawable();
+            bBg.setColor(badgeBgCol);
+            bBg.setCornerRadius(AndroidUtilities.dp(11));
+            badgeTv.setBackground(bBg);
+            badgeTv.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(3), AndroidUtilities.dp(8), AndroidUtilities.dp(3));
+            row.addView(badgeTv, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
+
+            TextView chev = new TextView(act);
+            chev.setText("\u203A");
+            chev.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+            chev.setTextColor(0xFFB0BAC6);
+            LinearLayout.LayoutParams cLp = LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL);
+            cLp.leftMargin = AndroidUtilities.dp(6);
+            row.addView(chev, cLp);
+
+            card.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        }
+
+        // Divider before "All Accounts · Vault"
+        View div = new View(act);
+        div.setBackgroundColor(dividerCol());
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, 1);
+        divLp.leftMargin = AndroidUtilities.dp(66);
+        divLp.rightMargin = AndroidUtilities.dp(14);
+        divLp.topMargin = AndroidUtilities.dp(2);
+        divLp.bottomMargin = AndroidUtilities.dp(2);
+        card.addView(div, divLp);
+
+        // "All Accounts · Vault" row
+        LinearLayout allRow = new LinearLayout(act);
+        allRow.setOrientation(LinearLayout.HORIZONTAL);
+        allRow.setGravity(Gravity.CENTER_VERTICAL);
+        allRow.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
+        allRow.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 2));
+        allRow.setClickable(true);
+        allRow.setFocusable(true);
+        allRow.setOnClickListener(v -> {
+            if (onOpenVault != null) onOpenVault.run();
+        });
+
+        FrameLayout vIconBox = new FrameLayout(act);
+        GradientDrawable vBg = new GradientDrawable();
+        vBg.setShape(GradientDrawable.OVAL);
+        vBg.setColor(softBlueBg());
+        vIconBox.setBackground(vBg);
+        ImageView vIv = new ImageView(act);
+        vIv.setImageResource(R.drawable.aura_ic_vault);
+        vIv.setColorFilter(accentBlue());
+        vIconBox.addView(vIv, LayoutHelper.createFrame(20, 20, Gravity.CENTER));
+        allRow.addView(vIconBox, LayoutHelper.createLinear(38, 38, Gravity.CENTER_VERTICAL));
+
+        TextView allTv = new TextView(act);
+        allTv.setText("All Accounts · Vault");
+        allTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f);
+        allTv.setTextColor(textPrimary());
+        allTv.setSingleLine(true);
+        LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        allLp.leftMargin = AndroidUtilities.dp(14);
+        allRow.addView(allTv, allLp);
+
+        if (attentionCount > 0) {
+            TextView warnPill = new TextView(act);
+            warnPill.setText(attentionCount + "!");
+            warnPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+            warnPill.setTypeface(AndroidUtilities.bold());
+            warnPill.setTextColor(softAmberText());
+            GradientDrawable wBg = new GradientDrawable();
+            wBg.setColor(softAmberBg());
+            wBg.setCornerRadius(AndroidUtilities.dp(10));
+            warnPill.setBackground(wBg);
+            warnPill.setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(3), AndroidUtilities.dp(7), AndroidUtilities.dp(3));
+            LinearLayout.LayoutParams wLp = LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL);
+            wLp.rightMargin = AndroidUtilities.dp(5);
+            allRow.addView(warnPill, wLp);
+        }
+
+        TextView cntPill = new TextView(act);
+        cntPill.setText(all.size() + " total");
+        cntPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        cntPill.setTypeface(AndroidUtilities.bold());
+        cntPill.setTextColor(softBlueText());
+        GradientDrawable cntBg = new GradientDrawable();
+        cntBg.setColor(softBlueBg());
+        cntBg.setCornerRadius(AndroidUtilities.dp(11));
+        cntPill.setBackground(cntBg);
+        cntPill.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(3), AndroidUtilities.dp(8), AndroidUtilities.dp(3));
+        allRow.addView(cntPill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
+
+        TextView allChev = new TextView(act);
+        allChev.setText("\u203A");
+        allChev.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+        allChev.setTextColor(0xFFB0BAC6);
+        LinearLayout.LayoutParams acLp = LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL);
+        acLp.leftMargin = AndroidUtilities.dp(6);
+        allRow.addView(allChev, acLp);
+        card.addView(allRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        // "+ Add Account" row
+        LinearLayout addRow = new LinearLayout(act);
+        addRow.setOrientation(LinearLayout.HORIZONTAL);
+        addRow.setGravity(Gravity.CENTER_VERTICAL);
+        addRow.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(12));
+        addRow.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 2));
+        addRow.setClickable(true);
+        addRow.setFocusable(true);
+        addRow.setOnClickListener(v -> {
+            if (onAddAccount != null) onAddAccount.run();
+        });
+
+        FrameLayout plusCircle = new FrameLayout(act);
+        GradientDrawable plusRing = new GradientDrawable();
+        plusRing.setShape(GradientDrawable.OVAL);
+        plusRing.setColor(Color.TRANSPARENT);
+        plusRing.setStroke(AndroidUtilities.dp(1.6f), accentBlue());
+        plusCircle.setBackground(plusRing);
+        ImageView plusIv = new ImageView(act);
+        plusIv.setImageResource(R.drawable.msg_add);
+        plusIv.setColorFilter(accentBlue());
+        plusCircle.addView(plusIv, LayoutHelper.createFrame(18, 18, Gravity.CENTER));
+        FrameLayout plusWrap = new FrameLayout(act);
+        plusWrap.addView(plusCircle, LayoutHelper.createFrame(26, 26, Gravity.CENTER));
+        addRow.addView(plusWrap, LayoutHelper.createLinear(38, 30, Gravity.CENTER_VERTICAL));
+
+        TextView addTv = new TextView(act);
+        addTv.setText("Add Account");
+        addTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f);
+        addTv.setTextColor(accentBlue());
+        addTv.setSingleLine(true);
+        LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        addLp.leftMargin = AndroidUtilities.dp(14);
+        addRow.addView(addTv, addLp);
+        card.addView(addRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        outer.addView(card, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        return outer;
+    }
+
+    // ---- Floating Telegraph Quick Account Switcher Sheet ----
+    public static void showQuickAccountSwitcherSheet(Activity act, Runnable onOpenVault) {
+        if (act == null || act.isFinishing()) return;
+        AuraVaultManager.syncActiveSlotsFromLive(act);
+        final List<AuraVaultManager.AccountRecord> all = AuraVaultManager.loadAccounts(act);
+        final int curSlot = UserConfig.selectedAccount;
+        Collections.sort(all, (a, b) -> {
+            boolean aAct = a.activeSlot >= 0;
+            boolean bAct = b.activeSlot >= 0;
+            if (aAct != bAct) return aAct ? -1 : 1;
+            if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+            return Long.compare(b.lastUsedMs, a.lastUsedMs);
+        });
+
+        LinearLayout container = new LinearLayout(act);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(8), AndroidUtilities.dp(16), AndroidUtilities.dp(4));
+
+        EditText search = createStyledInput(act, "Search " + all.size() + " accounts...", "", false);
+        container.addView(search, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        ScrollView scroll = new ScrollView(act);
+        LinearLayout listCol = new LinearLayout(act);
+        listCol.setOrientation(LinearLayout.VERTICAL);
+        listCol.setPadding(0, AndroidUtilities.dp(8), 0, AndroidUtilities.dp(4));
+        scroll.addView(listCol, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(290));
+        scLp.topMargin = AndroidUtilities.dp(8);
+        container.addView(scroll, scLp);
+
+        AlertDialog.Builder b = new AlertDialog.Builder(act);
+        b.setTitle("Quick Account Switcher (" + all.size() + ")");
+        b.setView(container);
+
+        final AuraVaultManager.AccountRecord nextUndone = AuraVaultManager.pickNextUndoneAccount(act, "All");
+        if (nextUndone != null && all.size() > 1) {
+            b.setNeutralButton("Next Undone \u203A", (d, w) -> {
+                if (nextUndone.activeSlot >= 0 && LaunchActivity.instance != null) {
+                    LaunchActivity.instance.switchToAccount(nextUndone.activeSlot, true);
+                } else {
+                    AuraVaultManager.requestActivateAccount(act, nextUndone.id, AuraVaultManager.pickTargetSlot(act));
+                }
+            });
+        }
+        b.setPositiveButton("Open Vault", (d, w) -> {
+            if (onOpenVault != null) onOpenVault.run();
+        });
+        b.setNegativeButton("Close", null);
+
+        final AlertDialog dialog = b.create();
+
+        final Runnable[] renderRows = new Runnable[1];
+        renderRows[0] = () -> {
+            listCol.removeAllViews();
+            String q = search.getText() != null ? search.getText().toString().trim().toLowerCase(Locale.US) : "";
+            int shown = 0;
+            for (final AuraVaultManager.AccountRecord rec : all) {
+                if (!q.isEmpty()) {
+                    String hay = (rec.getEffectiveTitle() + " " + rec.username + " " + rec.phone + " " + rec.group + " " + rec.note).toLowerCase(Locale.US);
+                    if (!hay.contains(q)) continue;
+                }
+                if (++shown > 50) break;
+
+                LinearLayout row = new LinearLayout(act);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(7), AndroidUtilities.dp(8), AndroidUtilities.dp(7));
+                row.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 2));
+                row.addView(createAccountAvatar(act, rec, 36, rec.activeSlot >= 0, rec.pinned, 0),
+                        LayoutHelper.createLinear(36, 36, Gravity.CENTER_VERTICAL));
+
+                LinearLayout txt = new LinearLayout(act);
+                txt.setOrientation(LinearLayout.VERTICAL);
+                TextView t1 = new TextView(act);
+                t1.setText(rec.getEffectiveTitle());
+                t1.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+                t1.setTypeface(rec.activeSlot == curSlot ? AndroidUtilities.bold() : Typeface.DEFAULT);
+                t1.setTextColor(textPrimary());
+                t1.setSingleLine(true);
+                t1.setEllipsize(TextUtils.TruncateAt.END);
+                txt.addView(t1);
+
+                TextView t2 = new TextView(act);
+                String meta = (rec.activeSlot >= 0 ? ("Slot " + (rec.activeSlot + 1)) : rec.group)
+                        + (AuraVaultManager.isDoneToday(act, rec) ? " · Done" : "");
+                t2.setText(meta);
+                t2.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+                t2.setTextColor(textSecondary());
+                t2.setSingleLine(true);
+                txt.addView(t2);
+
+                LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                tLp.leftMargin = AndroidUtilities.dp(10);
+                tLp.rightMargin = AndroidUtilities.dp(8);
+                row.addView(txt, tLp);
+
+                TextView go = new TextView(act);
+                go.setText(rec.activeSlot == curSlot ? "Current" : (rec.activeSlot >= 0 ? "Switch" : "Wake"));
+                go.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+                go.setTypeface(AndroidUtilities.bold());
+                go.setTextColor(rec.activeSlot >= 0 ? softGreenText() : softBlueText());
+                go.setBackground(makeRoundedDrawable(rec.activeSlot >= 0 ? softGreenBg() : softBlueBg(), 0, 10));
+                go.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(4), AndroidUtilities.dp(8), AndroidUtilities.dp(4));
+                row.addView(go);
+
+                row.setOnClickListener(v -> {
+                    dialog.dismiss();
+                    if (rec.activeSlot >= 0) {
+                        if (rec.activeSlot != UserConfig.selectedAccount && LaunchActivity.instance != null) {
+                            LaunchActivity.instance.switchToAccount(rec.activeSlot, true);
+                        }
+                    } else {
+                        AuraVaultManager.requestActivateAccount(act, rec.id, AuraVaultManager.pickTargetSlot(act));
+                    }
+                });
+                listCol.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+            }
+            if (shown == 0) {
+                TextView empty = new TextView(act);
+                empty.setText("No matching accounts");
+                empty.setTextColor(textSecondary());
+                empty.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(20), AndroidUtilities.dp(12), AndroidUtilities.dp(20));
+                empty.setGravity(Gravity.CENTER);
+                listCol.addView(empty);
+            }
+        };
+
+        renderRows[0].run();
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                renderRows[0].run();
+            }
+        });
+        dialog.show();
+    }
+
+    // ---- Shared Inputs & Hero Cards ----
     public static EditText createStyledInput(Context ctx, String hint, String value, boolean multiline) {
         EditText et = new EditText(ctx);
         et.setHint(hint);
@@ -35,14 +682,15 @@ public final class AuraUiHelper {
             et.setText(value);
         }
         et.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-        et.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
-        et.setHintTextColor(0xFF9AA4B2);
+        et.setTextColor(textPrimary());
+        et.setHintTextColor(textSecondary());
         et.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(11), AndroidUtilities.dp(14), AndroidUtilities.dp(11));
 
+        boolean dark = isDarkSurface();
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFFF4F6F9);
+        bg.setColor(dark ? 0xFF1F2733 : 0xFFF4F6F9);
         bg.setCornerRadius(AndroidUtilities.dp(12));
-        bg.setStroke(AndroidUtilities.dp(1), 0xFFDCE3EC);
+        bg.setStroke(AndroidUtilities.dp(1), dark ? 0xFF334155 : 0xFFDCE3EC);
         et.setBackground(bg);
 
         if (multiline) {
@@ -71,19 +719,10 @@ public final class AuraUiHelper {
         return box;
     }
 
-    /**
-     * Sleek Telegram-native rounded 2-row action card for the Login page
-     * (AuraGram Cloud Restore + Remote AI Control), styled to match Country/Phone inputs.
-     */
     public static View createLoginShortcutsCard(Context ctx, Runnable onCloudClick, Runnable onRemoteClick) {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
-
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(0xFFFFFFFF);
-        cardBg.setCornerRadius(AndroidUtilities.dp(14));
-        cardBg.setStroke(AndroidUtilities.dp(1), 0xFFDFE5EC);
-        card.setBackground(cardBg);
+        card.setBackground(makeRoundedDrawable(cardBg(), cardBorder(), 14));
         card.setClipToOutline(true);
 
         card.addView(buildLoginShortcutRow(
@@ -93,8 +732,8 @@ public final class AuraUiHelper {
         ), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         View divider = new View(ctx);
-        divider.setBackgroundColor(0xFFEDF1F5);
-        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1);
+        divider.setBackgroundColor(dividerCol());
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(LinearLayout.MATCH_PARENT, 1);
         divLp.leftMargin = AndroidUtilities.dp(54);
         divLp.rightMargin = AndroidUtilities.dp(12);
         card.addView(divider, divLp);
@@ -126,14 +765,11 @@ public final class AuraUiHelper {
         });
 
         FrameLayout badge = new FrameLayout(ctx);
-        GradientDrawable badgeBg = new GradientDrawable();
-        badgeBg.setColor(0xFFEAF3FF);
-        badgeBg.setCornerRadius(AndroidUtilities.dp(10));
-        badge.setBackground(badgeBg);
+        badge.setBackground(makeRoundedDrawable(softBlueBg(), 0, 10));
 
         ImageView iv = new ImageView(ctx);
         iv.setImageResource(iconRes);
-        iv.setColorFilter(0xFF1E88E5);
+        iv.setColorFilter(accentBlue());
         badge.addView(iv, LayoutHelper.createFrame(17, 17, Gravity.CENTER));
         row.addView(badge, LayoutHelper.createLinear(32, 32, Gravity.CENTER_VERTICAL));
 
@@ -144,7 +780,7 @@ public final class AuraUiHelper {
         titleTv.setText(title);
         titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         titleTv.setTypeface(AndroidUtilities.bold());
-        titleTv.setTextColor(0xFF111827);
+        titleTv.setTextColor(textPrimary());
         titleTv.setSingleLine(true);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
         textCol.addView(titleTv);
@@ -152,7 +788,7 @@ public final class AuraUiHelper {
         TextView subTv = new TextView(ctx);
         subTv.setText(subtitle);
         subTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
-        subTv.setTextColor(0xFF6B7280);
+        subTv.setTextColor(textSecondary());
         subTv.setSingleLine(true);
         subTv.setEllipsize(TextUtils.TruncateAt.END);
         subTv.setPadding(0, AndroidUtilities.dp(1), 0, 0);
@@ -172,9 +808,6 @@ public final class AuraUiHelper {
         return row;
     }
 
-    /**
-     * Reusable rounded status hero card for Cloud, Remote AI Control, and Aura AI Settings.
-     */
     public static View createStatusHeroCard(Context ctx, int iconRes, int badgeStartColor, int badgeEndColor,
                                             String title, String statusPillText, int pillBgColor, int pillTextColor, String subtitle) {
         FrameLayout outer = new FrameLayout(ctx);
@@ -183,11 +816,7 @@ public final class AuraUiHelper {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(0xFFFFFFFF);
-        cardBg.setCornerRadius(AndroidUtilities.dp(16));
-        cardBg.setStroke(AndroidUtilities.dp(1), 0xFFE4E9F2);
-        card.setBackground(cardBg);
+        card.setBackground(makeRoundedDrawable(cardBg(), cardBorder(), 16));
         card.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(14), AndroidUtilities.dp(14), AndroidUtilities.dp(14));
 
         FrameLayout badge = new FrameLayout(ctx);
@@ -215,7 +844,7 @@ public final class AuraUiHelper {
         titleTv.setText(title);
         titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
         titleTv.setTypeface(AndroidUtilities.bold());
-        titleTv.setTextColor(0xFF111827);
+        titleTv.setTextColor(textPrimary());
         titleTv.setSingleLine(true);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
         topRow.addView(titleTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -225,10 +854,10 @@ public final class AuraUiHelper {
             pill.setText(statusPillText);
             pill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
             pill.setTypeface(AndroidUtilities.bold());
-            pill.setTextColor(pillTextColor);
+            pill.setTextColor(isDarkSurface() ? Color.WHITE : pillTextColor);
             pill.setSingleLine(true);
             GradientDrawable pillBg = new GradientDrawable();
-            pillBg.setColor(pillBgColor);
+            pillBg.setColor(isDarkSurface() ? 0xFF283548 : pillBgColor);
             pillBg.setCornerRadius(AndroidUtilities.dp(10));
             pill.setBackground(pillBg);
             pill.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(3), AndroidUtilities.dp(8), AndroidUtilities.dp(3));
@@ -243,7 +872,7 @@ public final class AuraUiHelper {
             TextView subTv = new TextView(ctx);
             subTv.setText(subtitle);
             subTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
-            subTv.setTextColor(0xFF64748B);
+            subTv.setTextColor(textSecondary());
             subTv.setMaxLines(2);
             subTv.setEllipsize(TextUtils.TruncateAt.END);
             subTv.setPadding(0, AndroidUtilities.dp(4), 0, 0);

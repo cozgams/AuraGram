@@ -533,6 +533,13 @@ public final class AuraFirebaseCloud {
         bundle.put("maxSteps", AuraAiAgent.getMaxSteps(app));
         bundle.put("autoCompact", AuraAiAgent.isAutoCompact(app));
         bundle.put("teamMode", AuraAiTeam.getTeamMode(app));
+        bundle.put("builtinPlugins", AuraBuiltInPlugins.exportSettingsJson(app));
+        bundle.put("monitorAuto", AuraVaultMonitor.isAutoMonitorEnabled(app));
+        bundle.put("monitorIdleWarnDays", AuraVaultMonitor.getIdleWarnDays(app));
+        bundle.put("monitorIntervalHrs", AuraVaultMonitor.getScanIntervalHours(app));
+        bundle.put("monitorAutoClean", AuraVaultMonitor.isAutoCleanSleepingCacheEnabled(app));
+        bundle.put("vaultLockSlotOne", AuraVaultManager.isSlotOneLocked(app));
+        bundle.put("vaultDailyResetUtc", AuraVaultManager.isDailyResetUtc(app));
         JSONArray bmArr = new JSONArray();
         for (AuraWebAppHelper.BookmarkEntry b : AuraWebAppHelper.loadBookmarks(app)) {
             bmArr.put(new JSONObject().put("title", b.title).put("url", b.url));
@@ -653,6 +660,13 @@ public final class AuraFirebaseCloud {
         if (bundle.has("maxSteps")) AuraAiAgent.setMaxSteps(app, bundle.optInt("maxSteps", 8));
         if (bundle.has("autoCompact")) AuraAiAgent.setAutoCompact(app, bundle.optBoolean("autoCompact", true));
         if (bundle.has("teamMode")) AuraAiTeam.setTeamMode(app, bundle.optInt("teamMode", AuraAiTeam.TEAM_AUTO));
+        if (bundle.has("builtinPlugins")) AuraBuiltInPlugins.importSettingsJson(app, bundle.optJSONObject("builtinPlugins"));
+        if (bundle.has("monitorAuto")) AuraVaultMonitor.setAutoMonitorEnabled(app, bundle.optBoolean("monitorAuto", true));
+        if (bundle.has("monitorIdleWarnDays")) AuraVaultMonitor.setIdleWarnDays(app, bundle.optInt("monitorIdleWarnDays", 30));
+        if (bundle.has("monitorIntervalHrs")) AuraVaultMonitor.setScanIntervalHours(app, bundle.optInt("monitorIntervalHrs", 24));
+        if (bundle.has("monitorAutoClean")) AuraVaultMonitor.setAutoCleanSleepingCacheEnabled(app, bundle.optBoolean("monitorAutoClean", true));
+        if (bundle.has("vaultLockSlotOne")) AuraVaultManager.setSlotOneLocked(app, bundle.optBoolean("vaultLockSlotOne", false));
+        if (bundle.has("vaultDailyResetUtc")) AuraVaultManager.setDailyResetUtc(app, bundle.optBoolean("vaultDailyResetUtc", false));
         JSONArray bmArr = bundle.optJSONArray("miniAppBookmarks");
         if (bmArr != null) {
             for (int i = bmArr.length() - 1; i >= 0; i--) {

@@ -807,6 +807,11 @@ public final class AuraAiAgent {
             sb.append("- aura_vault_next {group?:string} (cycle to next account in 100+ Vault)\n");
             sb.append("- aura_vault_prepare_new_slot {label?:string, group?:string, targetSlot?:number}\n");
             sb.append("- aura_vault_note {accountId:string, note:string, group?:string}\n");
+            sb.append("- aura_vault_health {} (Auto Monitor idle/session/sync/storage health report)\n");
+            sb.append("- aura_vault_mark_done {accountId:string, done?:boolean}\n");
+            sb.append("- aura_vault_next_undone {group?:string}\n");
+            sb.append("- aura_vault_clean_sleeping {} (clean bloated caches on sleeping accounts)\n");
+            sb.append("- aura_vault_batch_group {accountIds:string[], group:string}\n");
             sb.append("- aura_clean_cache {cleanNow?:boolean}\n");
             sb.append("- aura_cloud_sync {}, aura_cloud_restore {}\n");
             sb.append("- knowledge_search {query:string} (search personal notes in aura_workspace/knowledge/)\n");
@@ -817,19 +822,28 @@ public final class AuraAiAgent {
             sb.append("- preview_open {path:string} (launches Live Mini App / Website Preview Studio for projects/<name>/index.html)\n");
             if (AuraAiWorkspace.isWebSearchEnabled(ctx)) sb.append("- web_search {query:string}\n");
             if (AuraAiWorkspace.isWebFetchEnabled(ctx)) sb.append("- web_fetch {url:string}\n");
+            if (AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_YOUTUBE)) sb.append("- youtube_research {urlOrQuery:string}\n");
+            if (AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_PAPERS)) sb.append("- research_papers {query:string, source?:\"arxiv\"|\"pubmed\"|\"both\"}\n");
+            if (AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_CRYPTO)) sb.append("- crypto_prices {coins:string}\n");
+            if (AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_WEATHER)) sb.append("- weather_forecast {city:string}\n");
+            if (AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_GITHUB)) sb.append("- github_public {query?:string, repo?:string}\n");
             sb.append("- app_open {target:\"youtube\"|\"chrome\"|\"colab\"|\"cloudshell\"|\"drive\"|\"url\", queryOrUrl:string}\n");
             sb.append("- memory_read {}, memory_save {note:string, file?:\"MEMORY.md\"|\"USER.md\"}, memory_forget {keyword:string}\n");
             sb.append("- skill_list {}, skill_read {name:string}, skill_save {name:string, content:string}, skill_delete {name:string}\n");
             sb.append("- loop_list {}, loop_create {prompt:string, intervalMinutes:number}, loop_run {id?:string}, loop_delete {id:string}\n");
 
-            // Dynamic MCP tools
+            // Dynamic MCP tools (with parameter schema hints)
             List<AuraMcpClient.McpServer> mcps = AuraMcpClient.loadServers(ctx);
             for (AuraMcpClient.McpServer s : mcps) {
                 if (!s.enabled || s.tools.isEmpty()) continue;
                 sb.append("MCP Server '").append(s.name).append("' (call via mcp_call {server:\"").append(s.name).append("\", tool:\"...\", args:{...}}): ");
                 for (int i = 0; i < Math.min(12, s.tools.size()); i++) {
                     if (i > 0) sb.append(", ");
-                    sb.append(s.tools.get(i).name);
+                    AuraMcpClient.McpTool t = s.tools.get(i);
+                    sb.append(t.name);
+                    if (!TextUtils.isEmpty(t.inputSchemaSummary)) {
+                        sb.append("(").append(t.inputSchemaSummary).append(")");
+                    }
                 }
                 sb.append("\n");
             }
@@ -887,6 +901,8 @@ public final class AuraAiAgent {
                 || "tg_login_2fa_password".equals(name) || "aura_vault_prepare_new_slot".equals(name)
                 || "aura_set_setting".equals(name) || "aura_clean_cache".equals(name)
                 || "aura_vault_switch".equals(name) || "aura_vault_note".equals(name)
+                || "aura_vault_mark_done".equals(name) || "aura_vault_next_undone".equals(name)
+                || "aura_vault_clean_sleeping".equals(name) || "aura_vault_batch_group".equals(name)
                 || "aura_cloud_sync".equals(name) || "aura_cloud_restore".equals(name)
                 || "file_write".equals(name) || "file_edit".equals(name) || "file_delete".equals(name)
                 || "shell_exec".equals(name) || "skill_save".equals(name) || "skill_delete".equals(name)
@@ -1013,6 +1029,19 @@ public final class AuraAiAgent {
                     return new ToolOutcome(AuraRemoteLogin.prepareNewSlot(ctx, args.optString("label", ""), args.optString("group", AuraVaultManager.DEFAULT_GROUP), args.optInt("targetSlot", -1)), "", "");
                 case "aura_vault_note":
                     return new ToolOutcome(toolVaultNote(ctx, args.optString("accountId", ""), args.optString("note", ""), args.optString("group", args.optString("tag", ""))), "", "");
+                case "aura_vault_health":
+                    return new ToolOutcome(AuraVaultMonitor.buildHealthReport(ctx), "", "");
+                case "aura_vault_mark_done":
+                    return new ToolOutcome(toolVaultMarkDone(ctx, optStr(args, "accountId", ""), args.optBoolean("done", true)), "", "");
+                case "aura_vault_next_undone":
+                    return new ToolOutcome(toolVaultNextUndone(ctx, optStr(args, "group", "")), "", "");
+                case "aura_vault_clean_sleeping": {
+                    long freed = AuraCacheManager.cleanAllSleepingCaches(ctx);
+                    if (AuraConfig.trimSleepingDb) freed += AuraCacheManager.trimSleepingChatDatabases(ctx);
+                    return new ToolOutcome("Cleaned sleeping caches. Freed " + AuraCacheManager.formatBytes(freed), "", "");
+                }
+                case "aura_vault_batch_group":
+                    return new ToolOutcome(toolVaultBatchGroup(ctx, args.optJSONArray("accountIds"), optStr(args, "group", AuraVaultManager.DEFAULT_GROUP)), "", "");
                 case "aura_clean_cache":
                     return new ToolOutcome(toolCleanCache(ctx, args.optBoolean("cleanNow", false)), "", "");
                 case "aura_cloud_sync":
@@ -1053,6 +1082,16 @@ public final class AuraAiAgent {
                     return new ToolOutcome(AuraAiWorkspace.isWebSearchEnabled(ctx) ? AuraAiWorkspace.webSearch(optStr(args, "query", "")) : "Web Search plugin is disabled.", "", "");
                 case "web_fetch":
                     return new ToolOutcome(AuraAiWorkspace.isWebFetchEnabled(ctx) ? AuraAiWorkspace.webFetch(optStr(args, "url", "")) : "Web Fetch plugin is disabled.", "", "");
+                case "youtube_research":
+                    return new ToolOutcome(AuraBuiltInPlugins.youtubeResearch(optStr(args, "urlOrQuery", "")), "", "");
+                case "research_papers":
+                    return new ToolOutcome(AuraBuiltInPlugins.researchPapers(optStr(args, "query", ""), optStr(args, "source", "both")), "", "");
+                case "crypto_prices":
+                    return new ToolOutcome(AuraBuiltInPlugins.cryptoPrices(optStr(args, "coins", "")), "", "");
+                case "weather_forecast":
+                    return new ToolOutcome(AuraBuiltInPlugins.weatherForecast(optStr(args, "city", "")), "", "");
+                case "github_public":
+                    return new ToolOutcome(AuraBuiltInPlugins.githubPublic(ctx, optStr(args, "query", ""), optStr(args, "repo", "")), "", "");
                 case "app_open":
                     return new ToolOutcome(toolOpenApp(ctx, optStr(args, "target", "url"), optStr(args, "queryOrUrl", "")), "", "");
                 case "memory_read":
@@ -1640,6 +1679,34 @@ public final class AuraAiAgent {
             }
         }
         return "Account not found in Vault: " + accountId;
+    }
+
+    private static String toolVaultMarkDone(Context ctx, String accountId, boolean done) {
+        if (TextUtils.isEmpty(accountId)) return "Provide accountId.";
+        AuraVaultManager.setDoneToday(ctx, accountId.trim(), done);
+        return "Marked " + accountId + (done ? " done today." : " undone today.");
+    }
+
+    private static String toolVaultNextUndone(Context ctx, String group) {
+        AuraVaultManager.AccountRecord next = AuraVaultManager.pickNextUndoneAccount(ctx, group);
+        if (next == null) return "All matching accounts are marked Done today.";
+        if (next.activeSlot >= 0) {
+            UserConfig.selectedAccount = next.activeSlot;
+            UserConfig.getInstance(0).saveConfig(false);
+            return "Switched to next undone account: " + next.getEffectiveTitle() + " (Slot " + (next.activeSlot + 1) + ").";
+        }
+        return toolVaultSwitch(ctx, next.id, AuraVaultManager.pickTargetSlot(ctx));
+    }
+
+    private static String toolVaultBatchGroup(Context ctx, JSONArray idsArr, String group) {
+        if (idsArr == null || idsArr.length() == 0) return "Provide non-empty accountIds array.";
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        for (int i = 0; i < idsArr.length(); i++) {
+            String s = idsArr.optString(i, "").trim();
+            if (!s.isEmpty()) ids.add(s);
+        }
+        int n = AuraVaultManager.batchMoveGroup(ctx, ids, group);
+        return "Moved " + n + " account(s) to group '" + group + "'.";
     }
 
     private static String toolCleanCache(Context ctx, boolean cleanNow) {

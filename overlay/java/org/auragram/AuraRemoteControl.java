@@ -434,7 +434,7 @@ public final class AuraRemoteControl {
             JSONObject res = new JSONObject()
                     .put("protocolVersion", "2024-11-05")
                     .put("capabilities", new JSONObject().put("tools", new JSONObject()))
-                    .put("serverInfo", new JSONObject().put("name", "auragram-local-mcp").put("version", "24.0.0"));
+                    .put("serverInfo", new JSONObject().put("name", "auragram-local-mcp").put("version", "25.0.0"));
             return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", res).toString();
         }
         if ("notifications/initialized".equals(method)) {
@@ -485,6 +485,11 @@ public final class AuraRemoteControl {
                 {"aura_vault_next", "Cycle to the next Telegram account in the 100+ Account Vault"},
                 {"aura_vault_prepare_new_slot", "Park an active slot into Vault (0 MB RAM) to log in another account"},
                 {"aura_vault_note", "Update note or group on a Vault account"},
+                {"aura_vault_health", "Full All-Account Auto Monitor health & idle report"},
+                {"aura_vault_mark_done", "Mark a Vault account daily routine done/undone"},
+                {"aura_vault_next_undone", "Switch to next account not done today"},
+                {"aura_vault_clean_sleeping", "Clean bloated caches on sleeping Vault accounts"},
+                {"aura_vault_batch_group", "Move multiple Vault accounts to a group"},
                 {"aura_clean_cache", "Inspect or run Auto-Clean (AI workspace protected)"},
                 {"aura_cloud_sync", "Run real encrypted Firebase Cloud Sync now"},
                 {"aura_cloud_restore", "Restore encrypted accounts & AI settings from Firebase Cloud"},
@@ -501,6 +506,11 @@ public final class AuraRemoteControl {
                 {"preview_open", "Prepare an HTML Mini App for Live Preview Studio"},
                 {"web_search", "Free live web search"},
                 {"web_fetch", "Fetch clean text from URL"},
+                {"youtube_research", "Lookup YouTube video metadata & description"},
+                {"research_papers", "Search scientific papers on arXiv & PubMed"},
+                {"crypto_prices", "Get live USD crypto & TON prices via CoinGecko"},
+                {"weather_forecast", "Get weather & 3-day forecast via Open-Meteo"},
+                {"github_public", "Search public GitHub repos & releases"},
                 {"app_open", "Open YouTube, Chrome, Colab, Cloud Shell, or Drive"},
                 {"memory_read", "Read workspace MEMORY.md & USER.md"},
                 {"memory_save", "Save note to Hermes memory"},

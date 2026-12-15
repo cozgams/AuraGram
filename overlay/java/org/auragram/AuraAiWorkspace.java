@@ -59,6 +59,8 @@ public final class AuraAiWorkspace {
         public String description;
         public String url; // supports {{query}} placeholder or POST JSON body
         public String method = "GET";
+        public String headersJson = ""; // optional JSON object {"Authorization":"Bearer ...", "x-api-key":"..."}
+        public String bodyTemplate = ""; // optional POST template with {{query}}
         public boolean enabled = true;
 
         public JSONObject toJson() throws Exception {
@@ -68,6 +70,8 @@ public final class AuraAiWorkspace {
             o.put("description", description != null ? description : "");
             o.put("url", url != null ? url : "");
             o.put("method", method != null ? method : "GET");
+            o.put("headersJson", headersJson != null ? headersJson : "");
+            o.put("bodyTemplate", bodyTemplate != null ? bodyTemplate : "");
             o.put("enabled", enabled);
             return o;
         }
@@ -79,6 +83,8 @@ public final class AuraAiWorkspace {
             p.description = o.optString("description", "");
             p.url = o.optString("url", "");
             p.method = o.optString("method", "GET");
+            p.headersJson = o.optString("headersJson", "");
+            p.bodyTemplate = o.optString("bodyTemplate", "");
             p.enabled = o.optBoolean("enabled", true);
             return p;
         }
@@ -711,6 +717,50 @@ public final class AuraAiWorkspace {
         }
     }
 
+    public static CustomPlugin parseCurlToPlugin(String rawCurl) {
+        if (TextUtils.isEmpty(rawCurl)) return null;
+        CustomPlugin cp = new CustomPlugin();
+        cp.id = UUID.randomUUID().toString();
+        cp.method = "GET";
+
+        Matcher urlM = Pattern.compile("https?://[^\\s'\"]+").matcher(rawCurl);
+        if (urlM.find()) {
+            cp.url = urlM.group();
+            try {
+                URL u = new URL(cp.url);
+                cp.name = u.getHost().replace("www.", "");
+            } catch (Throwable ignore) {
+                cp.name = "Webhook";
+            }
+        }
+        Matcher mM = Pattern.compile("(?i)(?:-X|--request)\\s+['\"]?(GET|POST|PUT|DELETE)['\"]?").matcher(rawCurl);
+        if (mM.find()) {
+            cp.method = mM.group(1).toUpperCase();
+        }
+        JSONObject headers = new JSONObject();
+        Matcher hM = Pattern.compile("(?:-H|--header)\\s+['\"]([^'\"]+)['\"]").matcher(rawCurl);
+        while (hM.find()) {
+            String line = hM.group(1);
+            int colon = line.indexOf(':');
+            if (colon > 0) {
+                try {
+                    headers.put(line.substring(0, colon).trim(), line.substring(colon + 1).trim());
+                } catch (Throwable ignore) {
+                }
+            }
+        }
+        if (headers.length() > 0) {
+            cp.headersJson = headers.toString();
+        }
+        Matcher dM = Pattern.compile("(?:--data-raw|--data|-d)\\s+['\"]([\\s\\S]*?)['\"]").matcher(rawCurl);
+        if (dM.find()) {
+            cp.bodyTemplate = dM.group(1);
+            if ("GET".equals(cp.method)) cp.method = "POST";
+        }
+        cp.description = cp.method + " HTTP Webhook Plugin";
+        return cp;
+    }
+
     public static String runCustomPlugin(Context ctx, String pluginName, JSONObject args) {
         for (CustomPlugin cp : loadCustomPlugins(ctx)) {
             if (!cp.enabled) continue;
@@ -722,12 +772,26 @@ public final class AuraAiWorkspace {
                     conn = (HttpURLConnection) new URL(u).openConnection();
                     conn.setConnectTimeout(10000);
                     conn.setReadTimeout(20000);
+                    if (!TextUtils.isEmpty(cp.headersJson)) {
+                        try {
+                            JSONObject hObj = new JSONObject(cp.headersJson);
+                            java.util.Iterator<String> keys = hObj.keys();
+                            while (keys.hasNext()) {
+                                String k = keys.next();
+                                conn.setRequestProperty(k, hObj.optString(k, ""));
+                            }
+                        } catch (Throwable ignore) {
+                        }
+                    }
                     if ("POST".equalsIgnoreCase(cp.method)) {
                         conn.setRequestMethod("POST");
                         conn.setDoOutput(true);
                         conn.setRequestProperty("Content-Type", "application/json");
+                        String payload = !TextUtils.isEmpty(cp.bodyTemplate)
+                                ? cp.bodyTemplate.replace("{{query}}", JSONObject.quote(q).replaceAll("^\"|\"$", ""))
+                                : (args != null ? args.toString() : "{}");
                         try (OutputStream os = conn.getOutputStream()) {
-                            os.write((args != null ? args.toString() : "{}").getBytes(StandardCharsets.UTF_8));
+                            os.write(payload.getBytes(StandardCharsets.UTF_8));
                         }
                     } else {
                         conn.setRequestMethod("GET");

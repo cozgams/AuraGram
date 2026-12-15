@@ -1,0 +1,247 @@
+package org.auragram;
+
+import org.telegram.messenger.R;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Curated Store Catalog for Aura Store (Discover · Connectors · Plugins · Skills).
+ * Every item maps either to:
+ * - A verified live remote Streamable-HTTP MCP Connector (keyless, OAuth 2.1 + PKCE, or API Key/Header)
+ * - A live free built-in REST Plugin (AuraBuiltInPlugins) or built-in AuraGram capability
+ * - A 1-tap procedural Markdown Skill stored in filesDir/aura_workspace/skills/
+ */
+public final class AuraStoreCatalog {
+
+    public static final int KIND_MCP = 1;
+    public static final int KIND_PLUGIN = 2;
+    public static final int KIND_SKILL = 3;
+    public static final int KIND_ACTION = 4; // Built-in tool / jump to screen (Preview Studio, Remote Control)
+
+    public static final String CAT_EVERYDAY = "Everyday Tools";
+    public static final String CAT_PRODUCTIVITY = "Productivity";
+    public static final String CAT_DEVELOPER = "Developer Tools";
+    public static final String CAT_RESEARCH = "Data & Research";
+    public static final String CAT_CREATIVE = "Creative & Media";
+    public static final String CAT_TELEGRAM = "Telegram & Vault";
+
+    public static final String[] CATEGORIES = new String[]{
+            CAT_EVERYDAY, CAT_PRODUCTIVITY, CAT_DEVELOPER, CAT_RESEARCH, CAT_CREATIVE, CAT_TELEGRAM
+    };
+
+    public static final class CatalogItem {
+        public final int kind;
+        public final String id;
+        public final String title;
+        public final String description;
+        public final String category;
+        public final int iconRes;
+        public final String badgeText;
+        public final int accentColor;
+        public final String endpointOrFile;
+        public final String authMode; // "none", "oauth", "bearer", "header"
+        public final String headerName;
+        public final String docsUrl;
+        public final String skillContent;
+
+        public CatalogItem(int kind, String id, String title, String description, String category,
+                           int iconRes, String badgeText, int accentColor,
+                           String endpointOrFile, String authMode, String headerName, String docsUrl, String skillContent) {
+            this.kind = kind;
+            this.id = id;
+            this.title = title;
+            this.description = description;
+            this.category = category;
+            this.iconRes = iconRes;
+            this.badgeText = badgeText;
+            this.accentColor = accentColor;
+            this.endpointOrFile = endpointOrFile;
+            this.authMode = authMode;
+            this.headerName = headerName;
+            this.docsUrl = docsUrl;
+            this.skillContent = skillContent;
+        }
+    }
+
+    private AuraStoreCatalog() {
+    }
+
+    public static List<CatalogItem> getAllItems() {
+        List<CatalogItem> list = new ArrayList<>();
+
+        // ---- 1. EVERYDAY TOOLS ----
+        list.add(new CatalogItem(
+                KIND_PLUGIN, AuraBuiltInPlugins.ID_WEB_SEARCH,
+                "Live Web Search", "Search the live internet cleanly without API keys",
+                CAT_EVERYDAY, R.drawable.aura_ic_globe, "Free", 0xFF2563EB,
+                AuraBuiltInPlugins.ID_WEB_SEARCH, "none", "", "", ""));
+        list.add(new CatalogItem(
+                KIND_PLUGIN, AuraBuiltInPlugins.ID_WEB_FETCH,
+                "Web Page Reader", "Read and extract clean text from any article or URL",
+                CAT_EVERYDAY, R.drawable.aura_ic_plugin, "Free", 0xFF0EA5E9,
+                AuraBuiltInPlugins.ID_WEB_FETCH, "none", "", "", ""));
+        list.add(new CatalogItem(
+                KIND_PLUGIN, AuraBuiltInPlugins.ID_WEATHER,
+                "Weather & Forecast", "3-day forecast & live conditions via Open-Meteo",
+                CAT_EVERYDAY, R.drawable.aura_ic_cloud, "Free", 0xFF0284C7,
+                AuraBuiltInPlugins.ID_WEATHER, "none", "", "", ""));
+        list.add(new CatalogItem(
+                KIND_SKILL, "focus_energy.md",
+                "Focus Your Energy", "Prioritize your daily tasks and trim distractions",
+                CAT_EVERYDAY, R.drawable.aura_ic_skill, "Skill", 0xFF1E88E5,
+                "focus_energy.md", "none", "", "",
+                "# Focus Your Energy\nWhen helping the user organize their day or chats:\n1. Identify the highest-impact 3 priorities.\n2. Spot low-value distractions or noisy chats.\n3. Propose a calm 30-minute time-boxed plan."));
+        list.add(new CatalogItem(
+                KIND_SKILL, "fresh_ideas.md",
+                "Generate Fresh Ideas", "Turn an existing note or topic into 5 creative angles",
+                CAT_EVERYDAY, R.drawable.aura_ic_sparkle, "Skill", 0xFFF59E0B,
+                "fresh_ideas.md", "none", "", "",
+                "# Generate Fresh Ideas\nBrainstorm 5 distinct, practical variations starting from the user's input — from safe to bold — with concrete next steps."));
+        list.add(new CatalogItem(
+                KIND_SKILL, "multiple_perspectives.md",
+                "Get More Perspectives", "Analyze pros, risks, and 3 distinct viewpoints first",
+                CAT_EVERYDAY, R.drawable.aura_ic_team, "Skill", 0xFF7C3AED,
+                "multiple_perspectives.md", "none", "", "",
+                "# Multiple Perspectives\nBefore concluding on decisions or designs, compare at least 3 angles (speed, cost, long-term safety) with clear trade-offs."));
+        list.add(new CatalogItem(
+                KIND_SKILL, "match_writing_style.md",
+                "Match Writing Style", "Adapt tone, length, and phrasing cleanly to match yours",
+                CAT_EVERYDAY, R.drawable.msg_edit, "Skill", 0xFF10B981,
+                "match_writing_style.md", "none", "", "",
+                "# Match Writing Style\nKeep replies concise, natural, and jargon-free unless technical precision is requested. Match the user's preferred greeting and cadence."));
+        list.add(new CatalogItem(
+                KIND_SKILL, "prep_meetings.md",
+                "Prep for Calls & Chats", "Summarize threads and draft talking points before a talk",
+                CAT_EVERYDAY, R.drawable.aura_ic_general, "Skill", 0xFFEC4899,
+                "prep_meetings.md", "none", "", "",
+                "# Prep for Calls & Chats\nSummarize the latest unread context in a thread, highlight open questions, and write 3 concise talking points."));
+
+        // ---- 2. PRODUCTIVITY ----
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_notion",
+                "Notion", "Create docs, tasks, and search Notion databases",
+                CAT_PRODUCTIVITY, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFF111827,
+                "https://mcp.notion.com/mcp", "oauth", "Authorization", "https://developers.notion.com/docs/mcp", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_firecrawl",
+                "Firecrawl", "Search, crawl, and extract clean Markdown from the web",
+                CAT_PRODUCTIVITY, R.drawable.aura_ic_globe, "API Key", 0xFFF97316,
+                "https://mcp.firecrawl.dev/v2/mcp", "bearer", "Authorization", "https://firecrawl.dev", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_linear",
+                "Linear", "Track issues, sprints, and project status via MCP",
+                CAT_PRODUCTIVITY, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFF5E6AD2,
+                "https://mcp.linear.app/mcp", "oauth", "Authorization", "https://linear.app/docs/mcp", ""));
+        list.add(new CatalogItem(
+                KIND_ACTION, "action_sites",
+                "Sites & Preview Studio", "Build & run interactive Mini Apps and sites on phone",
+                CAT_PRODUCTIVITY, R.drawable.aura_ic_preview, "Built-In", 0xFF0EA5E9,
+                "preview", "none", "", "", ""));
+
+        // ---- 3. DEVELOPER TOOLS ----
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_context7",
+                "Context7 Docs", "Up-to-date docs for React, Android, Python, JS SDKs",
+                CAT_DEVELOPER, R.drawable.aura_ic_mcp, "Free", 0xFF059669,
+                "https://mcp.context7.com/mcp", "none", "", "https://context7.com", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_deepwiki",
+                "DeepWiki MCP", "Ask questions & explore any public GitHub repository",
+                CAT_DEVELOPER, R.drawable.aura_ic_mcp, "Free", 0xFF2563EB,
+                "https://mcp.deepwiki.com/mcp", "none", "", "https://deepwiki.com", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_cloudflare_docs",
+                "Cloudflare Docs", "Official Cloudflare Workers, D1 & Pages docs",
+                CAT_DEVELOPER, R.drawable.aura_ic_cloud, "Free", 0xFFF38020,
+                "https://docs.mcp.cloudflare.com/mcp", "none", "", "https://developers.cloudflare.com", ""));
+        list.add(new CatalogItem(
+                KIND_PLUGIN, AuraBuiltInPlugins.ID_GITHUB,
+                "GitHub Public Explorer", "Search public repos, stars & latest releases",
+                CAT_DEVELOPER, R.drawable.aura_ic_plugin, "Free", 0xFF334155,
+                AuraBuiltInPlugins.ID_GITHUB, "none", "", "", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_supabase",
+                "Supabase", "Manage Postgres databases, schemas & queries via MCP",
+                CAT_DEVELOPER, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFF3ECF8E,
+                "https://mcp.supabase.com/mcp", "oauth", "Authorization", "https://supabase.com/docs/guides/getting-started/mcp", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_vercel",
+                "Vercel", "Inspect deployments, build logs & web projects via MCP",
+                CAT_DEVELOPER, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFF111827,
+                "https://mcp.vercel.com", "oauth", "Authorization", "https://vercel.com/docs/mcp", ""));
+        list.add(new CatalogItem(
+                KIND_ACTION, "action_remote_bridge",
+                "Remote Computer & Shell", "Run commands on your PC/Colab or connect Antigravity",
+                CAT_DEVELOPER, R.drawable.aura_ic_terminal, "Built-In", 0xFF6366F1,
+                "remote", "none", "", "", ""));
+        list.add(new CatalogItem(
+                KIND_SKILL, "miniapp_builder.md",
+                "Mini App & Site Builder", "Design responsive single-file Telegram Mini Apps cleanly",
+                CAT_DEVELOPER, R.drawable.aura_ic_preview, "Skill", 0xFF0EA5E9,
+                "miniapp_builder.md", "none", "", "",
+                "# Mini App & Site Builder\nBuild complete interactive HTML/CSS/JS apps in projects/<name>/index.html, mobile-first (safe areas, Telegram WebApp theme vars, smooth buttons), then call preview_open so the user can test live."));
+        list.add(new CatalogItem(
+                KIND_SKILL, "code_reviewer.md",
+                "Code Reviewer & Debugger", "Audit code carefully for bugs, edge cases & fixes",
+                CAT_DEVELOPER, R.drawable.aura_ic_shield, "Skill", 0xFF4F46E5,
+                "code_reviewer.md", "none", "", "",
+                "# Code Reviewer & Debugger\nInspect full code around bugs before editing, verify error paths, avoid duplicating logic, and explain root causes clearly."));
+
+        // ---- 4. DATA & RESEARCH ----
+        list.add(new CatalogItem(
+                KIND_PLUGIN, AuraBuiltInPlugins.ID_PAPERS,
+                "Scientific Papers (arXiv & PubMed)", "Search research preprints & biomedical literature",
+                CAT_RESEARCH, R.drawable.aura_ic_plugin, "Free", 0xFF0891B2,
+                AuraBuiltInPlugins.ID_PAPERS, "none", "", "", ""));
+        list.add(new CatalogItem(
+                KIND_PLUGIN, AuraBuiltInPlugins.ID_CRYPTO,
+                "Crypto & TON Prices", "Real-time BTC, TON, NOT & altcoin prices via CoinGecko",
+                CAT_RESEARCH, R.drawable.aura_ic_general, "Free", 0xFF16A34A,
+                AuraBuiltInPlugins.ID_CRYPTO, "none", "", "", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_agentapigate",
+                "GitHub & arXiv AI MCP", "Trending AI models, GitHub repos & arXiv search",
+                CAT_RESEARCH, R.drawable.aura_ic_mcp, "Free", 0xFF7C3AED,
+                "https://mcp.agentapigate.ai/mcp", "none", "", "https://agentapigate.ai", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_posthog",
+                "PostHog Analytics", "Query product funnels, events & analytics insights",
+                CAT_RESEARCH, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFFF54E00,
+                "https://mcp.posthog.com/mcp", "oauth", "Authorization", "https://posthog.com/docs/model-context-protocol", ""));
+
+        // ---- 5. CREATIVE & MEDIA ----
+        list.add(new CatalogItem(
+                KIND_PLUGIN, AuraBuiltInPlugins.ID_YOUTUBE,
+                "YouTube Video Research", "Inspect video title, channel & description without API key",
+                CAT_CREATIVE, R.drawable.aura_ic_plugin, "Free", 0xFFDC2626,
+                AuraBuiltInPlugins.ID_YOUTUBE, "none", "", "", ""));
+        list.add(new CatalogItem(
+                KIND_ACTION, "action_flux_images",
+                "Cloudflare Flux Images", "Free built-in AI image generation in chat",
+                CAT_CREATIVE, R.drawable.aura_ic_sparkle, "Built-In", 0xFFDB2777,
+                "flux", "none", "", "", ""));
+        list.add(new CatalogItem(
+                KIND_SKILL, "translator_rewriter.md",
+                "Smart Translator & Rewriter", "Natural multilingual translation & concise summaries",
+                CAT_CREATIVE, R.drawable.aura_ic_general, "Skill", 0xFF2563EB,
+                "translator_rewriter.md", "none", "", "",
+                "# Smart Translator & Rewriter\nTranslate naturally while preserving tone, formatting, and technical names. Offer concise plain-language breakdowns when requested."));
+
+        // ---- 6. TELEGRAM & VAULT ----
+        list.add(new CatalogItem(
+                KIND_SKILL, "daily_briefing.md",
+                "Daily Telegram Briefing", "Summarize unread chats and flag important messages",
+                CAT_TELEGRAM, R.drawable.aura_ic_ai, "Skill", 0xFF1569CF,
+                "daily_briefing.md", "none", "", "",
+                "# Daily Telegram Briefing\nUse tg_list_chats {unreadOnly:true} to group urgent messages, payments/alerts, and unread Mini App bots cleanly without noise."));
+        list.add(new CatalogItem(
+                KIND_SKILL, "vault_monitor_helper.md",
+                "Account Vault Assistant", "Monitor 100+ account idle risks, backups & daily checks",
+                CAT_TELEGRAM, R.drawable.aura_ic_vault, "Skill", 0xFF0D9488,
+                "vault_monitor_helper.md", "none", "", "",
+                "# Account Vault Assistant\nUse aura_vault_health and aura_vault_list to spot idle accounts near 30+ days, unsynced accounts, or undone daily checks cleanly."));
+
+        return list;
+    }
+}

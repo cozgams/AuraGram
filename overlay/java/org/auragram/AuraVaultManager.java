@@ -3,12 +3,18 @@ package org.auragram;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.os.Environment;
 import android.os.Process;
 import android.text.TextUtils;
+import android.util.LruCache;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.UserConfig;
@@ -25,10 +31,13 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -52,6 +61,18 @@ public final class AuraVaultManager {
 
     public static final String DEFAULT_GROUP = "General";
 
+    private static final String PREFS_VAULT = "auragram_vault_prefs";
+    private static final String KEY_LOCK_SLOT_ONE = "lock_slot_one";
+    private static final String KEY_DAILY_RESET_UTC = "daily_reset_utc";
+    private static volatile boolean monitorScheduledOnce = false;
+
+    private static final LruCache<String, Bitmap> AVATAR_CACHE = new LruCache<String, Bitmap>(2 * 1024 * 1024) {
+        @Override
+        protected int sizeOf(String key, Bitmap value) {
+            return value != null ? value.getByteCount() : 0;
+        }
+    };
+
     public static class AccountRecord {
         public String id;
         public String label;
@@ -67,6 +88,12 @@ public final class AuraVaultManager {
         public long lastUsedMs;
         public long createdMs;
         public long cloudSyncedMs;
+        public int switchCount;
+        public int sortOrder;
+        public int lastUnreadCount;
+        public long lastUnreadMs;
+        public String dailyDoneKey;
+        public String lastHealthNote;
 
         public String getEffectiveTitle() {
             if (!TextUtils.isEmpty(label)) {
@@ -117,6 +144,12 @@ public final class AuraVaultManager {
                 o.put("lastUsedMs", lastUsedMs);
                 o.put("createdMs", createdMs);
                 o.put("cloudSyncedMs", cloudSyncedMs);
+                o.put("switchCount", switchCount);
+                o.put("sortOrder", sortOrder);
+                o.put("lastUnreadCount", lastUnreadCount);
+                o.put("lastUnreadMs", lastUnreadMs);
+                o.put("dailyDoneKey", dailyDoneKey != null ? dailyDoneKey : "");
+                o.put("lastHealthNote", lastHealthNote != null ? lastHealthNote : "");
             } catch (Exception ignore) {
             }
             return o;
@@ -138,6 +171,12 @@ public final class AuraVaultManager {
             r.lastUsedMs = o.optLong("lastUsedMs", 0L);
             r.createdMs = o.optLong("createdMs", System.currentTimeMillis());
             r.cloudSyncedMs = o.optLong("cloudSyncedMs", 0L);
+            r.switchCount = o.optInt("switchCount", 0);
+            r.sortOrder = o.optInt("sortOrder", 0);
+            r.lastUnreadCount = o.optInt("lastUnreadCount", 0);
+            r.lastUnreadMs = o.optLong("lastUnreadMs", 0L);
+            r.dailyDoneKey = o.optString("dailyDoneKey", "");
+            r.lastHealthNote = o.optString("lastHealthNote", "");
             return r;
         }
     }
@@ -285,6 +324,17 @@ public final class AuraVaultManager {
                         existing.lastUsedMs = System.currentTimeMillis();
                         changed = true;
                     }
+                    int liveUnread = getActiveSlotUnreadCount(slot);
+                    if (existing.lastUnreadCount != liveUnread || existing.lastUnreadMs <= 0) {
+                        existing.lastUnreadCount = liveUnread;
+                        existing.lastUnreadMs = System.currentTimeMillis();
+                        changed = true;
+                    }
+                    if (!"OK".equals(existing.lastHealthNote)) {
+                        existing.lastHealthNote = "OK";
+                        changed = true;
+                    }
+                    captureActiveAvatarThumb(ctx, slot, existing.id);
                 }
             } catch (Throwable ignore) {
             }
@@ -304,6 +354,13 @@ public final class AuraVaultManager {
 
         if (changed) {
             saveAccounts(ctx, accounts);
+        }
+        if (!monitorScheduledOnce) {
+            monitorScheduledOnce = true;
+            try {
+                AuraVaultMonitor.schedulePeriodicScan(ctx);
+            } catch (Throwable ignore) {
+            }
         }
     }
 
@@ -359,6 +416,10 @@ public final class AuraVaultManager {
     }
 
     public static synchronized void updateAccountMetadata(Context ctx, String vaultId, String label, String group, String note, boolean pinned) {
+        updateAccountMetadata(ctx, vaultId, label, group, note, pinned, -1);
+    }
+
+    public static synchronized void updateAccountMetadata(Context ctx, String vaultId, String label, String group, String note, boolean pinned, int colorIndex) {
         List<AccountRecord> accounts = loadAccounts(ctx);
         for (AccountRecord r : accounts) {
             if (vaultId.equals(r.id)) {
@@ -368,10 +429,346 @@ public final class AuraVaultManager {
                     r.note = note.trim();
                 }
                 r.pinned = pinned;
+                if (colorIndex >= 0) {
+                    r.colorIndex = colorIndex % 8;
+                }
                 break;
             }
         }
         saveAccounts(ctx, accounts);
+    }
+
+    public static synchronized int batchMoveGroup(Context ctx, Set<String> vaultIds, String newGroup) {
+        if (ctx == null || vaultIds == null || vaultIds.isEmpty()) return 0;
+        String grp = !TextUtils.isEmpty(newGroup) ? newGroup.trim() : DEFAULT_GROUP;
+        List<AccountRecord> accounts = loadAccounts(ctx);
+        int updated = 0;
+        for (AccountRecord r : accounts) {
+            if (vaultIds.contains(r.id)) {
+                r.group = grp;
+                updated++;
+            }
+        }
+        if (updated > 0) saveAccounts(ctx, accounts);
+        return updated;
+    }
+
+    public static synchronized int batchDeleteSleeping(Context ctx, Set<String> vaultIds) {
+        if (ctx == null || vaultIds == null || vaultIds.isEmpty()) return 0;
+        List<AccountRecord> accounts = loadAccounts(ctx);
+        int deleted = 0;
+        for (int i = accounts.size() - 1; i >= 0; i--) {
+            AccountRecord r = accounts.get(i);
+            if (vaultIds.contains(r.id) && r.activeSlot < 0) {
+                accounts.remove(i);
+                deleteRecursive(getProfileDir(ctx, r.id));
+                deleteRecursive(AuraCacheManager.getVaultCacheRoot(ctx, r.id));
+                deleted++;
+            }
+        }
+        if (deleted > 0) saveAccounts(ctx, accounts);
+        return deleted;
+    }
+
+    public static int getActiveSlotUnreadCount(int slot) {
+        try {
+            if (slot < 0 || slot >= UserConfig.MAX_ACCOUNT_COUNT) return 0;
+            UserConfig uc = UserConfig.getInstance(slot);
+            if (uc == null || !uc.isClientActivated()) return 0;
+            MessagesController mc = MessagesController.getInstance(slot);
+            if (mc == null) return 0;
+            ArrayList<TLRPC.Dialog> dialogs = new ArrayList<>(mc.getDialogs(0));
+            int unreadDialogs = 0;
+            for (TLRPC.Dialog d : dialogs) {
+                if (mc.getDialogUnreadCount(d) > 0 || d.unread_mark) {
+                    unreadDialogs++;
+                }
+            }
+            return unreadDialogs;
+        } catch (Throwable ignore) {
+            return 0;
+        }
+    }
+
+    public static String getInitials(AccountRecord rec) {
+        String title = rec != null ? rec.getEffectiveTitle() : "";
+        if (TextUtils.isEmpty(title)) return "A";
+        String[] parts = title.trim().split("\\s+");
+        StringBuilder sb = new StringBuilder();
+        for (String p : parts) {
+            if (p.isEmpty()) continue;
+            int cp = p.codePointAt(0);
+            if (Character.isLetterOrDigit(cp)) {
+                sb.appendCodePoint(Character.toUpperCase(cp));
+                if (sb.length() >= 2) break;
+            }
+        }
+        if (sb.length() == 0) {
+            sb.appendCodePoint(Character.toUpperCase(title.trim().codePointAt(0)));
+        }
+        return sb.toString();
+    }
+
+    private static SharedPreferences vaultPrefs(Context ctx) {
+        Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        return app != null ? app.getSharedPreferences(PREFS_VAULT, Context.MODE_PRIVATE) : null;
+    }
+
+    public static boolean isSlotOneLocked(Context ctx) {
+        SharedPreferences p = vaultPrefs(ctx);
+        return p != null && p.getBoolean(KEY_LOCK_SLOT_ONE, false);
+    }
+
+    public static void setSlotOneLocked(Context ctx, boolean locked) {
+        SharedPreferences p = vaultPrefs(ctx);
+        if (p != null) p.edit().putBoolean(KEY_LOCK_SLOT_ONE, locked).apply();
+    }
+
+    public static boolean isDailyResetUtc(Context ctx) {
+        SharedPreferences p = vaultPrefs(ctx);
+        return p != null && p.getBoolean(KEY_DAILY_RESET_UTC, false);
+    }
+
+    public static void setDailyResetUtc(Context ctx, boolean utc) {
+        SharedPreferences p = vaultPrefs(ctx);
+        if (p != null) p.edit().putBoolean(KEY_DAILY_RESET_UTC, utc).apply();
+    }
+
+    public static String getCurrentDayKey(Context ctx) {
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        if (isDailyResetUtc(ctx)) {
+            sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+        }
+        return sdf.format(new Date());
+    }
+
+    public static boolean isDoneToday(Context ctx, AccountRecord rec) {
+        if (rec == null || TextUtils.isEmpty(rec.dailyDoneKey)) return false;
+        return getCurrentDayKey(ctx).equals(rec.dailyDoneKey);
+    }
+
+    public static synchronized void setDoneToday(Context ctx, String vaultId, boolean done) {
+        if (ctx == null || TextUtils.isEmpty(vaultId)) return;
+        String key = done ? getCurrentDayKey(ctx) : "";
+        List<AccountRecord> accounts = loadAccounts(ctx);
+        for (AccountRecord r : accounts) {
+            if (vaultId.equals(r.id)) {
+                r.dailyDoneKey = key;
+                break;
+            }
+        }
+        saveAccounts(ctx, accounts);
+    }
+
+    public static synchronized int batchSetDoneToday(Context ctx, Set<String> vaultIds, boolean done) {
+        if (ctx == null || vaultIds == null || vaultIds.isEmpty()) return 0;
+        String key = done ? getCurrentDayKey(ctx) : "";
+        List<AccountRecord> accounts = loadAccounts(ctx);
+        int updated = 0;
+        for (AccountRecord r : accounts) {
+            if (vaultIds.contains(r.id)) {
+                r.dailyDoneKey = key;
+                updated++;
+            }
+        }
+        if (updated > 0) saveAccounts(ctx, accounts);
+        return updated;
+    }
+
+    public static synchronized int batchSetPinned(Context ctx, Set<String> vaultIds, boolean pinned) {
+        if (ctx == null || vaultIds == null || vaultIds.isEmpty()) return 0;
+        List<AccountRecord> accounts = loadAccounts(ctx);
+        int updated = 0;
+        for (AccountRecord r : accounts) {
+            if (vaultIds.contains(r.id)) {
+                r.pinned = pinned;
+                updated++;
+            }
+        }
+        if (updated > 0) saveAccounts(ctx, accounts);
+        return updated;
+    }
+
+    public static AccountRecord pickNextUndoneAccount(Context ctx, String groupFilter) {
+        String dayKey = getCurrentDayKey(ctx);
+        List<AccountRecord> accounts = loadAccounts(ctx);
+        AccountRecord candidate = null;
+        for (AccountRecord r : accounts) {
+            if (!TextUtils.isEmpty(groupFilter) && !"All".equalsIgnoreCase(groupFilter)) {
+                if (!groupFilter.equalsIgnoreCase(r.group)) continue;
+            }
+            if (dayKey.equals(r.dailyDoneKey)) continue;
+            if (r.activeSlot == UserConfig.selectedAccount) continue;
+            if (candidate == null) {
+                candidate = r;
+            } else if (r.pinned && !candidate.pinned) {
+                candidate = r;
+            }
+        }
+        if (candidate == null) {
+            for (AccountRecord r : accounts) {
+                if (!dayKey.equals(r.dailyDoneKey)) return r;
+            }
+        }
+        return candidate;
+    }
+
+    public static synchronized void moveAccountOrder(Context ctx, String vaultId, boolean moveUp) {
+        if (ctx == null || TextUtils.isEmpty(vaultId)) return;
+        List<AccountRecord> accounts = loadAccounts(ctx);
+        int idx = -1;
+        for (int i = 0; i < accounts.size(); i++) {
+            if (accounts.get(i).sortOrder == 0) {
+                accounts.get(i).sortOrder = i + 1;
+            }
+            if (vaultId.equals(accounts.get(i).id)) {
+                idx = i;
+            }
+        }
+        if (idx < 0) return;
+        int swapIdx = moveUp ? idx - 1 : idx + 1;
+        if (swapIdx < 0 || swapIdx >= accounts.size()) return;
+        AccountRecord tmp = accounts.get(idx);
+        accounts.set(idx, accounts.get(swapIdx));
+        accounts.set(swapIdx, tmp);
+        for (int i = 0; i < accounts.size(); i++) {
+            accounts.get(i).sortOrder = i + 1;
+        }
+        saveAccounts(ctx, accounts);
+    }
+
+    public static Set<String> findDuplicateOrGhostIds(Context ctx) {
+        Set<String> flagged = new HashSet<>();
+        if (ctx == null) return flagged;
+        List<AccountRecord> accounts = loadAccounts(ctx);
+        Map<Long, List<AccountRecord>> byUid = new HashMap<>();
+        Map<String, List<AccountRecord>> byPhone = new HashMap<>();
+        for (AccountRecord r : accounts) {
+            if (r.userId > 0) {
+                List<AccountRecord> list = byUid.get(r.userId);
+                if (list == null) {
+                    list = new ArrayList<>();
+                    byUid.put(r.userId, list);
+                }
+                list.add(r);
+            } else if (r.activeSlot < 0) {
+                File fDir = new File(getProfileDir(ctx, r.id), "files");
+                String[] fl = fDir.list();
+                if (fl == null || fl.length == 0) {
+                    flagged.add(r.id);
+                }
+            }
+            if (!TextUtils.isEmpty(r.phone)) {
+                String cleanPhone = r.phone.replaceAll("[^0-9]", "");
+                if (!cleanPhone.isEmpty()) {
+                    List<AccountRecord> list = byPhone.get(cleanPhone);
+                    if (list == null) {
+                        list = new ArrayList<>();
+                        byPhone.put(cleanPhone, list);
+                    }
+                    list.add(r);
+                }
+            }
+        }
+        for (List<AccountRecord> dupList : byUid.values()) {
+            if (dupList.size() > 1) {
+                for (AccountRecord r : dupList) {
+                    if (r.activeSlot < 0) flagged.add(r.id);
+                }
+            }
+        }
+        for (List<AccountRecord> dupList : byPhone.values()) {
+            if (dupList.size() > 1) {
+                for (AccountRecord r : dupList) {
+                    if (r.activeSlot < 0) flagged.add(r.id);
+                }
+            }
+        }
+        return flagged;
+    }
+
+    public static synchronized int cleanGhostAccounts(Context ctx) {
+        if (ctx == null) return 0;
+        Set<String> ghosts = findDuplicateOrGhostIds(ctx);
+        if (ghosts.isEmpty()) return 0;
+        List<AccountRecord> accounts = loadAccounts(ctx);
+        int removed = 0;
+        for (int i = accounts.size() - 1; i >= 0; i--) {
+            AccountRecord r = accounts.get(i);
+            if (ghosts.contains(r.id) && r.activeSlot < 0) {
+                accounts.remove(i);
+                deleteRecursive(getProfileDir(ctx, r.id));
+                deleteRecursive(AuraCacheManager.getVaultCacheRoot(ctx, r.id));
+                removed++;
+            }
+        }
+        if (removed > 0) saveAccounts(ctx, accounts);
+        return removed;
+    }
+
+    public static File getAvatarThumbFile(Context ctx, String vaultId) {
+        return new File(getProfileDir(ctx, vaultId), "avatar.jpg");
+    }
+
+    public static void captureActiveAvatarThumb(Context ctx, int slot, String vaultId) {
+        if (ctx == null || TextUtils.isEmpty(vaultId)) return;
+        try {
+            UserConfig uc = UserConfig.getInstance(slot);
+            if (uc == null || !uc.isClientActivated()) return;
+            TLRPC.User user = uc.getCurrentUser();
+            if (user == null || user.photo == null || user.photo.photo_small == null) return;
+            File src = FileLoader.getInstance(slot).getPathToAttach(user.photo.photo_small, true);
+            if (src == null || !src.exists() || src.length() < 64) return;
+            File dst = getAvatarThumbFile(ctx, vaultId);
+            if (dst.exists() && dst.lastModified() >= src.lastModified()) return;
+
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(src.getAbsolutePath(), bounds);
+            int maxDim = Math.max(bounds.outWidth, bounds.outHeight);
+            int sample = 1;
+            while (maxDim / sample > 192) sample *= 2;
+
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            Bitmap bmp = BitmapFactory.decodeFile(src.getAbsolutePath(), opts);
+            if (bmp == null) return;
+
+            int side = Math.min(bmp.getWidth(), bmp.getHeight());
+            int x = (bmp.getWidth() - side) / 2;
+            int y = (bmp.getHeight() - side) / 2;
+            Bitmap sq = Bitmap.createBitmap(bmp, x, y, side, side);
+            Bitmap scaled = side > 96 ? Bitmap.createScaledBitmap(sq, 96, 96, true) : sq;
+            if (dst.getParentFile() != null) dst.getParentFile().mkdirs();
+            try (FileOutputStream fos = new FileOutputStream(dst)) {
+                scaled.compress(Bitmap.CompressFormat.JPEG, 78, fos);
+            }
+            AVATAR_CACHE.remove(vaultId);
+            if (scaled != sq) scaled.recycle();
+            if (sq != bmp) sq.recycle();
+            bmp.recycle();
+        } catch (Throwable ignore) {
+        }
+    }
+
+    public static Bitmap loadAvatarThumbBitmap(Context ctx, String vaultId) {
+        if (ctx == null || TextUtils.isEmpty(vaultId)) return null;
+        Bitmap cached = AVATAR_CACHE.get(vaultId);
+        if (cached != null && !cached.isRecycled()) return cached;
+        File f = getAvatarThumbFile(ctx, vaultId);
+        if (!f.exists() || f.length() < 64) return null;
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+            if (bmp != null) {
+                AVATAR_CACHE.put(vaultId, bmp);
+            }
+            return bmp;
+        } catch (Throwable ignore) {
+            return null;
+        }
     }
 
     public static synchronized boolean deleteSleepingAccount(Context ctx, String vaultId) {
@@ -409,11 +806,23 @@ public final class AuraVaultManager {
                 return slot;
             }
         }
+        // When Slot 1 (index 0) is locked for Main Account, always rotate via Slot 2 (index 1)
+        if (isSlotOneLocked(ctx)) {
+            return 1;
+        }
         // Otherwise replace the slot NOT currently focused so the current account stays warm
         return UserConfig.selectedAccount == 0 ? 1 : 0;
     }
 
     public static void requestActivateAccount(Activity activity, String vaultId, int targetSlot) {
+        requestActivateAccountInternal(activity, vaultId, targetSlot, false, "Switching workspace...");
+    }
+
+    public static void requestActivateForKeepAlive(Activity activity, String vaultId, int targetSlot) {
+        requestActivateAccountInternal(activity, vaultId, targetSlot, true, "Keep-Alive Queue · Switching...");
+    }
+
+    private static void requestActivateAccountInternal(Activity activity, String vaultId, int targetSlot, boolean keepAlive, String statusMsg) {
         Context ctx = activity.getApplicationContext();
         syncActiveSlotsFromLive(ctx);
         try {
@@ -421,9 +830,10 @@ public final class AuraVaultManager {
             req.put("action", ACTION_ACTIVATE);
             req.put("vaultId", vaultId);
             req.put("targetSlot", Math.max(0, Math.min(1, targetSlot)));
+            req.put("openVaultKeepAlive", keepAlive);
             req.put("timestamp", System.currentTimeMillis());
             writePendingSwap(ctx, req);
-            launchSwapTrampoline(activity, "Switching workspace...");
+            launchSwapTrampoline(activity, statusMsg);
         } catch (Exception e) {
             FileLog.e(e);
         }
@@ -545,8 +955,10 @@ public final class AuraVaultManager {
                     restoreVaultToSlot(ctx, incoming.id, targetSlot);
                     incoming.activeSlot = targetSlot;
                     incoming.lastUsedMs = System.currentTimeMillis();
+                    incoming.switchCount++;
                     bootState.put("selectSlot", targetSlot);
                     bootState.put("openLoginSlot", -1);
+                    bootState.put("openVaultKeepAlive", req.optBoolean("openVaultKeepAlive", false));
                 }
             } else if (ACTION_ADD_NEW.equals(action)) {
                 clearLiveSlot(ctx, targetSlot);
@@ -947,6 +1359,39 @@ public final class AuraVaultManager {
                 root.put("accounts", arr);
                 addBytesToZip(zos, root.toString(2).getBytes(StandardCharsets.UTF_8), INDEX_FILE_NAME);
                 for (AccountRecord rec : accounts) {
+                    addAccountToZip(ctx, zos, rec);
+                }
+            }
+            return zipFile;
+        } catch (Exception e) {
+            FileLog.e(e);
+            return null;
+        }
+    }
+
+    public static File exportSelectedAccounts(Context ctx, Set<String> vaultIds) {
+        if (ctx == null || vaultIds == null || vaultIds.isEmpty()) return null;
+        syncActiveSlotsFromLive(ctx);
+        try {
+            File baseDir = getSessionExportDir(ctx);
+            String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+            File zipFile = new File(baseDir, "AuraGram_Selected_" + vaultIds.size() + "_" + stamp + ".zip");
+
+            List<AccountRecord> selected = new ArrayList<>();
+            for (AccountRecord r : loadAccounts(ctx)) {
+                if (vaultIds.contains(r.id)) selected.add(r);
+            }
+            if (selected.isEmpty()) return null;
+            try (ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(zipFile)))) {
+                JSONObject root = new JSONObject();
+                root.put("version", 1);
+                JSONArray arr = new JSONArray();
+                for (AccountRecord r : selected) {
+                    arr.put(r.toJson());
+                }
+                root.put("accounts", arr);
+                addBytesToZip(zos, root.toString(2).getBytes(StandardCharsets.UTF_8), INDEX_FILE_NAME);
+                for (AccountRecord rec : selected) {
                     addAccountToZip(ctx, zos, rec);
                 }
             }

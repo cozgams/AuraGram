@@ -117,25 +117,23 @@ public class AuraAiMcpActivity extends AuraBaseFragment {
         b.setTitle("1-Tap Free MCP Servers");
         b.setItems(labels, (d, which) -> {
             String[] p = AuraMcpClient.FREE_PRESETS[which];
-            AuraMcpClient.McpServer s = null;
+            AuraMcpClient.McpServer found = null;
             for (AuraMcpClient.McpServer existing : servers) {
                 if (existing.url != null && existing.url.trim().equalsIgnoreCase(p[1])) {
-                    s = existing;
+                    found = existing;
                     break;
                 }
             }
-            if (s == null) {
-                s = new AuraMcpClient.McpServer();
-            }
-            s.name = p[0];
-            s.url = p[1];
-            s.enabled = true;
-            AuraMcpClient.upsertServer(ctx, s);
+            final AuraMcpClient.McpServer target = found != null ? found : new AuraMcpClient.McpServer();
+            target.name = p[0];
+            target.url = p[1];
+            target.enabled = true;
+            AuraMcpClient.upsertServer(ctx, target);
             if (listView != null && listView.adapter != null) listView.adapter.update(true);
-            Toast.makeText(ctx, "Connecting to " + s.name + "...", Toast.LENGTH_SHORT).show();
-            AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
+            Toast.makeText(ctx, "Connecting to " + target.name + "...", Toast.LENGTH_SHORT).show();
+            AuraMcpClient.discoverToolsAsync(ctx, target, (ok, summary, tools) -> {
                 if (getParentActivity() == null) return;
-                Toast.makeText(getParentActivity(), s.name + ": " + summary, Toast.LENGTH_LONG).show();
+                Toast.makeText(getParentActivity(), target.name + ": " + summary, Toast.LENGTH_LONG).show();
                 if (listView != null && listView.adapter != null) listView.adapter.update(true);
             });
         });

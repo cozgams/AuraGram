@@ -213,7 +213,7 @@ public final class AuraStoreCatalog {
         // ---- 5. CREATIVE & MEDIA ----
         list.add(new CatalogItem(
                 KIND_PLUGIN, AuraBuiltInPlugins.ID_YOUTUBE,
-                "YouTube Video Research", "Inspect video title, channel & description without API key",
+                "YouTube Research", "Inspect video title, channel & description without API key",
                 CAT_CREATIVE, R.drawable.aura_ic_plugin, "Free", 0xFFDC2626,
                 AuraBuiltInPlugins.ID_YOUTUBE, "none", "", "", ""));
         list.add(new CatalogItem(

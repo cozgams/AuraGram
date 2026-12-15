@@ -432,7 +432,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         StoreRow btnRow = new StoreRow();
         btnRow.type = StoreRow.TYPE_REGISTRY_BTN;
         btnRow.title = registryLoading ? "Searching registry.modelcontextprotocol.io..."
-                : (TextUtils.isEmpty(searchQuery) ? "Browse Live MCP Registry" : ("Search Registry: \"" + searchQuery + "\""));
+                : (TextUtils.isEmpty(searchQuery) ? "Live MCP Registry" : ("Registry: \"" + searchQuery + "\""));
         btnRow.subtitle = TextUtils.isEmpty(registryError)
                 ? "Finds phone-ready Streamable-HTTP MCP servers (filters out desktop stdio)"
                 : ("Last check: " + registryError);

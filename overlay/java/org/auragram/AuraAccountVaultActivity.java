@@ -650,8 +650,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 allAccounts = loaded;
                 monitorSummary = sum;
                 if (actionBar != null) {
-                    String sub = sum.totalCount + " total · " + sum.activeCount + "/" + AuraConfig.maxActiveSlots + " RAM · "
-                            + AuraCacheManager.formatBytes(sum.totalCacheBytes + sum.totalDbBytes);
+                    String sub = sum.totalCount + " total · " + sum.activeCount + "/" + AuraConfig.maxActiveSlots + " RAM";
                     actionBar.setSubtitle(sub);
                 }
                 if (dailyStrip != null) {
@@ -1374,9 +1373,9 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
             pillsRow.removeAllViews();
             if (rec.activeSlot >= 0) {
-                addMetaPill(ctx, pillsRow, "Slot " + (rec.activeSlot + 1), AuraUiHelper.softGreenBg(), AuraUiHelper.softGreenText());
+                addMetaPill(ctx, pillsRow, "S" + (rec.activeSlot + 1), AuraUiHelper.softGreenBg(), AuraUiHelper.softGreenText());
             } else {
-                addMetaPill(ctx, pillsRow, "Sleeping", AuraUiHelper.softGrayBg(), AuraUiHelper.softGrayText());
+                addMetaPill(ctx, pillsRow, "Sleep", AuraUiHelper.softGrayBg(), AuraUiHelper.softGrayText());
             }
             addMetaPill(ctx, pillsRow, rec.cloudSyncedMs > 0 ? "Cloud" : "Local",
                     rec.cloudSyncedMs > 0 ? AuraUiHelper.softBlueBg() : AuraUiHelper.softGrayBg(),
@@ -1401,7 +1400,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
             long bytes = health != null ? (health.cacheBytes + health.dbBytes) : 0L;
             String when = rec.activeSlot >= 0 ? "Active" : AuraVaultMonitor.formatRelativeTime(rec.lastUsedMs > 0 ? rec.lastUsedMs : rec.createdMs);
             TextView tail = new TextView(ctx);
-            tail.setText(AuraCacheManager.formatBytes(bytes) + " · " + when);
+            tail.setText(bytes > 0 ? (AuraCacheManager.formatBytes(bytes) + " · " + when) : when);
             tail.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
             tail.setTextColor(AuraUiHelper.textSecondary());
             tail.setSingleLine(true);

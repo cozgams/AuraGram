@@ -13,7 +13,7 @@ the app (or from a server bridge the app can reach).
 | Provider | Keyless? | Limit | Added? |
 | --- | --- | --- | --- |
 | **OpenCode Free** | Yes (`Authorization: Bearer public`) | Per-model free quota per egress IP; free models reset continuously | **Yes** (see `OPENCODE_FREE.md`) |
-| Freebuff | No, account login + device signature | Ad-supported, "unlimited" while logged in | No |
+| Freebuff | No, account login + device signature; one account per person | Ad-supported, "unlimited" per person | No (ToS forbids relay/scripts/multi-account) |
 | Kiro | No, OAuth device flow | 50 credits/month free | No |
 | Kilo Code / Kilo Gateway | Partly (`:free` models) | Free hosted tier ended 2026-03-23; third-party claims ~200 anonymous req/hour/IP | No |
 | Duck.ai | No official API | Web anti-bot only | No |
@@ -73,6 +73,22 @@ the app (or from a server bridge the app can reach).
 - Ad-supported and claims free unlimited DeepSeek V4.1 Flash, Solar,
   Gemini 3.1 Flash Lite, MiMo, MiniMax M3. Needs an account and identity
   verification. No anonymous keyless API, so not added.
+- **Multiple accounts are explicitly prohibited.** Freebuff Terms of Service
+  (updated 2026-11-25) say free usage applies "to each person, not to each
+  account" and: "Create, control, or operate more than one Freebuff account.
+  Each person may hold one free account... Duplicate, alternate, secondary, or
+  shared accounts are not allowed."
+- The same terms forbid reselling, renting, proxying, relaying, or otherwise
+  providing access to the service or its free access to other applications;
+  calling the underlying endpoints directly or through scripts, custom
+  clients, wrappers, integrations, or third-party software; and using bots,
+  scripts, or automation without a human actively present.
+- Enforcement uses device and network signals (Fingerprint), app identifiers,
+  and optional identity verification through Didit (government ID + selfie).
+  Reusing an identity or a device across accounts can permanently suspend
+  every associated account. Multiple Freebuff accounts are therefore not a
+  usable way to add quota, and integrating Freebuff into AuraGram would
+  violate the terms even with a single account.
 
 ## Kiro (not added)
 

@@ -1,0 +1,296 @@
+package org.auragram;
+
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.Toast;
+
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.R;
+import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.Components.ItemOptions;
+import org.telegram.ui.Components.UItem;
+import org.telegram.ui.Components.UniversalAdapter;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Flagship Aura AI Settings Hub (extends AuraBaseFragment for frosted floating glass header).
+ */
+public class AuraAiSettingsActivity extends AuraBaseFragment {
+
+    private static final int ID_KEYS = 1;
+    private static final int ID_MODE = 2;
+    private static final int ID_FULL_ACCESS = 3;
+    private static final int ID_PROTECT_SECRETS = 4;
+    private static final int ID_MAX_STEPS = 5;
+    private static final int ID_AUTO_COMPACT = 6;
+    private static final int ID_PERSONA = 7;
+    private static final int ID_MCP = 8;
+    private static final int ID_SKILLS_PLUGINS = 9;
+    private static final int ID_BRIDGE_URL = 10;
+    private static final int ID_BRIDGE_SCRIPT = 11;
+    private static final int ID_OPEN_COLAB = 12;
+    private static final int ID_OPEN_CLOUDSHELL = 13;
+    private static final int ID_PROJECTS = 14;
+    private static final int ID_MEMORY = 15;
+    private static final int ID_USER_MD = 16;
+    private static final int ID_CLOUD_BACKUP = 17;
+    private static final int ID_CLOUD_RESTORE = 18;
+
+    @Override
+    protected CharSequence getTitle() {
+        return "Aura AI Settings";
+    }
+
+    @Override
+    protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
+        Context ctx = getParentActivity();
+        if (ctx == null) return;
+
+        int keyCount = AuraAiKeyRouter.getEnabledCount(ctx);
+        String routeName = AuraAiKeyRouter.ROUTING_LABELS[Math.max(0, Math.min(2, AuraAiKeyRouter.getRoutingMode(ctx)))];
+
+        // 1. Multi-Provider & Multi-Key API Router
+        items.add(UItem.asHeader("API Keys & Router"));
+        items.add(UItem.asButton(ID_KEYS, R.drawable.aura_ic_ai, "Providers & API Keys", keyCount + " active · " + routeName));
+        items.add(UItem.asShadow("Add multiple free keys per provider (Gemini, Groq, OpenRouter, Custom) with automatic 429 failover and live key testing."));
+
+        // 2. Agent Control & Permissions (Antigravity / OpenCode / Hermes)
+        items.add(UItem.asHeader("Agent Control & Modes"));
+        items.add(UItem.asButton(ID_MODE, "Default AI Mode", AuraAiAgent.MODE_NAMES[AuraAiAgent.getMode(ctx)]));
+        items.add(UItem.asButtonCheck(ID_FULL_ACCESS, "Full App Access", "Run actions without confirm.").setChecked(AuraAiAgent.isFullAccess(ctx)));
+        items.add(UItem.asButtonCheck(ID_PROTECT_SECRETS, "Protect Secret & Login Chats", "Block 777000 & secret chats.").setChecked(AuraAiAgent.isProtectSecrets(ctx)));
+        items.add(UItem.asButton(ID_MAX_STEPS, "Max Autonomous Steps", AuraAiAgent.getMaxSteps(ctx) + " steps"));
+        items.add(UItem.asCheck(ID_AUTO_COMPACT, "Auto-compact long context").setChecked(AuraAiAgent.isAutoCompact(ctx)));
+        String p = AuraAiAgent.getCustomPersona(ctx);
+        items.add(UItem.asButton(ID_PERSONA, "Custom Persona / Prompt", TextUtils.isEmpty(p) ? "Default" : "Custom"));
+        items.add(UItem.asShadow(null));
+
+        // 3. MCP Servers, Skills & Plugins
+        items.add(UItem.asHeader("MCP, Skills & Plugins"));
+        int mcpTools = AuraMcpClient.countActiveTools(ctx);
+        items.add(UItem.asButton(ID_MCP, R.drawable.msg_link2, "MCP Servers", mcpTools + " tools"));
+        int skillCount = AuraAiWorkspace.listSkillFiles(ctx).size();
+        items.add(UItem.asButton(ID_SKILLS_PLUGINS, R.drawable.aura_ic_general, "Skills, Plugins & Loops", skillCount + " skills"));
+        items.add(UItem.asShadow(null));
+
+        // 4. Hybrid Shell & Temporary Google Colab / Cloud Shell Bridge
+        items.add(UItem.asHeader("Shell & Cloud Compute Bridge"));
+        String bUrl = AuraAiWorkspace.getRemoteBridgeUrl(ctx);
+        items.add(UItem.asButton(ID_BRIDGE_URL, R.drawable.aura_ic_terminal, "Remote Compute Bridge", TextUtils.isEmpty(bUrl) ? "Local sh only" : "Connected"));
+        items.add(UItem.asButton(ID_BRIDGE_SCRIPT, "Copy Colab / Cloud Shell Script", "1-line"));
+        items.add(UItem.asButton(ID_OPEN_COLAB, "Open Google Colab", "Browser"));
+        items.add(UItem.asButton(ID_OPEN_CLOUDSHELL, "Open Google Cloud Shell", "Browser"));
+        items.add(UItem.asShadow("Light commands run instantly in the local app shell (0 MB idle RAM). Connect a temporary Colab or Cloud Shell bridge for heavy Python/GPU tasks."));
+
+        // 5. Project Workspaces & Hermes Memory (Protected from Auto-Clean)
+        items.add(UItem.asHeader("Workspaces & Hermes Memory"));
+        List<File> projs = AuraAiWorkspace.listProjects(ctx);
+        items.add(UItem.asButton(ID_PROJECTS, R.drawable.aura_ic_preview, "Mini App & Web Projects", projs.size() + " project(s)"));
+        items.add(UItem.asButton(ID_MEMORY, "Edit Workspace MEMORY.md", AuraAiWorkspace.getActiveWorkspace(ctx)));
+        items.add(UItem.asButton(ID_USER_MD, "Edit Global USER.md", "Preferences"));
+        items.add(UItem.asShadow("Auto-Clean is hardcoded to never delete your AI projects, sessions, skills, memory, or API keys."));
+
+        // 6. Encrypted Firebase Cloud Backup for AI
+        items.add(UItem.asHeader("Firebase Encrypted AI Backup"));
+        items.add(UItem.asButton(ID_CLOUD_BACKUP, R.drawable.aura_ic_cloud_upload, "Backup AI to Firebase Cloud", "AES-256"));
+        items.add(UItem.asButton(ID_CLOUD_RESTORE, R.drawable.aura_ic_cloud_download, "Restore AI from Cloud", "Decrypt"));
+        items.add(UItem.asShadow("Encrypts API keys, MCP servers, skills, plugins, loops, and memory locally before uploading to your private Firebase account."));
+    }
+
+    @Override
+    protected void onClick(UItem item, View view, int position, float x, float y) {
+        Context ctx = getParentActivity();
+        if (ctx == null) return;
+        switch (item.id) {
+            case ID_KEYS:
+                presentFragment(new AuraAiKeysActivity());
+                break;
+            case ID_MODE: {
+                ItemOptions o = ItemOptions.makeOptions(this, view);
+                int cur = AuraAiAgent.getMode(ctx);
+                for (int i = 0; i < AuraAiAgent.MODE_NAMES.length; i++) {
+                    final int idx = i;
+                    o.addChecked(cur == idx, AuraAiAgent.MODE_NAMES[idx], () -> {
+                        AuraAiAgent.setMode(ctx, idx);
+                        listView.adapter.update(true);
+                    });
+                }
+                o.setGravity(Gravity.RIGHT).show();
+                break;
+            }
+            case ID_FULL_ACCESS:
+                AuraAiAgent.setFullAccess(ctx, !AuraAiAgent.isFullAccess(ctx));
+                listView.adapter.update(true);
+                break;
+            case ID_PROTECT_SECRETS:
+                AuraAiAgent.setProtectSecrets(ctx, !AuraAiAgent.isProtectSecrets(ctx));
+                listView.adapter.update(true);
+                break;
+            case ID_MAX_STEPS: {
+                ItemOptions o = ItemOptions.makeOptions(this, view);
+                int[] choices = new int[]{4, 8, 12, 15};
+                int cur = AuraAiAgent.getMaxSteps(ctx);
+                for (int c : choices) {
+                    o.addChecked(cur == c, c + " steps", () -> {
+                        AuraAiAgent.setMaxSteps(ctx, c);
+                        listView.adapter.update(true);
+                    });
+                }
+                o.setGravity(Gravity.RIGHT).show();
+                break;
+            }
+            case ID_AUTO_COMPACT:
+                AuraAiAgent.setAutoCompact(ctx, !AuraAiAgent.isAutoCompact(ctx));
+                listView.adapter.update(true);
+                break;
+            case ID_PERSONA:
+                showEditTextDialog(ctx, "Custom Persona / System Prompt", AuraAiAgent.getCustomPersona(ctx), "e.g. You are a senior Android & Telegram developer...", text -> {
+                    AuraAiAgent.setCustomPersona(ctx, text);
+                    listView.adapter.update(true);
+                });
+                break;
+            case ID_MCP:
+                presentFragment(new AuraAiMcpActivity());
+                break;
+            case ID_SKILLS_PLUGINS:
+                presentFragment(new AuraAiSkillsPluginsActivity());
+                break;
+            case ID_BRIDGE_URL:
+                showBridgeDialog(ctx);
+                break;
+            case ID_BRIDGE_SCRIPT:
+                AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Colab Bridge", AuraAiWorkspace.getColabBridgeScript());
+                Toast.makeText(ctx, "Copied Colab / Cloud Shell bridge script to clipboard", Toast.LENGTH_LONG).show();
+                break;
+            case ID_OPEN_COLAB:
+                openExternal(ctx, "https://colab.research.google.com/");
+                break;
+            case ID_OPEN_CLOUDSHELL:
+                openExternal(ctx, "https://shell.cloud.google.com/");
+                break;
+            case ID_PROJECTS:
+                showProjectsDialog(ctx);
+                break;
+            case ID_MEMORY: {
+                String ws = AuraAiWorkspace.getActiveWorkspace(ctx);
+                String rel = AuraAiWorkspace.DEFAULT_WORKSPACE.equals(ws) ? "memory/MEMORY.md" : ("projects/" + ws + "/MEMORY.md");
+                String cur = AuraAiWorkspace.readFile(ctx, rel);
+                if (cur.startsWith("File not found")) cur = "# Project Memory (" + ws + ")\n";
+                showEditTextDialog(ctx, "Edit " + rel, cur, "Memory notes...", text -> {
+                    AuraAiWorkspace.writeFile(ctx, rel, text);
+                    Toast.makeText(ctx, "Saved " + rel, Toast.LENGTH_SHORT).show();
+                });
+                break;
+            }
+            case ID_USER_MD: {
+                String cur = AuraAiWorkspace.readFile(ctx, "memory/USER.md");
+                showEditTextDialog(ctx, "Edit Global USER.md", cur, "Your preferences...", text -> {
+                    AuraAiWorkspace.writeFile(ctx, "memory/USER.md", text);
+                    Toast.makeText(ctx, "Saved USER.md", Toast.LENGTH_SHORT).show();
+                });
+                break;
+            }
+            case ID_CLOUD_BACKUP:
+                AuraFirebaseCloud.syncAiBackupToCloud(ctx, (ok, msg) -> Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show());
+                break;
+            case ID_CLOUD_RESTORE:
+                AuraFirebaseCloud.restoreAiBackupFromCloud(ctx, (ok, msg) -> {
+                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
+                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                });
+                break;
+        }
+    }
+
+    private void showBridgeDialog(Context ctx) {
+        LinearLayout form = new LinearLayout(ctx);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10), AndroidUtilities.dp(20), AndroidUtilities.dp(4));
+
+        EditText urlEt = new EditText(ctx);
+        urlEt.setHint("https://xxxx.trycloudflare.com/exec");
+        urlEt.setText(AuraAiWorkspace.getRemoteBridgeUrl(ctx));
+        form.addView(urlEt);
+
+        EditText tokEt = new EditText(ctx);
+        tokEt.setHint("Bridge Bearer Token (optional)");
+        tokEt.setText(AuraAiWorkspace.getRemoteBridgeToken(ctx));
+        form.addView(tokEt);
+
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Remote Compute Bridge");
+        b.setView(form);
+        b.setPositiveButton("Save", (d, w) -> {
+            AuraAiWorkspace.setRemoteBridge(ctx, urlEt.getText().toString(), tokEt.getText().toString());
+            listView.adapter.update(true);
+        });
+        b.setNeutralButton("Clear", (d, w) -> {
+            AuraAiWorkspace.setRemoteBridge(ctx, "", "");
+            listView.adapter.update(true);
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
+    }
+
+    private void showProjectsDialog(Context ctx) {
+        List<File> projs = AuraAiWorkspace.listProjects(ctx);
+        if (projs.isEmpty()) {
+            Toast.makeText(ctx, "No projects built yet. Ask Aura AI to build a Mini App or website!", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String[] names = new String[projs.size()];
+        for (int i = 0; i < projs.size(); i++) names[i] = projs.get(i).getName();
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Open in Live Preview Studio");
+        b.setItems(names, (d, which) -> {
+            File f = projs.get(which);
+            String rel = f.isDirectory() ? ("projects/" + f.getName() + "/index.html") : ("projects/" + f.getName());
+            presentFragment(new AuraPreviewActivity(rel));
+        });
+        showDialog(b.create());
+    }
+
+    private void showEditTextDialog(Context ctx, String title, String initial, String hint, java.util.function.Consumer<String> onSave) {
+        EditText et = new EditText(ctx);
+        et.setHint(hint);
+        et.setText(initial);
+        et.setMinLines(4);
+        et.setMaxLines(10);
+        et.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(12), AndroidUtilities.dp(18), AndroidUtilities.dp(12));
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle(title);
+        b.setView(et);
+        b.setPositiveButton("Save", (d, w) -> onSave.accept(et.getText().toString()));
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
+    }
+
+    private void openExternal(Context ctx, String url) {
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            ctx.startActivity(i);
+        } catch (Throwable e) {
+            Toast.makeText(ctx, "Could not open browser", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+    }
+
+    @Override
+    protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
+        return false;
+    }
+}

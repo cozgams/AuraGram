@@ -1,0 +1,765 @@
+package org.auragram;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.telegram.messenger.ApplicationLoader;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Multi-Provider & Multi-Key API Router with Automatic Failover, Cooldown,
+ * Fast/Smart model tiers, Live Key Tester, Multimodal Vision & Real SSE Streaming.
+ *
+ * Raw API keys live strictly in private local SharedPreferences ("auragram_ai_keys")
+ * and are never logged or uploaded unencrypted.
+ */
+public final class AuraAiKeyRouter {
+
+    private static final String PREFS_KEYS = "auragram_ai_keys";
+    private static final String KEY_ENTRIES_JSON = "entries_json_v1";
+    private static final String KEY_ROUTING_MODE = "routing_mode";
+    private static final String KEY_RR_INDEX = "rr_index";
+
+    public static final int ROUTE_PRIORITY = 0;
+    public static final int ROUTE_ROUND_ROBIN = 1;
+    public static final int ROUTE_FASTEST = 2;
+
+    public static final int TIER_ANY = 0;
+    public static final int TIER_FAST = 1;
+    public static final int TIER_SMART = 2;
+
+    public static final String[] ROUTING_LABELS = new String[]{
+            "Priority Failover", "Round-Robin", "Fastest Latency"
+    };
+
+    public static final String[] TIER_LABELS = new String[]{
+            "All Modes (Fast + Smart)", "Fast Tier (Chat / Quick)", "Smart Tier (Plan / Code)"
+    };
+
+    public static final class ProviderPreset {
+        public final String id;
+        public final String name;
+        public final String baseUrl;
+        public final String defaultModel;
+        public final boolean isGemini;
+        public final String freeHint;
+
+        public ProviderPreset(String id, String name, String baseUrl, String defaultModel, boolean isGemini, String freeHint) {
+            this.id = id;
+            this.name = name;
+            this.baseUrl = baseUrl;
+            this.defaultModel = defaultModel;
+            this.isGemini = isGemini;
+            this.freeHint = freeHint;
+        }
+    }
+
+    public static final ProviderPreset[] PRESETS = new ProviderPreset[]{
+            new ProviderPreset("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash", true, "Free at aistudio.google.com"),
+            new ProviderPreset("groq", "Groq", "https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile", false, "Free at console.groq.com"),
+            new ProviderPreset("openrouter", "OpenRouter", "https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct:free", false, "Free :free models at openrouter.ai"),
+            new ProviderPreset("cerebras", "Cerebras", "https://api.cerebras.ai/v1/chat/completions", "llama-3.3-70b", false, "Free fast tier at cloud.cerebras.ai"),
+            new ProviderPreset("mistral", "Mistral", "https://api.mistral.ai/v1/chat/completions", "mistral-small-latest", false, "Free experiment tier at console.mistral.ai"),
+            new ProviderPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1/chat/completions", "deepseek-chat", false, "platform.deepseek.com"),
+            new ProviderPreset("huggingface", "HuggingFace", "https://router.huggingface.co/v1/chat/completions", "Qwen/Qwen2.5-72B-Instruct", false, "Free inference at huggingface.co"),
+            new ProviderPreset("nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1/chat/completions", "meta/llama-3.3-70b-instruct", false, "Free credits at build.nvidia.com"),
+            new ProviderPreset("custom", "Custom OpenAI-Compatible", "https://api.openai.com/v1/chat/completions", "gpt-4o-mini", false, "Any OpenAI URL (Ollama, Cloudflare, Proxy)")
+    };
+
+    public static final class KeyEntry {
+        public String id;
+        public String label;
+        public String providerId;
+        public String apiKey;
+        public String baseUrl;
+        public String model;
+        public boolean isGemini;
+        public boolean enabled = true;
+        public int tier = TIER_ANY;
+        public int priority = 10;
+        public long lastLatencyMs = 0;
+        public String lastStatus = "Untested";
+        public long cooldownUntilMs = 0;
+        public int requestCount = 0;
+
+        public String maskedKey() {
+            if (TextUtils.isEmpty(apiKey)) return "No key";
+            if (apiKey.length() <= 8) return "••••";
+            return apiKey.substring(0, 4) + "••••" + apiKey.substring(apiKey.length() - 4);
+        }
+
+        public String displayName() {
+            if (!TextUtils.isEmpty(label)) return label;
+            ProviderPreset p = findPreset(providerId);
+            return (p != null ? p.name : providerId) + " · " + model;
+        }
+
+        public JSONObject toJson() throws Exception {
+            JSONObject o = new JSONObject();
+            o.put("id", id);
+            o.put("label", label != null ? label : "");
+            o.put("providerId", providerId != null ? providerId : "custom");
+            o.put("apiKey", apiKey != null ? apiKey : "");
+            o.put("baseUrl", baseUrl != null ? baseUrl : "");
+            o.put("model", model != null ? model : "");
+            o.put("isGemini", isGemini);
+            o.put("enabled", enabled);
+            o.put("tier", tier);
+            o.put("priority", priority);
+            o.put("lastLatencyMs", lastLatencyMs);
+            o.put("lastStatus", lastStatus != null ? lastStatus : "Untested");
+            o.put("cooldownUntilMs", cooldownUntilMs);
+            o.put("requestCount", requestCount);
+            return o;
+        }
+
+        public static KeyEntry fromJson(JSONObject o) {
+            KeyEntry e = new KeyEntry();
+            e.id = o.optString("id", UUID.randomUUID().toString());
+            e.label = o.optString("label", "");
+            e.providerId = o.optString("providerId", "custom");
+            e.apiKey = o.optString("apiKey", "");
+            e.baseUrl = o.optString("baseUrl", "");
+            e.model = o.optString("model", "");
+            e.isGemini = o.optBoolean("isGemini", "gemini".equals(e.providerId));
+            e.enabled = o.optBoolean("enabled", true);
+            e.tier = o.optInt("tier", TIER_ANY);
+            e.priority = o.optInt("priority", 10);
+            e.lastLatencyMs = o.optLong("lastLatencyMs", 0);
+            e.lastStatus = o.optString("lastStatus", "Untested");
+            e.cooldownUntilMs = o.optLong("cooldownUntilMs", 0);
+            e.requestCount = o.optInt("requestCount", 0);
+            return e;
+        }
+    }
+
+    public static final class ChatMsg {
+        public final String role; // "system", "user", "assistant"
+        public final String text;
+        public final String imageBase64; // optional JPEG base64
+        public final String imageMime;
+
+        public ChatMsg(String role, String text) {
+            this(role, text, null, null);
+        }
+
+        public ChatMsg(String role, String text, String imageBase64, String imageMime) {
+            this.role = role;
+            this.text = text != null ? text : "";
+            this.imageBase64 = imageBase64;
+            this.imageMime = imageMime;
+        }
+    }
+
+    public static final class CompletionResult {
+        public final boolean ok;
+        public final String text;
+        public final String error;
+        public final String usedKeyLabel;
+        public final String usedModel;
+        public final long latencyMs;
+        public final int estimatedTokens;
+
+        public CompletionResult(boolean ok, String text, String error, String usedKeyLabel, String usedModel, long latencyMs, int estimatedTokens) {
+            this.ok = ok;
+            this.text = text;
+            this.error = error;
+            this.usedKeyLabel = usedKeyLabel;
+            this.usedModel = usedModel;
+            this.latencyMs = latencyMs;
+            this.estimatedTokens = estimatedTokens;
+        }
+    }
+
+    public interface StreamListener {
+        void onDelta(String chunk, String accumulated);
+    }
+
+    public interface TestCallback {
+        void onResult(boolean ok, long latencyMs, String message);
+    }
+
+    private static final ExecutorService TEST_EXEC = Executors.newFixedThreadPool(3);
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final AtomicInteger RR_COUNTER = new AtomicInteger(0);
+
+    private AuraAiKeyRouter() {
+    }
+
+    public static ProviderPreset findPreset(String id) {
+        for (ProviderPreset p : PRESETS) {
+            if (p.id.equals(id)) return p;
+        }
+        return PRESETS[PRESETS.length - 1];
+    }
+
+    private static SharedPreferences prefs(Context ctx) {
+        Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        return app != null ? app.getSharedPreferences(PREFS_KEYS, Context.MODE_PRIVATE) : null;
+    }
+
+    public static synchronized List<KeyEntry> loadKeys(Context ctx) {
+        List<KeyEntry> list = new ArrayList<>();
+        SharedPreferences p = prefs(ctx);
+        if (p == null) return list;
+        String raw = p.getString(KEY_ENTRIES_JSON, "[]");
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                list.add(KeyEntry.fromJson(arr.getJSONObject(i)));
+            }
+        } catch (Throwable ignore) {
+        }
+        return list;
+    }
+
+    public static synchronized void saveKeys(Context ctx, List<KeyEntry> list) {
+        SharedPreferences p = prefs(ctx);
+        if (p == null) return;
+        try {
+            JSONArray arr = new JSONArray();
+            for (KeyEntry e : list) {
+                arr.put(e.toJson());
+            }
+            p.edit().putString(KEY_ENTRIES_JSON, arr.toString()).apply();
+        } catch (Throwable ignore) {
+        }
+    }
+
+    public static synchronized void upsertKey(Context ctx, KeyEntry entry) {
+        List<KeyEntry> list = loadKeys(ctx);
+        if (TextUtils.isEmpty(entry.id)) {
+            entry.id = UUID.randomUUID().toString();
+        }
+        boolean found = false;
+        for (int i = 0; i < list.size(); i++) {
+            if (entry.id.equals(list.get(i).id)) {
+                list.set(i, entry);
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            entry.priority = list.size() + 1;
+            list.add(entry);
+        }
+        saveKeys(ctx, list);
+    }
+
+    public static synchronized void deleteKey(Context ctx, String id) {
+        List<KeyEntry> list = loadKeys(ctx);
+        for (int i = list.size() - 1; i >= 0; i--) {
+            if (id.equals(list.get(i).id)) {
+                list.remove(i);
+            }
+        }
+        saveKeys(ctx, list);
+    }
+
+    public static int getRoutingMode(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p != null ? p.getInt(KEY_ROUTING_MODE, ROUTE_PRIORITY) : ROUTE_PRIORITY;
+    }
+
+    public static void setRoutingMode(Context ctx, int mode) {
+        SharedPreferences p = prefs(ctx);
+        if (p != null) {
+            p.edit().putInt(KEY_ROUTING_MODE, mode).apply();
+        }
+    }
+
+    public static int getEnabledCount(Context ctx) {
+        int c = 0;
+        for (KeyEntry e : loadKeys(ctx)) {
+            if (e.enabled && !TextUtils.isEmpty(e.apiKey)) c++;
+        }
+        return c;
+    }
+
+    public static String getActiveSummary(Context ctx) {
+        List<KeyEntry> keys = loadKeys(ctx);
+        int enabled = 0;
+        KeyEntry first = null;
+        for (KeyEntry e : keys) {
+            if (e.enabled && !TextUtils.isEmpty(e.apiKey)) {
+                if (first == null) first = e;
+                enabled++;
+            }
+        }
+        if (enabled == 0) {
+            return "Offline Tools · Tap gear to add free API key";
+        }
+        if (enabled == 1) {
+            return first.model + " · 1 key";
+        }
+        return first.model + " · " + enabled + " routed keys";
+    }
+
+    private static List<KeyEntry> buildCandidateOrder(Context ctx, int preferredTier) {
+        List<KeyEntry> all = loadKeys(ctx);
+        long now = System.currentTimeMillis();
+        List<KeyEntry> readyPreferred = new ArrayList<>();
+        List<KeyEntry> readyOther = new ArrayList<>();
+        List<KeyEntry> cooling = new ArrayList<>();
+
+        for (KeyEntry e : all) {
+            if (!e.enabled || TextUtils.isEmpty(e.apiKey) || TextUtils.isEmpty(e.model)) continue;
+            boolean tierMatch = (preferredTier == TIER_ANY) || (e.tier == TIER_ANY) || (e.tier == preferredTier);
+            if (e.cooldownUntilMs > now) {
+                cooling.add(e);
+            } else if (tierMatch) {
+                readyPreferred.add(e);
+            } else {
+                readyOther.add(e);
+            }
+        }
+
+        int mode = getRoutingMode(ctx);
+        sortCandidates(readyPreferred, mode);
+        sortCandidates(readyOther, mode);
+        Collections.sort(cooling, (a, b) -> Long.compare(a.cooldownUntilMs, b.cooldownUntilMs));
+
+        List<KeyEntry> ordered = new ArrayList<>();
+        ordered.addAll(readyPreferred);
+        ordered.addAll(readyOther);
+        ordered.addAll(cooling);
+        return ordered;
+    }
+
+    private static void sortCandidates(List<KeyEntry> list, int mode) {
+        if (list.size() <= 1) return;
+        if (mode == ROUTE_FASTEST) {
+            Collections.sort(list, (a, b) -> {
+                long la = a.lastLatencyMs > 0 ? a.lastLatencyMs : 999999L;
+                long lb = b.lastLatencyMs > 0 ? b.lastLatencyMs : 999999L;
+                return Long.compare(la, lb);
+            });
+        } else if (mode == ROUTE_ROUND_ROBIN) {
+            Collections.sort(list, (a, b) -> Integer.compare(a.priority, b.priority));
+            int shift = Math.abs(RR_COUNTER.getAndIncrement()) % list.size();
+            if (shift > 0) {
+                Collections.rotate(list, -shift);
+            }
+        } else {
+            Collections.sort(list, (a, b) -> Integer.compare(a.priority, b.priority));
+        }
+    }
+
+    /**
+     * Sends a completion request through the multi-key failover router.
+     * Automatically retries on the next key/provider when encountering HTTP 429/401/5xx/network errors.
+     */
+    public static CompletionResult complete(Context ctx, List<ChatMsg> messages, int preferredTier, boolean stream, StreamListener streamListener, AtomicBoolean cancelled) {
+        List<KeyEntry> candidates = buildCandidateOrder(ctx, preferredTier);
+        if (candidates.isEmpty()) {
+            return new CompletionResult(false, "", "No active API keys configured. Open AI Settings -> API Keys & Router to add a free Gemini, Groq, or OpenRouter key.", "", "", 0, 0);
+        }
+
+        StringBuilder errorTrail = new StringBuilder();
+        for (KeyEntry key : candidates) {
+            if (cancelled != null && cancelled.get()) {
+                return new CompletionResult(false, "", "Cancelled by user.", key.displayName(), key.model, 0, 0);
+            }
+            long t0 = System.currentTimeMillis();
+            CallOutcome out = executeSingleKey(key, messages, stream, streamListener, cancelled);
+            long elapsed = Math.max(1L, System.currentTimeMillis() - t0);
+
+            if (out.ok) {
+                updateKeyHealth(ctx, key.id, elapsed, "OK · " + elapsed + " ms", 0L, true);
+                int estTokens = Math.max(1, out.text.length() / 4);
+                return new CompletionResult(true, out.text, "", key.displayName(), key.model, elapsed, estTokens);
+            } else {
+                long cooldown = 0L;
+                String statusTag;
+                if (out.httpCode == 429) {
+                    cooldown = System.currentTimeMillis() + 65_000L;
+                    statusTag = "429 Rate Limit (cooldown 60s)";
+                } else if (out.httpCode == 401 || out.httpCode == 403) {
+                    cooldown = System.currentTimeMillis() + 300_000L;
+                    statusTag = "HTTP " + out.httpCode + " Auth Error";
+                } else if (out.httpCode >= 500) {
+                    cooldown = System.currentTimeMillis() + 30_000L;
+                    statusTag = "HTTP " + out.httpCode + " Server Busy";
+                } else {
+                    statusTag = out.shortError;
+                }
+                updateKeyHealth(ctx, key.id, elapsed, statusTag, cooldown, false);
+                if (errorTrail.length() > 0) errorTrail.append(" | ");
+                errorTrail.append(key.displayName()).append(": ").append(out.shortError);
+            }
+        }
+        return new CompletionResult(false, "", "All routed keys failed (" + errorTrail + ")", "", "", 0, 0);
+    }
+
+    public static void testKeyAsync(Context ctx, KeyEntry entry, TestCallback cb) {
+        TEST_EXEC.execute(() -> {
+            long t0 = System.currentTimeMillis();
+            List<ChatMsg> ping = new ArrayList<>();
+            ping.add(new ChatMsg("user", "Reply with exactly: OK"));
+            CallOutcome out = executeSingleKey(entry, ping, false, null, null);
+            long ms = Math.max(1L, System.currentTimeMillis() - t0);
+            if (out.ok) {
+                String msg = "OK · " + ms + " ms";
+                updateKeyHealth(ctx, entry.id, ms, msg, 0L, false);
+                if (cb != null) MAIN.post(() -> cb.onResult(true, ms, msg));
+            } else {
+                updateKeyHealth(ctx, entry.id, ms, out.shortError, 0L, false);
+                if (cb != null) MAIN.post(() -> cb.onResult(false, ms, out.shortError));
+            }
+        });
+    }
+
+    public static void testAllKeysAsync(Context ctx, Runnable onEachDone, Runnable onAllDone) {
+        List<KeyEntry> keys = loadKeys(ctx);
+        if (keys.isEmpty()) {
+            if (onAllDone != null) MAIN.post(onAllDone);
+            return;
+        }
+        AtomicInteger remaining = new AtomicInteger(keys.size());
+        for (KeyEntry k : keys) {
+            testKeyAsync(ctx, k, (ok, ms, msg) -> {
+                if (onEachDone != null) onEachDone.run();
+                if (remaining.decrementAndGet() == 0 && onAllDone != null) {
+                    onAllDone.run();
+                }
+            });
+        }
+    }
+
+    private static synchronized void updateKeyHealth(Context ctx, String id, long latencyMs, String status, long cooldownUntil, boolean incReq) {
+        if (TextUtils.isEmpty(id)) return;
+        List<KeyEntry> list = loadKeys(ctx);
+        for (KeyEntry e : list) {
+            if (id.equals(e.id)) {
+                if (latencyMs > 0) e.lastLatencyMs = latencyMs;
+                e.lastStatus = status;
+                e.cooldownUntilMs = cooldownUntil;
+                if (incReq) e.requestCount++;
+                saveKeys(ctx, list);
+                return;
+            }
+        }
+    }
+
+    private static final class CallOutcome {
+        final boolean ok;
+        final int httpCode;
+        final String text;
+        final String shortError;
+
+        CallOutcome(boolean ok, int httpCode, String text, String shortError) {
+            this.ok = ok;
+            this.httpCode = httpCode;
+            this.text = text;
+            this.shortError = shortError;
+        }
+    }
+
+    private static CallOutcome executeSingleKey(KeyEntry key, List<ChatMsg> messages, boolean stream, StreamListener streamListener, AtomicBoolean cancelled) {
+        try {
+            if (key.isGemini || "gemini".equals(key.providerId)) {
+                return callGemini(key, messages, stream, streamListener, cancelled);
+            } else {
+                return callOpenAiCompat(key, messages, stream, streamListener, cancelled);
+            }
+        } catch (Throwable e) {
+            String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            if (msg.length() > 90) msg = msg.substring(0, 90);
+            return new CallOutcome(false, 0, "", msg);
+        }
+    }
+
+    private static CallOutcome callGemini(KeyEntry key, List<ChatMsg> messages, boolean stream, StreamListener streamListener, AtomicBoolean cancelled) throws Exception {
+        String base = TextUtils.isEmpty(key.baseUrl) ? "https://generativelanguage.googleapis.com/v1beta" : key.baseUrl.replaceAll("/+$", "");
+        String action = (stream && streamListener != null) ? ":streamGenerateContent?alt=sse&key=" : ":generateContent?key=";
+        String urlStr = base + "/models/" + key.model.trim() + action + key.apiKey.trim();
+
+        JSONObject body = new JSONObject();
+        StringBuilder sysBuf = new StringBuilder();
+        JSONArray contents = new JSONArray();
+
+        for (ChatMsg m : messages) {
+            if ("system".equals(m.role)) {
+                if (sysBuf.length() > 0) sysBuf.append("\n\n");
+                sysBuf.append(m.text);
+                continue;
+            }
+            JSONObject turn = new JSONObject();
+            turn.put("role", "assistant".equals(m.role) ? "model" : "user");
+            JSONArray parts = new JSONArray();
+            if (!TextUtils.isEmpty(m.text)) {
+                parts.put(new JSONObject().put("text", m.text));
+            }
+            if (!TextUtils.isEmpty(m.imageBase64)) {
+                JSONObject inline = new JSONObject();
+                inline.put("mime_type", !TextUtils.isEmpty(m.imageMime) ? m.imageMime : "image/jpeg");
+                inline.put("data", m.imageBase64);
+                parts.put(new JSONObject().put("inline_data", inline));
+            }
+            if (parts.length() == 0) {
+                parts.put(new JSONObject().put("text", " "));
+            }
+            turn.put("parts", parts);
+            contents.put(turn);
+        }
+
+        if (sysBuf.length() > 0) {
+            JSONObject sysObj = new JSONObject();
+            sysObj.put("parts", new JSONArray().put(new JSONObject().put("text", sysBuf.toString())));
+            body.put("system_instruction", sysObj);
+        }
+        body.put("contents", contents);
+
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(60000);
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+
+        byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(payload);
+        }
+
+        int code = conn.getResponseCode();
+        if (code < 200 || code >= 300) {
+            String err = readAll(conn.getErrorStream());
+            return new CallOutcome(false, code, "", extractShortError(code, err));
+        }
+
+        if (stream && streamListener != null) {
+            StringBuilder full = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (cancelled != null && cancelled.get()) break;
+                    if (!line.startsWith("data:")) continue;
+                    String jsonStr = line.substring(5).trim();
+                    if (jsonStr.isEmpty() || "[DONE]".equals(jsonStr)) continue;
+                    try {
+                        JSONObject chunkObj = new JSONObject(jsonStr);
+                        String delta = extractGeminiText(chunkObj);
+                        if (!TextUtils.isEmpty(delta)) {
+                            full.append(delta);
+                            final String d = delta;
+                            final String acc = full.toString();
+                            MAIN.post(() -> streamListener.onDelta(d, acc));
+                        }
+                    } catch (Throwable ignore) {
+                    }
+                }
+            }
+            String res = full.toString().trim();
+            if (res.isEmpty()) {
+                return new CallOutcome(false, code, "", "Empty response from Gemini");
+            }
+            return new CallOutcome(true, code, res, "");
+        } else {
+            String raw = readAll(conn.getInputStream());
+            String text = extractGeminiText(new JSONObject(raw)).trim();
+            if (text.isEmpty()) {
+                return new CallOutcome(false, code, "", "Empty response from Gemini");
+            }
+            return new CallOutcome(true, code, text, "");
+        }
+    }
+
+    private static String extractGeminiText(JSONObject root) {
+        StringBuilder sb = new StringBuilder();
+        JSONArray cands = root.optJSONArray("candidates");
+        if (cands != null && cands.length() > 0) {
+            JSONObject content = cands.getJSONObject(0).optJSONObject("content");
+            if (content != null) {
+                JSONArray parts = content.optJSONArray("parts");
+                if (parts != null) {
+                    for (int i = 0; i < parts.length(); i++) {
+                        String t = parts.getJSONObject(i).optString("text", "");
+                        if (!t.isEmpty()) sb.append(t);
+                    }
+                }
+            }
+        }
+        return sb.toString();
+    }
+
+    private static CallOutcome callOpenAiCompat(KeyEntry key, List<ChatMsg> messages, boolean stream, StreamListener streamListener, AtomicBoolean cancelled) throws Exception {
+        String urlStr = key.baseUrl.trim();
+        if (!urlStr.endsWith("/chat/completions") && !urlStr.contains("/completions")) {
+            urlStr = urlStr.replaceAll("/+$", "") + "/chat/completions";
+        }
+
+        JSONObject body = new JSONObject();
+        body.put("model", key.model.trim());
+        body.put("stream", stream && streamListener != null);
+        JSONArray msgs = new JSONArray();
+        for (ChatMsg m : messages) {
+            JSONObject obj = new JSONObject();
+            obj.put("role", m.role);
+            if (!TextUtils.isEmpty(m.imageBase64)) {
+                JSONArray contentArr = new JSONArray();
+                if (!TextUtils.isEmpty(m.text)) {
+                    contentArr.put(new JSONObject().put("type", "text").put("text", m.text));
+                }
+                String mime = !TextUtils.isEmpty(m.imageMime) ? m.imageMime : "image/jpeg";
+                JSONObject imgUrl = new JSONObject().put("url", "data:" + mime + ";base64," + m.imageBase64);
+                contentArr.put(new JSONObject().put("type", "image_url").put("image_url", imgUrl));
+                obj.put("content", contentArr);
+            } else {
+                obj.put("content", m.text);
+            }
+            msgs.put(obj);
+        }
+        body.put("messages", msgs);
+
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(60000);
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        if (!TextUtils.isEmpty(key.apiKey)) {
+            conn.setRequestProperty("Authorization", "Bearer " + key.apiKey.trim());
+        }
+        if ("openrouter".equals(key.providerId)) {
+            conn.setRequestProperty("HTTP-Referer", "https://github.com/cozgams/AuraGram");
+            conn.setRequestProperty("X-Title", "AuraGram AI");
+        }
+
+        byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(payload);
+        }
+
+        int code = conn.getResponseCode();
+        if (code < 200 || code >= 300) {
+            String err = readAll(conn.getErrorStream());
+            return new CallOutcome(false, code, "", extractShortError(code, err));
+        }
+
+        if (stream && streamListener != null) {
+            StringBuilder full = new StringBuilder();
+            StringBuilder rawFallback = new StringBuilder();
+            boolean sawSse = false;
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (cancelled != null && cancelled.get()) break;
+                    if (line.startsWith("data:")) {
+                        sawSse = true;
+                        String jsonStr = line.substring(5).trim();
+                        if (jsonStr.isEmpty() || "[DONE]".equals(jsonStr)) continue;
+                        try {
+                            JSONObject chunk = new JSONObject(jsonStr);
+                            JSONArray choices = chunk.optJSONArray("choices");
+                            if (choices != null && choices.length() > 0) {
+                                JSONObject delta = choices.getJSONObject(0).optJSONObject("delta");
+                                if (delta != null) {
+                                    String content = delta.optString("content", "");
+                                    if (!content.isEmpty()) {
+                                        full.append(content);
+                                        final String d = content;
+                                        final String acc = full.toString();
+                                        MAIN.post(() -> streamListener.onDelta(d, acc));
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignore) {
+                        }
+                    } else if (!sawSse) {
+                        rawFallback.append(line);
+                    }
+                }
+            }
+            if (!sawSse && rawFallback.length() > 0) {
+                String parsed = extractOpenAiText(new JSONObject(rawFallback.toString()));
+                if (!parsed.isEmpty()) {
+                    MAIN.post(() -> streamListener.onDelta(parsed, parsed));
+                    return new CallOutcome(true, code, parsed.trim(), "");
+                }
+            }
+            String res = full.toString().trim();
+            if (res.isEmpty()) {
+                return new CallOutcome(false, code, "", "Empty streamed response");
+            }
+            return new CallOutcome(true, code, res, "");
+        } else {
+            String raw = readAll(conn.getInputStream());
+            String text = extractOpenAiText(new JSONObject(raw)).trim();
+            if (text.isEmpty()) {
+                return new CallOutcome(false, code, "", "Empty response");
+            }
+            return new CallOutcome(true, code, text, "");
+        }
+    }
+
+    private static String extractOpenAiText(JSONObject root) {
+        JSONArray choices = root.optJSONArray("choices");
+        if (choices != null && choices.length() > 0) {
+            JSONObject msg = choices.getJSONObject(0).optJSONObject("message");
+            if (msg != null) {
+                String c = msg.optString("content", "");
+                if (!TextUtils.isEmpty(c)) return c;
+            }
+            String t = choices.getJSONObject(0).optString("text", "");
+            if (!TextUtils.isEmpty(t)) return t;
+        }
+        return "";
+    }
+
+    private static String extractShortError(int code, String raw) {
+        try {
+            JSONObject o = new JSONObject(raw);
+            JSONObject err = o.optJSONObject("error");
+            if (err != null) {
+                String m = err.optString("message", "");
+                if (!m.isEmpty()) {
+                    if (m.length() > 80) m = m.substring(0, 80);
+                    return "HTTP " + code + ": " + m;
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+        if (code == 401) return "HTTP 401 Invalid API Key";
+        if (code == 403) return "HTTP 403 Forbidden / Key Blocked";
+        if (code == 404) return "HTTP 404 Model Not Found";
+        if (code == 429) return "HTTP 429 Rate Limit";
+        return "HTTP " + code;
+    }
+
+    private static String readAll(InputStream is) {
+        if (is == null) return "";
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            char[] buf = new char[4096];
+            int n;
+            while ((n = br.read(buf)) > 0) {
+                sb.append(buf, 0, n);
+                if (sb.length() > 262_144) break;
+            }
+            return sb.toString();
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+}

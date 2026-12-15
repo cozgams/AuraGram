@@ -41,9 +41,13 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
     private static final int ID_FORWARD_NO_QUOTE = 20;
     private static final int ID_HIDE_JOIN_LEAVE = 21;
     private static final int ID_HIDE_BLOCKED = 22;
+    private static final int ID_SHOW_AI_TAB = 23;
+    private static final int ID_SKIP_MINIAPP_CLOSE = 24;
+    private static final int ID_MINIAPP_PLATFORM = 25;
+    private static final int ID_MARK_ALL_READ = 26;
 
     private static final String[] DOUBLE_TAP_LABELS = new String[]{
-            "Default Reaction", "Reply", "Copy", "Translate", "Save to Saved Messages", "Forward", "Off"
+            "Default Reaction", "Reply", "Copy", "Translate", "Save to Saved Messages", "Forward", "Off", "Ask Aura AI"
     };
 
     @Override
@@ -82,12 +86,17 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asShadow("Telegram API uses IDs as-is, while Bot API adds minus for groups and -100 for channels and supergroups."));
 
         // 5. General & Chat
-        items.add(UItem.asHeader("General"));
+        items.add(UItem.asHeader("General & Mini Apps"));
+        items.add(UItem.asButtonCheck(ID_SHOW_AI_TAB, "Aura AI tab in bottom bar", "Replaces Contacts tab.").setChecked(AuraConfig.showAiBottomTab));
+        items.add(UItem.asCheck(ID_SKIP_MINIAPP_CLOSE, "Skip Mini App close confirm").setChecked(AuraConfig.skipMiniAppCloseConfirm));
+        int pIdx = Math.max(0, Math.min(AuraWebAppHelper.PLATFORM_LABELS.length - 1, AuraConfig.miniAppPlatformMode));
+        items.add(UItem.asButton(ID_MINIAPP_PLATFORM, "Mini App platform", AuraWebAppHelper.PLATFORM_LABELS[pIdx]));
         items.add(UItem.asCheck(ID_DISABLE_CAMERA, "Disable instant camera").setChecked(AuraConfig.disableAttachCamera));
         items.add(UItem.asCheck(ID_ASK_CALL, "Ask before calling").setChecked(AuraConfig.confirmBeforeCalls));
         items.add(UItem.asCheck(ID_OPEN_ARCHIVE_PULLDOWN, "Open Archive on pulldown").setChecked(AuraConfig.openArchiveOnPulldown));
         items.add(UItem.asCheck(ID_HIDE_STORIES, "Hide Stories bar").setChecked(AuraConfig.hideStoriesBar));
-        items.add(UItem.asShadow(null));
+        items.add(UItem.asButton(ID_MARK_ALL_READ, "Mark all chats as read", "Active slot"));
+        items.add(UItem.asShadow("Every Mini App 3-dot menu also includes 1-tap Copy WebApp URL, Copy tgWebAppData, Open in Browser, Clear Cache & Send to Aura AI."));
 
         // 6. Chat Actions & Filters
         items.add(UItem.asHeader("Chat Actions"));
@@ -258,6 +267,36 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 AuraConfig.setBoolean(AuraConfig.KEY_HIDE_BLOCKED_MSGS, !AuraConfig.hideBlockedMessages);
                 listView.adapter.update(true);
                 break;
+            case ID_SHOW_AI_TAB:
+                AuraConfig.setBoolean(AuraConfig.KEY_SHOW_AI_BOTTOM_TAB, !AuraConfig.showAiBottomTab);
+                listView.adapter.update(true);
+                if (getParentActivity() != null) {
+                    android.widget.Toast.makeText(getParentActivity(), "Restart AuraGram to update bottom bar tab", android.widget.Toast.LENGTH_SHORT).show();
+                }
+                break;
+            case ID_SKIP_MINIAPP_CLOSE:
+                AuraConfig.setBoolean(AuraConfig.KEY_SKIP_MINIAPP_CLOSE_CONFIRM, !AuraConfig.skipMiniAppCloseConfirm);
+                listView.adapter.update(true);
+                break;
+            case ID_MINIAPP_PLATFORM: {
+                ItemOptions o = ItemOptions.makeOptions(this, view);
+                for (int i = 0; i < AuraWebAppHelper.PLATFORM_LABELS.length; i++) {
+                    final int idx = i;
+                    o.addChecked(AuraConfig.miniAppPlatformMode == idx, AuraWebAppHelper.PLATFORM_LABELS[idx], () -> {
+                        AuraConfig.setInt(AuraConfig.KEY_MINIAPP_PLATFORM_MODE, idx);
+                        listView.adapter.update(true);
+                    });
+                }
+                o.setGravity(Gravity.RIGHT).show();
+                break;
+            }
+            case ID_MARK_ALL_READ: {
+                String res = AuraAiAgent.markAllDialogsRead(org.telegram.messenger.UserConfig.selectedAccount);
+                if (getParentActivity() != null) {
+                    android.widget.Toast.makeText(getParentActivity(), res, android.widget.Toast.LENGTH_SHORT).show();
+                }
+                break;
+            }
         }
     }
 

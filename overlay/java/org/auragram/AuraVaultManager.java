@@ -562,6 +562,8 @@ public final class AuraVaultManager {
 
             saveAccounts(ctx, accounts);
             writeBootState(ctx, bootState);
+            // Isolate Mini App WebView session cookies/storage across accounts before Chromium starts
+            AuraWebAppHelper.resetWebViewStorageOnSwap(ctx);
             return true;
         } catch (Throwable e) {
             FileLog.e(e);
@@ -626,22 +628,29 @@ public final class AuraVaultManager {
         File profileDir = getProfileDir(ctx, vaultId);
         File dstFiles = new File(profileDir, "files");
         File dstPrefs = new File(profileDir, "prefs");
+        // Atomic crash-safe staging dirs: never delete old backup until new staging succeeds!
+        File tmpFiles = new File(profileDir, "files_tmp");
+        File tmpPrefs = new File(profileDir, "prefs_tmp");
         // Keep sleeping account cache on the SAME filesystem as live slots for instant O(1) renameTo
         File dstCache = AuraCacheManager.getVaultCacheRoot(ctx, vaultId);
 
-        deleteRecursive(dstFiles);
-        deleteRecursive(dstPrefs);
-        dstFiles.mkdirs();
-        dstPrefs.mkdirs();
+        deleteRecursive(tmpFiles);
+        deleteRecursive(tmpPrefs);
+        tmpFiles.mkdirs();
+        tmpPrefs.mkdirs();
 
-        // 1. Move account data files
+        // 1. Move account data files into crash-safe staging dir
         if (slot == 0) {
             File filesDir = ctx.getFilesDir();
             File[] children = filesDir.listFiles();
             if (children != null) {
                 for (File f : children) {
                     if (f.isFile() && isSlot0AccountFile(f.getName())) {
-                        moveFileOrDir(f, new File(dstFiles, f.getName()));
+                        if (AuraConfig.trimSleepingDb && (f.getName().startsWith("cache4.db") || f.getName().startsWith("file_paths.db"))) {
+                            f.delete();
+                            continue;
+                        }
+                        moveFileOrDir(f, new File(tmpFiles, f.getName()));
                     }
                 }
             }
@@ -651,19 +660,35 @@ public final class AuraVaultManager {
                 File[] children = srcDir.listFiles();
                 if (children != null) {
                     for (File f : children) {
-                        moveFileOrDir(f, new File(dstFiles, f.getName()));
+                        if (AuraConfig.trimSleepingDb && f.isFile() && (f.getName().startsWith("cache4.db") || f.getName().startsWith("file_paths.db"))) {
+                            f.delete();
+                            continue;
+                        }
+                        moveFileOrDir(f, new File(tmpFiles, f.getName()));
                     }
                 }
             }
         }
 
-        // 2. Move account SharedPreferences (preserve global mainconfig.xml on slot 0!)
+        // 2. Move account SharedPreferences into crash-safe staging dir (preserve global mainconfig.xml on slot 0!)
         File prefsDir = new File(ctx.getFilesDir().getParentFile(), "shared_prefs");
-        movePrefIfPresent(prefsDir, slot == 0 ? "userconfing.xml" : "userconfig" + slot + ".xml", dstPrefs, "userconfing.xml");
+        movePrefIfPresent(prefsDir, slot == 0 ? "userconfing.xml" : "userconfig" + slot + ".xml", tmpPrefs, "userconfing.xml");
         if (slot > 0) {
-            movePrefIfPresent(prefsDir, "mainconfig" + slot + ".xml", dstPrefs, "mainconfig.xml");
+            movePrefIfPresent(prefsDir, "mainconfig" + slot + ".xml", tmpPrefs, "mainconfig.xml");
         }
-        movePrefIfPresent(prefsDir, slot == 0 ? "Notifications.xml" : "Notifications" + slot + ".xml", dstPrefs, "Notifications.xml");
+        movePrefIfPresent(prefsDir, slot == 0 ? "Notifications.xml" : "Notifications" + slot + ".xml", tmpPrefs, "Notifications.xml");
+
+        // Atomic swap staging -> final
+        File oldFiles = new File(profileDir, "files_old");
+        File oldPrefs = new File(profileDir, "prefs_old");
+        deleteRecursive(oldFiles);
+        deleteRecursive(oldPrefs);
+        if (dstFiles.exists()) dstFiles.renameTo(oldFiles);
+        if (dstPrefs.exists()) dstPrefs.renameTo(oldPrefs);
+        tmpFiles.renameTo(dstFiles);
+        tmpPrefs.renameTo(dstPrefs);
+        deleteRecursive(oldFiles);
+        deleteRecursive(oldPrefs);
 
         // 3. Move isolated per-account media cache atomically (same mount = instant <1 ms)
         File liveCache = AuraCacheManager.getSlotCacheRoot(ctx, slot);

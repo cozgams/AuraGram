@@ -32,6 +32,8 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
     private static final int ID_GHOST_READ = 9;
     private static final int ID_HIDE_TYPING = 10;
     private static final int ID_ANON_STORIES = 11;
+    private static final int ID_UNLOCK_LOCAL_STT = 14;
+    private static final int ID_ALLOW_RESTRICTED_MEDIA = 15;
 
     @Override
     protected CharSequence getTitle() {
@@ -48,9 +50,11 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
         items.add(UItem.asCheck(ID_DISABLE_TRENDING, "Disable trending stickers").setChecked(AuraConfig.disableTrendingStickers));
         items.add(UItem.asShadow("All remaining accounts in your Vault stay frozen on disk using 0 MB RAM."));
 
-        items.add(UItem.asHeader("Clean Experience"));
+        items.add(UItem.asHeader("Clean Experience & Free Unlocks"));
         items.add(UItem.asCheck(ID_BLOCK_ADS, "Block sponsored channel ads").setChecked(AuraConfig.blockSponsoredAds));
         items.add(UItem.asCheck(ID_HIDE_UPSELLS, "Hide all Subscribe & Premium prompts").setChecked(AuraConfig.hidePremiumUpsells));
+        items.add(UItem.asButtonCheck(ID_UNLOCK_LOCAL_STT, "Unlock on-device voice-to-text", "Free offline tinyasr speech AI.").setChecked(AuraConfig.unlockLocalStt));
+        items.add(UItem.asButtonCheck(ID_ALLOW_RESTRICTED_MEDIA, "Save restricted channel media", "Copy & save protected posts.").setChecked(AuraConfig.allowSaveRestrictedMedia));
         items.add(UItem.asCheck(ID_LIGHT_THEME, "Always use light theme").setChecked(AuraConfig.forceLightTheme));
         items.add(UItem.asShadow(null));
 
@@ -132,6 +136,14 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
                 break;
             case ID_ANON_STORIES:
                 AuraConfig.setBoolean(AuraConfig.KEY_ANONYMOUS_STORIES, !AuraConfig.anonymousStories);
+                listView.adapter.update(true);
+                break;
+            case ID_UNLOCK_LOCAL_STT:
+                AuraConfig.setBoolean(AuraConfig.KEY_UNLOCK_LOCAL_STT, !AuraConfig.unlockLocalStt);
+                listView.adapter.update(true);
+                break;
+            case ID_ALLOW_RESTRICTED_MEDIA:
+                AuraConfig.setBoolean(AuraConfig.KEY_ALLOW_SAVE_RESTRICTED, !AuraConfig.allowSaveRestrictedMedia);
                 listView.adapter.update(true);
                 break;
         }

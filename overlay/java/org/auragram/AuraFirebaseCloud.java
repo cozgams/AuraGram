@@ -334,13 +334,17 @@ public final class AuraFirebaseCloud {
                     AuraVaultManager.saveAccounts(app, accounts);
                 }
 
-                // Also sync AuraGram Settings JSON (verify HTTP 2xx!)
+                // Also sync AuraGram Settings JSON + Encrypted AI Backup (keys, MCP, skills, memory)
                 syncSettingsInternal(app, token, uid, projectId);
+                try {
+                    syncAiBackupInternal(app, token, uid, projectId);
+                } catch (Throwable ignore) {
+                }
                 prefs(app).edit()
                         .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
                         .putInt(KEY_CLOUD_COUNT, synced)
                         .apply();
-                post(cb, true, "Synced " + synced + " account(s) & settings to Firebase Cloud");
+                post(cb, true, "Synced " + synced + " account(s), settings & AI backup to Firebase Cloud");
             } catch (Throwable e) {
                 FileLog.e(e);
                 post(cb, false, "Cloud sync failed: " + e.getMessage());
@@ -430,16 +434,213 @@ public final class AuraFirebaseCloud {
                 }
 
                 restoreSettingsInternal(app, token, uid, projectId);
+                try {
+                    restoreAiBackupInternal(app, token, uid, projectId);
+                } catch (Throwable ignore) {
+                }
                 prefs(app).edit()
                         .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
                         .putInt(KEY_CLOUD_COUNT, totalCloudDocs)
                         .apply();
-                post(cb, true, "Restored " + restored + " new account(s) (" + totalCloudDocs + " in Cloud) & settings");
+                post(cb, true, "Restored " + restored + " new account(s) (" + totalCloudDocs + " in Cloud), settings & AI");
             } catch (Throwable e) {
                 FileLog.e(e);
                 post(cb, false, "Cloud restore failed: " + e.getMessage());
             }
         });
+    }
+
+    /**
+     * Encrypts and backs up all Aura AI config (API Keys, Router, MCP Servers, Skills,
+     * Plugins, Loops, Persona, MEMORY.md & USER.md) using AES-256-GCM to Firebase Firestore.
+     */
+    public static void syncAiBackupToCloud(Context ctx, CloudCallback cb) {
+        final Context app = ctx.getApplicationContext();
+        EXEC.execute(() -> {
+            try {
+                if (!isSignedIn(app)) {
+                    post(cb, false, "Sign in to AuraGram Cloud first.");
+                    return;
+                }
+                String token = ensureFreshIdToken(app);
+                String uid = getSignedInUid(app);
+                String projectId = getFirebaseProjectId(app);
+                String summary = syncAiBackupInternal(app, token, uid, projectId);
+                post(cb, true, summary);
+            } catch (Throwable e) {
+                FileLog.e(e);
+                post(cb, false, "AI cloud backup failed: " + e.getMessage());
+            }
+        });
+    }
+
+    public static void restoreAiBackupFromCloud(Context ctx, CloudCallback cb) {
+        final Context app = ctx.getApplicationContext();
+        EXEC.execute(() -> {
+            try {
+                if (!isSignedIn(app)) {
+                    post(cb, false, "Sign in to AuraGram Cloud first.");
+                    return;
+                }
+                String token = ensureFreshIdToken(app);
+                String uid = getSignedInUid(app);
+                String projectId = getFirebaseProjectId(app);
+                String summary = restoreAiBackupInternal(app, token, uid, projectId);
+                post(cb, true, summary);
+            } catch (Throwable e) {
+                FileLog.e(e);
+                post(cb, false, "AI cloud restore failed: " + e.getMessage());
+            }
+        });
+    }
+
+    private static String syncAiBackupInternal(Context app, String token, String uid, String projectId) throws Exception {
+        JSONObject bundle = new JSONObject();
+        // 1. API Keys & Routing Mode
+        JSONArray keysArr = new JSONArray();
+        List<AuraAiKeyRouter.KeyEntry> keys = AuraAiKeyRouter.loadKeys(app);
+        for (AuraAiKeyRouter.KeyEntry k : keys) keysArr.put(k.toJson());
+        bundle.put("keys", keysArr);
+        bundle.put("routingMode", AuraAiKeyRouter.getRoutingMode(app));
+
+        // 2. MCP Servers
+        JSONArray mcpArr = new JSONArray();
+        List<AuraMcpClient.McpServer> mcps = AuraMcpClient.loadServers(app);
+        for (AuraMcpClient.McpServer m : mcps) mcpArr.put(m.toJson());
+        bundle.put("mcps", mcpArr);
+
+        // 3. Plugins, Loops, Remote Bridge & Persona
+        JSONArray plugArr = new JSONArray();
+        for (AuraAiWorkspace.CustomPlugin p : AuraAiWorkspace.loadCustomPlugins(app)) plugArr.put(p.toJson());
+        bundle.put("plugins", plugArr);
+        JSONArray loopArr = new JSONArray();
+        for (AuraAiWorkspace.LoopTask l : AuraAiWorkspace.loadLoops(app)) loopArr.put(l.toJson());
+        bundle.put("loops", loopArr);
+        bundle.put("remoteBridgeUrl", AuraAiWorkspace.getRemoteBridgeUrl(app));
+        bundle.put("remoteBridgeToken", AuraAiWorkspace.getRemoteBridgeToken(app));
+        bundle.put("customPersona", AuraAiAgent.getCustomPersona(app));
+        bundle.put("aiMode", AuraAiAgent.getMode(app));
+        bundle.put("fullAccess", AuraAiAgent.isFullAccess(app));
+        bundle.put("maxSteps", AuraAiAgent.getMaxSteps(app));
+
+        // 4. Hermes Memory & Skills
+        bundle.put("memoryMd", AuraAiWorkspace.readFile(app, "memory/MEMORY.md"));
+        bundle.put("userMd", AuraAiWorkspace.readFile(app, "memory/USER.md"));
+        JSONObject skillsObj = new JSONObject();
+        for (File sf : AuraAiWorkspace.listSkillFiles(app)) {
+            String txt = AuraAiWorkspace.readTextRaw(sf, 4096);
+            skillsObj.put(sf.getName(), txt);
+        }
+        bundle.put("skills", skillsObj);
+
+        byte[] plain = bundle.toString().getBytes(StandardCharsets.UTF_8);
+        EncryptedBlob enc = encryptAesGcm(plain, uid + "_aura_ai");
+        JSONObject envelope = new JSONObject();
+        envelope.put("c", enc.cipherB64);
+        envelope.put("s", enc.saltB64);
+        envelope.put("i", enc.ivB64);
+        String payloadStr = envelope.toString();
+        if (payloadStr.length() > 64000) {
+            throw new Exception("AI backup exceeds 64 KB limit (" + payloadStr.length() + " chars)");
+        }
+
+        JSONObject fields = new JSONObject();
+        fields.put("payload", fsString(payloadStr));
+        fields.put("updatedAt", fsInt(System.currentTimeMillis()));
+        fields.put("version", fsInt(1));
+        JSONObject doc = new JSONObject().put("fields", fields);
+
+        String url = "https://firestore.googleapis.com/v1/projects/" + projectId
+                + "/databases/(default)/documents/users/" + uid + "/settings/aura_ai";
+        HttpResult res = httpJson("PATCH", url, token, doc.toString());
+        if (res.code < 200 || res.code >= 300) {
+            throw new Exception(parseFirebaseError(res.body, "HTTP " + res.code));
+        }
+        return "Encrypted AI backup saved (" + keys.size() + " key(s), " + mcps.size() + " MCP, " + skillsObj.length() + " skill(s))";
+    }
+
+    private static String restoreAiBackupInternal(Context app, String token, String uid, String projectId) throws Exception {
+        String url = "https://firestore.googleapis.com/v1/projects/" + projectId
+                + "/databases/(default)/documents/users/" + uid + "/settings/aura_ai";
+        HttpResult res = httpJson("GET", url, token, null);
+        if (res.code == 404) {
+            return "No AI Cloud backup found yet.";
+        }
+        if (res.code < 200 || res.code >= 300) {
+            throw new Exception(parseFirebaseError(res.body, "HTTP " + res.code));
+        }
+        JSONObject root = new JSONObject(res.body);
+        JSONObject fields = root.optJSONObject("fields");
+        if (fields == null) return "AI Cloud backup empty.";
+        String payloadStr = readFsString(fields, "payload");
+        if (TextUtils.isEmpty(payloadStr)) return "AI Cloud backup empty.";
+
+        JSONObject envelope = new JSONObject(payloadStr);
+        byte[] plain = decryptAesGcm(envelope.getString("c"), envelope.getString("s"), envelope.getString("i"), uid + "_aura_ai");
+        JSONObject bundle = new JSONObject(new String(plain, StandardCharsets.UTF_8));
+
+        // 1. Restore API Keys
+        JSONArray keysArr = bundle.optJSONArray("keys");
+        int kCount = 0;
+        if (keysArr != null) {
+            List<AuraAiKeyRouter.KeyEntry> keys = new ArrayList<>();
+            for (int i = 0; i < keysArr.length(); i++) {
+                keys.add(AuraAiKeyRouter.KeyEntry.fromJson(keysArr.getJSONObject(i)));
+            }
+            AuraAiKeyRouter.saveKeys(app, keys);
+            kCount = keys.size();
+        }
+        if (bundle.has("routingMode")) AuraAiKeyRouter.setRoutingMode(app, bundle.optInt("routingMode", 0));
+
+        // 2. Restore MCP Servers
+        JSONArray mcpArr = bundle.optJSONArray("mcps");
+        int mCount = 0;
+        if (mcpArr != null) {
+            List<AuraMcpClient.McpServer> mcps = new ArrayList<>();
+            for (int i = 0; i < mcpArr.length(); i++) {
+                mcps.add(AuraMcpClient.McpServer.fromJson(mcpArr.getJSONObject(i)));
+            }
+            AuraMcpClient.saveServers(app, mcps);
+            mCount = mcps.size();
+        }
+
+        // 3. Restore Plugins, Loops, Bridge & Persona
+        JSONArray plugArr = bundle.optJSONArray("plugins");
+        if (plugArr != null) {
+            List<AuraAiWorkspace.CustomPlugin> plugs = new ArrayList<>();
+            for (int i = 0; i < plugArr.length(); i++) plugs.add(AuraAiWorkspace.CustomPlugin.fromJson(plugArr.getJSONObject(i)));
+            AuraAiWorkspace.saveCustomPlugins(app, plugs);
+        }
+        JSONArray loopArr = bundle.optJSONArray("loops");
+        if (loopArr != null) {
+            List<AuraAiWorkspace.LoopTask> loops = new ArrayList<>();
+            for (int i = 0; i < loopArr.length(); i++) loops.add(AuraAiWorkspace.LoopTask.fromJson(loopArr.getJSONObject(i)));
+            AuraAiWorkspace.saveLoops(app, loops);
+        }
+        if (bundle.has("remoteBridgeUrl")) {
+            AuraAiWorkspace.setRemoteBridge(app, bundle.optString("remoteBridgeUrl", ""), bundle.optString("remoteBridgeToken", ""));
+        }
+        if (bundle.has("customPersona")) AuraAiAgent.setCustomPersona(app, bundle.optString("customPersona", ""));
+        if (bundle.has("aiMode")) AuraAiAgent.setMode(app, bundle.optInt("aiMode", 0));
+        if (bundle.has("fullAccess")) AuraAiAgent.setFullAccess(app, bundle.optBoolean("fullAccess", false));
+        if (bundle.has("maxSteps")) AuraAiAgent.setMaxSteps(app, bundle.optInt("maxSteps", 8));
+
+        // 4. Restore Hermes Memory & Skills
+        String mem = bundle.optString("memoryMd", "");
+        if (!TextUtils.isEmpty(mem)) AuraAiWorkspace.writeFile(app, "memory/MEMORY.md", mem);
+        String usr = bundle.optString("userMd", "");
+        if (!TextUtils.isEmpty(usr)) AuraAiWorkspace.writeFile(app, "memory/USER.md", usr);
+        JSONObject skillsObj = bundle.optJSONObject("skills");
+        int sCount = 0;
+        if (skillsObj != null) {
+            java.util.Iterator<String> it = skillsObj.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                AuraAiWorkspace.writeFile(app, "skills/" + k, skillsObj.optString(k, ""));
+                sCount++;
+            }
+        }
+        return "Restored AI backup (" + kCount + " key(s), " + mCount + " MCP, " + sCount + " skill(s))";
     }
 
     private static void syncSettingsInternal(Context app, String token, String uid, String projectId) throws Exception {

@@ -50,6 +50,13 @@ public final class AuraConfig {
     public static final String KEY_HIDE_BLOCKED_MSGS = "hide_blocked_msgs";
     public static final String KEY_OPEN_ARCHIVE_PULLDOWN = "open_archive_pulldown";
     public static final String KEY_DISABLE_AUTOPLAY_MEDIA = "disable_autoplay_media";
+    public static final String KEY_SHOW_AI_BOTTOM_TAB = "show_ai_bottom_tab";
+    public static final String KEY_UNLOCK_LOCAL_STT = "unlock_local_stt";
+    public static final String KEY_ALLOW_SAVE_RESTRICTED = "allow_save_restricted";
+    public static final String KEY_TRIM_SLEEPING_DB = "trim_sleeping_db";
+    public static final String KEY_AUTO_CLEAN_WEBVIEW = "auto_clean_webview";
+    public static final String KEY_SKIP_MINIAPP_CLOSE_CONFIRM = "skip_miniapp_close_confirm";
+    public static final String KEY_MINIAPP_PLATFORM_MODE = "miniapp_platform_mode";
     public static final String KEY_LAST_AUTO_CLEAN_MS = "last_auto_clean_ms";
     public static final String KEY_TOTAL_CLEANED_BYTES = "total_cleaned_bytes";
 
@@ -97,6 +104,13 @@ public final class AuraConfig {
     public static volatile boolean hideBlockedMessages = false;
     public static volatile boolean openArchiveOnPulldown = false;
     public static volatile boolean disableAutoPlayMedia = true;
+    public static volatile boolean showAiBottomTab = true;
+    public static volatile boolean unlockLocalStt = true;
+    public static volatile boolean allowSaveRestrictedMedia = true;
+    public static volatile boolean trimSleepingDb = true;
+    public static volatile boolean autoCleanWebView = true;
+    public static volatile boolean skipMiniAppCloseConfirm = false;
+    public static volatile int miniAppPlatformMode = 0; // 0=Android, 1=iOS, 2=Desktop, 3=Web
 
     private static volatile boolean loaded = false;
 
@@ -164,6 +178,13 @@ public final class AuraConfig {
         hideBlockedMessages = p.getBoolean(KEY_HIDE_BLOCKED_MSGS, false);
         openArchiveOnPulldown = p.getBoolean(KEY_OPEN_ARCHIVE_PULLDOWN, false);
         disableAutoPlayMedia = p.getBoolean(KEY_DISABLE_AUTOPLAY_MEDIA, true);
+        showAiBottomTab = p.getBoolean(KEY_SHOW_AI_BOTTOM_TAB, true);
+        unlockLocalStt = p.getBoolean(KEY_UNLOCK_LOCAL_STT, true);
+        allowSaveRestrictedMedia = p.getBoolean(KEY_ALLOW_SAVE_RESTRICTED, true);
+        trimSleepingDb = p.getBoolean(KEY_TRIM_SLEEPING_DB, true);
+        autoCleanWebView = p.getBoolean(KEY_AUTO_CLEAN_WEBVIEW, true);
+        skipMiniAppCloseConfirm = p.getBoolean(KEY_SKIP_MINIAPP_CLOSE_CONFIRM, false);
+        miniAppPlatformMode = p.getInt(KEY_MINIAPP_PLATFORM_MODE, 0);
         loaded = true;
     }
 
@@ -207,6 +228,9 @@ public final class AuraConfig {
                 break;
             case KEY_DOUBLE_TAP_ACTION:
                 doubleTapAction = value;
+                break;
+            case KEY_MINIAPP_PLATFORM_MODE:
+                miniAppPlatformMode = Math.max(0, Math.min(3, value));
                 break;
         }
         AuraFirebaseCloud.scheduleAutoSyncSettings(ApplicationLoader.applicationContext);
@@ -321,6 +345,24 @@ public final class AuraConfig {
                 break;
             case KEY_DISABLE_AUTOPLAY_MEDIA:
                 disableAutoPlayMedia = value;
+                break;
+            case KEY_SHOW_AI_BOTTOM_TAB:
+                showAiBottomTab = value;
+                break;
+            case KEY_UNLOCK_LOCAL_STT:
+                unlockLocalStt = value;
+                break;
+            case KEY_ALLOW_SAVE_RESTRICTED:
+                allowSaveRestrictedMedia = value;
+                break;
+            case KEY_TRIM_SLEEPING_DB:
+                trimSleepingDb = value;
+                break;
+            case KEY_AUTO_CLEAN_WEBVIEW:
+                autoCleanWebView = value;
+                break;
+            case KEY_SKIP_MINIAPP_CLOSE_CONFIRM:
+                skipMiniAppCloseConfirm = value;
                 break;
         }
         AuraFirebaseCloud.scheduleAutoSyncSettings(ApplicationLoader.applicationContext);

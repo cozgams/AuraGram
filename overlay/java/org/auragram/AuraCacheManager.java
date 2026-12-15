@@ -143,12 +143,12 @@ public final class AuraCacheManager {
     }
 
     public static long cleanDirectoryContents(File dir) {
-        if (dir == null || !dir.exists()) return 0L;
+        if (dir == null || !dir.exists() || isProtectedPath(dir)) return 0L;
         long freed = 0L;
         File[] children = dir.listFiles();
         if (children != null) {
             for (File c : children) {
-                if (".nomedia".equals(c.getName())) continue;
+                if (".nomedia".equals(c.getName()) || isProtectedPath(c)) continue;
                 if (c.isDirectory()) {
                     freed += cleanDirectoryContents(c);
                 } else {
@@ -160,6 +160,96 @@ public final class AuraCacheManager {
             }
         }
         return freed;
+    }
+
+    /**
+     * Hardcoded Auto-Clean Firewall: NEVER deletes AI Workspace, Projects, Memory, Skills,
+     * or Vault session credentials under any circumstances.
+     */
+    private static boolean isProtectedPath(File f) {
+        if (f == null) return false;
+        String p = f.getAbsolutePath();
+        return p.contains("aura_workspace") || p.contains("auragram_ai") || p.contains("auragram_mcp");
+    }
+
+    public static long getWebViewCacheBytes(Context ctx) {
+        if (ctx == null) return 0L;
+        long total = 0L;
+        for (File d : getWebViewDisposableDirs(ctx)) {
+            total += getDirectorySize(d);
+        }
+        return total;
+    }
+
+    public static long cleanWebViewCacheDirs(Context ctx) {
+        if (ctx == null) return 0L;
+        long freed = 0L;
+        for (File d : getWebViewDisposableDirs(ctx)) {
+            freed += cleanDirectoryContents(d);
+        }
+        return freed;
+    }
+
+    private static List<File> getWebViewDisposableDirs(Context ctx) {
+        List<File> dirs = new ArrayList<>();
+        File dataDir = ctx.getFilesDir().getParentFile();
+        if (dataDir == null) return dirs;
+        File webDefault = new File(new File(dataDir, "app_webview"), "Default");
+        dirs.add(new File(webDefault, "Cache"));
+        dirs.add(new File(webDefault, "Code Cache"));
+        dirs.add(new File(webDefault, "GPUCache"));
+        dirs.add(new File(new File(webDefault, "Service Worker"), "CacheStorage"));
+        File appCache = ctx.getCacheDir();
+        if (appCache != null) {
+            dirs.add(new File(appCache, "WebView"));
+        }
+        return dirs;
+    }
+
+    public static long trimSleepingChatDatabases(Context ctx) {
+        if (ctx == null) return 0L;
+        long freed = 0L;
+        for (AuraVaultManager.AccountRecord rec : AuraVaultManager.loadAccounts(ctx)) {
+            if (rec.activeSlot >= 0) continue;
+            File filesDir = new File(AuraVaultManager.getProfileDir(ctx, rec.id), "files");
+            File[] children = filesDir.listFiles();
+            if (children == null) continue;
+            for (File f : children) {
+                String n = f.getName();
+                // NEVER touch tgnet*, dc*, auth* session keys! Only trim re-syncable chat SQLite caches.
+                if (n.startsWith("cache4.db") || n.startsWith("file_paths.db") || n.startsWith("stories")) {
+                    long len = f.length();
+                    if (f.delete()) freed += len;
+                }
+            }
+        }
+        return freed;
+    }
+
+    public static long getSleepingDbBytes(Context ctx) {
+        if (ctx == null) return 0L;
+        long total = 0L;
+        for (AuraVaultManager.AccountRecord rec : AuraVaultManager.loadAccounts(ctx)) {
+            if (rec.activeSlot >= 0) continue;
+            File filesDir = new File(AuraVaultManager.getProfileDir(ctx, rec.id), "files");
+            File[] children = filesDir.listFiles();
+            if (children == null) continue;
+            for (File f : children) {
+                String n = f.getName();
+                if (n.startsWith("cache4.db") || n.startsWith("file_paths.db") || n.startsWith("stories")) {
+                    total += f.length();
+                }
+            }
+        }
+        return total;
+    }
+
+    public static long getTotalManagedCacheBytes(Context ctx) {
+        long total = getWebViewCacheBytes(ctx);
+        for (AuraVaultManager.AccountRecord rec : AuraVaultManager.loadAccounts(ctx)) {
+            total += getAccountCacheBytes(ctx, rec);
+        }
+        return total;
     }
 
     public static long cleanAccountCache(Context ctx, AuraVaultManager.AccountRecord record) {
@@ -272,6 +362,16 @@ public final class AuraCacheManager {
                         currentTotal -= freed;
                     }
                 }
+            }
+
+            // Stage 4: Disposable Mini App WebView HTTP/GPU cache (never touches AI workspace!)
+            if (AuraConfig.autoCleanWebView) {
+                totalFreed += cleanWebViewCacheDirs(ctx);
+            }
+
+            // Stage 5: Optional sleeping account chat DB trim (keeps tgnet* + userconfing.xml 100% logged in!)
+            if (AuraConfig.trimSleepingDb) {
+                totalFreed += trimSleepingChatDatabases(ctx);
             }
 
             AuraConfig.recordCleanup(ctx, totalFreed);

@@ -29,10 +29,14 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
     private static final int ID_PER_CAP = 5;
     private static final int ID_GLOBAL_CAP = 6;
     private static final int ID_MAX_AGE = 7;
+    private static final int ID_TRIM_DB = 8;
+    private static final int ID_AUTO_WEBVIEW = 9;
     private static final int ID_ACCOUNT_BASE = 1000;
 
     private static final ExecutorService SIZE_EXEC = Executors.newSingleThreadExecutor();
     private final ConcurrentHashMap<String, Long> cacheSizeMap = new ConcurrentHashMap<>();
+    private volatile long webViewBytes = 0L;
+    private volatile long sleepingDbBytes = 0L;
     private List<AuraVaultManager.AccountRecord> cachedAccounts = new ArrayList<>();
 
     @Override
@@ -51,6 +55,8 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
             for (AuraVaultManager.AccountRecord r : list) {
                 cacheSizeMap.put(r.id, AuraCacheManager.getAccountCacheBytes(app, r));
             }
+            webViewBytes = AuraCacheManager.getWebViewCacheBytes(app);
+            sleepingDbBytes = AuraCacheManager.getSleepingDbBytes(app);
             AndroidUtilities.runOnUIThread(() -> {
                 if (listView != null && listView.adapter != null && getParentActivity() != null) {
                     listView.adapter.update(false);
@@ -81,15 +87,18 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
         long totalBytes = activeBytes + sleepingBytes;
 
         items.add(UItem.asHeader("Isolated Storage"));
-        items.add(UItem.asButton(9001, "Total Cache Used", AuraCacheManager.formatBytes(totalBytes)));
+        items.add(UItem.asButton(9001, "Total Cache Used", AuraCacheManager.formatBytes(totalBytes + webViewBytes)));
         items.add(UItem.asButton(9002, "Active Slots / Sleeping Vault", AuraCacheManager.formatBytes(activeBytes) + " / " + AuraCacheManager.formatBytes(sleepingBytes)));
+        items.add(UItem.asButton(9003, "Mini App WebView / Sleeping DBs", AuraCacheManager.formatBytes(webViewBytes) + " / " + AuraCacheManager.formatBytes(sleepingDbBytes)));
         items.add(UItem.asButton(ID_CLEAN_SLEEPING, R.drawable.msg_clear, "Clean Sleeping Accounts").accent());
         items.add(UItem.asButton(ID_RUN_AUTO, R.drawable.msg_reset, "Run Auto-Clean Now"));
         items.add(UItem.asButton(ID_CLEAN_ALL, R.drawable.msg_delete, "Clean All Temporary Media").red());
-        items.add(UItem.asShadow("Every account stores media in its own isolated folder. Cleaning media never logs you out. Lifetime cleaned: " + AuraCacheManager.formatBytes(AuraConfig.getTotalCleanedBytes(ctx)) + "."));
+        items.add(UItem.asShadow("Auto-Clean Firewall: Never deletes Aura AI projects, chats, skills, memory, API keys, or account login sessions. Lifetime cleaned: " + AuraCacheManager.formatBytes(AuraConfig.getTotalCleanedBytes(ctx)) + "."));
 
         items.add(UItem.asHeader("Automatic Cleanup"));
-        items.add(UItem.asButtonCheck(ID_AUTO_ON_SWITCH, "Auto-Clean on Switch", "Clear cache when sleeping.").setChecked(AuraConfig.autoCleanOnSwitch));
+        items.add(UItem.asButtonCheck(ID_AUTO_ON_SWITCH, "Auto-Clean on Switch", "Clear media when sleeping.").setChecked(AuraConfig.autoCleanOnSwitch));
+        items.add(UItem.asButtonCheck(ID_TRIM_DB, "Trim Sleeping Chat DBs", "Shrink 100+ accounts to ~4 MB.").setChecked(AuraConfig.trimSleepingDb));
+        items.add(UItem.asButtonCheck(ID_AUTO_WEBVIEW, "Auto-Clean Mini App WebView", "Clear WebView HTTP/GPU cache.").setChecked(AuraConfig.autoCleanWebView));
         items.add(UItem.asButton(ID_PER_CAP, "Per-Account Cache Limit", AuraConfig.perAccountCacheLimitMb == 0 ? "Unlimited" : AuraConfig.perAccountCacheLimitMb + " MB"));
         items.add(UItem.asButton(ID_GLOBAL_CAP, "Global Storage Guard", AuraConfig.globalCacheLimitMb == 0 ? "Unlimited" : AuraConfig.globalCacheLimitMb + " MB"));
         items.add(UItem.asButton(ID_MAX_AGE, "Auto-Delete Media Older Than", AuraConfig.autoCleanMaxAgeDays == 0 ? "Off" : AuraConfig.autoCleanMaxAgeDays + " Days"));
@@ -144,6 +153,14 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
             }
             case ID_AUTO_ON_SWITCH:
                 AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_ON_SWITCH, !AuraConfig.autoCleanOnSwitch);
+                listView.adapter.update(true);
+                break;
+            case ID_TRIM_DB:
+                AuraConfig.setBoolean(AuraConfig.KEY_TRIM_SLEEPING_DB, !AuraConfig.trimSleepingDb);
+                listView.adapter.update(true);
+                break;
+            case ID_AUTO_WEBVIEW:
+                AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_WEBVIEW, !AuraConfig.autoCleanWebView);
                 listView.adapter.update(true);
                 break;
             case ID_PER_CAP:

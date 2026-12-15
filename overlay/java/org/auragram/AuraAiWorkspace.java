@@ -1,0 +1,908 @@
+package org.auragram;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.text.TextUtils;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.telegram.messenger.ApplicationLoader;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Sandboxed Aura AI Workspace (filesDir/aura_workspace/):
+ * - File CRUD with unified diffs & 1-tap Undo snapshots (OpenCode / Antigravity style)
+ * - Hybrid Shell: instant local Android sh + optional Google Colab / Cloud Shell / Termux Remote Bridge
+ * - Hermes Persistent Memory (MEMORY.md & USER.md)
+ * - Hermes Procedural Skills (skills/*.md)
+ * - Free Web Search & Web Page Reader + Custom HTTP Webhook Plugins
+ * - Mini App & Website Projects (projects/<name>/index.html)
+ * - Scheduled /loop Automations
+ */
+public final class AuraAiWorkspace {
+
+    private static final String PREFS = "auragram_ai_workspace";
+    private static final String KEY_REMOTE_BRIDGE_URL = "remote_bridge_url";
+    private static final String KEY_REMOTE_BRIDGE_TOKEN = "remote_bridge_token";
+    private static final String KEY_PLUGIN_WEB_SEARCH = "plugin_web_search";
+    private static final String KEY_PLUGIN_WEB_FETCH = "plugin_web_fetch";
+    private static final String KEY_CUSTOM_PLUGINS = "custom_plugins_v1";
+    private static final String KEY_DISABLED_SKILLS = "disabled_skills_v1";
+    private static final String KEY_LOOPS = "loops_v1";
+    private static final String KEY_LAST_UNDO_PATH = "last_undo_path";
+    private static final String KEY_ACTIVE_WORKSPACE = "active_workspace_v1";
+    private static final String KEY_SEEDED = "skills_seeded_v1";
+    public static final String DEFAULT_WORKSPACE = "general";
+
+    public static final class CustomPlugin {
+        public String id;
+        public String name;
+        public String description;
+        public String url; // supports {{query}} placeholder or POST JSON body
+        public String method = "GET";
+        public boolean enabled = true;
+
+        public JSONObject toJson() throws Exception {
+            JSONObject o = new JSONObject();
+            o.put("id", id);
+            o.put("name", name != null ? name : "");
+            o.put("description", description != null ? description : "");
+            o.put("url", url != null ? url : "");
+            o.put("method", method != null ? method : "GET");
+            o.put("enabled", enabled);
+            return o;
+        }
+
+        public static CustomPlugin fromJson(JSONObject o) {
+            CustomPlugin p = new CustomPlugin();
+            p.id = o.optString("id", UUID.randomUUID().toString());
+            p.name = o.optString("name", "plugin");
+            p.description = o.optString("description", "");
+            p.url = o.optString("url", "");
+            p.method = o.optString("method", "GET");
+            p.enabled = o.optBoolean("enabled", true);
+            return p;
+        }
+    }
+
+    public static final class LoopTask {
+        public String id;
+        public String prompt;
+        public int intervalMinutes;
+        public long lastRunMs;
+        public boolean enabled = true;
+
+        public JSONObject toJson() throws Exception {
+            JSONObject o = new JSONObject();
+            o.put("id", id);
+            o.put("prompt", prompt != null ? prompt : "");
+            o.put("intervalMinutes", intervalMinutes);
+            o.put("lastRunMs", lastRunMs);
+            o.put("enabled", enabled);
+            return o;
+        }
+
+        public static LoopTask fromJson(JSONObject o) {
+            LoopTask t = new LoopTask();
+            t.id = o.optString("id", UUID.randomUUID().toString());
+            t.prompt = o.optString("prompt", "");
+            t.intervalMinutes = Math.max(1, o.optInt("intervalMinutes", 60));
+            t.lastRunMs = o.optLong("lastRunMs", 0L);
+            t.enabled = o.optBoolean("enabled", true);
+            return t;
+        }
+    }
+
+    public static final class EditResult {
+        public final boolean ok;
+        public final String message;
+        public final String diff;
+        public final String relPath;
+
+        public EditResult(boolean ok, String message, String diff, String relPath) {
+            this.ok = ok;
+            this.message = message;
+            this.diff = diff != null ? diff : "";
+            this.relPath = relPath != null ? relPath : "";
+        }
+    }
+
+    private AuraAiWorkspace() {
+    }
+
+    private static Context app(Context ctx) {
+        return ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+    }
+
+    private static SharedPreferences prefs(Context ctx) {
+        Context c = app(ctx);
+        return c != null ? c.getSharedPreferences(PREFS, Context.MODE_PRIVATE) : null;
+    }
+
+    public static File getRoot(Context ctx) {
+        File base = new File(app(ctx).getFilesDir(), "aura_workspace");
+        if (!base.exists()) base.mkdirs();
+        new File(base, "projects").mkdirs();
+        new File(base, "memory").mkdirs();
+        new File(base, "skills").mkdirs();
+        new File(base, "sessions").mkdirs();
+        new File(base, ".undo").mkdirs();
+        ensureSeeded(ctx, base);
+        return base;
+    }
+
+    private static synchronized void ensureSeeded(Context ctx, File base) {
+        SharedPreferences p = prefs(ctx);
+        if (p == null || p.getBoolean(KEY_SEEDED, false)) return;
+        File mem = new File(base, "memory/MEMORY.md");
+        if (!mem.exists()) {
+            writeTextRaw(mem, "# Aura AI Memory\n\n- Phone profile: Low-RAM Android device running AuraGram.\n");
+        }
+        File usr = new File(base, "memory/USER.md");
+        if (!usr.exists()) {
+            writeTextRaw(usr, "# User Preferences\n\n- Prefer concise, plain-language answers.\n- Prefer clean light UI without emojis.\n");
+        }
+        File s1 = new File(base, "skills/mini_app_builder.md");
+        if (!s1.exists()) {
+            writeTextRaw(s1, "# Mini App & Website Builder\nWhen asked to build a web app or Telegram Mini App:\n1. Create a self-contained mobile-first `projects/<slug>/index.html` using clean HTML/CSS/JS.\n2. Support `window.Telegram?.WebApp` theme params and buttons when building Mini Apps.\n3. Avoid external CDN dependencies that might fail offline unless requested.\n4. Call `preview_open` with the project path so the user can test it live immediately.\n");
+        }
+        File s2 = new File(base, "skills/telegram_manager.md");
+        if (!s2.exists()) {
+            writeTextRaw(s2, "# Telegram Account & Chat Manager\nWhen asked about chats, unread messages, or accounts:\n1. Call `tg_list_chats` or `tg_search_messages` to inspect real live data.\n2. Summarize clearly by sender and urgency.\n3. Use `aura_vault_list` for multi-account status and `aura_clean_cache` for storage optimization.\n");
+        }
+        File s3 = new File(base, "skills/research_assistant.md");
+        if (!s3.exists()) {
+            writeTextRaw(s3, "# Web Research Assistant\nWhen asked for current news, docs, or facts:\n1. Use `web_search` first and `web_fetch` on key URLs to verify facts.\n2. Give a concise, structured summary with source links.\n");
+        }
+        p.edit().putBoolean(KEY_SEEDED, true).apply();
+    }
+
+    // ---- Safe path resolver (strictly confined inside aura_workspace/) ----
+    public static File resolveSafe(Context ctx, String relPath) throws Exception {
+        File root = getRoot(ctx).getCanonicalFile();
+        String clean = (relPath == null ? "" : relPath).replace('\\', '/').trim();
+        while (clean.startsWith("/")) clean = clean.substring(1);
+        File target = clean.isEmpty() ? root : new File(root, clean).getCanonicalFile();
+        String rootPath = root.getPath();
+        String targetPath = target.getPath();
+        if (!targetPath.equals(rootPath) && !targetPath.startsWith(rootPath + File.separator)) {
+            throw new SecurityException("Path escapes workspace: " + relPath);
+        }
+        return target;
+    }
+
+    public static String listFiles(Context ctx, String relDir) {
+        try {
+            File dir = resolveSafe(ctx, relDir);
+            if (!dir.exists()) return "Directory not found: " + relDir;
+            File[] kids = dir.listFiles();
+            if (kids == null || kids.length == 0) return "(empty)";
+            Arrays.sort(kids, (a, b) -> {
+                if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
+                return a.getName().compareToIgnoreCase(b.getName());
+            });
+            StringBuilder sb = new StringBuilder();
+            for (File f : kids) {
+                if (f.getName().startsWith(".")) continue;
+                sb.append(f.isDirectory() ? "[DIR]  " : "[FILE] ")
+                        .append(f.getName());
+                if (f.isFile()) {
+                    sb.append(" (").append(AuraCacheManager.formatBytes(f.length())).append(")");
+                }
+                sb.append("\n");
+            }
+            return sb.length() > 0 ? sb.toString().trim() : "(empty)";
+        } catch (Throwable e) {
+            return "Error: " + e.getMessage();
+        }
+    }
+
+    public static String readFile(Context ctx, String relPath) {
+        try {
+            File f = resolveSafe(ctx, relPath);
+            if (!f.exists() || !f.isFile()) return "File not found: " + relPath;
+            if (f.length() > 262_144) {
+                return readTextRaw(f, 262_144) + "\n... [truncated at 256 KB]";
+            }
+            return readTextRaw(f, 262_144);
+        } catch (Throwable e) {
+            return "Error: " + e.getMessage();
+        }
+    }
+
+    public static EditResult writeFile(Context ctx, String relPath, String content) {
+        try {
+            File f = resolveSafe(ctx, relPath);
+            String oldText = f.exists() && f.isFile() ? readTextRaw(f, 262_144) : null;
+            saveUndoSnapshot(ctx, relPath, oldText);
+            if (f.getParentFile() != null) f.getParentFile().mkdirs();
+            writeTextRaw(f, content != null ? content : "");
+            String diff = buildSimpleDiff(relPath, oldText, content != null ? content : "");
+            return new EditResult(true, "Saved " + relPath + " (" + (content != null ? content.length() : 0) + " chars)", diff, relPath);
+        } catch (Throwable e) {
+            return new EditResult(false, "Write failed: " + e.getMessage(), "", relPath);
+        }
+    }
+
+    public static EditResult editFile(Context ctx, String relPath, String target, String replacement) {
+        try {
+            File f = resolveSafe(ctx, relPath);
+            if (!f.exists() || !f.isFile()) {
+                return new EditResult(false, "File not found: " + relPath, "", relPath);
+            }
+            String oldText = readTextRaw(f, 262_144);
+            if (TextUtils.isEmpty(target) || !oldText.contains(target)) {
+                return new EditResult(false, "Target snippet not found in " + relPath, "", relPath);
+            }
+            saveUndoSnapshot(ctx, relPath, oldText);
+            String updated = oldText.replace(target, replacement != null ? replacement : "");
+            writeTextRaw(f, updated);
+            String diff = buildSimpleDiff(relPath, oldText, updated);
+            return new EditResult(true, "Updated " + relPath, diff, relPath);
+        } catch (Throwable e) {
+            return new EditResult(false, "Edit failed: " + e.getMessage(), "", relPath);
+        }
+    }
+
+    public static String deleteFile(Context ctx, String relPath) {
+        try {
+            File f = resolveSafe(ctx, relPath);
+            if (!f.exists()) return "Not found: " + relPath;
+            if (f.isFile()) {
+                saveUndoSnapshot(ctx, relPath, readTextRaw(f, 262_144));
+            }
+            deleteRecursive(f);
+            return "Deleted " + relPath;
+        } catch (Throwable e) {
+            return "Delete failed: " + e.getMessage();
+        }
+    }
+
+    private static void saveUndoSnapshot(Context ctx, String relPath, String oldContent) {
+        try {
+            File undoDir = new File(getRoot(ctx), ".undo");
+            undoDir.mkdirs();
+            File snap = new File(undoDir, "last_snapshot.txt");
+            File meta = new File(undoDir, "last_meta.txt");
+            writeTextRaw(meta, (oldContent == null ? "NEW:" : "MOD:") + relPath);
+            writeTextRaw(snap, oldContent != null ? oldContent : "");
+            SharedPreferences p = prefs(ctx);
+            if (p != null) p.edit().putString(KEY_LAST_UNDO_PATH, relPath).apply();
+        } catch (Throwable ignore) {
+        }
+    }
+
+    public static String getLastUndoRelPath(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p != null ? p.getString(KEY_LAST_UNDO_PATH, "") : "";
+    }
+
+    public static String undoLastEdit(Context ctx) {
+        try {
+            File undoDir = new File(getRoot(ctx), ".undo");
+            File meta = new File(undoDir, "last_meta.txt");
+            File snap = new File(undoDir, "last_snapshot.txt");
+            if (!meta.exists()) return "Nothing to undo.";
+            String m = readTextRaw(meta, 4096).trim();
+            boolean wasNew = m.startsWith("NEW:");
+            String rel = m.substring(4);
+            File target = resolveSafe(ctx, rel);
+            if (wasNew) {
+                if (target.exists()) target.delete();
+                meta.delete();
+                return "Reverted (removed newly created file): " + rel;
+            } else {
+                String prev = readTextRaw(snap, 262_144);
+                writeTextRaw(target, prev);
+                meta.delete();
+                return "Restored previous version of: " + rel;
+            }
+        } catch (Throwable e) {
+            return "Undo failed: " + e.getMessage();
+        }
+    }
+
+    public static String buildSimpleDiff(String relPath, String before, String after) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("--- ").append(relPath).append("\n");
+        if (before == null) {
+            String[] lines = after.split("\n");
+            int limit = Math.min(lines.length, 18);
+            for (int i = 0; i < limit; i++) sb.append("+ ").append(lines[i]).append("\n");
+            if (lines.length > limit) sb.append("+ ... (").append(lines.length - limit).append(" more lines)");
+            return sb.toString().trim();
+        }
+        String[] a = before.split("\n");
+        String[] b = after.split("\n");
+        int max = Math.max(a.length, b.length);
+        int shown = 0;
+        for (int i = 0; i < max && shown < 20; i++) {
+            String la = i < a.length ? a[i] : null;
+            String lb = i < b.length ? b[i] : null;
+            if (!TextUtils.equals(la, lb)) {
+                if (la != null) {
+                    sb.append("- ").append(la).append("\n");
+                    shown++;
+                }
+                if (lb != null) {
+                    sb.append("+ ").append(lb).append("\n");
+                    shown++;
+                }
+            }
+        }
+        if (shown == 0) sb.append("(no line changes)");
+        return sb.toString().trim();
+    }
+
+    // ---- Hybrid Shell (Local Android sh + Optional Colab / Cloud Shell / Termux Remote Bridge) ----
+    public static String getRemoteBridgeUrl(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p != null ? p.getString(KEY_REMOTE_BRIDGE_URL, "") : "";
+    }
+
+    public static String getRemoteBridgeToken(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p != null ? p.getString(KEY_REMOTE_BRIDGE_TOKEN, "") : "";
+    }
+
+    public static void setRemoteBridge(Context ctx, String url, String token) {
+        SharedPreferences p = prefs(ctx);
+        if (p != null) {
+            p.edit()
+                    .putString(KEY_REMOTE_BRIDGE_URL, url != null ? url.trim() : "")
+                    .putString(KEY_REMOTE_BRIDGE_TOKEN, token != null ? token.trim() : "")
+                    .apply();
+        }
+    }
+
+    public static String getColabBridgeScript() {
+        return "# Paste into Google Colab or Google Cloud Shell for temporary heavy compute:\n"
+                + "!pip -q install flask pycloudflared\n"
+                + "import subprocess, secrets\n"
+                + "from flask import Flask, request, jsonify\n"
+                + "from pycloudflared import try_cloudflare\n"
+                + "TOKEN = secrets.token_hex(12)\n"
+                + "app = Flask(__name__)\n"
+                + "@app.post('/exec')\n"
+                + "def run_cmd():\n"
+                + "    if request.headers.get('Authorization') != f'Bearer {TOKEN}': return jsonify({'error':'unauthorized'}), 401\n"
+                + "    cmd = (request.get_json(silent=True) or {}).get('cmd','')\n"
+                + "    p = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=45)\n"
+                + "    return jsonify({'exitCode': p.returncode, 'output': (p.stdout + p.stderr)[:60000]})\n"
+                + "url = try_cloudflare(port=8765).tunnel\n"
+                + "print('Bridge URL:', url + '/exec')\n"
+                + "print('Bridge Token:', TOKEN)\n"
+                + "app.run(port=8765)";
+    }
+
+    public static String execShell(Context ctx, String cmd, boolean preferRemote) {
+        if (TextUtils.isEmpty(cmd)) return "Empty command.";
+        String remoteUrl = getRemoteBridgeUrl(ctx);
+        if (preferRemote && !TextUtils.isEmpty(remoteUrl)) {
+            return execRemoteBridge(remoteUrl, getRemoteBridgeToken(ctx), cmd);
+        }
+        return execLocalShell(ctx, cmd);
+    }
+
+    private static String execRemoteBridge(String bridgeUrl, String token, String cmd) {
+        try {
+            HttpURLConnection conn = (HttpURLConnection) new URL(bridgeUrl).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(45000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            if (!TextUtils.isEmpty(token)) {
+                conn.setRequestProperty("Authorization", token.startsWith("Bearer ") ? token : ("Bearer " + token));
+            }
+            JSONObject body = new JSONObject().put("cmd", cmd);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            String resp = readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 65_536);
+            if (code >= 200 && code < 300) {
+                try {
+                    JSONObject j = new JSONObject(resp);
+                    return "[Remote Compute exit=" + j.optInt("exitCode", 0) + "]\n" + j.optString("output", resp);
+                } catch (Throwable ignore) {
+                    return "[Remote Compute]\n" + resp;
+                }
+            }
+            return "Remote bridge HTTP " + code + ": " + resp;
+        } catch (Throwable e) {
+            return "Remote bridge error: " + e.getMessage();
+        }
+    }
+
+    private static String execLocalShell(Context ctx, String cmd) {
+        Process proc = null;
+        try {
+            File root = getRoot(ctx);
+            ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-c", cmd);
+            pb.directory(root);
+            pb.redirectErrorStream(true);
+            pb.environment().put("HOME", root.getAbsolutePath());
+            pb.environment().put("WORKSPACE", root.getAbsolutePath());
+            proc = pb.start();
+            StringBuilder out = new StringBuilder();
+            final Process pRef = proc;
+            Thread reader = new Thread(() -> {
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(pRef.getInputStream(), StandardCharsets.UTF_8))) {
+                    char[] buf = new char[2048];
+                    int n;
+                    while ((n = br.read(buf)) > 0) {
+                        synchronized (out) {
+                            if (out.length() < 48_000) {
+                                out.append(buf, 0, Math.min(n, 48_000 - out.length()));
+                            }
+                        }
+                    }
+                } catch (Throwable ignore) {
+                }
+            });
+            reader.start();
+            boolean finished = proc.waitFor(15, TimeUnit.SECONDS);
+            if (!finished) {
+                proc.destroyForcibly();
+                return "[Local Shell timed out after 15s]\n" + out;
+            }
+            reader.join(1500);
+            int code = proc.exitValue();
+            String txt = out.toString().trim();
+            return "[exit=" + code + "]" + (txt.isEmpty() ? " (no output)" : ("\n" + txt));
+        } catch (Throwable e) {
+            return "Shell error: " + e.getMessage();
+        } finally {
+            if (proc != null) {
+                try { proc.destroy(); } catch (Throwable ignore) {}
+            }
+        }
+    }
+
+    // ---- Hermes Persistent Memory (MEMORY.md & USER.md) ----
+    public static String readMemory(Context ctx) {
+        String mem = readFile(ctx, "memory/MEMORY.md");
+        String usr = readFile(ctx, "memory/USER.md");
+        return "=== MEMORY.md ===\n" + mem + "\n\n=== USER.md ===\n" + usr;
+    }
+
+    public static String appendMemory(Context ctx, String targetFile, String note) {
+        if (TextUtils.isEmpty(note)) return "Empty memory note.";
+        String rel = "USER.md".equalsIgnoreCase(targetFile) ? "memory/USER.md" : "memory/MEMORY.md";
+        String current = readFile(ctx, rel);
+        if (current.startsWith("File not found")) current = "# " + rel + "\n";
+        String clean = note.trim();
+        if (current.toLowerCase().contains(clean.toLowerCase())) {
+            return "Already remembered in " + rel + ".";
+        }
+        String updated = current.trim() + "\n- " + clean + "\n";
+        writeFile(ctx, rel, updated);
+        return "Saved to " + rel + ": " + clean;
+    }
+
+    public static String forgetMemory(Context ctx, String keyword) {
+        if (TextUtils.isEmpty(keyword)) return "Provide a keyword to forget.";
+        int removed = 0;
+        for (String rel : new String[]{"memory/MEMORY.md", "memory/USER.md"}) {
+            String txt = readFile(ctx, rel);
+            if (txt.startsWith("File not found")) continue;
+            StringBuilder out = new StringBuilder();
+            for (String line : txt.split("\n")) {
+                if (line.startsWith("-") && line.toLowerCase().contains(keyword.toLowerCase())) {
+                    removed++;
+                } else {
+                    out.append(line).append("\n");
+                }
+            }
+            writeFile(ctx, rel, out.toString().trim() + "\n");
+        }
+        return removed > 0 ? ("Forgot " + removed + " matching memory item(s).") : "No matching memory found.";
+    }
+
+    // ---- Hermes Skills (skills/*.md) ----
+    public static List<File> listSkillFiles(Context ctx) {
+        File dir = new File(getRoot(ctx), "skills");
+        File[] arr = dir.listFiles((d, name) -> name.endsWith(".md"));
+        List<File> list = new ArrayList<>();
+        if (arr != null) {
+            list.addAll(Arrays.asList(arr));
+            Collections.sort(list, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        }
+        return list;
+    }
+
+    public static boolean isSkillEnabled(Context ctx, String fileName) {
+        SharedPreferences p = prefs(ctx);
+        if (p == null) return true;
+        String disabled = p.getString(KEY_DISABLED_SKILLS, "");
+        return !("," + disabled + ",").contains("," + fileName + ",");
+    }
+
+    public static void setSkillEnabled(Context ctx, String fileName, boolean enabled) {
+        SharedPreferences p = prefs(ctx);
+        if (p == null) return;
+        List<String> list = new ArrayList<>();
+        String cur = p.getString(KEY_DISABLED_SKILLS, "");
+        if (!cur.isEmpty()) {
+            for (String s : cur.split(",")) {
+                if (!s.isEmpty() && !s.equals(fileName)) list.add(s);
+            }
+        }
+        if (!enabled) list.add(fileName);
+        p.edit().putString(KEY_DISABLED_SKILLS, TextUtils.join(",", list)).apply();
+    }
+
+    public static String buildActiveSkillsPrompt(Context ctx) {
+        StringBuilder sb = new StringBuilder();
+        for (File f : listSkillFiles(ctx)) {
+            if (!isSkillEnabled(ctx, f.getName())) continue;
+            String txt = readTextRaw(f, 4096).trim();
+            if (!txt.isEmpty()) {
+                sb.append("\n[Skill: ").append(f.getName()).append("]\n").append(txt).append("\n");
+            }
+        }
+        return sb.toString();
+    }
+
+    // ---- Free Built-In Web Search & Page Reader + Custom Webhook Plugins ----
+    public static boolean isWebSearchEnabled(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p == null || p.getBoolean(KEY_PLUGIN_WEB_SEARCH, true);
+    }
+
+    public static void setWebSearchEnabled(Context ctx, boolean on) {
+        SharedPreferences p = prefs(ctx);
+        if (p != null) p.edit().putBoolean(KEY_PLUGIN_WEB_SEARCH, on).apply();
+    }
+
+    public static boolean isWebFetchEnabled(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p == null || p.getBoolean(KEY_PLUGIN_WEB_FETCH, true);
+    }
+
+    public static void setWebFetchEnabled(Context ctx, boolean on) {
+        SharedPreferences p = prefs(ctx);
+        if (p != null) p.edit().putBoolean(KEY_PLUGIN_WEB_FETCH, on).apply();
+    }
+
+    public static String webSearch(String query) {
+        if (TextUtils.isEmpty(query)) return "Empty query.";
+        StringBuilder out = new StringBuilder();
+        try {
+            String urlStr = "https://html.duckduckgo.com/html/?q=" + URLEncoder.encode(query.trim(), "UTF-8");
+            HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(12000);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36");
+            String html = readStream(conn.getInputStream(), 131_072);
+            Pattern p = Pattern.compile("class=\"result__a\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>", Pattern.DOTALL);
+            Matcher m = p.matcher(html);
+            int count = 0;
+            while (m.find() && count < 6) {
+                String href = m.group(1);
+                String title = stripHtml(m.group(2));
+                if (!title.isEmpty()) {
+                    count++;
+                    out.append(count).append(". ").append(title).append("\n   ").append(cleanDdgUrl(href)).append("\n");
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+        // Fallback / enrich with Wikipedia OpenSearch (always fast & reliable)
+        if (out.length() == 0) {
+            try {
+                String wUrl = "https://en.wikipedia.org/w/api.php?action=opensearch&limit=5&format=json&search=" + URLEncoder.encode(query.trim(), "UTF-8");
+                HttpURLConnection conn = (HttpURLConnection) new URL(wUrl).openConnection();
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(10000);
+                conn.setRequestProperty("User-Agent", "AuraGram/14.0");
+                JSONArray arr = new JSONArray(readStream(conn.getInputStream(), 32_768));
+                JSONArray titles = arr.optJSONArray(1);
+                JSONArray urls = arr.optJSONArray(3);
+                if (titles != null && urls != null) {
+                    for (int i = 0; i < titles.length(); i++) {
+                        out.append(i + 1).append(". ").append(titles.optString(i)).append("\n   ").append(urls.optString(i)).append("\n");
+                    }
+                }
+            } catch (Throwable e) {
+                return "Web search error: " + e.getMessage();
+            }
+        }
+        return out.length() > 0 ? out.toString().trim() : "No search results found for: " + query;
+    }
+
+    public static String webFetch(String urlStr) {
+        if (TextUtils.isEmpty(urlStr)) return "Empty URL.";
+        try {
+            HttpURLConnection conn = (HttpURLConnection) new URL(urlStr.trim()).openConnection();
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36");
+            int code = conn.getResponseCode();
+            String raw = readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 98_304);
+            String clean = stripHtml(raw);
+            if (clean.length() > 10_000) clean = clean.substring(0, 10_000) + "\n... [truncated]";
+            return "[HTTP " + code + "]\n" + clean;
+        } catch (Throwable e) {
+            return "Fetch failed: " + e.getMessage();
+        }
+    }
+
+    private static String cleanDdgUrl(String href) {
+        try {
+            int idx = href.indexOf("uddg=");
+            if (idx >= 0) {
+                String enc = href.substring(idx + 5);
+                int amp = enc.indexOf('&');
+                if (amp > 0) enc = enc.substring(0, amp);
+                return java.net.URLDecoder.decode(enc, "UTF-8");
+            }
+        } catch (Throwable ignore) {
+        }
+        return href;
+    }
+
+    private static String stripHtml(String html) {
+        if (html == null) return "";
+        String s = html.replaceAll("(?is)<script[^>]*>.*?</script>", " ")
+                .replaceAll("(?is)<style[^>]*>.*?</style>", " ")
+                .replaceAll("(?s)<[^>]+>", " ")
+                .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ");
+        return s.replaceAll("[ \\t\\r]+", " ").replaceAll("\\n{3,}", "\n\n").trim();
+    }
+
+    public static synchronized List<CustomPlugin> loadCustomPlugins(Context ctx) {
+        List<CustomPlugin> list = new ArrayList<>();
+        SharedPreferences p = prefs(ctx);
+        if (p == null) return list;
+        try {
+            JSONArray arr = new JSONArray(p.getString(KEY_CUSTOM_PLUGINS, "[]"));
+            for (int i = 0; i < arr.length(); i++) list.add(CustomPlugin.fromJson(arr.getJSONObject(i)));
+        } catch (Throwable ignore) {
+        }
+        return list;
+    }
+
+    public static synchronized void saveCustomPlugins(Context ctx, List<CustomPlugin> list) {
+        SharedPreferences p = prefs(ctx);
+        if (p == null) return;
+        try {
+            JSONArray arr = new JSONArray();
+            for (CustomPlugin cp : list) arr.put(cp.toJson());
+            p.edit().putString(KEY_CUSTOM_PLUGINS, arr.toString()).apply();
+        } catch (Throwable ignore) {
+        }
+    }
+
+    public static String runCustomPlugin(Context ctx, String pluginName, JSONObject args) {
+        for (CustomPlugin cp : loadCustomPlugins(ctx)) {
+            if (!cp.enabled) continue;
+            if (cp.name.equalsIgnoreCase(pluginName) || AuraMcpClient.sanitize(cp.name).equalsIgnoreCase(pluginName)) {
+                try {
+                    String q = args != null ? args.optString("query", args.optString("input", "")) : "";
+                    String u = cp.url.replace("{{query}}", URLEncoder.encode(q, "UTF-8"));
+                    HttpURLConnection conn = (HttpURLConnection) new URL(u).openConnection();
+                    conn.setConnectTimeout(10000);
+                    conn.setReadTimeout(20000);
+                    if ("POST".equalsIgnoreCase(cp.method)) {
+                        conn.setRequestMethod("POST");
+                        conn.setDoOutput(true);
+                        conn.setRequestProperty("Content-Type", "application/json");
+                        try (OutputStream os = conn.getOutputStream()) {
+                            os.write((args != null ? args.toString() : "{}").getBytes(StandardCharsets.UTF_8));
+                        }
+                    } else {
+                        conn.setRequestMethod("GET");
+                    }
+                    int code = conn.getResponseCode();
+                    return "[Plugin " + cp.name + " HTTP " + code + "]\n" + readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 32_768);
+                } catch (Throwable e) {
+                    return "Plugin error: " + e.getMessage();
+                }
+            }
+        }
+        return "Custom plugin not found: " + pluginName;
+    }
+
+    // ---- Antigravity / OpenCode Project Workspaces ----
+    public static String getActiveWorkspace(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        String ws = p != null ? p.getString(KEY_ACTIVE_WORKSPACE, DEFAULT_WORKSPACE) : DEFAULT_WORKSPACE;
+        return TextUtils.isEmpty(ws) ? DEFAULT_WORKSPACE : ws;
+    }
+
+    public static void setActiveWorkspace(Context ctx, String name) {
+        String clean = sanitizeWorkspaceName(name);
+        SharedPreferences p = prefs(ctx);
+        if (p != null) p.edit().putString(KEY_ACTIVE_WORKSPACE, clean).apply();
+        getWorkspaceSessionsDir(ctx, clean);
+    }
+
+    public static String sanitizeWorkspaceName(String name) {
+        if (TextUtils.isEmpty(name)) return DEFAULT_WORKSPACE;
+        String clean = name.trim().toLowerCase().replaceAll("[^a-z0-9_-]+", "-").replaceAll("^-+|-+$", "");
+        return clean.isEmpty() ? DEFAULT_WORKSPACE : clean;
+    }
+
+    public static List<String> listWorkspaces(Context ctx) {
+        List<String> out = new ArrayList<>();
+        out.add(DEFAULT_WORKSPACE);
+        File projDir = new File(getRoot(ctx), "projects");
+        File[] kids = projDir.listFiles();
+        if (kids != null) {
+            Arrays.sort(kids, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+            for (File f : kids) {
+                if (f.isDirectory() && !f.getName().startsWith(".") && !DEFAULT_WORKSPACE.equals(f.getName())) {
+                    out.add(f.getName());
+                }
+            }
+        }
+        String active = getActiveWorkspace(ctx);
+        if (!out.contains(active)) out.add(active);
+        return out;
+    }
+
+    public static File getWorkspaceSessionsDir(Context ctx, String workspace) {
+        String clean = sanitizeWorkspaceName(workspace);
+        File dir = DEFAULT_WORKSPACE.equals(clean)
+                ? new File(getRoot(ctx), "sessions")
+                : new File(new File(new File(getRoot(ctx), "projects"), clean), ".sessions");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    public static String readWorkspaceMemory(Context ctx, String workspace) {
+        String clean = sanitizeWorkspaceName(workspace);
+        String globalUser = readFile(ctx, "memory/USER.md");
+        String projMemRel = DEFAULT_WORKSPACE.equals(clean) ? "memory/MEMORY.md" : ("projects/" + clean + "/MEMORY.md");
+        String projMem = readFile(ctx, projMemRel);
+        if (projMem.startsWith("File not found")) projMem = "(no project memory yet for " + clean + ")";
+        return "=== Workspace [" + clean + "] MEMORY.md ===\n" + projMem + "\n\n=== Global USER.md ===\n" + globalUser;
+    }
+
+    public static String appendWorkspaceMemory(Context ctx, String workspace, String targetFile, String note) {
+        if ("USER.md".equalsIgnoreCase(targetFile)) {
+            return appendMemory(ctx, "USER.md", note);
+        }
+        String clean = sanitizeWorkspaceName(workspace);
+        if (DEFAULT_WORKSPACE.equals(clean)) {
+            return appendMemory(ctx, "MEMORY.md", note);
+        }
+        String rel = "projects/" + clean + "/MEMORY.md";
+        String current = readFile(ctx, rel);
+        if (current.startsWith("File not found")) current = "# Project Memory (" + clean + ")\n";
+        String trimmed = note != null ? note.trim() : "";
+        if (trimmed.isEmpty()) return "Empty note.";
+        if (current.toLowerCase().contains(trimmed.toLowerCase())) return "Already remembered in " + rel + ".";
+        writeFile(ctx, rel, current.trim() + "\n- " + trimmed + "\n");
+        return "Saved to " + rel + ": " + trimmed;
+    }
+
+    // ---- Projects (Mini Apps & Websites) ----
+    public static List<File> listProjects(Context ctx) {
+        File dir = new File(getRoot(ctx), "projects");
+        File[] arr = dir.listFiles();
+        List<File> list = new ArrayList<>();
+        if (arr != null) {
+            for (File f : arr) {
+                if (f.isDirectory() && new File(f, "index.html").exists()) {
+                    list.add(f);
+                } else if (f.isFile() && f.getName().endsWith(".html")) {
+                    list.add(f);
+                }
+            }
+            Collections.sort(list, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        }
+        return list;
+    }
+
+    // ---- Scheduled Hermes /loop Automations ----
+    public static synchronized List<LoopTask> loadLoops(Context ctx) {
+        List<LoopTask> list = new ArrayList<>();
+        SharedPreferences p = prefs(ctx);
+        if (p == null) return list;
+        try {
+            JSONArray arr = new JSONArray(p.getString(KEY_LOOPS, "[]"));
+            for (int i = 0; i < arr.length(); i++) list.add(LoopTask.fromJson(arr.getJSONObject(i)));
+        } catch (Throwable ignore) {
+        }
+        return list;
+    }
+
+    public static synchronized void saveLoops(Context ctx, List<LoopTask> list) {
+        SharedPreferences p = prefs(ctx);
+        if (p == null) return;
+        try {
+            JSONArray arr = new JSONArray();
+            for (LoopTask t : list) arr.put(t.toJson());
+            p.edit().putString(KEY_LOOPS, arr.toString()).apply();
+        } catch (Throwable ignore) {
+        }
+    }
+
+    public static long computeWorkspaceSize(Context ctx) {
+        return dirSize(getRoot(ctx));
+    }
+
+    private static long dirSize(File f) {
+        if (f == null || !f.exists()) return 0;
+        if (f.isFile()) return f.length();
+        long sum = 0;
+        File[] kids = f.listFiles();
+        if (kids != null) {
+            for (File k : kids) sum += dirSize(k);
+        }
+        return sum;
+    }
+
+    private static void deleteRecursive(File f) {
+        if (f.isDirectory()) {
+            File[] kids = f.listFiles();
+            if (kids != null) {
+                for (File k : kids) deleteRecursive(k);
+            }
+        }
+        f.delete();
+    }
+
+    public static String readTextRaw(File f, int maxChars) {
+        try (FileInputStream fis = new FileInputStream(f);
+             BufferedReader br = new BufferedReader(new InputStreamReader(fis, StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            char[] buf = new char[4096];
+            int n;
+            while ((n = br.read(buf)) > 0 && sb.length() < maxChars) {
+                sb.append(buf, 0, Math.min(n, maxChars - sb.length()));
+            }
+            return sb.toString();
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    public static void writeTextRaw(File f, String content) {
+        try {
+            if (f.getParentFile() != null) f.getParentFile().mkdirs();
+            try (FileOutputStream fos = new FileOutputStream(f)) {
+                fos.write((content != null ? content : "").getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
+    private static String readStream(InputStream is, int maxChars) {
+        if (is == null) return "";
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            char[] buf = new char[4096];
+            int n;
+            while ((n = br.read(buf)) > 0 && sb.length() < maxChars) {
+                sb.append(buf, 0, Math.min(n, maxChars - sb.length()));
+            }
+            return sb.toString();
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+}

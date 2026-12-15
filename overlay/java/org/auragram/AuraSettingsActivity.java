@@ -43,6 +43,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
     private static final int RC_IMPORT_ZIP = 9511;
 
     private static final int ID_GENERAL = 1;
+    private static final int ID_AI_SETTINGS = 11;
     private static final int ID_VAULT = 2;
     private static final int ID_CACHE = 3;
     private static final int ID_PRIVACY_PERF = 4;
@@ -138,6 +139,8 @@ public class AuraSettingsActivity extends AuraBaseFragment {
 
         // Card 1: Core categories with crisp custom 24dp monochrome outline icons
         items.add(UItem.asButton(ID_GENERAL, R.drawable.aura_ic_general, "General"));
+        int aiKeys = ctx != null ? AuraAiKeyRouter.getEnabledCount(ctx) : 0;
+        items.add(UItem.asButton(ID_AI_SETTINGS, R.drawable.aura_ic_ai, "Aura AI", aiKeys > 0 ? (aiKeys + " key(s)") : "Setup"));
         items.add(UItem.asButton(ID_VAULT, R.drawable.aura_ic_vault, "Account Vault", totalAccounts + " accounts"));
         items.add(UItem.asButton(ID_CACHE, R.drawable.msg_clear, "Cache & Auto-Clean", AuraConfig.globalCacheLimitMb > 0 ? AuraConfig.globalCacheLimitMb + " MB" : "Off"));
         items.add(UItem.asButton(ID_PRIVACY_PERF, R.drawable.msg_secret, "Privacy & Performance"));
@@ -160,6 +163,9 @@ public class AuraSettingsActivity extends AuraBaseFragment {
         switch (item.id) {
             case ID_GENERAL:
                 presentFragment(new AuraGeneralSettingsActivity());
+                break;
+            case ID_AI_SETTINGS:
+                presentFragment(new AuraAiSettingsActivity());
                 break;
             case ID_VAULT:
                 presentFragment(new AuraAccountVaultActivity());

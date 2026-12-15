@@ -162,6 +162,7 @@ new_after_lang = '''        items.add(SettingCell.Factory.of(10, IconBackgroundC
 
         int vaultTotal = org.auragram.AuraVaultManager.loadAccounts(getParentActivity() != null ? getParentActivity() : ApplicationLoader.applicationContext).size();
         items.add(SettingCell.Factory.of(903, 0xFF65CAFF, 0xFF1569CF, R.drawable.aura_ic_general, "AuraGram Settings"));
+        items.add(SettingCell.Factory.of(904, 0xFF5B9BFF, 0xFF2563EB, R.drawable.aura_ic_ai, "Aura AI Settings"));
         items.add(SettingCell.Factory.of(901, IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom, R.drawable.aura_ic_vault, "Account Vault", null, vaultTotal > 0 ? String.valueOf(vaultTotal) : null));
         items.add(UItem.asShadow(null));
 
@@ -177,9 +178,15 @@ s = s.replace(anchor_lang, new_after_lang, 1)
 
 old_sa_click = '''            case 903:
                 presentSettingFragment(new org.auragram.AuraSettingsActivity());
+                break;
+            case 904:
+                presentSettingFragment(new org.auragram.AuraAiSettingsActivity());
                 break;'''
 new_sa_click = '''            case 903:
                 presentSettingFragment(new org.auragram.AuraSettingsActivity());
+                break;
+            case 904:
+                presentSettingFragment(new org.auragram.AuraAiSettingsActivity());
                 break;
             case 910: {
                 Bundle args = new Bundle();
@@ -371,6 +378,8 @@ new_dt_run = '''            int auraDt = org.auragram.AuraConfig.doubleTapAction
                     BulletinFactory.of(ChatActivity.this).createSimpleBulletin(R.raw.contact_check, "Saved to Saved Messages").show();
                 } else if (auraDt == 5) {
                     processSelectedOption(OPTION_FORWARD);
+                } else if (auraDt == 7) {
+                    processSelectedOption(909);
                 }
                 return;
             }
@@ -418,17 +427,266 @@ assert old_nc in s, "NotificationsController isSilentMessage hook not found"
 with open(nc, "w", encoding="utf-8") as f:
     f.write(s.replace(old_nc, new_nc, 1))
 
-# 15. Upgrade MainTabsActivity long-press Profile account switcher icon to custom aura_ic_vault
+# 15. Upgrade MainTabsActivity: custom aura_ic_vault + Aura AI bottom tab replacing Contacts (zero red ! badge, News-safe)
 mta = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/MainTabsActivity.java")
 with open(mta, "r", encoding="utf-8") as f:
     s = f.read()
 old_mta = 'o.add(R.drawable.msg_groups, "Account Vault (100+)", () -> presentFragment(new org.auragram.AuraAccountVaultActivity()));'
 new_mta = 'o.add(R.drawable.aura_ic_vault, "Account Vault", () -> presentFragment(new org.auragram.AuraAccountVaultActivity()));'
 assert old_mta in s, "MainTabsActivity vault switcher hook not found"
-with open(mta, "w", encoding="utf-8") as f:
-    f.write(s.replace(old_mta, new_mta, 1))
+s = s.replace(old_mta, new_mta, 1)
 
-print("Applied AuraGram Firebase + v13 zero-lag 100+ vault + all verified bug fixes cleanly!")
+old_news_init = "        newsTabShown = getMessagesController().newsFeedAllowed();"
+new_news_init = "        newsTabShown = !org.auragram.AuraConfig.showAiBottomTab && getMessagesController().newsFeedAllowed();"
+assert old_news_init in s, "MainTabsActivity newsTabShown init hook not found"
+s = s.replace(old_news_init, new_news_init, 1)
+
+old_contacts_tab = "        tabs[INDEX_CONTACTS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CONTACTS, R.string.MainTabsContacts);"
+new_contacts_tab = """        tabs[INDEX_CONTACTS] = org.auragram.AuraConfig.showAiBottomTab
+            ? GlassTabView.createCustomMainTab(context, resourceProvider, R.drawable.aura_ic_ai, "Aura AI")
+            : GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CONTACTS, R.string.MainTabsContacts);"""
+assert old_contacts_tab in s, "MainTabsActivity contacts tab hook not found"
+s = s.replace(old_contacts_tab, new_contacts_tab, 1)
+
+old_contacts_badge = """        if (newsTabShown) {
+            tabs[INDEX_CONTACTS].setCounter(null, true, false);
+            return;
+        }"""
+new_contacts_badge = """        if (newsTabShown || org.auragram.AuraConfig.showAiBottomTab) {
+            tabs[INDEX_CONTACTS].setCounter(null, true, false);
+            return;
+        }"""
+assert old_contacts_badge in s, "MainTabsActivity contacts badge hook not found"
+s = s.replace(old_contacts_badge, new_contacts_badge, 1)
+
+old_contacts_frag = """            Bundle args = new Bundle();
+            args.putBoolean("needPhonebook", true);
+            args.putBoolean("needFinishFragment", false);
+            args.putBoolean("hasMainTabs", true);
+            return new ContactsActivity(args);"""
+new_contacts_frag = """            if (org.auragram.AuraConfig.showAiBottomTab) {
+                Bundle args = new Bundle();
+                args.putBoolean("hasMainTabs", true);
+                org.auragram.AuraAiChatFragment aiFrag = new org.auragram.AuraAiChatFragment(args);
+                aiFrag.setParentTabsActivity(this);
+                return aiFrag;
+            }
+            Bundle args = new Bundle();
+            args.putBoolean("needPhonebook", true);
+            args.putBoolean("needFinishFragment", false);
+            args.putBoolean("hasMainTabs", true);
+            return new ContactsActivity(args);"""
+assert old_contacts_frag in s, "MainTabsActivity contacts fragment hook not found"
+s = s.replace(old_contacts_frag, new_contacts_frag, 1)
+
+with open(mta, "w", encoding="utf-8") as f:
+    f.write(s)
+
+# 16. Add GlassTabView.createCustomMainTab for crisp monochrome Aura AI icon in floating glass bottom bar
+gtv = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/Components/glass/GlassTabView.java")
+with open(gtv, "r", encoding="utf-8") as f:
+    s = f.read()
+old_gtv = """        tab.applyColors();
+        return tab;
+    }
+
+    public static GlassTabView createAvatar("""
+new_gtv = """        tab.applyColors();
+        return tab;
+    }
+
+    public static GlassTabView createCustomMainTab(Context context, Theme.ResourcesProvider resourcesProvider, int drawableRes, String label) {
+        GlassTabView tab = new GlassTabView(context);
+        tab.resourcesProvider = resourcesProvider;
+        tab.textView.setText(label);
+        tab.imageView.setImageResource(drawableRes);
+        tab.imageView.setLayoutParams(LayoutHelper.createFrame(24, 24, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 4, 0, 0));
+        tab.colorDefault = Theme.getColor(Theme.key_glass_tabUnselected, resourcesProvider);
+        tab.colorSelected = Theme.getColor(Theme.key_glass_tabSelected, resourcesProvider);
+        tab.colorSelectedText = Theme.getColor(Theme.key_glass_tabSelectedText, resourcesProvider);
+        tab.applyColors();
+        return tab;
+    }
+
+    public static GlassTabView createAvatar("""
+assert old_gtv in s, "GlassTabView hook not found"
+with open(gtv, "w", encoding="utf-8") as f:
+    f.write(s.replace(old_gtv, new_gtv, 1))
+
+# 17. Brand Home Screen top-left header cleanly as "AuraGram" in Telegram blue
+with open(da, "r", encoding="utf-8") as f:
+    s = f.read()
+old_da_logo = """                SpannableStringBuilder ssb = new SpannableStringBuilder(getString(R.string.AppName));
+                ssb.setSpan(new ImageSpan(logoDrawable), 0, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                actionBar.setTitle(ssb, statusDrawable);"""
+new_da_logo = """                SpannableStringBuilder ssb = new SpannableStringBuilder("AuraGram");
+                ssb.setSpan(new android.text.style.ForegroundColorSpan(getThemedColor(Theme.key_telegram_color_dialogsLogo)), 0, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                actionBar.setTitle(ssb, statusDrawable);"""
+assert old_da_logo in s, "DialogsActivity AuraGram logo hook not found"
+with open(da, "w", encoding="utf-8") as f:
+    f.write(s.replace(old_da_logo, new_da_logo, 1))
+
+# 18. Unlock On-Device Speech-to-Text (tinyasr) & Save Restricted Media in MessagesController.java
+with open(mc, "r", encoding="utf-8") as f:
+    s = f.read()
+old_stt = """    public boolean speechToTextAllowed() {
+        final String v = config.speechToText.get();"""
+new_stt = """    public boolean speechToTextAllowed() {
+        if (org.auragram.AuraConfig.unlockLocalStt) return true;
+        final String v = config.speechToText.get();"""
+assert old_stt in s, "MessagesController speechToTextAllowed hook not found"
+s = s.replace(old_stt, new_stt, 1)
+
+old_nf1 = """    public boolean isChatNoForwards(TLRPC.Chat chat) {
+        if (chat == null) {
+            return false;
+        }"""
+new_nf1 = """    public boolean isChatNoForwards(TLRPC.Chat chat) {
+        if (org.auragram.AuraConfig.allowSaveRestrictedMedia || chat == null) {
+            return false;
+        }"""
+assert old_nf1 in s, "MessagesController isChatNoForwards hook not found"
+s = s.replace(old_nf1, new_nf1, 1)
+
+old_nf2 = """    public boolean isPeerNoForwards(long dialogId) {
+        return dialogId > 0 ? isUserNoForwards(dialogId) : isChatNoForwards(-dialogId);
+    }"""
+new_nf2 = """    public boolean isPeerNoForwards(long dialogId) {
+        if (org.auragram.AuraConfig.allowSaveRestrictedMedia) return false;
+        return dialogId > 0 ? isUserNoForwards(dialogId) : isChatNoForwards(-dialogId);
+    }"""
+assert old_nf2 in s, "MessagesController isPeerNoForwards hook not found"
+s = s.replace(old_nf2, new_nf2, 1)
+with open(mc, "w", encoding="utf-8") as f:
+    f.write(s)
+
+# 19. Fix FileLoader Bug #1: scope per-account cache strictly to FileLoader.currentAccount (never mix Slot 0 & Slot 1!)
+fl = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java")
+with open(fl, "r", encoding="utf-8") as f:
+    s = f.read()
+old_fl = """    public static File getDirectory(int type) {"""
+new_fl = """    public File getAccountDirectory(int type) {
+        File isolated = org.auragram.AuraCacheManager.getIsolatedDirectory(ApplicationLoader.applicationContext, currentAccount, type);
+        return isolated != null ? isolated : getDirectory(type);
+    }
+
+    public static File getDirectory(int type) {"""
+assert old_fl in s, "FileLoader getDirectory hook not found"
+s = s.replace(old_fl, new_fl, 1)
+# Replace instance-level getDirectory(...) calls inside FileLoader (after static helpers)
+split_idx = s.find("public File getPathToMessage(")
+if split_idx > 0:
+    s = s[:split_idx] + s[split_idx:].replace("getDirectory(", "getAccountDirectory(")
+with open(fl, "w", encoding="utf-8") as f:
+    f.write(s)
+
+# 20. Mini App Power Tools: capture full #tgWebAppData URL + platform override in BotWebViewContainer & add 1-tap 3-dot menu tools in BotWebViewSheet
+bwc = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/web/BotWebViewContainer.java")
+with open(bwc, "r", encoding="utf-8") as f:
+    s = f.read()
+old_bwc = """    public void loadUrl(int currentAccount, String url, boolean sameOrigin) {
+        this.currentAccount = currentAccount;"""
+new_bwc = """    public void loadUrl(int currentAccount, String url, boolean sameOrigin) {
+        this.currentAccount = currentAccount;
+        url = org.auragram.AuraWebAppHelper.applyPlatformOverride(url);
+        org.auragram.AuraWebAppHelper.recordWebAppUrl(botUser != null ? botUser.first_name : "Mini App", url);
+        final String auraFinalUrl = url;"""
+assert old_bwc in s, "BotWebViewContainer loadUrl hook not found"
+s = s.replace(old_bwc, new_bwc, 1)
+s = s.replace("mUrl = url;\n            checkCreateWebView();\n            if (webView != null) {\n                webView.onResume();\n                webView.loadUrl(url);",
+              "mUrl = auraFinalUrl;\n            checkCreateWebView();\n            if (webView != null) {\n                webView.onResume();\n                webView.loadUrl(auraFinalUrl);", 1)
+with open(bwc, "w", encoding="utf-8") as f:
+    f.write(s)
+
+bws = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/bots/BotWebViewSheet.java")
+with open(bws, "r", encoding="utf-8") as f:
+    s = f.read()
+old_bws_menu = """                webViewContainer.reload();
+            })"""
+new_bws_menu = """                webViewContainer.reload();
+            })
+            .add(R.drawable.msg_link2, "Copy WebApp URL", () -> {
+                String u = webViewContainer != null && !android.text.TextUtils.isEmpty(webViewContainer.getUrl()) ? webViewContainer.getUrl() : org.auragram.AuraWebAppHelper.getLastCapturedUrl();
+                org.auragram.AuraWebAppHelper.copyToClipboard(getContext(), "WebApp URL", u);
+                android.widget.Toast.makeText(getContext(), !android.text.TextUtils.isEmpty(u) ? "Copied full WebApp URL" : "No URL captured yet", android.widget.Toast.LENGTH_SHORT).show();
+            })
+            .add(R.drawable.msg_copy, "Copy tgWebAppData", () -> {
+                String u = webViewContainer != null && !android.text.TextUtils.isEmpty(webViewContainer.getUrl()) ? webViewContainer.getUrl() : org.auragram.AuraWebAppHelper.getLastCapturedUrl();
+                String data = org.auragram.AuraWebAppHelper.extractTgWebAppData(u);
+                if (!android.text.TextUtils.isEmpty(data)) {
+                    org.auragram.AuraWebAppHelper.copyToClipboard(getContext(), "tgWebAppData", data);
+                    android.widget.Toast.makeText(getContext(), "Copied tgWebAppData", android.widget.Toast.LENGTH_SHORT).show();
+                } else {
+                    android.widget.Toast.makeText(getContext(), "No tgWebAppData in this URL", android.widget.Toast.LENGTH_SHORT).show();
+                }
+            })
+            .add(R.drawable.msg_openin, "Open in Browser", () -> {
+                String u = webViewContainer != null && !android.text.TextUtils.isEmpty(webViewContainer.getUrl()) ? webViewContainer.getUrl() : org.auragram.AuraWebAppHelper.getLastCapturedUrl();
+                if (!android.text.TextUtils.isEmpty(u)) {
+                    Browser.openUrl(getContext(), u);
+                }
+            })
+            .add(R.drawable.msg_clear, "Clear Mini App Cache", () -> {
+                long freed = org.auragram.AuraWebAppHelper.clearWebViewCacheAndCookies(getContext(), true);
+                android.widget.Toast.makeText(getContext(), "Cleared Mini App cache (" + org.auragram.AuraCacheManager.formatBytes(freed) + ")", android.widget.Toast.LENGTH_SHORT).show();
+            })
+            .add(R.drawable.aura_ic_ai, "Send to Aura AI", () -> {
+                String u = webViewContainer != null && !android.text.TextUtils.isEmpty(webViewContainer.getUrl()) ? webViewContainer.getUrl() : org.auragram.AuraWebAppHelper.getLastCapturedUrl();
+                if (parentActivity instanceof LaunchActivity && !android.text.TextUtils.isEmpty(u)) {
+                    android.os.Bundle aiArgs = new android.os.Bundle();
+                    aiArgs.putString("initialPrompt", "Here is the Telegram Mini App URL I just opened:\\n" + u);
+                    ((LaunchActivity) parentActivity).presentFragment(new org.auragram.AuraAiChatFragment(aiArgs));
+                    dismiss(true);
+                }
+            })"""
+assert old_bws_menu in s, "BotWebViewSheet 3-dot menu hook not found"
+s = s.replace(old_bws_menu, new_bws_menu, 1)
+
+old_bws_close = """    public boolean onCheckDismissByUser() {
+        if (needCloseConfirmation) {"""
+new_bws_close = """    public boolean onCheckDismissByUser() {
+        if (needCloseConfirmation && !org.auragram.AuraConfig.skipMiniAppCloseConfirm) {"""
+assert old_bws_close in s, "BotWebViewSheet onCheckDismissByUser hook not found"
+s = s.replace(old_bws_close, new_bws_close, 1)
+with open(bws, "w", encoding="utf-8") as f:
+    f.write(s)
+
+# 21. Add In-Chat "Ask Aura AI" message popup menu item & handler in ChatActivity.java
+with open(ca, "r", encoding="utf-8") as f:
+    s = f.read()
+old_ca_menu = """                    items.add(LocaleController.getString(R.string.TranslateMessage));
+                    options.add(OPTION_TRANSLATE);
+                    icons.add(R.drawable.msg_translate);
+                }"""
+new_ca_menu = """                    items.add(LocaleController.getString(R.string.TranslateMessage));
+                    options.add(OPTION_TRANSLATE);
+                    icons.add(R.drawable.msg_translate);
+                    items.add("Ask Aura AI");
+                    options.add(909);
+                    icons.add(R.drawable.aura_ic_ai);
+                }"""
+assert old_ca_menu in s, "ChatActivity Ask AI menu hook not found"
+s = s.replace(old_ca_menu, new_ca_menu)
+
+old_ca_proc = """        switch (option) {
+            case OPTION_RETRY: {"""
+new_ca_proc = """        switch (option) {
+            case 909: {
+                CharSequence auraTxt = selectedObject != null ? selectedObject.getMessageTextToTranslate(selectedObjectGroup, null) : null;
+                if (auraTxt == null && selectedObject != null) auraTxt = selectedObject.messageText;
+                String prompt = (auraTxt != null && auraTxt.length() > 0)
+                    ? ("Help me with this Telegram message (summarize, explain, or draft a reply):\\n\\n" + auraTxt)
+                    : "Help me with this chat.";
+                org.auragram.AuraAiChatFragment.openWithContext(ChatActivity.this, prompt);
+                break;
+            }
+            case OPTION_RETRY: {"""
+assert old_ca_proc in s, "ChatActivity processSelectedOption Ask AI hook not found"
+s = s.replace(old_ca_proc, new_ca_proc, 1)
+with open(ca, "w", encoding="utf-8") as f:
+    f.write(s)
+
+print("Applied AuraGram v14 (Hermes/OpenCode Aura AI + Multi-Key Router + MCP + Preview Studio + Mini App 3-Dot URL Tools + 100+ Account Isolation Fixes + tinyasr STT) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

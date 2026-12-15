@@ -112,20 +112,57 @@ public class AuraPreviewActivity extends BaseFragment {
         root.setBackgroundColor(0xFFFFFFFF);
 
         FrameLayout webWrap = new FrameLayout(context);
-        webView = new WebView(context);
+        webView = new WebView(context) {
+            @Override
+            public void onPause() {
+                if (AuraConfig.miniAppBackgroundKeepAlive) return;
+                super.onPause();
+            }
+
+            @Override
+            public void pauseTimers() {
+                if (AuraConfig.miniAppBackgroundKeepAlive) return;
+                super.pauseTimers();
+            }
+
+            @Override
+            protected void onWindowVisibilityChanged(int visibility) {
+                if (AuraConfig.miniAppBackgroundKeepAlive && visibility != View.VISIBLE) {
+                    super.onWindowVisibilityChanged(View.VISIBLE);
+                    return;
+                }
+                super.onWindowVisibilityChanged(visibility);
+            }
+
+            @Override
+            public void onWindowFocusChanged(boolean hasWindowFocus) {
+                if (AuraConfig.miniAppBackgroundKeepAlive && !hasWindowFocus) {
+                    super.onWindowFocusChanged(true);
+                    return;
+                }
+                super.onWindowFocusChanged(hasWindowFocus);
+            }
+        };
         WebSettings ws = webView.getSettings();
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
         ws.setAllowFileAccess(true);
         ws.setAllowFileAccessFromFileURLs(true);
         ws.setDatabaseEnabled(true);
+        ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        if (AuraConfig.miniAppBackgroundKeepAlive) {
+            AuraBackgroundService.setMiniAppActive(context, true);
+        }
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 injectTelegramWebAppShim(view);
+                if (AuraConfig.miniAppBackgroundKeepAlive) {
+                    view.evaluateJavascript(AuraWebAppHelper.ANTI_PAUSE_JS, null);
+                }
             }
         });
 
@@ -338,6 +375,7 @@ public class AuraPreviewActivity extends BaseFragment {
     @Override
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
+        AuraBackgroundService.setMiniAppActive(getParentActivity(), false);
         if (webView != null) {
             try {
                 webView.loadUrl("about:blank");

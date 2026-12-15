@@ -36,6 +36,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
     private static final int ID_TOKEN = 9;
     private static final int ID_REGEN_TOKEN = 10;
     private static final int ID_VIEW_LOG = 11;
+    private static final int ID_TEST_CF = 12;
 
     @Override
     protected CharSequence getTitle() {
@@ -62,13 +63,14 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
         items.add(UItem.asHeader("Cloudflare Global MCP"));
         items.add(UItem.asButtonCheck(ID_ENABLE_CF, "Cloudflare Relay", "4G/5G anywhere, zero PC script.").setChecked(AuraRemoteControl.isCloudflareEnabled(ctx)));
         items.add(UItem.asButton(ID_CF_URL, "Worker URL", "Edit"));
-        items.add(UItem.asButton(ID_COPY_CF_CONFIG, R.drawable.msg_copy, "Copy Antigravity MCP Config", "Cloudflare"));
+        items.add(UItem.asButton(ID_COPY_CF_CONFIG, R.drawable.msg_copy, "Copy Cloudflare MCP", "JSON"));
+        items.add(UItem.asButton(ID_TEST_CF, R.drawable.aura_ic_cloud, "Test Connection", "Ping"));
         items.add(UItem.asShadow("Live Global Endpoint:\n" + AuraRemoteControl.getCloudflareUrl(ctx) + "/mcp"));
 
         // 3. Local Wi-Fi / ADB MCP Server
         items.add(UItem.asHeader("Local Wi-Fi / ADB MCP"));
         items.add(UItem.asButtonCheck(ID_ENABLE_LOCAL, "Local MCP Server", "Port " + AuraRemoteControl.LOCAL_PORT + " (<10 ms).").setChecked(AuraRemoteControl.isLocalEnabled(ctx)));
-        items.add(UItem.asButton(ID_COPY_LOCAL_CONFIG, R.drawable.msg_copy, "Copy Local MCP Config", AuraRemoteControl.getLocalIpAddress()));
+        items.add(UItem.asButton(ID_COPY_LOCAL_CONFIG, R.drawable.msg_copy, "Copy Local MCP", AuraRemoteControl.getLocalIpAddress()));
         items.add(UItem.asShadow("Local Endpoint: http://" + AuraRemoteControl.getLocalIpAddress() + ":" + AuraRemoteControl.LOCAL_PORT + "/mcp"));
 
         // 4. Security Token & Live Activity Log
@@ -98,7 +100,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
             case ID_PERMISSION: {
                 ItemOptions o = ItemOptions.makeOptions(this, view);
                 boolean full = AuraRemoteControl.isFullControl(ctx);
-                o.addChecked(full, "Full Control (All 32 Tools)", () -> {
+                o.addChecked(full, "Full Control (All 44 Tools)", () -> {
                     AuraRemoteControl.setFullControl(ctx, true);
                     listView.adapter.update(true);
                 });
@@ -126,6 +128,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
             }
             case ID_ENABLE_CF:
                 AuraRemoteControl.setCloudflareEnabled(ctx, !AuraRemoteControl.isCloudflareEnabled(ctx));
+                AuraRemoteControl.restartIfRunning(ctx);
                 listView.adapter.update(true);
                 break;
             case ID_CF_URL: {
@@ -137,6 +140,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 b.setView(et);
                 b.setPositiveButton("Save", (d, w) -> {
                     AuraRemoteControl.setCloudflareUrl(ctx, et.getText().toString());
+                    AuraRemoteControl.restartIfRunning(ctx);
                     listView.adapter.update(true);
                 });
                 b.setNegativeButton("Cancel", null);
@@ -147,8 +151,23 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Cloudflare MCP", AuraRemoteControl.buildMcpClientConfigJson(ctx, true));
                 Toast.makeText(ctx, "Copied Cloudflare MCP config JSON", Toast.LENGTH_LONG).show();
                 break;
+            case ID_TEST_CF:
+                Toast.makeText(ctx, "Testing Cloudflare Worker...", Toast.LENGTH_SHORT).show();
+                new Thread(() -> {
+                    String res = AuraRemoteControl.testCloudflareConnection(ctx);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (getParentActivity() == null) return;
+                        AlertDialog.Builder b = new AlertDialog.Builder(getParentActivity());
+                        b.setTitle("Cloudflare MCP Status");
+                        b.setMessage(res);
+                        b.setPositiveButton("OK", null);
+                        showDialog(b.create());
+                    });
+                }).start();
+                break;
             case ID_ENABLE_LOCAL:
                 AuraRemoteControl.setLocalEnabled(ctx, !AuraRemoteControl.isLocalEnabled(ctx));
+                AuraRemoteControl.restartIfRunning(ctx);
                 listView.adapter.update(true);
                 break;
             case ID_COPY_LOCAL_CONFIG:

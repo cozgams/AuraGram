@@ -83,7 +83,7 @@ public final class AuraAiKeyRouter {
             new ProviderPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1/chat/completions", "deepseek-chat", false, "platform.deepseek.com"),
             new ProviderPreset("huggingface", "HuggingFace", "https://router.huggingface.co/v1/chat/completions", "Qwen/Qwen2.5-72B-Instruct", false, "Free inference at huggingface.co"),
             new ProviderPreset("nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1/chat/completions", "meta/llama-3.3-70b-instruct", false, "Free credits at build.nvidia.com"),
-            new ProviderPreset("cloudflare", "Cloudflare Workers AI", "https://api.cloudflare.com/client/v4/accounts/0a9ea11bd9be8ba399d8c56be841d7a7/ai/v1/chat/completions", "@cf/meta/llama-3.3-70b-instruct-fp8-fast", false, "10,000 free neurons/day on Cloudflare"),
+            new ProviderPreset("cloudflare", "Cloudflare Free AI", "https://auragram-mcp.aaateam2.workers.dev/v1/chat/completions", "@cf/meta/llama-3.3-70b-instruct-fp8-fast", false, "Built-in 10,000 free neurons/day (zero extra key)"),
             new ProviderPreset("custom", "Custom OpenAI-Compatible", "https://api.openai.com/v1/chat/completions", "gpt-4o-mini", false, "Any OpenAI URL (Ollama, Proxy, Local)")
     };
 
@@ -297,6 +297,20 @@ public final class AuraAiKeyRouter {
         return c;
     }
 
+    public static KeyEntry buildBuiltInCloudflareEntry(Context ctx) {
+        KeyEntry e = new KeyEntry();
+        e.id = "builtin_cloudflare_free_ai";
+        e.label = "Cloudflare Free AI";
+        e.providerId = "cloudflare";
+        e.apiKey = AuraRemoteControl.getOrCreateToken(ctx);
+        e.baseUrl = AuraRemoteControl.getCloudflareUrl(ctx) + "/v1/chat/completions";
+        e.model = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+        e.isGemini = false;
+        e.enabled = true;
+        e.priority = 999;
+        return e;
+    }
+
     public static String getActiveSummary(Context ctx) {
         List<KeyEntry> keys = loadKeys(ctx);
         int enabled = 0;
@@ -308,7 +322,7 @@ public final class AuraAiKeyRouter {
             }
         }
         if (enabled == 0) {
-            return "Offline · Add free key";
+            return "Cloudflare Free AI · Llama 3.3";
         }
         if (enabled == 1) {
             return first.model + " · 1 key";
@@ -344,6 +358,8 @@ public final class AuraAiKeyRouter {
         ordered.addAll(readyPreferred);
         ordered.addAll(readyOther);
         ordered.addAll(cooling);
+        // Always include built-in free Cloudflare Workers AI (10,000 free neurons/day) as zero-key default / fallback
+        ordered.add(buildBuiltInCloudflareEntry(ctx));
         return ordered;
     }
 

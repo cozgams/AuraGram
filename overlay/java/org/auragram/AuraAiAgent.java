@@ -11,12 +11,16 @@ import android.text.TextUtils;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.browser.Browser;
+import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.LaunchActivity;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -557,12 +561,19 @@ public final class AuraAiAgent {
             sb.append("- tg_read_messages {dialogId:number, limit?:number}\n");
             sb.append("- tg_search_messages {query:string}\n");
             sb.append("- tg_send_message {dialogId:number, text:string}\n");
+            sb.append("- tg_edit_message {dialogId:number, messageId:number, text:string}\n");
+            sb.append("- tg_delete_message {dialogId:number, messageId:number, forEveryone?:boolean}\n");
+            sb.append("- tg_forward_message {fromDialogId:number, toDialogId:number, messageId:number, noQuote?:boolean}\n");
+            sb.append("- tg_pin_message {dialogId:number, messageId:number, unpin?:boolean, silent?:boolean}\n");
+            sb.append("- tg_react_message {dialogId:number, messageId:number, emoticon:string}\n");
             sb.append("- tg_mark_all_read {}\n");
             sb.append("- tg_get_profile {}\n");
             sb.append("- tg_last_webapp_url {} (returns recent opened Mini App URLs & tgWebAppData)\n");
+            sb.append("- tg_open_webapp {botUsernameOrUrl:string}\n");
             sb.append("- aura_get_settings {}\n");
             sb.append("- aura_set_setting {key:string, value:boolean|number|string}\n");
             sb.append("- aura_vault_list {group?:string}\n");
+            sb.append("- aura_vault_switch {accountId:string, targetSlot?:number}\n");
             sb.append("- aura_vault_note {accountId:string, note:string, group?:string}\n");
             sb.append("- aura_clean_cache {cleanNow?:boolean}\n");
             sb.append("- aura_cloud_sync {}\n");
@@ -633,10 +644,15 @@ public final class AuraAiAgent {
     }
 
     private static boolean isMutatingTool(String name) {
-        return "tg_send_message".equals(name) || "tg_mark_all_read".equals(name)
+        return "tg_send_message".equals(name) || "tg_edit_message".equals(name)
+                || "tg_delete_message".equals(name) || "tg_forward_message".equals(name)
+                || "tg_pin_message".equals(name) || "tg_react_message".equals(name)
+                || "tg_mark_all_read".equals(name) || "tg_open_webapp".equals(name)
                 || "aura_set_setting".equals(name) || "aura_clean_cache".equals(name)
+                || "aura_vault_switch".equals(name) || "aura_vault_note".equals(name)
                 || "file_write".equals(name) || "file_edit".equals(name) || "file_delete".equals(name)
-                || "shell_exec".equals(name) || "skill_save".equals(name) || "skill_delete".equals(name);
+                || "shell_exec".equals(name) || "skill_save".equals(name) || "skill_delete".equals(name)
+                || "loop_create".equals(name) || "loop_delete".equals(name);
     }
 
     private static boolean isApprovalRequiredTool(String name) {
@@ -679,12 +695,24 @@ public final class AuraAiAgent {
                     return new ToolOutcome(toolSearchDialogs(ctx, account, args.optString("query", "")), "", "");
                 case "tg_send_message":
                     return new ToolOutcome(toolSendMessage(account, args.optLong("dialogId", 0), args.optString("text", "")), "", "");
+                case "tg_edit_message":
+                    return new ToolOutcome(toolEditMessage(account, args.optLong("dialogId", 0), args.optInt("messageId", 0), args.optString("text", "")), "", "");
+                case "tg_delete_message":
+                    return new ToolOutcome(toolDeleteMessage(account, args.optLong("dialogId", 0), args.optInt("messageId", 0), args.optBoolean("forEveryone", true)), "", "");
+                case "tg_forward_message":
+                    return new ToolOutcome(toolForwardMessage(account, args.optLong("fromDialogId", 0), args.optLong("toDialogId", 0), args.optInt("messageId", 0), args.optBoolean("noQuote", false)), "", "");
+                case "tg_pin_message":
+                    return new ToolOutcome(toolPinMessage(account, args.optLong("dialogId", 0), args.optInt("messageId", 0), args.optBoolean("unpin", false), args.optBoolean("silent", true)), "", "");
+                case "tg_react_message":
+                    return new ToolOutcome(toolReactMessage(account, args.optLong("dialogId", 0), args.optInt("messageId", 0), args.optString("emoticon", "")), "", "");
                 case "tg_mark_all_read":
                     return new ToolOutcome(markAllDialogsRead(account), "", "");
                 case "tg_get_profile":
                     return new ToolOutcome(toolGetProfile(account), "", "");
                 case "tg_last_webapp_url":
                     return new ToolOutcome(toolLastWebAppUrls(), "", "");
+                case "tg_open_webapp":
+                    return new ToolOutcome(toolOpenWebApp(ctx, args.optString("botUsernameOrUrl", "")), "", "");
                 case "workspace_switch": {
                     String n = args.optString("name", AuraAiWorkspace.DEFAULT_WORKSPACE);
                     AuraAiWorkspace.setActiveWorkspace(ctx, n);
@@ -696,6 +724,8 @@ public final class AuraAiAgent {
                     return new ToolOutcome(toolSetSetting(args.optString("key", ""), args.opt("value")), "", "");
                 case "aura_vault_list":
                     return new ToolOutcome(toolVaultList(ctx, args.optString("group", args.optString("tag", ""))), "", "");
+                case "aura_vault_switch":
+                    return new ToolOutcome(toolVaultSwitch(ctx, args.optString("accountId", ""), args.optInt("targetSlot", 0)), "", "");
                 case "aura_vault_note":
                     return new ToolOutcome(toolVaultNote(ctx, args.optString("accountId", ""), args.optString("note", ""), args.optString("group", args.optString("tag", ""))), "", "");
                 case "aura_clean_cache":
@@ -789,10 +819,18 @@ public final class AuraAiAgent {
                     AuraAiWorkspace.saveLoops(ctx, loops);
                     return new ToolOutcome("Removed automation " + id, "", "");
                 }
-                case "mcp_call":
-                    return new ToolOutcome(AuraMcpClient.callToolSync(ctx, args.optString("server", ""), args.optString("tool", ""), args.optJSONObject("args")), "", "");
-                case "plugin_call":
-                    return new ToolOutcome(AuraAiWorkspace.runCustomPlugin(ctx, args.optString("name", ""), args.optJSONObject("args")), "", "");
+                case "mcp_call": {
+                    JSONObject ma = args.optJSONObject("args");
+                    if (ma == null) ma = args.optJSONObject("arguments");
+                    return new ToolOutcome(AuraMcpClient.callToolSync(ctx, args.optString("server", ""), args.optString("tool", ""), ma), "", "");
+                }
+                case "plugin_call": {
+                    JSONObject pa = args.optJSONObject("args");
+                    if (pa == null && args.has("input")) {
+                        pa = new JSONObject().put("query", args.optString("input", ""));
+                    }
+                    return new ToolOutcome(AuraAiWorkspace.runCustomPlugin(ctx, args.optString("name", ""), pa), "", "");
+                }
                 default:
                     return new ToolOutcome("Unknown tool: " + name, "", "");
             }
@@ -895,6 +933,115 @@ public final class AuraAiAgent {
         return "Sent message to dialog " + dialogId + ".";
     }
 
+    private static String toolEditMessage(int account, long dialogId, int msgId, String text) {
+        if (dialogId == 0 || msgId <= 0 || TextUtils.isEmpty(text)) return "Missing dialogId, messageId, or text.";
+        MessagesController mc = MessagesController.getInstance(account);
+        TLRPC.InputPeer peer = mc.getInputPeer(dialogId);
+        if (peer == null) return "Could not resolve peer for dialog " + dialogId;
+        TLRPC.TL_messages_editMessage req = new TLRPC.TL_messages_editMessage();
+        req.peer = peer;
+        req.id = msgId;
+        req.message = text;
+        req.flags |= 2048;
+        ConnectionsManager.getInstance(account).sendRequest(req, null);
+        return "Submitted edit for message #" + msgId + " in dialog " + dialogId + ".";
+    }
+
+    private static String toolDeleteMessage(int account, long dialogId, int msgId, boolean forEveryone) {
+        if (dialogId == 0 || msgId <= 0) return "Missing dialogId or messageId.";
+        MessagesController mc = MessagesController.getInstance(account);
+        if (dialogId < 0) {
+            TLRPC.Chat chat = mc.getChat(-dialogId);
+            if (chat != null && ChatObject.isChannel(chat)) {
+                TLRPC.TL_channels_deleteMessages req = new TLRPC.TL_channels_deleteMessages();
+                req.channel = mc.getInputChannel(-dialogId);
+                req.id.add(msgId);
+                ConnectionsManager.getInstance(account).sendRequest(req, null);
+                return "Deleted channel/group message #" + msgId + " in dialog " + dialogId + ".";
+            }
+        }
+        TLRPC.TL_messages_deleteMessages req = new TLRPC.TL_messages_deleteMessages();
+        req.revoke = forEveryone;
+        req.id.add(msgId);
+        ConnectionsManager.getInstance(account).sendRequest(req, null);
+        return "Deleted message #" + msgId + " in dialog " + dialogId + ".";
+    }
+
+    private static String toolForwardMessage(int account, long fromDialogId, long toDialogId, int msgId, boolean noQuote) {
+        if (fromDialogId == 0 || toDialogId == 0 || msgId <= 0) return "Missing fromDialogId, toDialogId, or messageId.";
+        MessagesController mc = MessagesController.getInstance(account);
+        TLRPC.InputPeer fromPeer = mc.getInputPeer(fromDialogId);
+        TLRPC.InputPeer toPeer = mc.getInputPeer(toDialogId);
+        if (fromPeer == null || toPeer == null) return "Could not resolve source or target peer.";
+        TLRPC.TL_messages_forwardMessages req = new TLRPC.TL_messages_forwardMessages();
+        req.from_peer = fromPeer;
+        req.to_peer = toPeer;
+        req.id.add(msgId);
+        req.random_id.add(Math.abs(UUID.randomUUID().getMostSignificantBits()));
+        req.drop_author = noQuote || AuraConfig.forwardNoQuote;
+        ConnectionsManager.getInstance(account).sendRequest(req, null);
+        return "Forwarded message #" + msgId + " from " + fromDialogId + " to " + toDialogId + (req.drop_author ? " (no-quote)." : ".");
+    }
+
+    private static String toolPinMessage(int account, long dialogId, int msgId, boolean unpin, boolean silent) {
+        if (dialogId == 0 || msgId <= 0) return "Missing dialogId or messageId.";
+        TLRPC.InputPeer peer = MessagesController.getInstance(account).getInputPeer(dialogId);
+        if (peer == null) return "Could not resolve peer for dialog " + dialogId;
+        TLRPC.TL_messages_updatePinnedMessage req = new TLRPC.TL_messages_updatePinnedMessage();
+        req.peer = peer;
+        req.id = msgId;
+        req.unpin = unpin;
+        req.silent = silent;
+        ConnectionsManager.getInstance(account).sendRequest(req, null);
+        return (unpin ? "Unpinned" : "Pinned") + " message #" + msgId + " in dialog " + dialogId + ".";
+    }
+
+    private static String toolReactMessage(int account, long dialogId, int msgId, String emoticon) {
+        if (dialogId == 0 || msgId <= 0 || TextUtils.isEmpty(emoticon)) return "Missing dialogId, messageId, or emoticon.";
+        TLRPC.InputPeer peer = MessagesController.getInstance(account).getInputPeer(dialogId);
+        if (peer == null) return "Could not resolve peer for dialog " + dialogId;
+        TLRPC.TL_messages_sendReaction req = new TLRPC.TL_messages_sendReaction();
+        req.peer = peer;
+        req.msg_id = msgId;
+        req.flags |= 1;
+        TLRPC.TL_reactionEmoji emoji = new TLRPC.TL_reactionEmoji();
+        emoji.emoticon = emoticon.trim();
+        req.reaction.add(emoji);
+        ConnectionsManager.getInstance(account).sendRequest(req, null);
+        return "Sent reaction " + emoji.emoticon + " on message #" + msgId + ".";
+    }
+
+    private static String toolOpenWebApp(Context ctx, String target) {
+        if (TextUtils.isEmpty(target)) return "Provide botUsernameOrUrl (e.g. t.me/mybot/app).";
+        String u = target.trim();
+        if (!u.startsWith("http://") && !u.startsWith("https://") && !u.startsWith("tg://")) {
+            if (u.startsWith("@")) u = u.substring(1);
+            u = u.startsWith("t.me/") ? ("https://" + u) : ("https://t.me/" + u);
+        }
+        final String finalUrl = u;
+        MAIN.post(() -> {
+            try {
+                if (LaunchActivity.instance != null) {
+                    Browser.openUrl(LaunchActivity.instance, finalUrl);
+                } else {
+                    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(finalUrl));
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(i);
+                }
+            } catch (Throwable ignore) {
+            }
+        });
+        return "Opening Telegram link / Mini App: " + finalUrl;
+    }
+
+    private static String toolVaultSwitch(Context ctx, String accountId, int targetSlot) {
+        if (TextUtils.isEmpty(accountId)) return "Provide Vault accountId (call aura_vault_list first).";
+        if (LaunchActivity.instance == null) return "Open AuraGram in foreground once before triggering a Vault process swap.";
+        int slot = Math.max(0, Math.min(1, targetSlot));
+        MAIN.post(() -> AuraVaultManager.requestActivateAccount(LaunchActivity.instance, accountId.trim(), slot));
+        return "Triggered atomic Vault switch to account " + accountId + " on slot " + slot + ".";
+    }
+
     public static String markAllDialogsRead(int account) {
         MessagesController mc = MessagesController.getInstance(account);
         ArrayList<TLRPC.Dialog> dialogs = new ArrayList<>(mc.getDialogs(0));
@@ -930,6 +1077,7 @@ public final class AuraAiAgent {
                 + ", allowSaveRestrictedMedia=" + AuraConfig.allowSaveRestrictedMedia
                 + ", unlockLocalStt=" + AuraConfig.unlockLocalStt
                 + ", showAiBottomTab=" + AuraConfig.showAiBottomTab
+                + ", miniAppBackgroundKeepAlive=" + AuraConfig.miniAppBackgroundKeepAlive
                 + ", globalCacheLimitMb=" + AuraConfig.globalCacheLimitMb;
     }
 
@@ -946,6 +1094,7 @@ public final class AuraAiAgent {
             case "unlockLocalStt": AuraConfig.setBoolean(AuraConfig.KEY_UNLOCK_LOCAL_STT, b); return "unlockLocalStt set to " + b;
             case "disableAutoPlayMedia": AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTOPLAY_MEDIA, b); return "disableAutoPlayMedia set to " + b;
             case "silenceNonContacts": AuraConfig.setBoolean(AuraConfig.KEY_SILENCE_NON_CONTACTS, b); return "silenceNonContacts set to " + b;
+            case "miniAppBackgroundKeepAlive": AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, b); return "miniAppBackgroundKeepAlive set to " + b;
             default: return "Unknown or protected setting key: " + key;
         }
     }

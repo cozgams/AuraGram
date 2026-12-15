@@ -518,6 +518,8 @@ public final class AuraFirebaseCloud {
         bundle.put("loops", loopArr);
         bundle.put("remoteBridgeUrl", AuraAiWorkspace.getRemoteBridgeUrl(app));
         bundle.put("remoteBridgeToken", AuraAiWorkspace.getRemoteBridgeToken(app));
+        bundle.put("remoteMcpToken", AuraRemoteControl.getOrCreateToken(app));
+        bundle.put("remoteMcpCloudflareUrl", AuraRemoteControl.getCloudflareUrl(app));
         bundle.put("customPersona", AuraAiAgent.getCustomPersona(app));
         bundle.put("aiMode", AuraAiAgent.getMode(app));
         bundle.put("fullAccess", AuraAiAgent.isFullAccess(app));
@@ -619,6 +621,12 @@ public final class AuraFirebaseCloud {
         }
         if (bundle.has("remoteBridgeUrl")) {
             AuraAiWorkspace.setRemoteBridge(app, bundle.optString("remoteBridgeUrl", ""), bundle.optString("remoteBridgeToken", ""));
+        }
+        if (bundle.has("remoteMcpToken")) {
+            AuraRemoteControl.setToken(app, bundle.optString("remoteMcpToken", ""));
+        }
+        if (bundle.has("remoteMcpCloudflareUrl")) {
+            AuraRemoteControl.setCloudflareUrl(app, bundle.optString("remoteMcpCloudflareUrl", ""));
         }
         if (bundle.has("customPersona")) AuraAiAgent.setCustomPersona(app, bundle.optString("customPersona", ""));
         if (bundle.has("aiMode")) AuraAiAgent.setMode(app, bundle.optInt("aiMode", 0));

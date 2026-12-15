@@ -592,6 +592,177 @@ assert old_bwc in s, "BotWebViewContainer loadUrl hook not found"
 s = s.replace(old_bwc, new_bwc, 1)
 s = s.replace("mUrl = url;\n            checkCreateWebView();\n            if (webView != null) {\n                webView.onResume();\n                webView.loadUrl(url);",
               "mUrl = auraFinalUrl;\n            checkCreateWebView();\n            if (webView != null) {\n                webView.onResume();\n                webView.loadUrl(auraFinalUrl);", 1)
+# 20a. Register AuraBackgroundService on Mini App attach/detach
+old_bwc_att = """    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        d("attached");"""
+new_bwc_att = """    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        d("attached");
+        if (bot && org.auragram.AuraConfig.miniAppBackgroundKeepAlive) {
+            org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), true);
+        }"""
+assert old_bwc_att in s, "BotWebViewContainer onAttachedToWindow hook not found"
+s = s.replace(old_bwc_att, new_bwc_att, 1)
+
+old_bwc_det = """    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        d("detached");"""
+new_bwc_det = """    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        d("detached");
+        if (bot && !preserving) {
+            org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), false);
+        }"""
+assert old_bwc_det in s, "BotWebViewContainer onDetachedFromWindow hook not found"
+s = s.replace(old_bwc_det, new_bwc_det, 1)
+
+# 20b. Suppress visibility_changed(false) when preserving Mini App if Keep-Alive is ON
+old_bwc_vis = """        if (bot) {
+            notifyEvent("visibility_changed", obj("is_visible", false));
+            documentGeneration++;
+        }"""
+new_bwc_vis = """        if (bot) {
+            if (!org.auragram.AuraConfig.miniAppBackgroundKeepAlive) {
+                notifyEvent("visibility_changed", obj("is_visible", false));
+            }
+            documentGeneration++;
+        }"""
+assert old_bwc_vis in s, "BotWebViewContainer preserveWebView hook not found"
+s = s.replace(old_bwc_vis, new_bwc_vis, 1)
+
+# 20c. Inject ANTI_PAUSE_JS at DOCUMENT_START across all origins (including ad iframes!)
+old_bwc_docstart = """        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+                && webView.botWebMessageShimHandler == null) {
+            webView.botWebMessageShimHandler = WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    BOT_WEB_MESSAGE_SHIM,
+                    allowedOrigins
+            );
+        }"""
+new_bwc_docstart = """        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+                && webView.botWebMessageShimHandler == null) {
+            webView.botWebMessageShimHandler = WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    BOT_WEB_MESSAGE_SHIM,
+                    allowedOrigins
+            );
+            if (org.auragram.AuraConfig.miniAppBackgroundKeepAlive) {
+                try {
+                    WebViewCompat.addDocumentStartJavaScript(
+                            webView,
+                            org.auragram.AuraWebAppHelper.ANTI_PAUSE_JS,
+                            java.util.Collections.singleton("*")
+                    );
+                } catch (Throwable ignore) {}
+            }
+        }"""
+assert old_bwc_docstart in s, "BotWebViewContainer DOCUMENT_START_SCRIPT hook not found"
+s = s.replace(old_bwc_docstart, new_bwc_docstart, 1)
+
+# 20d. Keep setMediaPlaybackRequiresUserGesture(false) + inject ANTI_PAUSE_JS onPageFinished fallback
+old_bwc_gest = """                    if (botWebViewContainer == null || !botWebViewContainer.isVerifyingAge()) {
+                        getSettings().setMediaPlaybackRequiresUserGesture(true);
+                    }"""
+new_bwc_gest = """                    if ((botWebViewContainer == null || !botWebViewContainer.isVerifyingAge()) && !org.auragram.AuraConfig.miniAppBackgroundKeepAlive) {
+                        getSettings().setMediaPlaybackRequiresUserGesture(true);
+                    } else if (org.auragram.AuraConfig.miniAppBackgroundKeepAlive) {
+                        getSettings().setMediaPlaybackRequiresUserGesture(false);
+                    }"""
+assert old_bwc_gest in s, "BotWebViewContainer media gesture hook not found"
+s = s.replace(old_bwc_gest, new_bwc_gest, 1)
+
+old_bwc_fin = """                    } else {
+                        injectedJS = true;
+                        evaluateJS(readRes(R.raw.webview_app_ext).replace("$DEBUG$", "" + BuildVars.DEBUG_VERSION));
+                    }"""
+new_bwc_fin = """                    } else {
+                        injectedJS = true;
+                        evaluateJS(readRes(R.raw.webview_app_ext).replace("$DEBUG$", "" + BuildVars.DEBUG_VERSION));
+                        if (org.auragram.AuraConfig.miniAppBackgroundKeepAlive) {
+                            evaluateJS(org.auragram.AuraWebAppHelper.ANTI_PAUSE_JS);
+                        }
+                    }"""
+assert old_bwc_fin in s, "BotWebViewContainer onPageFinished hook not found"
+s = s.replace(old_bwc_fin, new_bwc_fin, 1)
+
+# 20e. Override MyWebView.onPause / pauseTimers / window visibility & focus so Android never pauses ad timers!
+old_bwc_pause = """        @Override
+        public void onPause() {
+            d("onPause");
+            super.onPause();
+        }
+
+        @Override
+        public void onResume() {
+            d("onResume");
+            super.onResume();
+        }
+
+        @Override
+        public void pauseTimers() {
+            d("pauseTimers");
+            super.pauseTimers();
+        }"""
+new_bwc_pause = """        @Override
+        public void onPause() {
+            if (bot && org.auragram.AuraConfig.miniAppBackgroundKeepAlive) {
+                d("onPause skipped (AuraGram Mini App Keep-Alive)");
+                return;
+            }
+            d("onPause");
+            super.onPause();
+        }
+
+        @Override
+        public void onResume() {
+            d("onResume");
+            super.onResume();
+        }
+
+        @Override
+        public void pauseTimers() {
+            if (bot && org.auragram.AuraConfig.miniAppBackgroundKeepAlive) {
+                d("pauseTimers skipped (AuraGram Mini App Keep-Alive)");
+                return;
+            }
+            d("pauseTimers");
+            super.pauseTimers();
+        }
+
+        @Override
+        protected void onWindowVisibilityChanged(int visibility) {
+            if (bot && org.auragram.AuraConfig.miniAppBackgroundKeepAlive && visibility != View.VISIBLE) {
+                super.onWindowVisibilityChanged(View.VISIBLE);
+                return;
+            }
+            super.onWindowVisibilityChanged(visibility);
+        }
+
+        @Override
+        public void dispatchWindowVisibilityChanged(int visibility) {
+            if (bot && org.auragram.AuraConfig.miniAppBackgroundKeepAlive && visibility != View.VISIBLE) {
+                super.dispatchWindowVisibilityChanged(View.VISIBLE);
+                return;
+            }
+            super.dispatchWindowVisibilityChanged(visibility);
+        }
+
+        @Override
+        public void onWindowFocusChanged(boolean hasWindowFocus) {
+            if (bot && org.auragram.AuraConfig.miniAppBackgroundKeepAlive && !hasWindowFocus) {
+                super.onWindowFocusChanged(true);
+                return;
+            }
+            super.onWindowFocusChanged(hasWindowFocus);
+        }"""
+assert old_bwc_pause in s, "BotWebViewContainer MyWebView pause hook not found"
+s = s.replace(old_bwc_pause, new_bwc_pause, 1)
+
 with open(bwc, "w", encoding="utf-8") as f:
     f.write(s)
 
@@ -601,6 +772,15 @@ with open(bws, "r", encoding="utf-8") as f:
 old_bws_menu = """                webViewContainer.reload();
             })"""
 new_bws_menu = """                webViewContainer.reload();
+            })
+            .add(R.drawable.aura_ic_cloud, org.auragram.AuraConfig.miniAppBackgroundKeepAlive ? "Background Keep-Alive: ON" : "Background Keep-Alive: OFF", () -> {
+                boolean next = !org.auragram.AuraConfig.miniAppBackgroundKeepAlive;
+                org.auragram.AuraConfig.setBoolean(org.auragram.AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, next);
+                org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), next);
+                if (next && webViewContainer != null && webViewContainer.getWebView() != null) {
+                    webViewContainer.getWebView().evaluateJavascript(org.auragram.AuraWebAppHelper.ANTI_PAUSE_JS, null);
+                }
+                android.widget.Toast.makeText(getContext(), next ? "Mini App Keep-Alive ON (ads keep counting in other apps)" : "Mini App Keep-Alive OFF", android.widget.Toast.LENGTH_SHORT).show();
             })
             .add(R.drawable.msg_link2, "Copy WebApp URL", () -> {
                 String u = org.auragram.AuraWebAppHelper.getLastCapturedUrl();
@@ -695,7 +875,26 @@ s = s.replace(old_ca_proc, new_ca_proc, 1)
 with open(ca, "w", encoding="utf-8") as f:
     f.write(s)
 
-print("Applied AuraGram v14 (Hermes/OpenCode Aura AI + Multi-Key Router + MCP + Preview Studio + Mini App 3-Dot URL Tools + 100+ Account Isolation Fixes + tinyasr STT) cleanly!")
+# 22. Register AuraBackgroundService in AndroidManifest.xml (foregroundServiceType="dataSync")
+mf = os.path.join(src, "TMessagesProj/src/main/AndroidManifest.xml")
+with open(mf, "r", encoding="utf-8") as f:
+    s = f.read()
+if "org.auragram.AuraBackgroundService" not in s:
+    old_mf = """        <service
+            android:name=".NotificationsService\""""
+    new_mf = """        <service
+            android:name="org.auragram.AuraBackgroundService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"
+        />
+        <service
+            android:name=".NotificationsService\""""
+    assert old_mf in s, "AndroidManifest NotificationsService hook not found"
+    with open(mf, "w", encoding="utf-8") as f:
+        f.write(s.replace(old_mf, new_mf, 1))
+
+print("Applied AuraGram v16 (Background Keep-Alive Service + Mini App Anti-Pause Engine + Free Cloudflare Workers AI + 44 Full-Control MCP Tools) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

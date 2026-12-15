@@ -84,7 +84,48 @@ public final class AuraRemoteControl {
         SharedPreferences p = prefs(ctx);
         if (p != null) p.edit().putString(KEY_TOKEN, tok).apply();
         addLog("System", "Regenerated secret Bearer token");
+        restartIfRunning(ctx);
         return tok;
+    }
+
+    public static synchronized void setToken(Context ctx, String token) {
+        if (TextUtils.isEmpty(token) || token.trim().length() < 12) return;
+        SharedPreferences p = prefs(ctx);
+        if (p != null) p.edit().putString(KEY_TOKEN, token.trim()).apply();
+    }
+
+    public static synchronized void restartIfRunning(Context ctx) {
+        if (!running) return;
+        stop();
+        start(ctx);
+    }
+
+    public static String testCloudflareConnection(Context ctx) {
+        long t0 = System.currentTimeMillis();
+        try {
+            String baseUrl = getCloudflareUrl(ctx);
+            String tok = getOrCreateToken(ctx);
+            HttpURLConnection conn = (HttpURLConnection) new URL(baseUrl + "/phone/status").openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(7000);
+            conn.setReadTimeout(7000);
+            conn.setRequestProperty("Authorization", "Bearer " + tok);
+            int code = conn.getResponseCode();
+            long ms = System.currentTimeMillis() - t0;
+            if (code == 200) {
+                JSONObject o = new JSONObject(readStream(conn.getInputStream()));
+                boolean online = o.optBoolean("phoneOnline", false);
+                int tools = o.optInt("toolsCount", 44);
+                boolean ai = o.optBoolean("workersAiReady", false);
+                return "Cloudflare OK (" + ms + " ms)\n"
+                        + "Phone Relay: " + (online ? "Online" : "Turn Master ON to connect") + "\n"
+                        + "MCP Tools: " + tools + " ready\n"
+                        + "Built-in Free AI: " + (ai ? "Ready (Llama 3.3 70B)" : "Off");
+            }
+            return "Cloudflare HTTP " + code + " (" + ms + " ms)";
+        } catch (Throwable e) {
+            return "Connection failed: " + e.getMessage();
+        }
     }
 
     private static String generateToken() {
@@ -209,7 +250,8 @@ public final class AuraRemoteControl {
         getOrCreateToken(app);
         running = true;
         startedAtMs = System.currentTimeMillis();
-        lastRelayStatus = "Running";
+        lastRelayStatus = "Running · Keep-Alive ON";
+        AuraBackgroundService.setRemoteControlActive(app, true);
         addLog("System", "Remote AI Control started (" + (isFullControl(app) ? "Full Control" : "Read-Only") + ")");
 
         if (isLocalEnabled(app)) {
@@ -226,6 +268,7 @@ public final class AuraRemoteControl {
         if (!running) return;
         running = false;
         lastRelayStatus = "Stopped";
+        AuraBackgroundService.setRemoteControlActive(ApplicationLoader.applicationContext, false);
         try {
             if (serverSocket != null) {
                 serverSocket.close();
@@ -376,14 +419,22 @@ public final class AuraRemoteControl {
                 {"tg_read_messages", "Read recent messages from dialogId"},
                 {"tg_search_messages", "Search loaded chats by keyword"},
                 {"tg_send_message", "Send a Telegram text message to dialogId"},
+                {"tg_edit_message", "Edit an existing Telegram message"},
+                {"tg_delete_message", "Delete a Telegram message"},
+                {"tg_forward_message", "Forward a message between chats"},
+                {"tg_pin_message", "Pin or unpin a message"},
+                {"tg_react_message", "React to a message with emoji"},
                 {"tg_mark_all_read", "Mark all unread chats as read"},
                 {"tg_get_profile", "Get active Telegram account profile"},
                 {"tg_last_webapp_url", "Get recently opened Mini App URLs & tgWebAppData"},
+                {"tg_open_webapp", "Open a Telegram bot or Mini App deep link"},
                 {"aura_get_settings", "Read all AuraGram settings"},
                 {"aura_set_setting", "Toggle or update an AuraGram setting"},
                 {"aura_vault_list", "List accounts in 100+ Account Vault"},
+                {"aura_vault_switch", "Switch active Telegram account to a Vault account"},
                 {"aura_vault_note", "Update note or group on a Vault account"},
                 {"aura_clean_cache", "Inspect or run Auto-Clean (AI workspace protected)"},
+                {"aura_cloud_sync", "Check/trigger AuraGram Cloud sync"},
                 {"workspace_switch", "Switch active Aura AI project workspace"},
                 {"shell_exec", "Run shell command in AuraGram workspace or Colab bridge"},
                 {"file_list", "List files in AuraGram workspace"},
@@ -402,8 +453,12 @@ public final class AuraRemoteControl {
                 {"skill_list", "List installed Hermes Markdown skills"},
                 {"skill_read", "Read a Hermes skill"},
                 {"skill_save", "Create or update a Hermes skill"},
+                {"skill_delete", "Delete a Hermes skill"},
                 {"loop_list", "List saved /loop automations"},
-                {"loop_create", "Create a repeating /loop automation"}
+                {"loop_create", "Create a repeating /loop automation"},
+                {"loop_delete", "Delete a /loop automation"},
+                {"mcp_call", "Call an external MCP server tool"},
+                {"plugin_call", "Call a custom HTTP plugin"}
         };
         JSONArray arr = new JSONArray();
         for (String[] d : defs) {
@@ -429,16 +484,21 @@ public final class AuraRemoteControl {
         out.flush();
     }
 
-    // ---- Mode 2: Cloudflare Worker Global MCP Relay Poller ----
+    // ---- Mode 2: Cloudflare Worker Global MCP Relay Poller (Smart Adaptive Polling -> 85% fewer D1 writes) ----
     private static void runCloudflarePoller(Context ctx) {
         String device = Build.MANUFACTURER + " " + Build.MODEL;
         addLog("Cloudflare", "Connected to " + getCloudflareUrl(ctx));
+        long lastActivityMs = System.currentTimeMillis();
+        long lastHeartbeatWriteMs = 0L;
         while (running) {
             try {
                 if (checkAutoOff(ctx)) break;
                 String baseUrl = getCloudflareUrl(ctx);
                 String tok = getOrCreateToken(ctx);
-                String pollUrl = baseUrl + "/phone/poll?device=" + URLEncoder.encode(device, "UTF-8");
+                long now = System.currentTimeMillis();
+                boolean needHb = (now - lastHeartbeatWriteMs) > 15000L;
+                String pollUrl = baseUrl + "/phone/poll?device=" + URLEncoder.encode(device, "UTF-8")
+                        + (needHb ? "&hb=1" : "&hb=0");
 
                 HttpURLConnection conn = (HttpURLConnection) new URL(pollUrl).openConnection();
                 conn.setRequestMethod("GET");
@@ -448,11 +508,13 @@ public final class AuraRemoteControl {
 
                 int code = conn.getResponseCode();
                 if (code == 200) {
+                    if (needHb) lastHeartbeatWriteMs = now;
                     lastRelayStatus = "Online · Cloudflare Connected";
                     String raw = readStream(conn.getInputStream());
                     JSONObject obj = new JSONObject(raw);
                     JSONArray cmds = obj.optJSONArray("commands");
                     if (cmds != null && cmds.length() > 0) {
+                        lastActivityMs = System.currentTimeMillis();
                         for (int i = 0; i < cmds.length(); i++) {
                             JSONObject c = cmds.optJSONObject(i);
                             if (c == null) continue;
@@ -473,8 +535,11 @@ public final class AuraRemoteControl {
                     lastRelayStatus = "Retrying Cloudflare...";
                 }
             }
+            // Adaptive backoff: 1.5s while active, 5.5s when idle (>45s since last command)
+            long idleMs = System.currentTimeMillis() - lastActivityMs;
+            long delayMs = idleMs < 45_000L ? 1500L : 5500L;
             try {
-                Thread.sleep(2000);
+                Thread.sleep(delayMs);
             } catch (InterruptedException ie) {
                 break;
             }

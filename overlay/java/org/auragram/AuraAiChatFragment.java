@@ -100,6 +100,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private AtomicBoolean activeCancelToken = null;
     private boolean isRunning = false;
     private boolean keyboardVisible = false;
+    private int lastKeypadHeight = 0;
     private ViewTreeObserver.OnGlobalLayoutListener keyboardListener;
     private TextToSpeech tts;
 
@@ -302,24 +303,26 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         inputDock.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         root.addView(inputDock, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        applyBottomDockPadding(false);
+        applyBottomDockPadding(false, 0);
         refreshTopBarState(context);
         reloadSession(context);
         updateSendButtonState();
 
-        // Smooth keyboard detection -> auto-hide MainTabsActivity floating glass pill while typing!
+        // Smooth keyboard detection -> lifts input bar cleanly above soft keyboard & hides bottom glass tabs while typing!
         keyboardListener = () -> {
             Rect r = new Rect();
             root.getWindowVisibleDisplayFrame(r);
             int screenH = root.getRootView().getHeight();
-            int keypadH = screenH - r.bottom;
+            int keypadH = Math.max(0, screenH - r.bottom);
             boolean open = keypadH > AndroidUtilities.dp(140);
-            if (open != keyboardVisible) {
+            if (open != keyboardVisible || (open && keypadH != lastKeypadHeight)) {
                 keyboardVisible = open;
-                applyBottomDockPadding(open);
+                lastKeypadHeight = open ? keypadH : 0;
+                applyBottomDockPadding(open, lastKeypadHeight);
                 if (hasMainTabs && parentTabsActivity != null) {
                     parentTabsActivity.setTabsVisibleByTab(!open);
                 }
+                if (open) scrollToBottom();
             }
         };
         root.getViewTreeObserver().addOnGlobalLayoutListener(keyboardListener);
@@ -352,12 +355,17 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         return tv;
     }
 
-    private void applyBottomDockPadding(boolean kbOpen) {
+    private void applyBottomDockPadding(boolean kbOpen, int keypadH) {
         if (inputDock == null) return;
         int navH = AndroidUtilities.navigationBarHeight;
-        int extraBottom = (hasMainTabs && !kbOpen)
-                ? (navH + AndroidUtilities.dp(DialogsActivity.MAIN_TABS_HEIGHT + DialogsActivity.MAIN_TABS_MARGIN + 12))
-                : 0;
+        int extraBottom;
+        if (kbOpen) {
+            extraBottom = Math.max(navH, keypadH);
+        } else if (hasMainTabs) {
+            extraBottom = navH + AndroidUtilities.dp(DialogsActivity.MAIN_TABS_HEIGHT + DialogsActivity.MAIN_TABS_MARGIN + 12);
+        } else {
+            extraBottom = navH;
+        }
         inputDock.setPadding(0, 0, 0, extraBottom);
     }
 

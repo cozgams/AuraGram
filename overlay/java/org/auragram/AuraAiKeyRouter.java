@@ -263,7 +263,7 @@ public final class AuraAiKeyRouter {
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(20000);
             int code = conn.getResponseCode();
-            String raw = readAll(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+            String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 3_500_000);
             if (code < 200 || code >= 300) {
                 throw new Exception(extractShortError(code, raw));
             }
@@ -318,7 +318,7 @@ public final class AuraAiKeyRouter {
                 conn.setRequestProperty("X-Title", "AuraGram AI");
             }
             int code = conn.getResponseCode();
-            String raw = readAll(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+            String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 3_500_000);
             if (code < 200 || code >= 300) {
                 throw new Exception(extractShortError(code, raw));
             }
@@ -555,6 +555,7 @@ public final class AuraAiKeyRouter {
         if (lower.contains("gpt-4o-mini")) return "GPT-4o Mini";
         if (lower.contains("gpt-4o")) return "GPT-4o";
         if (lower.contains("o3-mini")) return "o3-mini";
+        if (lower.contains("mistral-small-3.1")) return "Mistral Small 3.1";
         if (lower.contains("mistral-small")) return "Mistral Small";
         int slash = m.lastIndexOf('/');
         if (slash >= 0 && slash < m.length() - 1) m = m.substring(slash + 1);
@@ -1109,14 +1110,18 @@ public final class AuraAiKeyRouter {
     }
 
     private static String readAll(InputStream is) {
+        return readAllLimited(is, 262_144);
+    }
+
+    private static String readAllLimited(InputStream is, int maxChars) {
         if (is == null) return "";
         try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
             StringBuilder sb = new StringBuilder();
-            char[] buf = new char[4096];
+            char[] buf = new char[8192];
             int n;
             while ((n = br.read(buf)) > 0) {
                 sb.append(buf, 0, n);
-                if (sb.length() > 262_144) break;
+                if (sb.length() > maxChars) break;
             }
             return sb.toString();
         } catch (Throwable e) {

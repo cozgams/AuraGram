@@ -160,18 +160,18 @@ public final class AuraAiTeam {
         for (AuraAiKeyRouter.KeyEntry k : active) {
             if (avoidModel == null || !avoidModel.equals(k.model)) return k;
         }
-        // Built-in zero-key 3-specialist Cloudflare Workers AI Team!
+        // Built-in zero-key 3-specialist Cloudflare Workers AI Team (3 distinct model families: Meta + Qwen + Mistral)!
         if ("builder".equals(role)) {
             return AuraAiKeyRouter.buildBuiltInCloudflareModel(ctx, "@cf/qwen/qwen2.5-coder-32b-instruct", "Cloudflare Coder");
         }
         if ("architect".equals(role)) {
-            return AuraAiKeyRouter.buildBuiltInCloudflareModel(ctx, "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", "Cloudflare Reasoner");
+            return AuraAiKeyRouter.buildBuiltInCloudflareModel(ctx, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "Cloudflare Architect");
         }
         if ("reviewer".equals(role)) {
-            if (avoidModel != null && avoidModel.contains("llama-3.3")) {
-                return AuraAiKeyRouter.buildBuiltInCloudflareModel(ctx, "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", "Cloudflare Reviewer");
+            if (avoidModel != null && avoidModel.contains("mistral")) {
+                return AuraAiKeyRouter.buildBuiltInCloudflareModel(ctx, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "Cloudflare Reviewer");
             }
-            return AuraAiKeyRouter.buildBuiltInCloudflareModel(ctx, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "Cloudflare Reviewer");
+            return AuraAiKeyRouter.buildBuiltInCloudflareModel(ctx, "@cf/mistralai/mistral-small-3.1-24b-instruct", "Cloudflare Reviewer");
         }
         return AuraAiKeyRouter.buildBuiltInCloudflareModel(ctx, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "Cloudflare Lead");
     }

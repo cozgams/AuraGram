@@ -1139,7 +1139,7 @@ public final class AuraAiKeyRouter {
                                 JSONArray choices = chunk.optJSONArray("choices");
                                 if (choices != null && choices.length() > 0) {
                                     JSONObject delta = choices.getJSONObject(0).optJSONObject("delta");
-                                    if (delta != null) {
+                                    if (delta != null && !delta.isNull("content")) {
                                         String content = delta.optString("content", "");
                                         if (!content.isEmpty()) {
                                             full.append(content);

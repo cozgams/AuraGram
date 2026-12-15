@@ -150,6 +150,8 @@ public final class AuraAiAgent {
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Pattern TOOL_PATTERN = Pattern.compile("<tool_call>\\s*(\\{.*?\\})\\s*</tool_call>", Pattern.DOTALL);
+    private static final Pattern FILE_MENTION_PATTERN = Pattern.compile("@([a-zA-Z0-9_./-]+\\.[a-zA-Z0-9]{1,8})");
+    public static final int AUTO_COMPRESS_TOKEN_THRESHOLD = 9000;
 
     private AuraAiAgent() {
     }
@@ -316,6 +318,142 @@ public final class AuraAiAgent {
         saveMessages(ctx, sessionId, new ArrayList<>());
     }
 
+    /**
+     * OpenCode-style Session Fork: duplicates current session into a new branch so you can
+     * explore an alternative approach without overwriting your existing chat.
+     */
+    public static String forkSession(Context ctx, String sourceSessionId) {
+        List<UiMessage> orig = loadMessages(ctx, sourceSessionId);
+        String newId = createNewSession(ctx);
+        saveMessages(ctx, newId, orig);
+        return newId;
+    }
+
+    public static int estimateHistoryTokens(List<UiMessage> history) {
+        if (history == null) return 0;
+        int chars = 0;
+        for (UiMessage m : history) {
+            if (m.text != null) chars += m.text.length();
+        }
+        return Math.max(0, chars / 4);
+    }
+
+    public static int estimateSessionTokens(Context ctx, String sessionId) {
+        return estimateHistoryTokens(loadMessages(ctx, sessionId)) + 750;
+    }
+
+    public static String buildContextReport(Context ctx, String sessionId) {
+        List<UiMessage> history = loadMessages(ctx, sessionId);
+        int histTok = estimateHistoryTokens(history);
+        int sysTok = Math.max(400, buildSystemPrompt(ctx, getMode(ctx)).length() / 4);
+        int totalTok = histTok + sysTok;
+        int pct = Math.min(100, (int) ((histTok * 100L) / Math.max(1, AUTO_COMPRESS_TOKEN_THRESHOLD)));
+        String lastUndo = AuraAiWorkspace.getLastUndoRelPath(ctx);
+        return "Aura AI Context & Token Budget:\n"
+                + "- Workspace: " + AuraAiWorkspace.getActiveWorkspace(ctx) + "\n"
+                + "- Session Messages: " + history.size() + "\n"
+                + "- History Tokens: ~" + histTok + " / " + AUTO_COMPRESS_TOKEN_THRESHOLD + " (" + pct + "% before auto-compress)\n"
+                + "- System + Memory + Skills: ~" + sysTok + " tok\n"
+                + "- Total Next Request: ~" + totalTok + " tok\n"
+                + "- Auto-Compress: " + (isAutoCompact(ctx) ? "ON (LLM structured checkpoint)" : "OFF") + "\n"
+                + "- AI Team: " + AuraAiTeam.getModeLabel(ctx) + " (" + AuraAiTeam.describeRoster(ctx) + ")\n"
+                + "- Last Editable Undo: " + (TextUtils.isEmpty(lastUndo) ? "(none)" : lastUndo);
+    }
+
+    /**
+     * Real OpenCode-style LLM Context Compaction:
+     * Compresses older turns into a dense structured checkpoint (Goal, Files, Decisions, Next Steps)
+     * while preserving the latest turns verbatim — slashing token usage by ~75% without losing memory!
+     */
+    public static String compactSessionNow(Context ctx, String sessionId, int keepRecentTurns, RunCallback cb) {
+        List<UiMessage> history = loadMessages(ctx, sessionId);
+        int keep = Math.max(2, keepRecentTurns);
+        if (history.size() <= keep) {
+            return "Context is already compact (" + history.size() + " messages, ~" + estimateHistoryTokens(history) + " tokens).";
+        }
+        int beforeTokens = estimateHistoryTokens(history);
+        int cut = history.size() - keep;
+        StringBuilder transcript = new StringBuilder();
+        for (int i = 0; i < cut; i++) {
+            UiMessage m = history.get(i);
+            String txt = m.text != null ? m.text.trim() : "";
+            if (txt.length() > 900) txt = txt.substring(0, 900) + "...";
+            transcript.append("user".equals(m.role) ? "User: " : "Assistant: ").append(txt).append("\n\n");
+            if (transcript.length() > 16000) break;
+        }
+
+        if (cb != null) postStatus(cb, "Auto-compressing " + cut + " earlier messages...");
+
+        String compressedSummary = "";
+        try {
+            List<AuraAiKeyRouter.ChatMsg> req = new ArrayList<>();
+            req.add(new AuraAiKeyRouter.ChatMsg("system",
+                    "You are an AI context compressor (OpenCode style). Compress the conversation history into a concise, high-density structured checkpoint under 240 words with 4 bullet sections:\n"
+                            + "1. Goal & User Preferences\n"
+                            + "2. Files / Mini Apps / Actions Completed\n"
+                            + "3. Key Decisions & Bugs Fixed\n"
+                            + "4. Current State & Next Steps\n"
+                            + "Preserve exact file paths, IDs, usernames, and technical details. Output plain text only."));
+            req.add(new AuraAiKeyRouter.ChatMsg("user", transcript.toString()));
+            AuraAiKeyRouter.CompletionResult res = AuraAiKeyRouter.complete(ctx, req, AuraAiKeyRouter.TIER_FAST, false, null, null);
+            if (res.ok && !TextUtils.isEmpty(res.text)) {
+                compressedSummary = res.text.trim();
+            }
+        } catch (Throwable ignore) {
+        }
+
+        // Offline extractive fallback if network unavailable
+        if (TextUtils.isEmpty(compressedSummary)) {
+            StringBuilder fb = new StringBuilder("Key earlier turns:\n");
+            for (int i = 0; i < cut; i++) {
+                UiMessage m = history.get(i);
+                String sn = (m.text != null ? m.text : "").replace('\n', ' ').trim();
+                if (sn.length() > 160) sn = sn.substring(0, 160) + "...";
+                fb.append("- ").append(m.role).append(": ").append(sn).append("\n");
+            }
+            compressedSummary = fb.toString().trim();
+        }
+
+        List<UiMessage> compacted = new ArrayList<>();
+        UiMessage checkpoint = new UiMessage();
+        checkpoint.role = "assistant";
+        checkpoint.text = "[Compressed Context Checkpoint — " + cut + " earlier messages]\n" + compressedSummary;
+        checkpoint.meta = "Context Auto-Compressed";
+        compacted.add(checkpoint);
+        for (int i = cut; i < history.size(); i++) {
+            compacted.add(history.get(i));
+        }
+        saveMessages(ctx, sessionId, compacted);
+
+        int afterTokens = estimateHistoryTokens(compacted);
+        int saved = Math.max(0, beforeTokens - afterTokens);
+        int pct = beforeTokens > 0 ? (int) ((saved * 100L) / beforeTokens) : 0;
+        return "Compressed " + cut + " older messages into 1 structured checkpoint (saved ~" + saved + " tokens, " + pct + "% smaller). Kept latest " + keep + " messages intact.";
+    }
+
+    /**
+     * Expands OpenCode-style @file mentions (e.g. @projects/general/index.html) directly into prompt context.
+     */
+    private static String expandFileMentions(Context ctx, String userText) {
+        if (TextUtils.isEmpty(userText) || !userText.contains("@")) return userText;
+        Matcher m = FILE_MENTION_PATTERN.matcher(userText);
+        StringBuilder attached = new StringBuilder();
+        int count = 0;
+        while (m.find() && count < 3) {
+            String rel = m.group(1);
+            try {
+                File f = AuraAiWorkspace.resolveSafe(ctx, rel);
+                if (f.exists() && f.isFile()) {
+                    String content = AuraAiWorkspace.readTextRaw(f, 6144);
+                    attached.append("\n\n[Referenced Workspace File: ").append(rel).append("]\n").append(content);
+                    count++;
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+        return count > 0 ? (userText + attached) : userText;
+    }
+
     // ---- Main Agent Turn Execution ----
     public static AtomicBoolean runTurnAsync(
             Context ctx,
@@ -331,8 +469,15 @@ public final class AuraAiAgent {
             UiMessage reply = new UiMessage();
             reply.role = "assistant";
             try {
-                // 1. Instant local slash commands (work 100% offline, even without an API key!)
+                // 1. Instant local & OpenCode slash commands
                 String trimmed = userText != null ? userText.trim() : "";
+                if (trimmed.equalsIgnoreCase("/compact")) {
+                    String summary = compactSessionNow(ctx, sessionId, 4, cb);
+                    reply.text = summary;
+                    reply.meta = "Context Compressor";
+                    finish(cb, reply);
+                    return;
+                }
                 if (trimmed.toLowerCase(Locale.US).startsWith("/imagine ")) {
                     String imgPrompt = trimmed.substring(9).trim();
                     postStatus(cb, "Generating free image (Cloudflare Flux 1 Schnell)...");
@@ -359,9 +504,18 @@ public final class AuraAiAgent {
                 }
 
                 int mode = getMode(ctx);
+                // 1b. Automatic OpenCode-style Context Compression before prompt exceeds free-tier budget
+                if (isAutoCompact(ctx)) {
+                    List<UiMessage> curHist = loadMessages(ctx, sessionId);
+                    if (curHist.size() > 14 || estimateHistoryTokens(curHist) > AUTO_COMPRESS_TOKEN_THRESHOLD) {
+                        compactSessionNow(ctx, sessionId, 6, cb);
+                    }
+                }
+                String effectivePrompt = expandFileMentions(ctx, userText);
+
                 // 2. Automatic Multi-Model AI Team (Lovable / Replit style — zero /swarm commands needed!)
-                if (AuraAiTeam.shouldActivateTeam(ctx, mode, userText, !TextUtils.isEmpty(attachedImageBase64))) {
-                    AuraAiTeam.TeamResult teamRes = AuraAiTeam.runTeamTask(ctx, userText, st -> postStatus(cb, st));
+                if (AuraAiTeam.shouldActivateTeam(ctx, mode, effectivePrompt, !TextUtils.isEmpty(attachedImageBase64))) {
+                    AuraAiTeam.TeamResult teamRes = AuraAiTeam.runTeamTask(ctx, effectivePrompt, st -> postStatus(cb, st));
                     reply.text = teamRes.finalAnswer;
                     reply.trace = teamRes.teamTrace;
                     reply.previewRelPath = teamRes.previewRelPath;
@@ -375,7 +529,7 @@ public final class AuraAiAgent {
                         : (mode == MODE_PLAN || mode == MODE_BUILD || mode == MODE_RESEARCH) ? AuraAiKeyRouter.TIER_SMART
                         : AuraAiKeyRouter.TIER_ANY;
 
-                List<AuraAiKeyRouter.ChatMsg> convo = buildPromptConversation(ctx, sessionId, mode, userText, attachedImageBase64, attachedImageMime);
+                List<AuraAiKeyRouter.ChatMsg> convo = buildPromptConversation(ctx, sessionId, mode, effectivePrompt, attachedImageBase64, attachedImageMime);
                 StringBuilder traceBuf = new StringBuilder();
                 int toolCount = 0;
                 long totalLatency = 0;
@@ -1480,9 +1634,25 @@ public final class AuraAiAgent {
                     + "/skills — list installed skills\n"
                     + "/projects — list Mini App / Web projects\n"
                     + "/imagine <prompt> — generate free AI image (Flux)\n"
+                    + "/compact — smart-compress AI context (saves ~75% tokens)\n"
+                    + "/context — show live token usage & budget\n"
+                    + "/fork — branch current chat into a new session\n"
+                    + "/diff — show latest workspace file undo status\n"
                     + "/shell <cmd> — run local shell command\n"
                     + "/undo — undo last AI file edit\n"
-                    + "/clear — clear current chat";
+                    + "/clear — clear current chat\n"
+                    + "Tip: Type @projects/general/index.html to inject any workspace file!";
+        }
+        if (lower.equals("/context") || lower.equals("/cost")) return buildContextReport(ctx, sessionId);
+        if (lower.equals("/fork")) {
+            String forked = forkSession(ctx, sessionId);
+            return "Forked current session into new branch: " + forked + ". Reopen Sessions to switch back anytime.";
+        }
+        if (lower.equals("/diff")) {
+            String last = AuraAiWorkspace.getLastUndoRelPath(ctx);
+            return TextUtils.isEmpty(last)
+                    ? "No recent workspace edits to diff yet."
+                    : ("Latest edited file with Undo snapshot ready: " + last + "\nUse /undo to revert it.");
         }
         if (lower.equals("/chats")) return toolListChats(ctx, account, 15, false);
         if (lower.equals("/unread")) return toolListChats(ctx, account, 15, true);

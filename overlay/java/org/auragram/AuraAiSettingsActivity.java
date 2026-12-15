@@ -74,7 +74,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asButtonCheck(ID_FULL_ACCESS, "Full App Access", "Run actions without confirm.").setChecked(AuraAiAgent.isFullAccess(ctx)));
         items.add(UItem.asButtonCheck(ID_PROTECT_SECRETS, "Protect Secret Chats", "Block 777000 & secret chats.").setChecked(AuraAiAgent.isProtectSecrets(ctx)));
         items.add(UItem.asButton(ID_MAX_STEPS, "Max Autonomous Steps", AuraAiAgent.getMaxSteps(ctx) + " steps"));
-        items.add(UItem.asCheck(ID_AUTO_COMPACT, "Auto-compact long context").setChecked(AuraAiAgent.isAutoCompact(ctx)));
+        items.add(UItem.asButtonCheck(ID_AUTO_COMPACT, "Auto-Compress AI Context", "OpenCode-style checkpoint at ~9k tok.").setChecked(AuraAiAgent.isAutoCompact(ctx)));
         String p = AuraAiAgent.getCustomPersona(ctx);
         items.add(UItem.asButton(ID_PERSONA, "Custom Persona", TextUtils.isEmpty(p) ? "Default" : "Custom"));
         items.add(UItem.asShadow(null));

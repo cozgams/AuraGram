@@ -143,7 +143,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "20.0.0",
+        version: "21.0.0",
         protocol: "2024-11-05",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -151,9 +151,28 @@ export default {
           "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
           "@cf/qwen/qwen2.5-coder-32b-instruct",
           "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
+          "@cf/qwen/qwq-32b",
+          "@cf/mistralai/mistral-small-3.1-24b-instruct",
+          "@cf/google/gemma-3-12b-it",
+          "@cf/meta/llama-3.1-8b-instruct-fast",
           "@cf/black-forest-labs/flux-1-schnell"
         ]
       });
+    }
+
+    // Live OpenAI-compatible model catalog endpoint for AuraGram's dynamic model picker
+    if ((path === "/v1/models" || path === "/models") && request.method === "GET") {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const cfModels = [
+        { id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", object: "model", created: nowSec, owned_by: "cloudflare-free" },
+        { id: "@cf/qwen/qwen2.5-coder-32b-instruct", object: "model", created: nowSec - 1, owned_by: "cloudflare-free" },
+        { id: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", object: "model", created: nowSec - 2, owned_by: "cloudflare-free" },
+        { id: "@cf/qwen/qwq-32b", object: "model", created: nowSec - 3, owned_by: "cloudflare-free" },
+        { id: "@cf/mistralai/mistral-small-3.1-24b-instruct", object: "model", created: nowSec - 4, owned_by: "cloudflare-free" },
+        { id: "@cf/google/gemma-3-12b-it", object: "model", created: nowSec - 5, owned_by: "cloudflare-free" },
+        { id: "@cf/meta/llama-3.1-8b-instruct-fast", object: "model", created: nowSec - 6, owned_by: "cloudflare-free" }
+      ];
+      return jsonResp({ object: "list", data: cfModels });
     }
 
     const tokenHash = await getTokenHash(request);

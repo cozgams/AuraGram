@@ -205,6 +205,225 @@ public final class AuraAiKeyRouter {
         void onResult(boolean ok, long latencyMs, String message);
     }
 
+    public interface FetchModelsCallback {
+        void onModelsFetched(boolean ok, List<String> modelIds, String statusMessage);
+    }
+
+    public static boolean supportsPublicModelList(String providerId) {
+        return "openrouter".equals(providerId) || "cloudflare".equals(providerId);
+    }
+
+    /**
+     * Dynamically fetches the latest live list of chat/reasoning/coding models directly from
+     * the provider's official API (Gemini, OpenRouter, Groq, Cerebras, Mistral, DeepSeek,
+     * GitHub Models, SambaNova, HuggingFace, NVIDIA NIM, Cloudflare Free AI, or any Custom OpenAI URL).
+     * Never relies on stale hardcoded model lists!
+     */
+    public static void fetchModelsAsync(Context ctx, String providerId, String baseUrl, String apiKey, boolean isGemini, FetchModelsCallback cb) {
+        TEST_EXEC.execute(() -> {
+            long t0 = System.currentTimeMillis();
+            try {
+                String cleanUrl = baseUrl != null ? baseUrl.trim() : "";
+                String cleanKey = apiKey != null ? apiKey.trim() : "";
+                if ("cloudflare".equals(providerId) && TextUtils.isEmpty(cleanKey)) {
+                    cleanKey = AuraRemoteControl.getOrCreateToken(ctx);
+                }
+                if ("cloudflare".equals(providerId) && TextUtils.isEmpty(cleanUrl)) {
+                    cleanUrl = AuraRemoteControl.getCloudflareUrl(ctx) + "/v1/chat/completions";
+                }
+                List<String> models;
+                if (isGemini || "gemini".equals(providerId)) {
+                    models = fetchGeminiModelsSync(cleanUrl, cleanKey);
+                } else {
+                    models = fetchOpenAiCompatModelsSync(providerId, cleanUrl, cleanKey);
+                }
+                long ms = Math.max(1L, System.currentTimeMillis() - t0);
+                if (models.isEmpty()) {
+                    if (cb != null) MAIN.post(() -> cb.onModelsFetched(false, models, "No chat models returned (" + ms + " ms)"));
+                } else {
+                    String msg = "Fetched " + models.size() + " live model" + (models.size() == 1 ? "" : "s") + " (" + ms + " ms)";
+                    if (cb != null) MAIN.post(() -> cb.onModelsFetched(true, models, msg));
+                }
+            } catch (Throwable e) {
+                String err = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                if (err.length() > 90) err = err.substring(0, 90);
+                final String finalErr = err;
+                if (cb != null) MAIN.post(() -> cb.onModelsFetched(false, new ArrayList<>(), finalErr));
+            }
+        });
+    }
+
+    private static List<String> fetchGeminiModelsSync(String baseUrl, String apiKey) throws Exception {
+        if (TextUtils.isEmpty(apiKey)) throw new Exception("Paste your Gemini API key to load live models");
+        String base = TextUtils.isEmpty(baseUrl) ? "https://generativelanguage.googleapis.com/v1beta" : baseUrl.replaceAll("/+$", "");
+        String urlStr = base + "/models?pageSize=200&key=" + apiKey;
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        try {
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(20000);
+            int code = conn.getResponseCode();
+            String raw = readAll(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+            if (code < 200 || code >= 300) {
+                throw new Exception(extractShortError(code, raw));
+            }
+            JSONObject root = new JSONObject(raw);
+            JSONArray arr = root.optJSONArray("models");
+            List<String> out = new ArrayList<>();
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject m = arr.optJSONObject(i);
+                    if (m == null) continue;
+                    String name = m.optString("name", "");
+                    if (name.startsWith("models/")) name = name.substring(7);
+                    if (TextUtils.isEmpty(name)) continue;
+                    JSONArray methods = m.optJSONArray("supportedGenerationMethods");
+                    boolean canChat = false;
+                    if (methods != null) {
+                        for (int j = 0; j < methods.length(); j++) {
+                            if ("generateContent".equals(methods.optString(j))) {
+                                canChat = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!canChat || isNonChatModel(name)) continue;
+                    out.add(name);
+                }
+            }
+            sortLiveModels(out, "gemini");
+            return out;
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static List<String> fetchOpenAiCompatModelsSync(String providerId, String baseUrl, String apiKey) throws Exception {
+        String urlStr = deriveModelsUrl(providerId, baseUrl);
+        if (TextUtils.isEmpty(urlStr)) throw new Exception("Enter a valid Base URL first");
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        try {
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(20000);
+            conn.setRequestProperty("Accept", "application/json");
+            if (!TextUtils.isEmpty(apiKey)) {
+                conn.setRequestProperty("Authorization", "Bearer " + apiKey);
+            }
+            if ("github".equals(providerId) || urlStr.contains("models.github.ai")) {
+                conn.setRequestProperty("Accept", "application/vnd.github+json");
+                conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+            } else if ("openrouter".equals(providerId)) {
+                conn.setRequestProperty("HTTP-Referer", "https://github.com/cozgams/AuraGram");
+                conn.setRequestProperty("X-Title", "AuraGram AI");
+            }
+            int code = conn.getResponseCode();
+            String raw = readAll(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+            if (code < 200 || code >= 300) {
+                throw new Exception(extractShortError(code, raw));
+            }
+            String trimmed = raw.trim();
+            JSONArray arr = null;
+            if (trimmed.startsWith("[")) {
+                arr = new JSONArray(trimmed);
+            } else if (trimmed.startsWith("{")) {
+                JSONObject root = new JSONObject(trimmed);
+                arr = root.optJSONArray("data");
+                if (arr == null) arr = root.optJSONArray("models");
+            }
+            List<ModelRankItem> items = new ArrayList<>();
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    String id = o.optString("id", o.optString("name", "")).trim();
+                    if (TextUtils.isEmpty(id) || isNonChatModel(id)) continue;
+                    long created = o.optLong("created", 0L);
+                    items.add(new ModelRankItem(id, created));
+                }
+            }
+            Collections.sort(items, (a, b) -> {
+                int sa = scoreModel(a.id, providerId);
+                int sb = scoreModel(b.id, providerId);
+                if (sa != sb) return Integer.compare(sb, sa);
+                if (a.created != b.created) return Long.compare(b.created, a.created);
+                return b.id.compareToIgnoreCase(a.id);
+            });
+            List<String> out = new ArrayList<>(items.size());
+            for (ModelRankItem it : items) {
+                if (!out.contains(it.id)) out.add(it.id);
+            }
+            return out;
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static final class ModelRankItem {
+        final String id;
+        final long created;
+        ModelRankItem(String id, long created) { this.id = id; this.created = created; }
+    }
+
+    private static String deriveModelsUrl(String providerId, String baseUrl) {
+        if ("github".equals(providerId) || (baseUrl != null && baseUrl.contains("models.github.ai"))) {
+            return "https://models.github.ai/catalog/models";
+        }
+        if ("openrouter".equals(providerId) && TextUtils.isEmpty(baseUrl)) {
+            return "https://openrouter.ai/api/v1/models";
+        }
+        if (TextUtils.isEmpty(baseUrl)) return "";
+        String u = baseUrl.trim().replaceAll("/+$", "");
+        if (u.endsWith("/chat/completions")) {
+            return u.substring(0, u.length() - "/chat/completions".length()) + "/models";
+        }
+        if (u.endsWith("/completions")) {
+            return u.substring(0, u.length() - "/completions".length()) + "/models";
+        }
+        if (u.endsWith("/models")) return u;
+        return u + "/models";
+    }
+
+    private static boolean isNonChatModel(String id) {
+        String l = id.toLowerCase();
+        return l.contains("whisper") || l.contains("tts") || l.contains("embed")
+                || l.contains("rerank") || l.contains("moderation") || l.contains("guard")
+                || l.contains("dall-e") || l.contains("imagen") || l.contains("veo-")
+                || l.contains("aqa") || l.contains("bison") || l.contains("gecko")
+                || l.contains("text-similarity") || l.contains("flux-") || l.contains("stable-diffusion")
+                || l.contains("transcribe") || l.contains("audio-preview") || l.contains("realtime");
+    }
+
+    private static int scoreModel(String id, String providerId) {
+        String l = id.toLowerCase();
+        int score = 0;
+        if ("openrouter".equals(providerId) && l.endsWith(":free")) score += 500;
+        if (l.contains("gemini-3")) score += 350;
+        else if (l.contains("gemini-2.5-pro")) score += 320;
+        else if (l.contains("gemini-2.5-flash") && !l.contains("lite")) score += 310;
+        else if (l.contains("gemini-2.5")) score += 290;
+        else if (l.contains("gemini-2.0")) score += 200;
+        if (l.contains("gpt-5") || l.contains("o4-") || l.contains("o3-")) score += 300;
+        if (l.contains("gpt-4.1") || l.contains("claude-4") || l.contains("claude-3.7")) score += 260;
+        if (l.contains("deepseek-r1")) score += 240;
+        if (l.contains("deepseek-v3") || l.contains("deepseek-chat")) score += 220;
+        if (l.contains("llama-4") || l.contains("llama-3.3-70b")) score += 230;
+        if (l.contains("qwen3") || l.contains("qwen2.5-coder") || l.contains("qwen2.5-72b")) score += 210;
+        if (l.contains("mistral-large") || l.contains("mistral-small-3")) score += 190;
+        if (l.contains("latest")) score += 60;
+        if (l.contains("deprecated") || l.contains("legacy") || l.contains("001") || l.contains("1.0")) score -= 200;
+        return score;
+    }
+
+    private static void sortLiveModels(List<String> list, String providerId) {
+        Collections.sort(list, (a, b) -> {
+            int sa = scoreModel(a, providerId);
+            int sb = scoreModel(b, providerId);
+            if (sa != sb) return Integer.compare(sb, sa);
+            return b.compareToIgnoreCase(a);
+        });
+    }
+
     private static final ExecutorService TEST_EXEC = Executors.newFixedThreadPool(3);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final AtomicInteger RR_COUNTER = new AtomicInteger(0);

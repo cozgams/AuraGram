@@ -471,7 +471,17 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 isRunning = false;
                 activeCancelToken = null;
                 if (statusStrip != null) statusStrip.setVisibility(View.GONE);
-                if (replyIdx < messages.size()) {
+                // Sync with disk in case Auto-Compress, /compact, or /clear rewrote session history during this run!
+                List<AuraAiAgent.UiMessage> onDisk = AuraAiAgent.loadMessages(ctx, sessionId);
+                boolean wasCompressed = !onDisk.isEmpty() && onDisk.get(0).text != null
+                        && onDisk.get(0).text.startsWith("[Compressed Context Checkpoint")
+                        && onDisk.size() < messages.size();
+                boolean wasCleared = onDisk.isEmpty() && messages.size() > 2;
+                if (wasCompressed || wasCleared) {
+                    messages.clear();
+                    messages.addAll(onDisk);
+                    messages.add(reply);
+                } else if (replyIdx < messages.size()) {
                     messages.set(replyIdx, reply);
                 } else {
                     messages.add(reply);
@@ -564,22 +574,31 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     private void showSessionsDialog(Context ctx) {
         List<AuraAiAgent.SessionInfo> sessions = AuraAiAgent.listSessions(ctx);
-        String[] items = new String[sessions.size() + 2];
+        String[] items = new String[sessions.size() + 4];
         for (int i = 0; i < sessions.size(); i++) {
             AuraAiAgent.SessionInfo s = sessions.get(i);
             items[i] = (s.id.equals(sessionId) ? "● " : "   ") + s.title + " (" + s.messageCount + ")";
         }
-        items[sessions.size()] = "Export Current Chat (.md)";
-        items[sessions.size() + 1] = "Clear Current Chat";
+        int estTok = AuraAiAgent.estimateSessionTokens(ctx, sessionId);
+        items[sessions.size()] = "Compress Context Now (/compact)";
+        items[sessions.size() + 1] = "Fork Current Session (/fork)";
+        items[sessions.size() + 2] = "Export Current Chat (.md)";
+        items[sessions.size() + 3] = "Clear Current Chat";
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-        b.setTitle("Sessions (" + AuraAiWorkspace.getActiveWorkspace(ctx) + ")");
+        b.setTitle("Sessions (" + AuraAiWorkspace.getActiveWorkspace(ctx) + " · ~" + estTok + " tok)");
         b.setItems(items, (d, which) -> {
             if (which < sessions.size()) {
                 sessionId = sessions.get(which).id;
                 AuraAiAgent.switchSession(ctx, sessionId);
                 reloadSession(ctx);
             } else if (which == sessions.size()) {
+                sendUserPrompt(ctx, "/compact", null, null);
+            } else if (which == sessions.size() + 1) {
+                sessionId = AuraAiAgent.forkSession(ctx, sessionId);
+                reloadSession(ctx);
+                Toast.makeText(ctx, "Forked chat into a new session branch", Toast.LENGTH_SHORT).show();
+            } else if (which == sessions.size() + 2) {
                 exportChatMarkdown(ctx);
             } else {
                 AuraAiAgent.clearSession(ctx, sessionId);
@@ -631,9 +650,49 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             }
         });
         o.add(R.drawable.aura_ic_preview, "Mini App Bookmarks", () -> showMiniAppBookmarksDialog(ctx));
+        o.add(R.drawable.msg_folders, "Mention Workspace File (@file)", () -> showMentionFilePicker(ctx));
+        o.add(R.drawable.aura_ic_sync, "Compress Context (/compact)", () -> sendUserPrompt(ctx, "/compact", null, null));
         o.add(R.drawable.msg_folders, "Browse Workspace Files", () -> presentFragment(new AuraWorkspaceBrowserActivity()));
         o.add(R.drawable.aura_ic_remote, "Remote AI Control (MCP)", () -> presentFragment(new AuraRemoteControlActivity()));
         o.setGravity(Gravity.LEFT).show();
+    }
+
+    private void showMentionFilePicker(Context ctx) {
+        List<String> rels = new ArrayList<>();
+        collectWorkspaceFiles(AuraAiWorkspace.getRoot(ctx), "", rels);
+        if (rels.isEmpty()) {
+            Toast.makeText(ctx, "No workspace files yet", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] arr = rels.toArray(new String[0]);
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Insert @file Context Mention");
+        b.setItems(arr, (d, which) -> {
+            if (inputBox != null) {
+                String cur = inputBox.getText().toString();
+                String mention = "@" + arr[which] + " ";
+                inputBox.setText((cur.isEmpty() || cur.endsWith(" ")) ? (cur + mention) : (cur + " " + mention));
+                inputBox.setSelection(inputBox.getText().length());
+            }
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
+    }
+
+    private void collectWorkspaceFiles(File dir, String prefix, List<String> out) {
+        if (dir == null || !dir.exists() || out.size() >= 30) return;
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File f : kids) {
+            if (f.getName().startsWith(".") || "sessions".equals(f.getName())) continue;
+            String rel = prefix.isEmpty() ? f.getName() : (prefix + "/" + f.getName());
+            if (f.isDirectory()) {
+                collectWorkspaceFiles(f, rel, out);
+            } else {
+                out.add(rel);
+                if (out.size() >= 30) return;
+            }
+        }
     }
 
     private void showMiniAppBookmarksDialog(Context ctx) {

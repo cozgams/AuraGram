@@ -88,6 +88,7 @@ public final class AuraAiKeyRouter {
             new ProviderPreset("nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1/chat/completions", "meta/llama-3.3-70b-instruct", false, "Free credits at build.nvidia.com"),
             new ProviderPreset("github", "GitHub Models", "https://models.github.ai/inference/chat/completions", "openai/gpt-4.1", false, "Free GPT-4.1 / GPT-4o / DeepSeek-R1 with GitHub token"),
             new ProviderPreset("sambanova", "SambaNova Cloud", "https://api.sambanova.ai/v1/chat/completions", "DeepSeek-R1-0528", false, "Free 671B DeepSeek-R1 & Llama 3.3"),
+            new ProviderPreset("opencode", "OpenCode Free", "https://opencode.ai/inference/openai/v1/chat/completions", "", false, "No key needed · live free models"),
             new ProviderPreset("cloudflare", "Cloudflare Free AI", "https://auragram-mcp.aaateam2.workers.dev/v1/chat/completions", "@cf/meta/llama-3.3-70b-instruct-fp8-fast", false, "Built-in 10,000 free neurons/day (zero extra key)"),
             new ProviderPreset("custom", "Custom OpenAI-Compatible", "https://api.openai.com/v1/chat/completions", "gpt-4o-mini", false, "Any OpenAI URL (Ollama, Proxy, Local)")
     };
@@ -210,7 +211,7 @@ public final class AuraAiKeyRouter {
     }
 
     public static boolean supportsPublicModelList(String providerId) {
-        return "openrouter".equals(providerId) || "cloudflare".equals(providerId);
+        return "openrouter".equals(providerId) || "cloudflare".equals(providerId) || "opencode".equals(providerId);
     }
 
     /**
@@ -338,11 +339,16 @@ public final class AuraAiKeyRouter {
                     if (o == null) continue;
                     String id = o.optString("id", o.optString("name", "")).trim();
                     if (TextUtils.isEmpty(id) || isNonChatModel(id)) continue;
+                    if ("opencode".equals(providerId) && !isFreeOpenCodeModel(o)) continue;
                     long created = o.optLong("created", 0L);
-                    items.add(new ModelRankItem(id, created));
+                    items.add(new ModelRankItem(id, created, o.optString("release_date", "")));
                 }
             }
             Collections.sort(items, (a, b) -> {
+                if ("opencode".equals(providerId)) {
+                    int byRelease = b.release.compareTo(a.release);
+                    if (byRelease != 0) return byRelease;
+                }
                 int sa = scoreModel(a.id, providerId);
                 int sb = scoreModel(b.id, providerId);
                 if (sa != sb) return Integer.compare(sb, sa);
@@ -362,10 +368,35 @@ public final class AuraAiKeyRouter {
     private static final class ModelRankItem {
         final String id;
         final long created;
-        ModelRankItem(String id, long created) { this.id = id; this.created = created; }
+        final String release;
+        ModelRankItem(String id, long created, String release) {
+            this.id = id;
+            this.created = created;
+            this.release = release != null ? release : "";
+        }
+    }
+
+    /**
+     * OpenCode's catalog marks free models with zero text input/output cost.
+     * This keeps the list live and avoids a hardcoded model table.
+     */
+    private static boolean isFreeOpenCodeModel(JSONObject o) {
+        JSONObject cost = o.optJSONObject("cost");
+        if (cost == null) return false;
+        JSONObject text = cost.optJSONObject("text");
+        if (text == null) return false;
+        JSONObject input = text.optJSONObject("input");
+        JSONObject output = text.optJSONObject("output");
+        double in = input != null ? input.optDouble("price", -1) : -1;
+        double out = output != null ? output.optDouble("price", -1) : -1;
+        String type = o.optString("type", "");
+        return in == 0 && out == 0 && (TextUtils.isEmpty(type) || "chat".equals(type));
     }
 
     private static String deriveModelsUrl(String providerId, String baseUrl) {
+        if ("opencode".equals(providerId)) {
+            return "https://opencode.ai/zen/v1/models";
+        }
         if ("github".equals(providerId) || (baseUrl != null && baseUrl.contains("models.github.ai"))) {
             return "https://models.github.ai/catalog/models";
         }
@@ -826,11 +857,50 @@ public final class AuraAiKeyRouter {
 
     private static CallOutcome executeSingleKey(KeyEntry key, List<ChatMsg> messages, boolean stream, StreamListener streamListener, AtomicBoolean cancelled) {
         try {
-            if (key.isGemini || "gemini".equals(key.providerId)) {
+            if ("opencode".equals(key.providerId)) {
+                return callOpenCode(key, messages, streamListener, cancelled);
+            } else if (key.isGemini || "gemini".equals(key.providerId)) {
                 return callGemini(key, messages, stream, streamListener, cancelled);
             } else {
                 return callOpenAiCompat(key, messages, stream, streamListener, cancelled);
             }
+        } catch (Throwable e) {
+            String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            if (msg.length() > 90) msg = msg.substring(0, 90);
+            return new CallOutcome(false, 0, "", msg);
+        }
+    }
+
+    /**
+     * OpenCode Free uses its own TLS/HTTP wire, so it cannot go through
+     * HttpURLConnection. The native client discovers the live model catalog and
+     * never ships a fixed model list.
+     */
+    private static CallOutcome callOpenCode(KeyEntry key, List<ChatMsg> messages,
+                                            StreamListener streamListener, AtomicBoolean cancelled) {
+        try {
+            String model = key.model != null ? key.model.trim() : "";
+            if (TextUtils.isEmpty(model)) {
+                List<String> models = fetchOpenAiCompatModelsSync("opencode", key.baseUrl, "");
+                if (!models.isEmpty()) {
+                    model = models.get(0);
+                    key.model = model;
+                }
+            }
+            if (TextUtils.isEmpty(model)) {
+                return new CallOutcome(false, 0, "", "No OpenCode free model available");
+            }
+
+            List<AuraOpenCodeClient.Msg> msgs = new ArrayList<>();
+            for (ChatMsg m : messages) {
+                msgs.add(new AuraOpenCodeClient.Msg(m.role, m.text));
+            }
+            final StreamListener listener = streamListener;
+            AuraOpenCodeClient.Listener relay = listener == null ? null
+                    : (delta, accumulated) -> MAIN.post(() -> listener.onDelta(delta, accumulated));
+            String sessionKey = !TextUtils.isEmpty(key.id) ? key.id : "opencode-default";
+            AuraOpenCodeClient.Result result = AuraOpenCodeClient.complete(model, msgs, sessionKey, relay, cancelled);
+            return new CallOutcome(result.ok, result.httpCode, result.text, result.error);
         } catch (Throwable e) {
             String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             if (msg.length() > 90) msg = msg.substring(0, 90);

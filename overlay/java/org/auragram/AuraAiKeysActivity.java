@@ -124,6 +124,8 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             fresh.isGemini = p.isGemini;
             if ("cloudflare".equals(p.id)) {
                 fresh.apiKey = AuraRemoteControl.getOrCreateToken(ctx);
+            } else if ("opencode".equals(p.id)) {
+                fresh.apiKey = "public";
             }
             fresh.label = p.name + " #" + (countProviderKeys(p.id) + 1);
             showEditKeyDialog(ctx, fresh, true);

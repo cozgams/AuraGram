@@ -178,9 +178,6 @@ s = s.replace(anchor_lang, new_after_lang, 1)
 
 old_sa_click = '''            case 903:
                 presentSettingFragment(new org.auragram.AuraSettingsActivity());
-                break;
-            case 904:
-                presentSettingFragment(new org.auragram.AuraAiSettingsActivity());
                 break;'''
 new_sa_click = '''            case 903:
                 presentSettingFragment(new org.auragram.AuraSettingsActivity());

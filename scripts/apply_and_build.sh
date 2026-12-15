@@ -652,6 +652,7 @@ old_bwc_dest = """            if (!preserving) {
                 onWebViewDestroyed(webView);
             }"""
 new_bwc_dest = """            if (!preserving) {
+                org.auragram.AuraWebAppHelper.clearActiveWebView(webView);
                 if (bot) {
                     org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), false);
                 }
@@ -677,11 +678,21 @@ new_bwc_docstart = """        if (WebViewFeature.isFeatureSupported(WebViewFeatu
                     BOT_WEB_MESSAGE_SHIM,
                     allowedOrigins
             );
+            org.auragram.AuraWebAppHelper.setActiveWebView(webView);
             if (org.auragram.AuraConfig.miniAppBackgroundKeepAlive) {
                 try {
                     WebViewCompat.addDocumentStartJavaScript(
                             webView,
                             org.auragram.AuraWebAppHelper.ANTI_PAUSE_JS,
+                            java.util.Collections.singleton("*")
+                    );
+                } catch (Throwable ignore) {}
+            }
+            if (org.auragram.AuraConfig.miniAppMuteAudio) {
+                try {
+                    WebViewCompat.addDocumentStartJavaScript(
+                            webView,
+                            org.auragram.AuraWebAppHelper.MUTE_AUDIO_JS,
                             java.util.Collections.singleton("*")
                     );
                 } catch (Throwable ignore) {}
@@ -708,9 +719,13 @@ old_bwc_fin = """                    } else {
                     }"""
 new_bwc_fin = """                    } else {
                         injectedJS = true;
+                        org.auragram.AuraWebAppHelper.setActiveWebView(MyWebView.this);
                         evaluateJS(readRes(R.raw.webview_app_ext).replace("$DEBUG$", "" + BuildVars.DEBUG_VERSION));
                         if (org.auragram.AuraConfig.miniAppBackgroundKeepAlive) {
                             evaluateJS(org.auragram.AuraWebAppHelper.ANTI_PAUSE_JS);
+                        }
+                        if (org.auragram.AuraConfig.miniAppMuteAudio) {
+                            evaluateJS(org.auragram.AuraWebAppHelper.MUTE_AUDIO_JS);
                         }
                     }"""
 assert old_bwc_fin in s, "BotWebViewContainer onPageFinished hook not found"
@@ -807,6 +822,25 @@ new_bws_menu = """                webViewContainer.reload();
                     webViewContainer.getWebView().evaluateJavascript(org.auragram.AuraWebAppHelper.ANTI_PAUSE_JS, null);
                 }
                 android.widget.Toast.makeText(getContext(), next ? "Mini App Keep-Alive ON (ads keep counting in other apps)" : "Mini App Keep-Alive OFF", android.widget.Toast.LENGTH_SHORT).show();
+            })
+            .add(R.drawable.aura_ic_mute, org.auragram.AuraConfig.miniAppMuteAudio ? "Mute Mini App Audio: ON" : "Mute Mini App Audio: OFF", () -> {
+                boolean next = !org.auragram.AuraConfig.miniAppMuteAudio;
+                org.auragram.AuraConfig.setBoolean(org.auragram.AuraConfig.KEY_MINIAPP_MUTE_AUDIO, next);
+                if (webViewContainer != null && webViewContainer.getWebView() != null) {
+                    webViewContainer.getWebView().evaluateJavascript(next ? org.auragram.AuraWebAppHelper.MUTE_AUDIO_JS : org.auragram.AuraWebAppHelper.UNMUTE_AUDIO_JS, null);
+                }
+                android.widget.Toast.makeText(getContext(), next ? "Mini App Audio Muted (ads keep running silently)" : "Mini App Audio Unmuted", android.widget.Toast.LENGTH_SHORT).show();
+            })
+            .add(R.drawable.msg_pin, "Pin to Mini App Bookmarks", () -> {
+                String u = org.auragram.AuraWebAppHelper.getLastCapturedUrl();
+                if (android.text.TextUtils.isEmpty(u) && webViewContainer != null && webViewContainer.getWebView() != null) {
+                    u = webViewContainer.getWebView().getUrl();
+                }
+                String title = (webViewContainer != null && webViewContainer.getWebView() != null && !android.text.TextUtils.isEmpty(webViewContainer.getWebView().getTitle()))
+                        ? webViewContainer.getWebView().getTitle() : "Mini App";
+                if (org.auragram.AuraWebAppHelper.addBookmark(getContext(), title, u)) {
+                    android.widget.Toast.makeText(getContext(), "Pinned to Global Mini App Bookmarks", android.widget.Toast.LENGTH_SHORT).show();
+                }
             })
             .add(R.drawable.msg_link2, "Copy WebApp URL", () -> {
                 String u = org.auragram.AuraWebAppHelper.getLastCapturedUrl();
@@ -915,12 +949,23 @@ if "org.auragram.AuraBackgroundService" not in s:
             android:foregroundServiceType="dataSync"
         />
         <service
+            android:name="org.auragram.AuraRemoteTileService"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@drawable/aura_ic_remote"
+            android:label="Aura Remote AI"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
             android:name=".NotificationsService\""""
     assert old_mf in s, "AndroidManifest NotificationsService hook not found"
     with open(mf, "w", encoding="utf-8") as f:
         f.write(s.replace(old_mf, new_mf, 1))
 
-print("Applied AuraGram v16 (Background Keep-Alive Service + Mini App Anti-Pause Engine + Free Cloudflare Workers AI + 44 Full-Control MCP Tools) cleanly!")
+print("Applied AuraGram v20 (Auto Multi-Model AI Team + Full App Awareness + Free Flux Image Gen + Pro MCP Hub + Mini App Mute/Bookmarks/JS Bridge + Quick Settings Tile + 57 MCP Tools) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

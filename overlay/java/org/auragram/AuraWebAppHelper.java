@@ -3,17 +3,27 @@ package org.auragram;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.webkit.CookieManager;
 import android.webkit.WebStorage;
+import android.webkit.WebView;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.telegram.messenger.ApplicationLoader;
 
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.net.URLDecoder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Telegram Mini App Power Utilities:
@@ -130,10 +140,168 @@ public final class AuraWebAppHelper {
             + "}catch(e){}"
             + "})();";
 
+    private static final String PREFS_BOOKMARKS = "auragram_webapp_bookmarks";
+    private static final String KEY_BOOKMARKS_JSON = "bookmarks_v1";
+
+    public static final class BookmarkEntry {
+        public final String title;
+        public final String url;
+
+        public BookmarkEntry(String title, String url) {
+            this.title = !TextUtils.isEmpty(title) ? title : "Mini App";
+            this.url = url != null ? url : "";
+        }
+    }
+
+    /**
+     * Mutes all <video> and <audio> elements (including newly injected ad players) while
+     * letting ad countdowns and playback continue normally in background.
+     */
+    public static final String MUTE_AUDIO_JS =
+            "(function(){"
+            + "try{"
+            + "  var muteAll=function(m){"
+            + "    var els=document.querySelectorAll('video,audio');"
+            + "    for(var i=0;i<els.length;i++){try{els[i].muted=m;els[i].volume=m?0:1;}catch(e){}}"
+            + "  };"
+            + "  muteAll(true);"
+            + "  if(!window.__auraMuteObs){"
+            + "    window.__auraMuteObs=new MutationObserver(function(){if(window.__auraMuteOn)muteAll(true);});"
+            + "    window.__auraMuteObs.observe(document.documentElement||document,{childList:true,subtree:true});"
+            + "  }"
+            + "  window.__auraMuteOn=true;"
+            + "}catch(e){}"
+            + "})();";
+
+    public static final String UNMUTE_AUDIO_JS =
+            "(function(){try{window.__auraMuteOn=false;var els=document.querySelectorAll('video,audio');"
+            + "for(var i=0;i<els.length;i++){try{els[i].muted=false;els[i].volume=1;}catch(e){}}}catch(e){}})();";
+
     private static final List<WebAppEntry> RECENT = new ArrayList<>();
     private static volatile String lastCapturedUrl = "";
+    private static volatile WeakReference<WebView> activeWebViewRef = null;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private AuraWebAppHelper() {
+    }
+
+    public static void setActiveWebView(WebView wv) {
+        activeWebViewRef = wv != null ? new WeakReference<>(wv) : null;
+    }
+
+    public static void clearActiveWebView(WebView wv) {
+        WeakReference<WebView> ref = activeWebViewRef;
+        if (ref != null && (wv == null || ref.get() == wv)) {
+            activeWebViewRef = null;
+        }
+    }
+
+    public static boolean hasActiveWebView() {
+        WeakReference<WebView> ref = activeWebViewRef;
+        return ref != null && ref.get() != null;
+    }
+
+    public static void applyMuteToActiveWebView(boolean mute) {
+        WeakReference<WebView> ref = activeWebViewRef;
+        WebView wv = ref != null ? ref.get() : null;
+        if (wv == null) return;
+        MAIN.post(() -> {
+            try {
+                wv.evaluateJavascript(mute ? MUTE_AUDIO_JS : UNMUTE_AUDIO_JS, null);
+            } catch (Throwable ignore) {
+            }
+        });
+    }
+
+    /**
+     * Evaluates JavaScript inside the currently open Telegram Mini App WebView and returns the result.
+     * Lets Aura AI and Remote Antigravity inspect or click elements inside live Mini Apps!
+     */
+    public static String evalActiveWebViewJs(String script) {
+        if (TextUtils.isEmpty(script)) return "ERROR: script is required.";
+        WeakReference<WebView> ref = activeWebViewRef;
+        WebView wv = ref != null ? ref.get() : null;
+        if (wv == null) {
+            return "No active Telegram Mini App WebView is currently open. Open a Mini App first.";
+        }
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<String> out = new AtomicReference<>("null");
+        MAIN.post(() -> {
+            try {
+                wv.evaluateJavascript(script, val -> {
+                    out.set(val != null ? val : "null");
+                    latch.countDown();
+                });
+            } catch (Throwable e) {
+                out.set("ERROR: " + e.getMessage());
+                latch.countDown();
+            }
+        });
+        try {
+            if (!latch.await(6, TimeUnit.SECONDS)) {
+                return "ERROR: Mini App JS evaluation timed out.";
+            }
+        } catch (InterruptedException ignore) {
+        }
+        String res = out.get();
+        if (res != null && res.length() > 16000) {
+            res = res.substring(0, 16000) + "... [truncated]";
+        }
+        return res;
+    }
+
+    public static synchronized List<BookmarkEntry> loadBookmarks(Context ctx) {
+        List<BookmarkEntry> list = new ArrayList<>();
+        Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        if (app == null) return list;
+        SharedPreferences p = app.getSharedPreferences(PREFS_BOOKMARKS, Context.MODE_PRIVATE);
+        try {
+            JSONArray arr = new JSONArray(p.getString(KEY_BOOKMARKS_JSON, "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null && !TextUtils.isEmpty(o.optString("url", ""))) {
+                    list.add(new BookmarkEntry(o.optString("title", "Mini App"), o.optString("url", "")));
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+        return list;
+    }
+
+    public static synchronized boolean addBookmark(Context ctx, String title, String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        if (app == null) return false;
+        List<BookmarkEntry> list = loadBookmarks(app);
+        for (int i = list.size() - 1; i >= 0; i--) {
+            if (url.equals(list.get(i).url)) list.remove(i);
+        }
+        list.add(0, new BookmarkEntry(title, url));
+        while (list.size() > 30) list.remove(list.size() - 1);
+        saveBookmarks(app, list);
+        return true;
+    }
+
+    public static synchronized void removeBookmark(Context ctx, String url) {
+        Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        if (app == null) return;
+        List<BookmarkEntry> list = loadBookmarks(app);
+        for (int i = list.size() - 1; i >= 0; i--) {
+            if (url.equals(list.get(i).url)) list.remove(i);
+        }
+        saveBookmarks(app, list);
+    }
+
+    private static void saveBookmarks(Context app, List<BookmarkEntry> list) {
+        try {
+            JSONArray arr = new JSONArray();
+            for (BookmarkEntry b : list) {
+                arr.put(new JSONObject().put("title", b.title).put("url", b.url));
+            }
+            app.getSharedPreferences(PREFS_BOOKMARKS, Context.MODE_PRIVATE)
+                    .edit().putString(KEY_BOOKMARKS_JSON, arr.toString()).apply();
+        } catch (Throwable ignore) {
+        }
     }
 
     public static synchronized void recordWebAppUrl(String botTitle, String url) {

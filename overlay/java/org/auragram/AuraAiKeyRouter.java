@@ -6,11 +6,14 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 
+import android.util.Base64;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.ApplicationLoader;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -83,6 +86,8 @@ public final class AuraAiKeyRouter {
             new ProviderPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1/chat/completions", "deepseek-chat", false, "platform.deepseek.com"),
             new ProviderPreset("huggingface", "HuggingFace", "https://router.huggingface.co/v1/chat/completions", "Qwen/Qwen2.5-72B-Instruct", false, "Free inference at huggingface.co"),
             new ProviderPreset("nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1/chat/completions", "meta/llama-3.3-70b-instruct", false, "Free credits at build.nvidia.com"),
+            new ProviderPreset("github", "GitHub Models", "https://models.github.ai/inference/chat/completions", "openai/gpt-4.1", false, "Free GPT-4.1 / GPT-4o / DeepSeek-R1 with GitHub token"),
+            new ProviderPreset("sambanova", "SambaNova Cloud", "https://api.sambanova.ai/v1/chat/completions", "DeepSeek-R1-0528", false, "Free 671B DeepSeek-R1 & Llama 3.3"),
             new ProviderPreset("cloudflare", "Cloudflare Free AI", "https://auragram-mcp.aaateam2.workers.dev/v1/chat/completions", "@cf/meta/llama-3.3-70b-instruct-fp8-fast", false, "Built-in 10,000 free neurons/day (zero extra key)"),
             new ProviderPreset("custom", "Custom OpenAI-Compatible", "https://api.openai.com/v1/chat/completions", "gpt-4o-mini", false, "Any OpenAI URL (Ollama, Proxy, Local)")
     };
@@ -298,13 +303,17 @@ public final class AuraAiKeyRouter {
     }
 
     public static KeyEntry buildBuiltInCloudflareEntry(Context ctx) {
+        return buildBuiltInCloudflareModel(ctx, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "Cloudflare Free AI");
+    }
+
+    public static KeyEntry buildBuiltInCloudflareModel(Context ctx, String model, String label) {
         KeyEntry e = new KeyEntry();
-        e.id = "builtin_cloudflare_free_ai";
-        e.label = "Cloudflare Free AI";
+        e.id = "builtin_cloudflare_" + (model != null ? model.hashCode() : 0);
+        e.label = !TextUtils.isEmpty(label) ? label : "Cloudflare Free AI";
         e.providerId = "cloudflare";
         e.apiKey = AuraRemoteControl.getOrCreateToken(ctx);
         e.baseUrl = AuraRemoteControl.getCloudflareUrl(ctx) + "/v1/chat/completions";
-        e.model = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+        e.model = !TextUtils.isEmpty(model) ? model : "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
         e.isGemini = false;
         e.enabled = true;
         e.priority = 999;
@@ -314,14 +323,20 @@ public final class AuraAiKeyRouter {
     public static String prettyModelName(String model) {
         if (TextUtils.isEmpty(model)) return "Aura AI";
         String m = model.trim();
-        if (m.contains("llama-3.3-70b")) return "Llama 3.3 70B";
-        if (m.contains("gemini-2.5-flash")) return "Gemini 2.5 Flash";
-        if (m.contains("gemini-2.5-pro")) return "Gemini 2.5 Pro";
-        if (m.contains("qwen2.5-coder")) return "Qwen 2.5 Coder";
-        if (m.contains("qwen2.5-72b") || m.contains("Qwen2.5-72B")) return "Qwen 2.5 72B";
-        if (m.contains("deepseek-r1")) return "DeepSeek R1";
-        if (m.contains("deepseek-chat")) return "DeepSeek Chat";
-        if (m.contains("mistral-small")) return "Mistral Small";
+        String lower = m.toLowerCase();
+        if (lower.contains("llama-3.3-70b")) return "Llama 3.3 70B";
+        if (lower.contains("gemini-2.5-flash")) return "Gemini 2.5 Flash";
+        if (lower.contains("gemini-2.5-pro")) return "Gemini 2.5 Pro";
+        if (lower.contains("qwen2.5-coder")) return "Qwen 2.5 Coder";
+        if (lower.contains("qwen2.5-72b")) return "Qwen 2.5 72B";
+        if (lower.contains("deepseek-r1-0528")) return "DeepSeek R1 671B";
+        if (lower.contains("deepseek-r1")) return "DeepSeek R1";
+        if (lower.contains("deepseek-chat")) return "DeepSeek Chat";
+        if (lower.contains("gpt-4.1")) return "GPT-4.1";
+        if (lower.contains("gpt-4o-mini")) return "GPT-4o Mini";
+        if (lower.contains("gpt-4o")) return "GPT-4o";
+        if (lower.contains("o3-mini")) return "o3-mini";
+        if (lower.contains("mistral-small")) return "Mistral Small";
         int slash = m.lastIndexOf('/');
         if (slash >= 0 && slash < m.length() - 1) m = m.substring(slash + 1);
         int colon = m.indexOf(':');
@@ -448,6 +463,83 @@ public final class AuraAiKeyRouter {
         return new CompletionResult(false, "", "All routed keys failed (" + errorTrail + ")", "", "", 0, 0);
     }
 
+    /**
+     * Calls one specific KeyEntry directly (used by AuraAiTeam to run distinct specialist models in parallel).
+     */
+    public static CompletionResult callSpecificKey(Context ctx, KeyEntry key, List<ChatMsg> messages) {
+        if (key == null) {
+            return complete(ctx, messages, TIER_ANY, false, null, null);
+        }
+        long t0 = System.currentTimeMillis();
+        CallOutcome out = executeSingleKey(key, messages, false, null, null);
+        long elapsed = Math.max(1L, System.currentTimeMillis() - t0);
+        if (out.ok) {
+            if (!key.id.startsWith("builtin_cloudflare_")) {
+                updateKeyHealth(ctx, key.id, elapsed, "OK · " + elapsed + " ms", 0L, true);
+            }
+            return new CompletionResult(true, out.text, "", key.displayName(), key.model, elapsed, Math.max(1, out.text.length() / 4));
+        }
+        return new CompletionResult(false, "", out.shortError, key.displayName(), key.model, elapsed, 0);
+    }
+
+    /**
+     * Generates a free image using Cloudflare Workers AI Flux 1 Schnell and saves it into aura_workspace/projects/images/.
+     * Returns relative path (e.g. "projects/images/img_12345.jpg") on success, or "ERROR: ..." on failure.
+     */
+    public static String generateCloudflareImage(Context ctx, String prompt) {
+        if (TextUtils.isEmpty(prompt)) return "ERROR: Prompt is required.";
+        HttpURLConnection conn = null;
+        try {
+            String urlStr = AuraRemoteControl.getCloudflareUrl(ctx) + "/v1/images/generations";
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(60000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("Authorization", "Bearer " + AuraRemoteControl.getOrCreateToken(ctx));
+
+            JSONObject body = new JSONObject();
+            body.put("prompt", prompt.trim());
+            body.put("steps", 4);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            String raw = readAll(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+            if (code < 200 || code >= 300) {
+                return "ERROR: " + extractShortError(code, raw);
+            }
+            JSONObject root = new JSONObject(raw);
+            JSONArray data = root.optJSONArray("data");
+            String b64 = (data != null && data.length() > 0) ? data.getJSONObject(0).optString("b64_json", "") : "";
+            if (TextUtils.isEmpty(b64)) {
+                return "ERROR: Empty image returned by Cloudflare Flux.";
+            }
+            byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+            String relPath = "projects/images/img_" + System.currentTimeMillis() + ".jpg";
+            File outFile = AuraAiWorkspace.resolveSafe(ctx, relPath);
+            if (outFile.getParentFile() != null) outFile.getParentFile().mkdirs();
+            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                fos.write(bytes);
+            }
+            // Also write a sleek HTML viewer wrapper so Preview Studio can open the generated image with 1 tap!
+            String htmlRel = "projects/images/index.html";
+            String safePrompt = prompt.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+            String html = "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                    + "<style>body{margin:0;padding:16px;font-family:system-ui,sans-serif;background:#F5F7FA;color:#111;text-align:center}"
+                    + ".card{background:#fff;border-radius:16px;padding:14px;box-shadow:0 2px 12px rgba(0,0,0,.06);max-width:560px;margin:0 auto}"
+                    + "img{width:100%;border-radius:12px;display:block}p{font-size:14px;color:#444;margin:12px 4px 4px}</style></head>"
+                    + "<body><div class='card'><img src='" + outFile.getName() + "' alt='Generated'><p>" + safePrompt + "</p></div></body></html>";
+            AuraAiWorkspace.writeFile(ctx, htmlRel, html);
+            return relPath;
+        } catch (Throwable e) {
+            return "ERROR: " + e.getMessage();
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     public static void testKeyAsync(Context ctx, KeyEntry entry, TestCallback cb) {
         TEST_EXEC.execute(() -> {
             long t0 = System.currentTimeMillis();
@@ -568,57 +660,61 @@ public final class AuraAiKeyRouter {
         body.put("contents", contents);
 
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setRequestMethod("POST");
-        conn.setConnectTimeout(15000);
-        conn.setReadTimeout(60000);
-        conn.setDoOutput(true);
-        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        try {
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(60000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
 
-        byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(payload);
-        }
+            byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(payload);
+            }
 
-        int code = conn.getResponseCode();
-        if (code < 200 || code >= 300) {
-            String err = readAll(conn.getErrorStream());
-            return new CallOutcome(false, code, "", extractShortError(code, err));
-        }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                String err = readAll(conn.getErrorStream());
+                return new CallOutcome(false, code, "", extractShortError(code, err));
+            }
 
-        if (stream && streamListener != null) {
-            StringBuilder full = new StringBuilder();
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = br.readLine()) != null) {
-                    if (cancelled != null && cancelled.get()) break;
-                    if (!line.startsWith("data:")) continue;
-                    String jsonStr = line.substring(5).trim();
-                    if (jsonStr.isEmpty() || "[DONE]".equals(jsonStr)) continue;
-                    try {
-                        JSONObject chunkObj = new JSONObject(jsonStr);
-                        String delta = extractGeminiText(chunkObj);
-                        if (!TextUtils.isEmpty(delta)) {
-                            full.append(delta);
-                            final String d = delta;
-                            final String acc = full.toString();
-                            MAIN.post(() -> streamListener.onDelta(d, acc));
+            if (stream && streamListener != null) {
+                StringBuilder full = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        if (cancelled != null && cancelled.get()) break;
+                        if (!line.startsWith("data:")) continue;
+                        String jsonStr = line.substring(5).trim();
+                        if (jsonStr.isEmpty() || "[DONE]".equals(jsonStr)) continue;
+                        try {
+                            JSONObject chunkObj = new JSONObject(jsonStr);
+                            String delta = extractGeminiText(chunkObj);
+                            if (!TextUtils.isEmpty(delta)) {
+                                full.append(delta);
+                                final String d = delta;
+                                final String acc = full.toString();
+                                MAIN.post(() -> streamListener.onDelta(d, acc));
+                            }
+                        } catch (Throwable ignore) {
                         }
-                    } catch (Throwable ignore) {
                     }
                 }
+                String res = full.toString().trim();
+                if (res.isEmpty()) {
+                    return new CallOutcome(false, code, "", "Empty response from Gemini");
+                }
+                return new CallOutcome(true, code, res, "");
+            } else {
+                String raw = readAll(conn.getInputStream());
+                String text = extractGeminiText(new JSONObject(raw)).trim();
+                if (text.isEmpty()) {
+                    return new CallOutcome(false, code, "", "Empty response from Gemini");
+                }
+                return new CallOutcome(true, code, text, "");
             }
-            String res = full.toString().trim();
-            if (res.isEmpty()) {
-                return new CallOutcome(false, code, "", "Empty response from Gemini");
-            }
-            return new CallOutcome(true, code, res, "");
-        } else {
-            String raw = readAll(conn.getInputStream());
-            String text = extractGeminiText(new JSONObject(raw)).trim();
-            if (text.isEmpty()) {
-                return new CallOutcome(false, code, "", "Empty response from Gemini");
-            }
-            return new CallOutcome(true, code, text, "");
+        } finally {
+            conn.disconnect();
         }
     }
 
@@ -672,83 +768,87 @@ public final class AuraAiKeyRouter {
         body.put("messages", msgs);
 
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setRequestMethod("POST");
-        conn.setConnectTimeout(15000);
-        conn.setReadTimeout(60000);
-        conn.setDoOutput(true);
-        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-        if (!TextUtils.isEmpty(key.apiKey)) {
-            conn.setRequestProperty("Authorization", "Bearer " + key.apiKey.trim());
-        }
-        if ("openrouter".equals(key.providerId)) {
-            conn.setRequestProperty("HTTP-Referer", "https://github.com/cozgams/AuraGram");
-            conn.setRequestProperty("X-Title", "AuraGram AI");
-        }
+        try {
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(60000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            if (!TextUtils.isEmpty(key.apiKey)) {
+                conn.setRequestProperty("Authorization", "Bearer " + key.apiKey.trim());
+            }
+            if ("openrouter".equals(key.providerId)) {
+                conn.setRequestProperty("HTTP-Referer", "https://github.com/cozgams/AuraGram");
+                conn.setRequestProperty("X-Title", "AuraGram AI");
+            }
 
-        byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(payload);
-        }
+            byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(payload);
+            }
 
-        int code = conn.getResponseCode();
-        if (code < 200 || code >= 300) {
-            String err = readAll(conn.getErrorStream());
-            return new CallOutcome(false, code, "", extractShortError(code, err));
-        }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                String err = readAll(conn.getErrorStream());
+                return new CallOutcome(false, code, "", extractShortError(code, err));
+            }
 
-        if (stream && streamListener != null) {
-            StringBuilder full = new StringBuilder();
-            StringBuilder rawFallback = new StringBuilder();
-            boolean sawSse = false;
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = br.readLine()) != null) {
-                    if (cancelled != null && cancelled.get()) break;
-                    if (line.startsWith("data:")) {
-                        sawSse = true;
-                        String jsonStr = line.substring(5).trim();
-                        if (jsonStr.isEmpty() || "[DONE]".equals(jsonStr)) continue;
-                        try {
-                            JSONObject chunk = new JSONObject(jsonStr);
-                            JSONArray choices = chunk.optJSONArray("choices");
-                            if (choices != null && choices.length() > 0) {
-                                JSONObject delta = choices.getJSONObject(0).optJSONObject("delta");
-                                if (delta != null) {
-                                    String content = delta.optString("content", "");
-                                    if (!content.isEmpty()) {
-                                        full.append(content);
-                                        final String d = content;
-                                        final String acc = full.toString();
-                                        MAIN.post(() -> streamListener.onDelta(d, acc));
+            if (stream && streamListener != null) {
+                StringBuilder full = new StringBuilder();
+                StringBuilder rawFallback = new StringBuilder();
+                boolean sawSse = false;
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        if (cancelled != null && cancelled.get()) break;
+                        if (line.startsWith("data:")) {
+                            sawSse = true;
+                            String jsonStr = line.substring(5).trim();
+                            if (jsonStr.isEmpty() || "[DONE]".equals(jsonStr)) continue;
+                            try {
+                                JSONObject chunk = new JSONObject(jsonStr);
+                                JSONArray choices = chunk.optJSONArray("choices");
+                                if (choices != null && choices.length() > 0) {
+                                    JSONObject delta = choices.getJSONObject(0).optJSONObject("delta");
+                                    if (delta != null) {
+                                        String content = delta.optString("content", "");
+                                        if (!content.isEmpty()) {
+                                            full.append(content);
+                                            final String d = content;
+                                            final String acc = full.toString();
+                                            MAIN.post(() -> streamListener.onDelta(d, acc));
+                                        }
                                     }
                                 }
+                            } catch (Throwable ignore) {
                             }
-                        } catch (Throwable ignore) {
+                        } else if (!sawSse) {
+                            rawFallback.append(line);
                         }
-                    } else if (!sawSse) {
-                        rawFallback.append(line);
                     }
                 }
-            }
-            if (!sawSse && rawFallback.length() > 0) {
-                String parsed = extractOpenAiText(new JSONObject(rawFallback.toString()));
-                if (!parsed.isEmpty()) {
-                    MAIN.post(() -> streamListener.onDelta(parsed, parsed));
-                    return new CallOutcome(true, code, parsed.trim(), "");
+                if (!sawSse && rawFallback.length() > 0) {
+                    String parsed = extractOpenAiText(new JSONObject(rawFallback.toString()));
+                    if (!parsed.isEmpty()) {
+                        MAIN.post(() -> streamListener.onDelta(parsed, parsed));
+                        return new CallOutcome(true, code, parsed.trim(), "");
+                    }
                 }
+                String res = full.toString().trim();
+                if (res.isEmpty()) {
+                    return new CallOutcome(false, code, "", "Empty streamed response");
+                }
+                return new CallOutcome(true, code, res, "");
+            } else {
+                String raw = readAll(conn.getInputStream());
+                String text = extractOpenAiText(new JSONObject(raw)).trim();
+                if (text.isEmpty()) {
+                    return new CallOutcome(false, code, "", "Empty response");
+                }
+                return new CallOutcome(true, code, text, "");
             }
-            String res = full.toString().trim();
-            if (res.isEmpty()) {
-                return new CallOutcome(false, code, "", "Empty streamed response");
-            }
-            return new CallOutcome(true, code, res, "");
-        } else {
-            String raw = readAll(conn.getInputStream());
-            String text = extractOpenAiText(new JSONObject(raw)).trim();
-            if (text.isEmpty()) {
-                return new CallOutcome(false, code, "", "Empty response");
-            }
-            return new CallOutcome(true, code, text, "");
+        } finally {
+            conn.disconnect();
         }
     }
 

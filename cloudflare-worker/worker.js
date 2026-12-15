@@ -1,14 +1,15 @@
 /**
- * AuraGram Global MCP Relay + Built-in Free Workers AI Gateway (v16)
+ * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v20)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + Workers AI 10,000 free neurons/day).
  *
  * Endpoints:
- *   POST /mcp                 Standard Streamable-HTTP JSON-RPC 2.0 MCP (Antigravity / OpenCode / Claude)
- *   POST /v1/chat/completions Built-in OpenAI-compatible Free Cloudflare Workers AI (zero extra API key!)
- *   GET  /phone/poll          Phone relay heartbeat + pending tool queue (D1-optimized)
- *   POST /phone/result        Phone delivers tool execution output
- *   GET  /phone/status        Check whether phone is online + latency
- *   GET  /health              Public liveness check
+ *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (56 real tools)
+ *   POST /v1/chat/completions  Free Cloudflare Text / Coder / Reasoner / Vision AI (zero extra API key!)
+ *   POST /v1/images/generations Free Cloudflare Flux 1 Schnell Image Generator (zero extra API key!)
+ *   GET  /phone/poll           Phone relay heartbeat + pending tool queue (D1-optimized)
+ *   POST /phone/result         Phone delivers tool execution output
+ *   GET  /phone/status         Check phone online state + Worker capabilities
+ *   GET  /health               Public liveness check
  *
  * Security: Every authenticated route requires Authorization: Bearer <your-phone-token>.
  * Commands are strictly isolated by SHA-256(token) and auto-purged every 5 minutes.
@@ -16,11 +17,11 @@
 
 const TOOLS = [
   { name: "tg_list_chats", description: "List recent or unread Telegram chats on active account", inputSchema: { type: "object", properties: { limit: { type: "integer" }, unreadOnly: { type: "boolean" } } } },
-  { name: "tg_read_messages", description: "Read recent messages from a Telegram chat dialogId", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, limit: { type: "integer" } }, required: ["dialogId"] } },
+  { name: "tg_read_messages", description: "Read real recent messages (with message IDs) from local Telegram SQLite history", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, limit: { type: "integer" } }, required: ["dialogId"] } },
   { name: "tg_search_messages", description: "Search loaded Telegram chats and messages by keyword", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
   { name: "tg_send_message", description: "Send a Telegram text message to dialogId (requires Full Control)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, text: { type: "string" }, replyToMsgId: { type: "integer" } }, required: ["dialogId", "text"] } },
-  { name: "tg_edit_message", description: "Edit an existing Telegram message in dialogId (requires Full Control)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, messageId: { type: "integer" }, text: { type: "string" } }, required: ["dialogId", "messageId", "text"] } },
-  { name: "tg_delete_message", description: "Delete a message by messageId in dialogId (requires Full Control)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, messageId: { type: "integer" }, forEveryone: { type: "boolean" } }, required: ["dialogId", "messageId"] } },
+  { name: "tg_edit_message", description: "Edit an existing Telegram message in dialogId (returns real Telegram RPC result)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, messageId: { type: "integer" }, text: { type: "string" } }, required: ["dialogId", "messageId", "text"] } },
+  { name: "tg_delete_message", description: "Delete a message by messageId in dialogId (returns real Telegram RPC result)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, messageId: { type: "integer" }, forEveryone: { type: "boolean" } }, required: ["dialogId", "messageId"] } },
   { name: "tg_forward_message", description: "Forward a message from fromDialogId to toDialogId (optional noQuote)", inputSchema: { type: "object", properties: { fromDialogId: { type: "integer" }, toDialogId: { type: "integer" }, messageId: { type: "integer" }, noQuote: { type: "boolean" } }, required: ["fromDialogId", "toDialogId", "messageId"] } },
   { name: "tg_pin_message", description: "Pin or unpin a message in dialogId", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, messageId: { type: "integer" }, unpin: { type: "boolean" }, silent: { type: "boolean" } }, required: ["dialogId", "messageId"] } },
   { name: "tg_react_message", description: "Send an emoji reaction to a Telegram message", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, messageId: { type: "integer" }, emoticon: { type: "string" } }, required: ["dialogId", "messageId", "emoticon"] } },
@@ -30,18 +31,24 @@ const TOOLS = [
   { name: "tg_login_send_code", description: "Send real Telegram MTProto login OTP code to phoneNumber (auto-handles DC migration)", inputSchema: { type: "object", properties: { phoneNumber: { type: "string" }, slot: { type: "integer" } }, required: ["phoneNumber"] } },
   { name: "tg_login_verify_code", description: "Verify Telegram OTP code via real TL_auth_signIn and complete remote login", inputSchema: { type: "object", properties: { phoneNumber: { type: "string" }, phoneCodeHash: { type: "string" }, code: { type: "string" }, slot: { type: "integer" } }, required: ["phoneNumber", "phoneCodeHash", "code"] } },
   { name: "tg_login_2fa_password", description: "Submit Telegram 2FA Cloud Password via official SRP math to complete remote login", inputSchema: { type: "object", properties: { password: { type: "string" }, slot: { type: "integer" } }, required: ["password"] } },
-  { name: "tg_last_webapp_url", description: "Get recently opened Telegram Mini App URLs and extracted tgWebAppData", inputSchema: { type: "object", properties: {} } },
+  { name: "tg_last_webapp_url", description: "Get recently opened Telegram Mini App URLs, bookmarks, and extracted tgWebAppData", inputSchema: { type: "object", properties: {} } },
   { name: "tg_open_webapp", description: "Open a Telegram bot or Mini App deep link (t.me/bot/app) on the phone", inputSchema: { type: "object", properties: { botUsernameOrUrl: { type: "string" } }, required: ["botUsernameOrUrl"] } },
+  { name: "tg_webapp_eval_js", description: "Execute JavaScript inside the currently open Telegram Mini App WebView and return the result", inputSchema: { type: "object", properties: { script: { type: "string" } }, required: ["script"] } },
+  { name: "aura_app_context", description: "Get full live AuraGram app & phone snapshot (active user, Vault, RAM, storage, Mini Apps, workspace, MCP, AI Team)", inputSchema: { type: "object", properties: {} } },
+  { name: "aura_team_run", description: "Run AuraGram's multi-model AI Team (Architect + Builder + Cross-Model Reviewer) on a complex goal", inputSchema: { type: "object", properties: { task: { type: "string" } }, required: ["task"] } },
   { name: "aura_get_settings", description: "Read all AuraGram settings and performance flags", inputSchema: { type: "object", properties: {} } },
-  { name: "aura_set_setting", description: "Toggle or update an AuraGram setting (including miniAppBackgroundKeepAlive)", inputSchema: { type: "object", properties: { key: { type: "string" }, value: {} }, required: ["key", "value"] } },
+  { name: "aura_set_setting", description: "Toggle or update an AuraGram setting (including miniAppBackgroundKeepAlive, miniAppMuteAudio)", inputSchema: { type: "object", properties: { key: { type: "string" }, value: {} }, required: ["key", "value"] } },
   { name: "aura_vault_list", description: "List accounts in AuraGram 100+ Account Vault (optionally filter by group)", inputSchema: { type: "object", properties: { group: { type: "string" } } } },
-  { name: "aura_vault_switch", description: "Switch active Telegram account to a Vault accountId (or slot 0/1) cleanly via :swap", inputSchema: { type: "object", properties: { accountId: { type: "string" }, targetSlot: { type: "integer" } }, required: ["accountId"] } },
-  { name: "aura_vault_prepare_new_slot", description: "Safely park an active slot into the 0 MB Vault to open an empty slot for logging in another Telegram account remotely", inputSchema: { type: "object", properties: { label: { type: "string" }, group: { type: "string" }, targetSlot: { type: "integer" } } } },
+  { name: "aura_vault_switch", description: "Switch active Telegram account to a Vault accountId cleanly via :swap", inputSchema: { type: "object", properties: { accountId: { type: "string" }, targetSlot: { type: "integer" } }, required: ["accountId"] } },
+  { name: "aura_vault_next", description: "Cycle immediately to the next Telegram account in the 100+ Account Vault", inputSchema: { type: "object", properties: { group: { type: "string" } } } },
+  { name: "aura_vault_prepare_new_slot", description: "Park an active slot into the 0 MB Vault to open an empty slot for logging in another Telegram account remotely", inputSchema: { type: "object", properties: { label: { type: "string" }, group: { type: "string" }, targetSlot: { type: "integer" } } } },
   { name: "aura_vault_note", description: "Update note or group on a Vault account", inputSchema: { type: "object", properties: { accountId: { type: "string" }, note: { type: "string" }, group: { type: "string" } }, required: ["accountId"] } },
   { name: "aura_clean_cache", description: "Inspect or run AuraGram Auto-Clean (AI workspace strictly protected)", inputSchema: { type: "object", properties: { cleanNow: { type: "boolean" } } } },
   { name: "aura_cloud_sync", description: "Run real encrypted Firebase Cloud Sync for all Vault accounts & settings right now", inputSchema: { type: "object", properties: {} } },
   { name: "aura_cloud_restore", description: "Restore all encrypted Vault accounts & AI settings from Firebase Cloud right now", inputSchema: { type: "object", properties: {} } },
   { name: "workspace_switch", description: "Switch active Aura AI project workspace folder", inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } },
+  { name: "knowledge_search", description: "Search personal docs, notes, and exported chats inside aura_workspace/knowledge/", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
+  { name: "image_generate", description: "Generate an AI image using Free Cloudflare Flux 1 Schnell and save to workspace", inputSchema: { type: "object", properties: { prompt: { type: "string" } }, required: ["prompt"] } },
   { name: "shell_exec", description: "Run shell command in AuraGram workspace (or remote Colab/Cloud Shell bridge)", inputSchema: { type: "object", properties: { cmd: { type: "string" }, remote: { type: "boolean" } }, required: ["cmd"] } },
   { name: "file_list", description: "List files in AuraGram AI workspace", inputSchema: { type: "object", properties: { path: { type: "string" } } } },
   { name: "file_read", description: "Read a file inside AuraGram AI workspace", inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
@@ -136,10 +143,16 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "19.0.0",
+        version: "20.0.0",
         protocol: "2024-11-05",
         toolsCount: TOOLS.length,
-        workersAiReady: Boolean(env.AI)
+        workersAiReady: Boolean(env.AI),
+        freeModels: [
+          "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+          "@cf/qwen/qwen2.5-coder-32b-instruct",
+          "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
+          "@cf/black-forest-labs/flux-1-schnell"
+        ]
       });
     }
 
@@ -148,14 +161,31 @@ export default {
       return jsonResp({ error: "Missing or invalid Bearer token (min 12 chars)" }, 401);
     }
 
-    // ---- Built-in Zero-Key Free Cloudflare Workers AI Gateway (10,000 free neurons/day) ----
+    // ---- Built-in Free Cloudflare Flux 1 Schnell Image Generator ----
+    if (path === "/v1/images/generations" && request.method === "POST") {
+      if (!env.AI) return jsonResp({ error: { message: "Workers AI binding not enabled." } }, 503);
+      try {
+        const body = await request.json();
+        const prompt = String(body.prompt || "").trim();
+        if (!prompt) return jsonResp({ error: { message: "Missing prompt" } }, 400);
+        const steps = Math.min(Math.max(Number(body.steps) || 4, 1), 8);
+        const res = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", { prompt, steps });
+        const b64 = res && res.image ? String(res.image) : "";
+        if (!b64) return jsonResp({ error: { message: "Empty image output from Flux" } }, 500);
+        return jsonResp({ created: Math.floor(Date.now() / 1000), data: [{ b64_json: b64 }] });
+      } catch (err) {
+        return jsonResp({ error: { message: "Flux error: " + String(err && err.message || err) } }, 500);
+      }
+    }
+
+    // ---- Built-in Zero-Key Free Cloudflare Multi-Model AI Gateway (Llama 3.3 / Qwen 2.5 Coder / DeepSeek-R1) ----
     if ((path === "/v1/chat/completions" || path === "/ai/chat/completions") && request.method === "POST") {
       if (!env.AI) {
         return jsonResp({ error: { message: "Workers AI binding not enabled on this Worker." } }, 503);
       }
       try {
         const body = await request.json();
-        const model = String(body.model || "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+        let model = String(body.model || "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
         const messages = Array.isArray(body.messages) ? body.messages : [];
         const aiReq = {
           messages: messages.map(m => ({
@@ -164,7 +194,7 @@ export default {
               ? m.content
               : (Array.isArray(m.content) ? m.content.map(p => p.text || "").join("\n") : JSON.stringify(m.content || ""))
           })),
-          max_tokens: Math.min(Number(body.max_tokens) || 2048, 4096)
+          max_tokens: Math.min(Number(body.max_tokens) || 2400, 4096)
         };
         if (Array.isArray(body.tools) && body.tools.length > 0) {
           aiReq.tools = body.tools;
@@ -211,7 +241,6 @@ export default {
         ).bind(tokenHash, now, deviceInfo).run();
       }
 
-      // Auto-purge stale rows at most once per minute (saves >95% of purge writes)
       if (now - lastPurgeMs > 60000) {
         lastPurgeMs = now;
         await env.DB.prepare(`DELETE FROM commands WHERE created_ms < ?`).bind(now - 300000).run();
@@ -273,7 +302,7 @@ export default {
           result: {
             protocolVersion: "2024-11-05",
             capabilities: { tools: {} },
-            serverInfo: { name: "auragram-mcp", version: "19.0.0" }
+            serverInfo: { name: "auragram-mcp", version: "20.0.0" }
           }
         });
       }
@@ -301,7 +330,7 @@ export default {
             id,
             result: {
               isError: true,
-              content: [{ type: "text", text: "AuraGram phone is offline or Remote AI Control is turned OFF. Open AuraGram -> Aura AI Settings -> Remote AI Control and turn it ON." }]
+              content: [{ type: "text", text: "AuraGram phone is offline or Remote AI Control is turned OFF. Open AuraGram -> Remote AI Control and turn it ON." }]
             }
           });
         }
@@ -312,8 +341,7 @@ export default {
           `INSERT INTO commands (id, token_hash, tool, args_json, status, created_ms, updated_ms) VALUES (?, ?, ?, ?, 'pending', ?, ?)`
         ).bind(cmdId, tokenHash, toolName, JSON.stringify(argsObj), t0, t0).run();
 
-        // Wait up to 24 seconds for phone to execute and post result
-        while (Date.now() - t0 < 24000) {
+        while (Date.now() - t0 < 25000) {
           await sleep(450);
           const row = await env.DB.prepare(`SELECT status, result_text FROM commands WHERE id = ?`).bind(cmdId).first();
           if (row && row.status === "done") {
@@ -334,7 +362,7 @@ export default {
           id,
           result: {
             isError: true,
-            content: [{ type: "text", text: "Timed out waiting for AuraGram phone response (24s)." }]
+            content: [{ type: "text", text: "Timed out waiting for AuraGram phone response (25s)." }]
           }
         });
       }

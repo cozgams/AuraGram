@@ -630,9 +630,32 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 inputBox.setSelection(inputBox.getText().length());
             }
         });
+        o.add(R.drawable.aura_ic_preview, "Mini App Bookmarks", () -> showMiniAppBookmarksDialog(ctx));
         o.add(R.drawable.msg_folders, "Browse Workspace Files", () -> presentFragment(new AuraWorkspaceBrowserActivity()));
         o.add(R.drawable.aura_ic_remote, "Remote AI Control (MCP)", () -> presentFragment(new AuraRemoteControlActivity()));
         o.setGravity(Gravity.LEFT).show();
+    }
+
+    private void showMiniAppBookmarksDialog(Context ctx) {
+        List<AuraWebAppHelper.BookmarkEntry> list = AuraWebAppHelper.loadBookmarks(ctx);
+        if (list.isEmpty()) {
+            Toast.makeText(ctx, "No pinned Mini Apps yet. Open any Mini App -> 3-dot menu -> Pin to Bookmarks.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String[] labels = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) {
+            labels[i] = list.get(i).title;
+        }
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Global Mini App Bookmarks (" + list.size() + ")");
+        b.setItems(labels, (d, which) -> {
+            AuraWebAppHelper.BookmarkEntry e = list.get(which);
+            if (org.telegram.ui.LaunchActivity.instance != null) {
+                org.telegram.messenger.browser.Browser.openUrl(org.telegram.ui.LaunchActivity.instance, e.url);
+            }
+        });
+        b.setNegativeButton("Close", null);
+        showDialog(b.create());
     }
 
     private void openAttachPicker() {

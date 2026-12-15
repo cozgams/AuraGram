@@ -333,6 +333,21 @@ public final class AuraAiAgent {
             try {
                 // 1. Instant local slash commands (work 100% offline, even without an API key!)
                 String trimmed = userText != null ? userText.trim() : "";
+                if (trimmed.toLowerCase(Locale.US).startsWith("/imagine ")) {
+                    String imgPrompt = trimmed.substring(9).trim();
+                    postStatus(cb, "Generating free image (Cloudflare Flux 1 Schnell)...");
+                    String imgRes = AuraAiKeyRouter.generateCloudflareImage(ctx, imgPrompt);
+                    if (imgRes.startsWith("ERROR:")) {
+                        reply.text = imgRes;
+                        reply.meta = "Flux Image Error";
+                    } else {
+                        reply.text = "Generated image saved to `" + imgRes + "`.\nTap Open Live Preview below to view it.";
+                        reply.previewRelPath = "projects/images/index.html";
+                        reply.meta = "Flux 1 Schnell · Free";
+                    }
+                    finish(cb, reply);
+                    return;
+                }
                 if (trimmed.startsWith("/")) {
                     String localRes = handleSlashCommand(ctx, currentAccount, sessionId, trimmed);
                     if (localRes != null) {
@@ -344,6 +359,17 @@ public final class AuraAiAgent {
                 }
 
                 int mode = getMode(ctx);
+                // 2. Automatic Multi-Model AI Team (Lovable / Replit style — zero /swarm commands needed!)
+                if (AuraAiTeam.shouldActivateTeam(ctx, mode, userText, !TextUtils.isEmpty(attachedImageBase64))) {
+                    AuraAiTeam.TeamResult teamRes = AuraAiTeam.runTeamTask(ctx, userText, st -> postStatus(cb, st));
+                    reply.text = teamRes.finalAnswer;
+                    reply.trace = teamRes.teamTrace;
+                    reply.previewRelPath = teamRes.previewRelPath;
+                    reply.meta = teamRes.meta;
+                    finish(cb, reply);
+                    return;
+                }
+
                 int maxSteps = (mode == MODE_CHAT) ? 1 : getMaxSteps(ctx);
                 int preferredTier = (mode == MODE_CHAT) ? AuraAiKeyRouter.TIER_FAST
                         : (mode == MODE_PLAN || mode == MODE_BUILD || mode == MODE_RESEARCH) ? AuraAiKeyRouter.TIER_SMART
@@ -547,7 +573,8 @@ public final class AuraAiAgent {
         StringBuilder sb = new StringBuilder();
         sb.append("You are Aura AI, an autonomous Hermes + OpenCode agent built natively inside AuraGram (Android Telegram client).\n");
         sb.append("Current Mode: ").append(MODE_NAMES[mode]).append(" (").append(MODE_DESCRIPTIONS[mode]).append(").\n");
-        sb.append("Be concise, clear, accurate, and plain-language. Never fake tool results.\n");
+        sb.append("Be concise, clear, accurate, and plain-language. Never fake tool results.\n\n");
+        sb.append(AuraAppKnowledge.buildCompactSystemSnapshot(ctx)).append("\n");
 
         String customPersona = getCustomPersona(ctx);
         if (!TextUtils.isEmpty(customPersona)) {
@@ -579,14 +606,20 @@ public final class AuraAiAgent {
             sb.append("- tg_login_status {}, tg_login_send_code {phoneNumber:string, slot?:number}, tg_login_verify_code {phoneNumber:string, phoneCodeHash:string, code:string, slot?:number}, tg_login_2fa_password {password:string, slot?:number}\n");
             sb.append("- tg_last_webapp_url {} (returns recent opened Mini App URLs & tgWebAppData)\n");
             sb.append("- tg_open_webapp {botUsernameOrUrl:string}\n");
+            sb.append("- tg_webapp_eval_js {script:string} (runs JS inside currently open Mini App WebView)\n");
+            sb.append("- aura_app_context {} (live report of active account, Vault, phone RAM/storage, Mini Apps, AI Team)\n");
+            sb.append("- aura_team_run {task:string} (run Architect + Builder + Reviewer multi-model AI Team)\n");
             sb.append("- aura_get_settings {}\n");
             sb.append("- aura_set_setting {key:string, value:boolean|number|string}\n");
             sb.append("- aura_vault_list {group?:string}\n");
             sb.append("- aura_vault_switch {accountId:string, targetSlot?:number}\n");
+            sb.append("- aura_vault_next {group?:string} (cycle to next account in 100+ Vault)\n");
             sb.append("- aura_vault_prepare_new_slot {label?:string, group?:string, targetSlot?:number}\n");
             sb.append("- aura_vault_note {accountId:string, note:string, group?:string}\n");
             sb.append("- aura_clean_cache {cleanNow?:boolean}\n");
             sb.append("- aura_cloud_sync {}, aura_cloud_restore {}\n");
+            sb.append("- knowledge_search {query:string} (search personal notes in aura_workspace/knowledge/)\n");
+            sb.append("- image_generate {prompt:string} (generate free image via Cloudflare Flux 1 Schnell)\n");
             sb.append("- workspace_switch {name:string} (switch Antigravity/OpenCode project workspace)\n");
             sb.append("- shell_exec {cmd:string, remote?:boolean} (local Android sh or temporary Colab/Cloud Shell bridge)\n");
             sb.append("- file_list {path?:string}, file_read {path:string}, file_write {path:string, content:string}, file_edit {path:string, target:string, replacement:string}, file_delete {path:string}, file_undo {}\n");
@@ -658,6 +691,7 @@ public final class AuraAiAgent {
                 || "tg_delete_message".equals(name) || "tg_forward_message".equals(name)
                 || "tg_pin_message".equals(name) || "tg_react_message".equals(name)
                 || "tg_mark_all_read".equals(name) || "tg_open_webapp".equals(name)
+                || "tg_webapp_eval_js".equals(name) || "aura_vault_next".equals(name)
                 || "tg_login_send_code".equals(name) || "tg_login_verify_code".equals(name)
                 || "tg_login_2fa_password".equals(name) || "aura_vault_prepare_new_slot".equals(name)
                 || "aura_set_setting".equals(name) || "aura_clean_cache".equals(name)
@@ -734,6 +768,25 @@ public final class AuraAiAgent {
                     return new ToolOutcome(toolLastWebAppUrls(), "", "");
                 case "tg_open_webapp":
                     return new ToolOutcome(toolOpenWebApp(ctx, args.optString("botUsernameOrUrl", "")), "", "");
+                case "tg_webapp_eval_js":
+                    return new ToolOutcome(AuraWebAppHelper.evalActiveWebViewJs(args.optString("script", "")), "", "");
+                case "aura_app_context":
+                    return new ToolOutcome(AuraAppKnowledge.buildFullReport(ctx), "", "");
+                case "aura_team_run": {
+                    AuraAiTeam.TeamResult tr = AuraAiTeam.runTeamTask(ctx, args.optString("task", ""), null);
+                    return new ToolOutcome(tr.finalAnswer + (TextUtils.isEmpty(tr.teamTrace) ? "" : ("\n\n[Team Trace]\n" + tr.teamTrace)), "", tr.previewRelPath);
+                }
+                case "aura_vault_next":
+                    return new ToolOutcome(toolVaultNext(ctx, args.optString("group", "")), "", "");
+                case "knowledge_search":
+                    return new ToolOutcome(AuraAppKnowledge.searchKnowledge(ctx, args.optString("query", "")), "", "");
+                case "image_generate": {
+                    String imgRes = AuraAiKeyRouter.generateCloudflareImage(ctx, args.optString("prompt", ""));
+                    if (imgRes.startsWith("ERROR:")) {
+                        return new ToolOutcome(imgRes, "", "");
+                    }
+                    return new ToolOutcome("Generated free image via Cloudflare Flux 1 Schnell -> " + imgRes, "", "projects/images/index.html");
+                }
                 case "workspace_switch": {
                     String n = args.optString("name", AuraAiWorkspace.DEFAULT_WORKSPACE);
                     AuraAiWorkspace.setActiveWorkspace(ctx, n);
@@ -1224,6 +1277,34 @@ public final class AuraAiAgent {
         return "Triggered atomic Vault switch to account " + accountId + " on slot " + slot + ".";
     }
 
+    private static String toolVaultNext(Context ctx, String filterGroup) {
+        List<AuraVaultManager.AccountRecord> all = AuraVaultManager.loadAccounts(ctx);
+        List<AuraVaultManager.AccountRecord> pool = new ArrayList<>();
+        for (AuraVaultManager.AccountRecord a : all) {
+            if (TextUtils.isEmpty(filterGroup) || filterGroup.equalsIgnoreCase(a.group)) {
+                pool.add(a);
+            }
+        }
+        if (pool.size() <= 1) {
+            return "Vault has " + pool.size() + " matching account(s). Add more accounts to cycle.";
+        }
+        int curIdx = -1;
+        for (int i = 0; i < pool.size(); i++) {
+            if (pool.get(i).activeSlot == UserConfig.selectedAccount) {
+                curIdx = i;
+                break;
+            }
+        }
+        AuraVaultManager.AccountRecord next = pool.get((curIdx + 1) % pool.size());
+        if (next.activeSlot >= 0) {
+            int target = next.activeSlot;
+            UserConfig.selectedAccount = target;
+            UserConfig.getInstance(0).saveConfig(false);
+            return "Switched active slot to " + next.getEffectiveTitle() + " (Slot " + (target + 1) + ").";
+        }
+        return toolVaultSwitch(ctx, next.id, UserConfig.selectedAccount);
+    }
+
     public static String markAllDialogsRead(int account) {
         MessagesController mc = MessagesController.getInstance(account);
         ArrayList<TLRPC.Dialog> dialogs = new ArrayList<>(mc.getDialogs(0));
@@ -1260,6 +1341,7 @@ public final class AuraAiAgent {
                 + ", unlockLocalStt=" + AuraConfig.unlockLocalStt
                 + ", showAiBottomTab=" + AuraConfig.showAiBottomTab
                 + ", miniAppBackgroundKeepAlive=" + AuraConfig.miniAppBackgroundKeepAlive
+                + ", miniAppMuteAudio=" + AuraConfig.miniAppMuteAudio
                 + ", globalCacheLimitMb=" + AuraConfig.globalCacheLimitMb;
     }
 
@@ -1277,6 +1359,10 @@ public final class AuraAiAgent {
             case "disableAutoPlayMedia": AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTOPLAY_MEDIA, b); return "disableAutoPlayMedia set to " + b;
             case "silenceNonContacts": AuraConfig.setBoolean(AuraConfig.KEY_SILENCE_NON_CONTACTS, b); return "silenceNonContacts set to " + b;
             case "miniAppBackgroundKeepAlive": AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, b); return "miniAppBackgroundKeepAlive set to " + b;
+            case "miniAppMuteAudio":
+                AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_MUTE_AUDIO, b);
+                AuraWebAppHelper.applyMuteToActiveWebView(b);
+                return "miniAppMuteAudio set to " + b;
             default: return "Unknown or protected setting key: " + key;
         }
     }
@@ -1393,6 +1479,7 @@ public final class AuraAiAgent {
                     + "/forget <word> — forget memory item\n"
                     + "/skills — list installed skills\n"
                     + "/projects — list Mini App / Web projects\n"
+                    + "/imagine <prompt> — generate free AI image (Flux)\n"
                     + "/shell <cmd> — run local shell command\n"
                     + "/undo — undo last AI file edit\n"
                     + "/clear — clear current chat";

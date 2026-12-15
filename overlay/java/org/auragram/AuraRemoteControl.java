@@ -120,12 +120,12 @@ public final class AuraRemoteControl {
             if (code == 200) {
                 JSONObject o = new JSONObject(readStream(conn.getInputStream()));
                 boolean online = o.optBoolean("phoneOnline", false);
-                int tools = o.optInt("toolsCount", 44);
+                int tools = o.optInt("toolsCount", 57);
                 boolean ai = o.optBoolean("workersAiReady", false);
                 return "Cloudflare OK (" + ms + " ms)\n"
                         + "Phone Relay: " + (online ? "Online" : "Turn Master ON to connect") + "\n"
                         + "MCP Tools: " + tools + " ready\n"
-                        + "Built-in Free AI: " + (ai ? "Ready (Llama 3.3 70B)" : "Off");
+                        + "Built-in Free AI: " + (ai ? "Ready (3-Model Team + Flux)" : "Off");
             }
             readStream(conn.getErrorStream());
             return "Cloudflare HTTP " + code + " (" + ms + " ms)";
@@ -401,7 +401,7 @@ public final class AuraRemoteControl {
             JSONObject res = new JSONObject()
                     .put("protocolVersion", "2024-11-05")
                     .put("capabilities", new JSONObject().put("tools", new JSONObject()))
-                    .put("serverInfo", new JSONObject().put("name", "auragram-local-mcp").put("version", "15.0.0"));
+                    .put("serverInfo", new JSONObject().put("name", "auragram-local-mcp").put("version", "20.0.0"));
             return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", res).toString();
         }
         if ("notifications/initialized".equals(method)) {
@@ -442,15 +442,21 @@ public final class AuraRemoteControl {
                 {"tg_login_2fa_password", "Submit Telegram 2FA cloud password via SRP"},
                 {"tg_last_webapp_url", "Get recently opened Mini App URLs & tgWebAppData"},
                 {"tg_open_webapp", "Open a Telegram bot or Mini App deep link"},
+                {"tg_webapp_eval_js", "Execute JavaScript inside the active Telegram Mini App WebView"},
+                {"aura_app_context", "Get live snapshot of AuraGram active account, Vault, RAM/storage, Mini Apps, and AI Team"},
+                {"aura_team_run", "Run the Automatic Multi-Model AI Team (Architect + Builder + Reviewer)"},
                 {"aura_get_settings", "Read all AuraGram settings"},
                 {"aura_set_setting", "Toggle or update an AuraGram setting"},
                 {"aura_vault_list", "List accounts in 100+ Account Vault"},
                 {"aura_vault_switch", "Switch active Telegram account to a Vault account"},
+                {"aura_vault_next", "Cycle to the next Telegram account in the 100+ Account Vault"},
                 {"aura_vault_prepare_new_slot", "Park an active slot into Vault (0 MB RAM) to log in another account"},
                 {"aura_vault_note", "Update note or group on a Vault account"},
                 {"aura_clean_cache", "Inspect or run Auto-Clean (AI workspace protected)"},
                 {"aura_cloud_sync", "Run real encrypted Firebase Cloud Sync now"},
                 {"aura_cloud_restore", "Restore encrypted accounts & AI settings from Firebase Cloud"},
+                {"knowledge_search", "Search personal notes and docs inside aura_workspace/knowledge/"},
+                {"image_generate", "Generate a free AI image via Cloudflare Flux 1 Schnell"},
                 {"workspace_switch", "Switch active Aura AI project workspace"},
                 {"shell_exec", "Run shell command in AuraGram workspace or Colab bridge"},
                 {"file_list", "List files in AuraGram workspace"},

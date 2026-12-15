@@ -46,6 +46,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     private static final int ID_CLOUD_RESTORE = 18;
     private static final int ID_REMOTE_CONTROL = 19;
     private static final int ID_WORKSPACE_BROWSER = 20;
+    private static final int ID_TEAM_MODE = 21;
 
     @Override
     protected CharSequence getTitle() {
@@ -64,11 +65,12 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asHeader("API Keys & Remote Control"));
         items.add(UItem.asButton(ID_KEYS, R.drawable.aura_ic_key, "Providers & API Keys", keyCount > 0 ? (keyCount + " key(s)") : "Free AI"));
         items.add(UItem.asButton(ID_REMOTE_CONTROL, R.drawable.aura_ic_remote, "Remote AI Control", AuraRemoteControl.isRunning() ? "ON" : "Off"));
-        items.add(UItem.asShadow("Free Cloudflare Llama 3.3 works out of the box. Add extra keys with 429 failover or connect Antigravity / OpenCode remotely."));
+        items.add(UItem.asShadow("Built-in 3-model free Cloudflare AI (Llama 3.3 + Qwen Coder + DeepSeek-R1) works out of the box. Add extra keys from 12 presets or connect Antigravity / OpenCode remotely."));
 
         // 2. Agent Control & Permissions (Antigravity / OpenCode / Hermes)
         items.add(UItem.asHeader("Agent Control & Modes"));
         items.add(UItem.asButton(ID_MODE, "Default AI Mode", AuraAiAgent.MODE_NAMES[AuraAiAgent.getMode(ctx)]));
+        items.add(UItem.asButton(ID_TEAM_MODE, "Multi-Model AI Team", AuraAiTeam.getModeLabel(ctx)));
         items.add(UItem.asButtonCheck(ID_FULL_ACCESS, "Full App Access", "Run actions without confirm.").setChecked(AuraAiAgent.isFullAccess(ctx)));
         items.add(UItem.asButtonCheck(ID_PROTECT_SECRETS, "Protect Secret Chats", "Block 777000 & secret chats.").setChecked(AuraAiAgent.isProtectSecrets(ctx)));
         items.add(UItem.asButton(ID_MAX_STEPS, "Max Autonomous Steps", AuraAiAgent.getMaxSteps(ctx) + " steps"));
@@ -131,6 +133,19 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     final int idx = i;
                     o.addChecked(cur == idx, AuraAiAgent.MODE_NAMES[idx], () -> {
                         AuraAiAgent.setMode(ctx, idx);
+                        listView.adapter.update(true);
+                    });
+                }
+                o.setGravity(Gravity.RIGHT).show();
+                break;
+            }
+            case ID_TEAM_MODE: {
+                ItemOptions o = ItemOptions.makeOptions(this, view);
+                int cur = AuraAiTeam.getTeamMode(ctx);
+                for (int i = 0; i < AuraAiTeam.TEAM_MODE_LABELS.length; i++) {
+                    final int idx = i;
+                    o.addChecked(cur == idx, AuraAiTeam.TEAM_MODE_LABELS[idx], () -> {
+                        AuraAiTeam.setTeamMode(ctx, idx);
                         listView.adapter.update(true);
                     });
                 }

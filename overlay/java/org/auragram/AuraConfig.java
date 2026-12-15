@@ -58,6 +58,7 @@ public final class AuraConfig {
     public static final String KEY_SKIP_MINIAPP_CLOSE_CONFIRM = "skip_miniapp_close_confirm";
     public static final String KEY_MINIAPP_PLATFORM_MODE = "miniapp_platform_mode";
     public static final String KEY_MINIAPP_BG_KEEP_ALIVE = "miniapp_bg_keep_alive";
+    public static final String KEY_MINIAPP_MUTE_AUDIO = "miniapp_mute_audio";
     public static final String KEY_LAST_AUTO_CLEAN_MS = "last_auto_clean_ms";
     public static final String KEY_TOTAL_CLEANED_BYTES = "total_cleaned_bytes";
 
@@ -113,6 +114,7 @@ public final class AuraConfig {
     public static volatile boolean skipMiniAppCloseConfirm = false;
     public static volatile int miniAppPlatformMode = 0; // 0=Android, 1=iOS, 2=Desktop, 3=Web
     public static volatile boolean miniAppBackgroundKeepAlive = true;
+    public static volatile boolean miniAppMuteAudio = false;
 
     private static volatile boolean loaded = false;
 
@@ -188,6 +190,7 @@ public final class AuraConfig {
         skipMiniAppCloseConfirm = p.getBoolean(KEY_SKIP_MINIAPP_CLOSE_CONFIRM, false);
         miniAppPlatformMode = p.getInt(KEY_MINIAPP_PLATFORM_MODE, 0);
         miniAppBackgroundKeepAlive = p.getBoolean(KEY_MINIAPP_BG_KEEP_ALIVE, true);
+        miniAppMuteAudio = p.getBoolean(KEY_MINIAPP_MUTE_AUDIO, false);
         loaded = true;
     }
 
@@ -372,6 +375,9 @@ public final class AuraConfig {
                 if (!value) {
                     AuraBackgroundService.clearAllMiniApps(ApplicationLoader.applicationContext);
                 }
+                break;
+            case KEY_MINIAPP_MUTE_AUDIO:
+                miniAppMuteAudio = value;
                 break;
         }
         AuraFirebaseCloud.scheduleAutoSyncSettings(ApplicationLoader.applicationContext);

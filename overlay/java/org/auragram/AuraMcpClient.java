@@ -34,6 +34,12 @@ public final class AuraMcpClient {
     private static final ExecutorService EXEC = Executors.newCachedThreadPool();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
+    public static final String[][] FREE_PRESETS = new String[][]{
+            {"DeepWiki MCP", "https://mcp.deepwiki.com/mcp", "Ask questions about any public GitHub repo (free, no key)"},
+            {"Cloudflare Docs MCP", "https://docs.mcp.cloudflare.com/mcp", "Search official Cloudflare Workers/D1/Pages docs (free, no key)"},
+            {"Context7 Coding Docs", "https://mcp.context7.com/mcp", "Up-to-date docs for React, Android, Python, JS libraries (free, no key)"}
+    };
+
     public static final class McpTool {
         public String name;
         public String description;
@@ -199,6 +205,17 @@ public final class AuraMcpClient {
         });
     }
 
+    public interface CallToolCallback {
+        void onResult(String output);
+    }
+
+    public static void callToolAsync(Context ctx, String serverNameOrId, String toolName, JSONObject args, CallToolCallback cb) {
+        EXEC.execute(() -> {
+            String out = callToolSync(ctx, serverNameOrId, toolName, args);
+            if (cb != null) MAIN.post(() -> cb.onResult(out));
+        });
+    }
+
     /**
      * Synchronous tool call invoked from AuraAiAgent background thread.
      */
@@ -215,10 +232,19 @@ public final class AuraMcpClient {
             return "MCP server not found or disabled: " + serverNameOrId;
         }
         try {
+            String sessionId = null;
+            try {
+                JSONObject initParams = new JSONObject();
+                initParams.put("protocolVersion", "2024-11-05");
+                initParams.put("capabilities", new JSONObject());
+                initParams.put("clientInfo", new JSONObject().put("name", "AuraGram").put("version", "20.0"));
+                sessionId = sendRpcGetSession(target, "initialize", initParams);
+            } catch (Throwable ignore) {
+            }
             JSONObject params = new JSONObject();
             params.put("name", toolName);
             params.put("arguments", args != null ? args : new JSONObject());
-            JSONObject res = sendRpc(target, "tools/call", params, null);
+            JSONObject res = sendRpc(target, "tools/call", params, sessionId);
             JSONObject err = res.optJSONObject("error");
             if (err != null) {
                 return "MCP error: " + err.optString("message", err.toString());
@@ -253,53 +279,61 @@ public final class AuraMcpClient {
 
     private static String sendRpcGetSession(McpServer server, String method, JSONObject params) throws Exception {
         HttpURLConnection conn = openPost(server);
-        JSONObject req = new JSONObject();
-        req.put("jsonrpc", "2.0");
-        req.put("id", 1);
-        req.put("method", method);
-        req.put("params", params);
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(req.toString().getBytes(StandardCharsets.UTF_8));
+        try {
+            JSONObject req = new JSONObject();
+            req.put("jsonrpc", "2.0");
+            req.put("id", 1);
+            req.put("method", method);
+            req.put("params", params);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(req.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            String sid = conn.getHeaderField("Mcp-Session-Id");
+            readBody(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+            if (code < 200 || code >= 300) {
+                throw new Exception("HTTP " + code);
+            }
+            return sid;
+        } finally {
+            conn.disconnect();
         }
-        int code = conn.getResponseCode();
-        String sid = conn.getHeaderField("Mcp-Session-Id");
-        readBody(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
-        if (code < 200 || code >= 300) {
-            throw new Exception("HTTP " + code);
-        }
-        return sid;
     }
 
     private static JSONObject sendRpc(McpServer server, String method, JSONObject params, String sessionId) throws Exception {
         HttpURLConnection conn = openPost(server);
-        if (!TextUtils.isEmpty(sessionId)) {
-            conn.setRequestProperty("Mcp-Session-Id", sessionId);
-        }
-        JSONObject req = new JSONObject();
-        req.put("jsonrpc", "2.0");
-        req.put("id", 2);
-        req.put("method", method);
-        req.put("params", params);
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(req.toString().getBytes(StandardCharsets.UTF_8));
-        }
-        int code = conn.getResponseCode();
-        String body = readBody(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
-        if (code < 200 || code >= 300) {
-            throw new Exception("HTTP " + code + " " + body.substring(0, Math.min(80, body.length())));
-        }
-        // Handle both plain JSON and SSE-wrapped JSON-RPC ("data: {...}")
-        String trimmed = body.trim();
-        if (trimmed.startsWith("{")) {
-            return new JSONObject(trimmed);
-        }
-        for (String line : trimmed.split("\n")) {
-            if (line.startsWith("data:")) {
-                String d = line.substring(5).trim();
-                if (d.startsWith("{")) return new JSONObject(d);
+        try {
+            if (!TextUtils.isEmpty(sessionId)) {
+                conn.setRequestProperty("Mcp-Session-Id", sessionId);
             }
+            JSONObject req = new JSONObject();
+            req.put("jsonrpc", "2.0");
+            req.put("id", 2);
+            req.put("method", method);
+            req.put("params", params);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(req.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            String body = readBody(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+            if (code < 200 || code >= 300) {
+                throw new Exception("HTTP " + code + " " + body.substring(0, Math.min(80, body.length())));
+            }
+            // Handle both plain JSON and SSE-wrapped JSON-RPC ("data: {...}")
+            String trimmed = body.trim();
+            if (trimmed.startsWith("{")) {
+                return new JSONObject(trimmed);
+            }
+            for (String line : trimmed.split("\n")) {
+                if (line.startsWith("data:")) {
+                    String d = line.substring(5).trim();
+                    if (d.startsWith("{")) return new JSONObject(d);
+                }
+            }
+            throw new Exception("Invalid MCP response");
+        } finally {
+            conn.disconnect();
         }
-        throw new Exception("Invalid MCP response");
     }
 
     private static HttpURLConnection openPost(McpServer server) throws Exception {

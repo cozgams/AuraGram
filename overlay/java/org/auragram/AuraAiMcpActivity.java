@@ -8,6 +8,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
+import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.AlertDialog;
@@ -25,6 +26,7 @@ import java.util.List;
 public class AuraAiMcpActivity extends AuraBaseFragment {
 
     private static final int ID_ADD = 1;
+    private static final int ID_ADD_PRESET = 2;
     private static final int ID_BASE = 100;
     private List<AuraMcpClient.McpServer> servers = new ArrayList<>();
 
@@ -40,8 +42,9 @@ public class AuraAiMcpActivity extends AuraBaseFragment {
         servers = AuraMcpClient.loadServers(ctx);
 
         items.add(UItem.asHeader("Model Context Protocol"));
-        items.add(UItem.asButton(ID_ADD, R.drawable.msg_add, "Add MCP Server", "HTTP / JSON-RPC"));
-        items.add(UItem.asShadow("Connect any Streamable-HTTP MCP server (Google Drive, GitHub, Notion, Databases, Custom). Discovered tools are automatically available to Aura AI."));
+        items.add(UItem.asButton(ID_ADD_PRESET, R.drawable.aura_ic_mcp, "Add Free MCP Preset", "DeepWiki, Cloudflare Docs, Context7"));
+        items.add(UItem.asButton(ID_ADD, R.drawable.msg_add, "Add Custom MCP Server", "Streamable HTTP / JSON-RPC"));
+        items.add(UItem.asShadow("Connect any Streamable-HTTP MCP server. Free presets need zero API keys and give Aura AI live documentation and GitHub code search."));
 
         items.add(UItem.asHeader("Connected Servers (" + servers.size() + ")"));
         if (servers.isEmpty()) {
@@ -62,6 +65,8 @@ public class AuraAiMcpActivity extends AuraBaseFragment {
         if (ctx == null) return;
         if (item.id == ID_ADD) {
             showEditDialog(ctx, new AuraMcpClient.McpServer(), true);
+        } else if (item.id == ID_ADD_PRESET) {
+            showFreePresetDialog(ctx);
         } else if (item.id >= ID_BASE && item.id < ID_BASE + servers.size()) {
             AuraMcpClient.McpServer s = servers.get(item.id - ID_BASE);
             ItemOptions o = ItemOptions.makeOptions(this, view);
@@ -85,6 +90,9 @@ public class AuraAiMcpActivity extends AuraBaseFragment {
                 b.setPositiveButton("OK", null);
                 showDialog(b.create());
             });
+            if (!s.tools.isEmpty()) {
+                o.add(R.drawable.aura_ic_mcp, "Test Tool Live", () -> showTestToolDialog(ctx, s));
+            }
             o.add(R.drawable.msg_edit, "Edit Server", () -> showEditDialog(ctx, s, false));
             o.add(R.drawable.aura_ic_general, s.enabled ? "Disable" : "Enable", () -> {
                 s.enabled = !s.enabled;
@@ -97,6 +105,69 @@ public class AuraAiMcpActivity extends AuraBaseFragment {
             });
             o.setGravity(Gravity.RIGHT).show();
         }
+    }
+
+    private void showFreePresetDialog(Context ctx) {
+        String[] labels = new String[AuraMcpClient.FREE_PRESETS.length];
+        for (int i = 0; i < AuraMcpClient.FREE_PRESETS.length; i++) {
+            labels[i] = AuraMcpClient.FREE_PRESETS[i][0] + " — " + AuraMcpClient.FREE_PRESETS[i][2];
+        }
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("1-Tap Free MCP Servers");
+        b.setItems(labels, (d, which) -> {
+            String[] p = AuraMcpClient.FREE_PRESETS[which];
+            AuraMcpClient.McpServer s = new AuraMcpClient.McpServer();
+            s.name = p[0];
+            s.url = p[1];
+            s.enabled = true;
+            AuraMcpClient.upsertServer(ctx, s);
+            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            Toast.makeText(ctx, "Connecting to " + s.name + "...", Toast.LENGTH_SHORT).show();
+            AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
+                Toast.makeText(ctx, s.name + ": " + summary, Toast.LENGTH_LONG).show();
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            });
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
+    }
+
+    private void showTestToolDialog(Context ctx, AuraMcpClient.McpServer server) {
+        String[] names = new String[server.tools.size()];
+        for (int i = 0; i < server.tools.size(); i++) {
+            names[i] = server.tools.get(i).name;
+        }
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Pick Tool to Test (" + server.name + ")");
+        b.setItems(names, (d, which) -> {
+            String toolName = names[which];
+            EditText argsEt = AuraUiHelper.createStyledInput(ctx, "{\"query\":\"...\"}", "{}", false);
+            AlertDialog.Builder runDlg = new AlertDialog.Builder(ctx);
+            runDlg.setTitle("Run " + toolName);
+            runDlg.setView(AuraUiHelper.wrapDialogField(ctx, argsEt));
+            runDlg.setPositiveButton("Execute", (d2, w2) -> {
+                JSONObject args;
+                try {
+                    String raw = argsEt.getText().toString().trim();
+                    args = TextUtils.isEmpty(raw) ? new JSONObject() : new JSONObject(raw);
+                } catch (Throwable e) {
+                    Toast.makeText(ctx, "Invalid JSON arguments", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                Toast.makeText(ctx, "Running " + toolName + "...", Toast.LENGTH_SHORT).show();
+                AuraMcpClient.callToolAsync(ctx, server.id, toolName, args, output -> {
+                    AlertDialog.Builder outDlg = new AlertDialog.Builder(ctx);
+                    outDlg.setTitle(toolName + " Result");
+                    outDlg.setMessage(output.length() > 3500 ? (output.substring(0, 3500) + "\n... [truncated]") : output);
+                    outDlg.setPositiveButton("OK", null);
+                    showDialog(outDlg.create());
+                });
+            });
+            runDlg.setNegativeButton("Cancel", null);
+            showDialog(runDlg.create());
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
     }
 
     private void showEditDialog(Context ctx, AuraMcpClient.McpServer server, boolean isNew) {

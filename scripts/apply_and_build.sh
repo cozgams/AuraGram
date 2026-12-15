@@ -603,12 +603,18 @@ old_bws_menu = """                webViewContainer.reload();
 new_bws_menu = """                webViewContainer.reload();
             })
             .add(R.drawable.msg_link2, "Copy WebApp URL", () -> {
-                String u = webViewContainer != null && !android.text.TextUtils.isEmpty(webViewContainer.getUrl()) ? webViewContainer.getUrl() : org.auragram.AuraWebAppHelper.getLastCapturedUrl();
+                String u = org.auragram.AuraWebAppHelper.getLastCapturedUrl();
+                if (android.text.TextUtils.isEmpty(u) && webViewContainer != null && webViewContainer.getWebView() != null) {
+                    u = webViewContainer.getWebView().getUrl();
+                }
                 org.auragram.AuraWebAppHelper.copyToClipboard(getContext(), "WebApp URL", u);
                 android.widget.Toast.makeText(getContext(), !android.text.TextUtils.isEmpty(u) ? "Copied full WebApp URL" : "No URL captured yet", android.widget.Toast.LENGTH_SHORT).show();
             })
             .add(R.drawable.msg_copy, "Copy tgWebAppData", () -> {
-                String u = webViewContainer != null && !android.text.TextUtils.isEmpty(webViewContainer.getUrl()) ? webViewContainer.getUrl() : org.auragram.AuraWebAppHelper.getLastCapturedUrl();
+                String u = org.auragram.AuraWebAppHelper.getLastCapturedUrl();
+                if (android.text.TextUtils.isEmpty(u) && webViewContainer != null && webViewContainer.getWebView() != null) {
+                    u = webViewContainer.getWebView().getUrl();
+                }
                 String data = org.auragram.AuraWebAppHelper.extractTgWebAppData(u);
                 if (!android.text.TextUtils.isEmpty(data)) {
                     org.auragram.AuraWebAppHelper.copyToClipboard(getContext(), "tgWebAppData", data);
@@ -618,7 +624,10 @@ new_bws_menu = """                webViewContainer.reload();
                 }
             })
             .add(R.drawable.msg_openin, "Open in Browser", () -> {
-                String u = webViewContainer != null && !android.text.TextUtils.isEmpty(webViewContainer.getUrl()) ? webViewContainer.getUrl() : org.auragram.AuraWebAppHelper.getLastCapturedUrl();
+                String u = org.auragram.AuraWebAppHelper.getLastCapturedUrl();
+                if (android.text.TextUtils.isEmpty(u) && webViewContainer != null && webViewContainer.getWebView() != null) {
+                    u = webViewContainer.getWebView().getUrl();
+                }
                 if (!android.text.TextUtils.isEmpty(u)) {
                     Browser.openUrl(getContext(), u);
                 }
@@ -628,7 +637,10 @@ new_bws_menu = """                webViewContainer.reload();
                 android.widget.Toast.makeText(getContext(), "Cleared Mini App cache (" + org.auragram.AuraCacheManager.formatBytes(freed) + ")", android.widget.Toast.LENGTH_SHORT).show();
             })
             .add(R.drawable.aura_ic_ai, "Send to Aura AI", () -> {
-                String u = webViewContainer != null && !android.text.TextUtils.isEmpty(webViewContainer.getUrl()) ? webViewContainer.getUrl() : org.auragram.AuraWebAppHelper.getLastCapturedUrl();
+                String u = org.auragram.AuraWebAppHelper.getLastCapturedUrl();
+                if (android.text.TextUtils.isEmpty(u) && webViewContainer != null && webViewContainer.getWebView() != null) {
+                    u = webViewContainer.getWebView().getUrl();
+                }
                 if (parentActivity instanceof LaunchActivity && !android.text.TextUtils.isEmpty(u)) {
                     android.os.Bundle aiArgs = new android.os.Bundle();
                     aiArgs.putString("initialPrompt", "Here is the Telegram Mini App URL I just opened:\\n" + u);

@@ -802,6 +802,11 @@ public final class AuraAiAgent {
         return "Chat " + did;
     }
 
+    private static MessageObject firstMessage(MessagesController mc, long did) {
+        ArrayList<MessageObject> arr = mc.dialogMessage.get(did);
+        return (arr != null && !arr.isEmpty()) ? arr.get(0) : null;
+    }
+
     private static String toolListChats(Context ctx, int account, int limit, boolean unreadOnly) {
         MessagesController mc = MessagesController.getInstance(account);
         ArrayList<TLRPC.Dialog> dialogs = new ArrayList<>(mc.getDialogs(0));
@@ -813,7 +818,7 @@ public final class AuraAiAgent {
             if (unreadOnly && unread <= 0 && !d.unread_mark) continue;
             count++;
             String name = resolveDialogName(mc, d.id);
-            MessageObject last = mc.dialogMessage.get(d.id);
+            MessageObject last = firstMessage(mc, d.id);
             String snippet = (last != null && last.messageText != null) ? last.messageText.toString().replace('\n', ' ') : "";
             if (snippet.length() > 90) snippet = snippet.substring(0, 90) + "...";
             sb.append(count).append(". ").append(name)
@@ -831,10 +836,16 @@ public final class AuraAiAgent {
         if (isProtectedDialog(ctx, dialogId)) return "Blocked by Secret/Login-Code protection in AI Settings.";
         MessagesController mc = MessagesController.getInstance(account);
         String name = resolveDialogName(mc, dialogId);
-        MessageObject last = mc.dialogMessage.get(dialogId);
-        if (last == null) return "No cached recent message for " + name + " (open the chat once to load history).";
-        String txt = last.messageText != null ? last.messageText.toString() : "(media/non-text message)";
-        return "Latest message in " + name + " [id=" + dialogId + "]:\n" + txt;
+        ArrayList<MessageObject> arr = mc.dialogMessage.get(dialogId);
+        if (arr == null || arr.isEmpty()) return "No cached recent message for " + name + " (open the chat once to load history).";
+        StringBuilder sb = new StringBuilder("Recent messages in " + name + " [id=" + dialogId + "]:\n");
+        int max = Math.min(arr.size(), Math.max(1, Math.min(20, limit)));
+        for (int i = 0; i < max; i++) {
+            MessageObject mo = arr.get(i);
+            String txt = (mo != null && mo.messageText != null) ? mo.messageText.toString() : "(media/non-text message)";
+            sb.append("- ").append(txt).append("\n");
+        }
+        return sb.toString().trim();
     }
 
     private static String toolSearchDialogs(Context ctx, int account, String query) {
@@ -846,7 +857,7 @@ public final class AuraAiAgent {
         for (TLRPC.Dialog d : new ArrayList<>(mc.getDialogs(0))) {
             if (isProtectedDialog(ctx, d.id)) continue;
             String name = resolveDialogName(mc, d.id);
-            MessageObject last = mc.dialogMessage.get(d.id);
+            MessageObject last = firstMessage(mc, d.id);
             String txt = (last != null && last.messageText != null) ? last.messageText.toString() : "";
             if (name.toLowerCase(Locale.US).contains(q) || txt.toLowerCase(Locale.US).contains(q)) {
                 hits++;

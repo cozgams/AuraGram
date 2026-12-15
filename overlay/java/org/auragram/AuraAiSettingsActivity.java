@@ -104,7 +104,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         for (File sf : AuraAiWorkspace.listSkillFiles(ctx)) {
             if (AuraAiWorkspace.isSkillEnabled(ctx, sf.getName())) skillCount++;
         }
-        items.add(UItem.asButton(ID_STORE, R.drawable.aura_ic_store, "Aura Store · MCP, Plugins & Skills", (mcpCount + plugCount + skillCount) + " active").accent());
+        items.add(UItem.asButton(ID_STORE, R.drawable.aura_ic_store, "Aura Store · MCP", (mcpCount + plugCount + skillCount) + " active").accent());
         int loopCount = AuraAiWorkspace.loadLoops(ctx).size();
         items.add(UItem.asButton(ID_LOOPS, R.drawable.aura_ic_timer, "Saved Automations (/loop)", loopCount + " saved"));
         String bUrl = AuraAiWorkspace.getRemoteBridgeUrl(ctx);

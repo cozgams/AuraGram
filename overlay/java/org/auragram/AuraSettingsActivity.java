@@ -173,7 +173,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asButton(ID_CLOUD, R.drawable.aura_ic_cloud, "AuraGram Cloud", cloudStatus));
         items.add(UItem.asButton(ID_EXPORT_ALL, R.drawable.aura_ic_cloud_upload, "Export All Sessions", "ZIP"));
         items.add(UItem.asButton(ID_IMPORT_SESSIONS, R.drawable.aura_ic_cloud_download, "Import Sessions", "Restore"));
-        items.add(UItem.asButton(ID_DIAGNOSTICS, R.drawable.aura_ic_monitor, "System Health & Diagnostics", ctx != null ? AuraCacheManager.formatDeviceFreeStorage(ctx) + " free" : "Health"));
+        items.add(UItem.asButton(ID_DIAGNOSTICS, R.drawable.aura_ic_monitor, "System Diagnostics", ctx != null ? AuraCacheManager.formatDeviceFreeStorage(ctx) : "Health"));
         items.add(UItem.asButton(ID_CHECK_UPDATES, R.drawable.msg_download, "Check for Updates", "GitHub"));
         items.add(UItem.asButton(ID_SOURCE_CODE, R.drawable.msg_link2, "View source code", "GitHub"));
         items.add(UItem.asShadow(null));

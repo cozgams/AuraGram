@@ -95,7 +95,7 @@ public final class AuraUpdateChecker {
                 JSONObject rel = new JSONObject(sb.toString());
                 String tag = rel.optString("tag_name", "");
                 String title = rel.optString("name", tag);
-                String notes = rel.optString("body", "").trim();
+                String notes = rel.optString("body", "").replace("**", "").replace("`", "").trim();
                 if (notes.length() > 600) {
                     notes = notes.substring(0, 600).trim() + "...";
                 }

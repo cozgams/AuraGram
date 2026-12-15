@@ -52,7 +52,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v13.4.6-auragram-ci-${{ github.run_number }}
-          name: AuraGram v13.4.6 (Build #${{ github.run_number }})
+          name: "AuraGram v13.4.6 (Build #${{ github.run_number }})"
           body: |
             Automated signed build of **AuraGram v26** based on official Telegram 13.4.6.
             - Package ID: `com.auragram.messenger` (Firebase `aaa-aura`)

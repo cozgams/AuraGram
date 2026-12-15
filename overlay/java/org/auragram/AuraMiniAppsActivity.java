@@ -107,11 +107,11 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
         items.add(UItem.asButtonCheck(ID_MUTE_AUDIO, "Mute Mini App audio", "Silent ads while keep-alive runs.").setChecked(AuraConfig.miniAppMuteAudio));
         items.add(UItem.asButtonCheck(ID_SKIP_CLOSE, "Skip Mini App close confirm", "Close bots in 1 tap.").setChecked(AuraConfig.skipMiniAppCloseConfirm));
         items.add(UItem.asButton(ID_PLATFORM, R.drawable.aura_ic_globe, "Platform spoof", AuraWebAppHelper.PLATFORM_LABELS[pIdx]));
-        items.add(UItem.asButton(ID_CLEAR_WEBVIEW, R.drawable.msg_clear, "Clear WebView Cache & Cookies", AuraCacheManager.formatBytes(webViewBytes)));
+        items.add(UItem.asButton(ID_CLEAR_WEBVIEW, R.drawable.msg_clear, "Clear WebView Cache", AuraCacheManager.formatBytes(webViewBytes)));
         items.add(UItem.asShadow("Bookmarks stay synced across all accounts in your Vault and can be opened anytime."));
 
         items.add(UItem.asHeader("Pinned Bookmarks (" + bookmarks.size() + ")"));
-        items.add(UItem.asButton(ID_ADD_BOOKMARK, R.drawable.msg_add, "Add Mini App Bookmark", "Title & URL").accent());
+        items.add(UItem.asButton(ID_ADD_BOOKMARK, R.drawable.msg_add, "Add Bookmark", "Title & URL").accent());
         if (bookmarks.isEmpty()) {
             items.add(UItem.asShadow("No pinned Mini Apps yet. Tap '+ Add Mini App Bookmark' or pin from any Mini App 3-dot menu."));
         } else {

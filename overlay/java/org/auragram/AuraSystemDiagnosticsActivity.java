@@ -50,6 +50,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
     private volatile long managedCacheBytes = 0L;
     private volatile long workspaceBytes = 0L;
     private volatile String cfStatus = "Not tested";
+    private volatile String cfWorkerVersion = "";
     private volatile String registryStatus = "Not tested";
     private volatile String translateStatus = "Not tested";
     private volatile String cloudStatus = "Checking...";
@@ -150,29 +151,29 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 AuraCacheManager.formatDeviceFreeStorage(ctx)));
         items.add(UItem.asButton(9202, R.drawable.msg_clear, "Managed Temp Cache",
                 AuraCacheManager.formatBytes(managedCacheBytes)));
-        items.add(UItem.asButton(9203, R.drawable.aura_ic_shield, "Protected AI Workspace",
-                AuraCacheManager.formatBytes(workspaceBytes) + " · Protected"));
+        items.add(UItem.asButton(9203, R.drawable.aura_ic_shield, "AI Workspace",
+                AuraCacheManager.formatBytes(workspaceBytes) + " · Safe"));
         items.add(UItem.asShadow(null));
 
         // Account Vault & Services
         items.add(UItem.asHeader("Vault & Background Services"));
-        items.add(UItem.asButton(ID_OPEN_VAULT, R.drawable.aura_ic_vault, "Account Vault Health",
-                mon.totalCount + " total · " + (attention > 0 ? (attention + " alert") : "All OK")));
-        items.add(UItem.asButton(9301, R.drawable.aura_ic_keepalive, "Background Keep-Alive",
-                AuraBackgroundService.isServiceRunning() ? "Running" : "Idle · 0 MB RAM"));
+        items.add(UItem.asButton(ID_OPEN_VAULT, R.drawable.aura_ic_vault, "Vault Health",
+                mon.totalCount + " · " + (attention > 0 ? (attention + " alert") : "All OK")));
+        items.add(UItem.asButton(9301, R.drawable.aura_ic_keepalive, "Keep-Alive",
+                AuraBackgroundService.isServiceRunning() ? "Running" : "Idle · 0 MB"));
         items.add(UItem.asButton(9302, R.drawable.aura_ic_timer, "Vault Auto Monitor",
                 AuraVaultMonitor.isAutoMonitorEnabled(ctx) ? ("Every " + AuraVaultMonitor.getScanIntervalHours(ctx) + "h") : "Off"));
-        items.add(UItem.asButton(ID_CLEAR_TR_CACHE, R.drawable.msg_translate, "Translator LRU Cache",
-                AuraTranslator.getCacheCount() + " cached · Tap clear"));
+        items.add(UItem.asButton(ID_CLEAR_TR_CACHE, R.drawable.msg_translate, "Translator Cache",
+                AuraTranslator.getCacheCount() + " cached"));
         items.add(UItem.asShadow(null));
 
         // Live Endpoint Health Check
         items.add(UItem.asHeader("Live Network & Endpoint Self-Test"));
         items.add(UItem.asButton(ID_RUN_PROBE, R.drawable.aura_ic_sync,
                 probing ? "Probing Live Endpoints..." : "Run Live Health Check").accent());
-        items.add(UItem.asButton(9401, R.drawable.aura_ic_remote, "Cloudflare MCP & Free AI", cfStatus));
-        items.add(UItem.asButton(9402, R.drawable.aura_ic_mcp, "Official MCP Registry", registryStatus));
-        items.add(UItem.asButton(9403, R.drawable.aura_ic_globe, "Google Translate API", translateStatus));
+        items.add(UItem.asButton(9401, R.drawable.aura_ic_remote, "Cloudflare MCP", cfStatus));
+        items.add(UItem.asButton(9402, R.drawable.aura_ic_mcp, "MCP Registry", registryStatus));
+        items.add(UItem.asButton(9403, R.drawable.aura_ic_globe, "Google Translate", translateStatus));
         items.add(UItem.asButton(9404, R.drawable.aura_ic_cloud, "AuraGram Cloud", cloudStatus));
         items.add(UItem.asButton(ID_COPY_REPORT, R.drawable.msg_copy, "Copy Redacted Report", "Safe to share"));
         items.add(UItem.asShadow("Copies only system health & latency metrics. Strictly excludes API keys, tokens, and phone numbers."));
@@ -244,7 +245,9 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
             CountDownLatch latch = new CountDownLatch(3);
 
             EXEC.execute(() -> {
-                cfStatus = probeWorkerHealth(AuraRemoteControl.getCloudflareUrl(app) + "/health");
+                String[] res = probeWorkerHealth(AuraRemoteControl.getCloudflareUrl(app) + "/health");
+                cfStatus = res[0];
+                cfWorkerVersion = res[1];
                 latch.countDown();
             });
             EXEC.execute(() -> {
@@ -276,7 +279,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         });
     }
 
-    private static String probeWorkerHealth(String urlStr) {
+    private static String[] probeWorkerHealth(String urlStr) {
         long t0 = System.currentTimeMillis();
         HttpURLConnection conn = null;
         try {
@@ -295,11 +298,11 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 JSONObject o = new JSONObject(sb.toString());
                 String ver = o.optString("version", "");
                 int tools = o.optInt("toolsCount", 0);
-                return "v" + ver + " · " + tools + " tools · " + ms + " ms";
+                return new String[]{tools + " tools · " + ms + " ms", ver};
             }
-            return "HTTP " + code + " (" + ms + " ms)";
+            return new String[]{"HTTP " + code + " (" + ms + " ms)", ""};
         } catch (Throwable e) {
-            return "Offline";
+            return new String[]{"Offline", ""};
         } finally {
             if (conn != null) conn.disconnect();
         }
@@ -345,7 +348,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         sb.append("Keep-Alive Service: ").append(AuraBackgroundService.isServiceRunning() ? "Running" : "Idle").append("\n");
         sb.append("Translator: ").append(AuraTranslator.getProviderName(AuraConfig.translatorProvider))
                 .append(" (cache ").append(AuraTranslator.getCacheCount()).append(")\n");
-        sb.append("Cloudflare MCP: ").append(cfStatus).append("\n");
+        sb.append("Cloudflare MCP: ").append(TextUtils.isEmpty(cfWorkerVersion) ? "" : ("v" + cfWorkerVersion + " · ")).append(cfStatus).append("\n");
         sb.append("MCP Registry: ").append(registryStatus).append("\n");
         sb.append("Translate API: ").append(translateStatus).append("\n");
         sb.append("Firebase Cloud: ").append(cloudStatus);

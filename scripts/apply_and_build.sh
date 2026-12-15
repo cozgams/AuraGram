@@ -231,7 +231,7 @@ new_la_spacer = '''            if (activityMode == MODE_LOGIN) {
                 addView(org.auragram.AuraUiHelper.createLoginShortcutsCard(context,
                         () -> presentFragment(new org.auragram.AuraCloudActivity()),
                         () -> presentFragment(new org.auragram.AuraRemoteControlActivity())),
-                        LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.TOP, 20, 16, 92, 0));
+                        LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.TOP, 20, 10, 92, 0));
             }
 
             if (bottomMargin > 0 && !AndroidUtilities.isSmallScreen()) {

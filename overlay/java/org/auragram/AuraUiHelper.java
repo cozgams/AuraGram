@@ -88,14 +88,14 @@ public final class AuraUiHelper {
 
         card.addView(buildLoginShortcutRow(
                 ctx, R.drawable.aura_ic_cloud,
-                "AuraGram Cloud", "Restore via Email / Google",
+                "AuraGram Cloud", "Email or Google backup",
                 14, 0, onCloudClick
         ), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         View divider = new View(ctx);
         divider.setBackgroundColor(0xFFEDF1F5);
         LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1);
-        divLp.leftMargin = AndroidUtilities.dp(56);
+        divLp.leftMargin = AndroidUtilities.dp(54);
         divLp.rightMargin = AndroidUtilities.dp(12);
         card.addView(divider, divLp);
 
@@ -113,7 +113,7 @@ public final class AuraUiHelper {
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+        row.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
         row.setBackground(Theme.createRadSelectorDrawable(
                 Theme.getColor(Theme.key_listSelector),
                 AndroidUtilities.dp(topRadiusDp),
@@ -134,8 +134,8 @@ public final class AuraUiHelper {
         ImageView iv = new ImageView(ctx);
         iv.setImageResource(iconRes);
         iv.setColorFilter(0xFF1E88E5);
-        badge.addView(iv, LayoutHelper.createFrame(18, 18, Gravity.CENTER));
-        row.addView(badge, LayoutHelper.createLinear(34, 34, Gravity.CENTER_VERTICAL));
+        badge.addView(iv, LayoutHelper.createFrame(17, 17, Gravity.CENTER));
+        row.addView(badge, LayoutHelper.createLinear(32, 32, Gravity.CENTER_VERTICAL));
 
         LinearLayout textCol = new LinearLayout(ctx);
         textCol.setOrientation(LinearLayout.VERTICAL);

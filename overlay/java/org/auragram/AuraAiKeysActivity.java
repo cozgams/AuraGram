@@ -74,7 +74,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                         : R.drawable.aura_ic_key;
                 String title;
                 if ("opencode".equals(k.providerId)) {
-                    title = k.displayName() + " · Free";
+                    title = k.displayName();
                 } else if (TextUtils.isEmpty(k.apiKey) && AuraAiKeyRouter.isKeylessAllowed(k.providerId, k.baseUrl)) {
                     title = k.displayName() + " · Local";
                 } else {

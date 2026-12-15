@@ -167,8 +167,12 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 } else if (id == MENU_SESSIONS) {
                     showSessionsDialog(context);
                 } else if (id == MENU_NEW_CHAT) {
+                    if (isRunning && activeCancelToken != null) activeCancelToken.set(true);
+                    isRunning = false;
+                    if (statusStrip != null) statusStrip.setVisibility(View.GONE);
                     sessionId = AuraAiAgent.createNewSession(context);
                     reloadSession(context);
+                    updateSendButtonState();
                     Toast.makeText(context, "New chat started", Toast.LENGTH_SHORT).show();
                 } else if (id == MENU_SETTINGS) {
                     openSubFragment(new AuraAiSettingsActivity());
@@ -307,7 +311,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         composerPill = new LinearLayout(context);
         composerPill.setOrientation(LinearLayout.HORIZONTAL);
         composerPill.setGravity(Gravity.BOTTOM);
-        composerPill.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(5), AndroidUtilities.dp(6), AndroidUtilities.dp(5));
+        composerPill.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(6), AndroidUtilities.dp(6), AndroidUtilities.dp(6));
         GradientDrawable composerBg = new GradientDrawable();
         composerBg.setColor(0xFFF4F6F9);
         composerBg.setCornerRadius(AndroidUtilities.dp(24));
@@ -331,7 +335,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         inputBox.setMaxLines(4);
         inputBox.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         inputBox.setBackground(null);
-        inputBox.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(7), AndroidUtilities.dp(6), AndroidUtilities.dp(7));
+        inputBox.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(9), AndroidUtilities.dp(6), AndroidUtilities.dp(9));
         inputBox.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -522,10 +526,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         statusStrip.setText("Thinking...");
         statusStrip.setVisibility(View.VISIBLE);
 
-        activeCancelToken = AuraAiAgent.runTurnAsync(ctx, UserConfig.selectedAccount, sessionId, text, imgB64, imgMime, new AuraAiAgent.RunCallback() {
+        final String turnSessionId = sessionId;
+        activeCancelToken = AuraAiAgent.runTurnAsync(ctx, UserConfig.selectedAccount, turnSessionId, text, imgB64, imgMime, new AuraAiAgent.RunCallback() {
             @Override
             public void onStatus(String status) {
-                if (getParentActivity() == null) return;
+                if (getParentActivity() == null || !turnSessionId.equals(sessionId)) return;
                 if (statusStrip != null) {
                     statusStrip.setText(status);
                     statusStrip.setVisibility(View.VISIBLE);
@@ -534,7 +539,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
             @Override
             public void onStreamText(String partialText) {
-                if (getParentActivity() == null) return;
+                if (getParentActivity() == null || !turnSessionId.equals(sessionId)) return;
                 if (replyIdx < messages.size()) {
                     messages.get(replyIdx).text = partialText;
                     adapter.notifyItemChanged(replyIdx);
@@ -544,13 +549,25 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
             @Override
             public void onFinished(AuraAiAgent.UiMessage reply) {
+                if (!turnSessionId.equals(sessionId)) {
+                    List<AuraAiAgent.UiMessage> bgList = AuraAiAgent.loadMessages(ctx, turnSessionId);
+                    if (!bgList.isEmpty() && "assistant".equals(bgList.get(bgList.size() - 1).role) && "...".equals(bgList.get(bgList.size() - 1).text)) {
+                        bgList.set(bgList.size() - 1, reply);
+                    } else {
+                        bgList.add(reply);
+                    }
+                    AuraAiAgent.saveMessages(ctx, turnSessionId, bgList);
+                    return;
+                }
                 isRunning = false;
                 activeCancelToken = null;
-                AuraAiAgent.saveMessages(ctx, sessionId, messages);
-                if (getParentActivity() == null) return;
+                if (getParentActivity() == null) {
+                    AuraAiAgent.saveMessages(ctx, turnSessionId, messages);
+                    return;
+                }
                 if (statusStrip != null) statusStrip.setVisibility(View.GONE);
                 // Sync with disk in case Auto-Compress, /compact, or /clear rewrote session history during this run!
-                List<AuraAiAgent.UiMessage> onDisk = AuraAiAgent.loadMessages(ctx, sessionId);
+                List<AuraAiAgent.UiMessage> onDisk = AuraAiAgent.loadMessages(ctx, turnSessionId);
                 boolean wasCompressed = !onDisk.isEmpty() && onDisk.get(0).text != null
                         && onDisk.get(0).text.startsWith("[Compressed Context Checkpoint")
                         && onDisk.size() < messages.size();
@@ -564,7 +581,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 } else {
                     messages.add(reply);
                 }
-                AuraAiAgent.saveMessages(ctx, sessionId, messages);
+                AuraAiAgent.saveMessages(ctx, turnSessionId, messages);
+                if (emptyStateView != null) emptyStateView.setVisibility(messages.isEmpty() ? View.VISIBLE : View.GONE);
                 if (adapter != null) adapter.notifyDataSetChanged();
                 scrollToBottom();
                 updateSendButtonState();

@@ -222,23 +222,12 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     }
 
     private void showBridgeDialog(Context ctx) {
-        LinearLayout form = new LinearLayout(ctx);
-        form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10), AndroidUtilities.dp(20), AndroidUtilities.dp(4));
-
-        EditText urlEt = new EditText(ctx);
-        urlEt.setHint("https://xxxx.trycloudflare.com/exec");
-        urlEt.setText(AuraAiWorkspace.getRemoteBridgeUrl(ctx));
-        form.addView(urlEt);
-
-        EditText tokEt = new EditText(ctx);
-        tokEt.setHint("Bridge Bearer Token (optional)");
-        tokEt.setText(AuraAiWorkspace.getRemoteBridgeToken(ctx));
-        form.addView(tokEt);
+        EditText urlEt = AuraUiHelper.createStyledInput(ctx, "https://xxxx.trycloudflare.com/exec", AuraAiWorkspace.getRemoteBridgeUrl(ctx), false);
+        EditText tokEt = AuraUiHelper.createStyledInput(ctx, "Bridge Bearer Token (optional)", AuraAiWorkspace.getRemoteBridgeToken(ctx), false);
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Remote Compute Bridge");
-        b.setView(form);
+        b.setView(AuraUiHelper.wrapDialogField(ctx, urlEt, tokEt));
         b.setPositiveButton("Save", (d, w) -> {
             AuraAiWorkspace.setRemoteBridge(ctx, urlEt.getText().toString(), tokEt.getText().toString());
             listView.adapter.update(true);
@@ -270,15 +259,10 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     }
 
     private void showEditTextDialog(Context ctx, String title, String initial, String hint, java.util.function.Consumer<String> onSave) {
-        EditText et = new EditText(ctx);
-        et.setHint(hint);
-        et.setText(initial);
-        et.setMinLines(4);
-        et.setMaxLines(10);
-        et.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(12), AndroidUtilities.dp(18), AndroidUtilities.dp(12));
+        EditText et = AuraUiHelper.createStyledInput(ctx, hint, initial, true);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(title);
-        b.setView(et);
+        b.setView(AuraUiHelper.wrapDialogField(ctx, et));
         b.setPositiveButton("Save", (d, w) -> onSave.accept(et.getText().toString()));
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());

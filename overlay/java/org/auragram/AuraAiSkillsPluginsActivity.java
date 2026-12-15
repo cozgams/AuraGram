@@ -146,24 +146,12 @@ public class AuraAiSkillsPluginsActivity extends AuraBaseFragment {
     }
 
     private void showSkillEditor(Context ctx, String existingName, String existingBody) {
-        LinearLayout form = new LinearLayout(ctx);
-        form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10), AndroidUtilities.dp(20), AndroidUtilities.dp(4));
-
-        EditText nameEt = new EditText(ctx);
-        nameEt.setHint("Skill file name (e.g. crypto_helper.md)");
-        nameEt.setText(existingName);
-        form.addView(nameEt);
-
-        EditText bodyEt = new EditText(ctx);
-        bodyEt.setHint("Write instructions for Aura AI...");
-        bodyEt.setMinLines(4);
-        bodyEt.setText(existingBody);
-        form.addView(bodyEt);
+        EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Skill file name (e.g. crypto_helper.md)", existingName, false);
+        EditText bodyEt = AuraUiHelper.createStyledInput(ctx, "Write instructions for Aura AI...", existingBody, true);
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(TextUtils.isEmpty(existingName) ? "New Hermes Skill" : "Edit Skill");
-        b.setView(form);
+        b.setView(AuraUiHelper.wrapDialogField(ctx, nameEt, bodyEt));
         b.setPositiveButton("Save", (d, w) -> {
             String n = nameEt.getText().toString().trim();
             if (n.isEmpty()) return;
@@ -176,25 +164,13 @@ public class AuraAiSkillsPluginsActivity extends AuraBaseFragment {
     }
 
     private void showAddPluginDialog(Context ctx) {
-        LinearLayout form = new LinearLayout(ctx);
-        form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10), AndroidUtilities.dp(20), AndroidUtilities.dp(4));
-
-        EditText nameEt = new EditText(ctx);
-        nameEt.setHint("Plugin name (e.g. weather_api)");
-        form.addView(nameEt);
-
-        EditText descEt = new EditText(ctx);
-        descEt.setHint("Description for AI");
-        form.addView(descEt);
-
-        EditText urlEt = new EditText(ctx);
-        urlEt.setHint("URL (use {{query}} for input)");
-        form.addView(urlEt);
+        EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Plugin name (e.g. weather_api)", "", false);
+        EditText descEt = AuraUiHelper.createStyledInput(ctx, "Description for AI", "", false);
+        EditText urlEt = AuraUiHelper.createStyledInput(ctx, "URL (use {{query}} for input)", "", false);
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Add HTTP Webhook Plugin");
-        b.setView(form);
+        b.setView(AuraUiHelper.wrapDialogField(ctx, nameEt, descEt, urlEt));
         b.setPositiveButton("Add", (d, w) -> {
             String n = nameEt.getText().toString().trim();
             String u = urlEt.getText().toString().trim();
@@ -214,22 +190,12 @@ public class AuraAiSkillsPluginsActivity extends AuraBaseFragment {
     }
 
     private void showAddLoopDialog(Context ctx) {
-        LinearLayout form = new LinearLayout(ctx);
-        form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10), AndroidUtilities.dp(20), AndroidUtilities.dp(4));
-
-        EditText promptEt = new EditText(ctx);
-        promptEt.setHint("Prompt (e.g. Summarize my unread chats)");
-        form.addView(promptEt);
-
-        EditText minEt = new EditText(ctx);
-        minEt.setHint("Interval in minutes (e.g. 60)");
-        minEt.setText("60");
-        form.addView(minEt);
+        EditText promptEt = AuraUiHelper.createStyledInput(ctx, "Prompt (e.g. Summarize my unread chats)", "", false);
+        EditText minEt = AuraUiHelper.createStyledInput(ctx, "Interval in minutes (e.g. 60)", "60", false);
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Add /loop Automation");
-        b.setView(form);
+        b.setView(AuraUiHelper.wrapDialogField(ctx, promptEt, minEt));
         b.setPositiveButton("Save", (d, w) -> {
             String pr = promptEt.getText().toString().trim();
             if (pr.isEmpty()) return;

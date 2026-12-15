@@ -256,16 +256,10 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
     private void showSearchDialog() {
         Context ctx = getParentActivity();
         if (ctx == null) return;
-        EditText edit = new EditText(ctx);
-        edit.setHint("Name, phone, @username, label, or group");
-        edit.setText(searchQuery);
-        edit.setSingleLine(true);
-        LinearLayout wrap = new LinearLayout(ctx);
-        wrap.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(12), AndroidUtilities.dp(20), AndroidUtilities.dp(4));
-        wrap.addView(edit, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        EditText edit = AuraUiHelper.createStyledInput(ctx, "Name, phone, @username, label, or group", searchQuery, false);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Search Accounts");
-        b.setView(wrap);
+        b.setView(AuraUiHelper.wrapDialogField(ctx, edit));
         b.setPositiveButton("Search", (d, w) -> {
             searchQuery = edit.getText().toString().trim();
             listView.adapter.update(true);
@@ -379,15 +373,10 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
             }
         });
         o.add(R.drawable.msg_folders, "Import From File Path", () -> {
-            EditText pathEdit = new EditText(ctx);
-            pathEdit.setHint("/sdcard/Download/AuraGram_Session.zip");
-            pathEdit.setSingleLine(true);
-            LinearLayout wrap = new LinearLayout(ctx);
-            wrap.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(12), AndroidUtilities.dp(20), AndroidUtilities.dp(4));
-            wrap.addView(pathEdit, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            EditText pathEdit = AuraUiHelper.createStyledInput(ctx, "/sdcard/Download/AuraGram_Session.zip", "", false);
             AlertDialog.Builder inp = new AlertDialog.Builder(ctx);
             inp.setTitle("Import Session ZIP");
-            inp.setView(wrap);
+            inp.setView(AuraUiHelper.wrapDialogField(ctx, pathEdit));
             inp.setPositiveButton("Import", (d2, w2) -> {
                 File f = new File(pathEdit.getText().toString().trim());
                 if (!f.exists()) {
@@ -421,35 +410,13 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
     private void showEditMetadataDialog(AuraVaultManager.AccountRecord rec) {
         Context ctx = getParentActivity();
         if (ctx == null) return;
-        LinearLayout layout = new LinearLayout(ctx);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(12), AndroidUtilities.dp(20), AndroidUtilities.dp(4));
-
-        EditText labelEdit = new EditText(ctx);
-        labelEdit.setHint("Custom Label");
-        labelEdit.setText(rec.label != null ? rec.label : "");
-        labelEdit.setSingleLine(true);
-        layout.addView(labelEdit);
-
-        EditText groupEdit = new EditText(ctx);
-        groupEdit.setHint("Group (Main, Work, Personal)");
-        groupEdit.setText(TextUtils.isEmpty(rec.group) ? AuraVaultManager.DEFAULT_GROUP : rec.group);
-        groupEdit.setSingleLine(true);
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        glp.topMargin = AndroidUtilities.dp(10);
-        layout.addView(groupEdit, glp);
-
-        EditText noteEdit = new EditText(ctx);
-        noteEdit.setHint("Private Note (optional, synced encrypted)");
-        noteEdit.setText(rec.note != null ? rec.note : "");
-        noteEdit.setSingleLine(true);
-        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        nlp.topMargin = AndroidUtilities.dp(10);
-        layout.addView(noteEdit, nlp);
+        EditText labelEdit = AuraUiHelper.createStyledInput(ctx, "Custom Label", rec.label != null ? rec.label : "", false);
+        EditText groupEdit = AuraUiHelper.createStyledInput(ctx, "Group (Main, Work, Personal)", TextUtils.isEmpty(rec.group) ? AuraVaultManager.DEFAULT_GROUP : rec.group, false);
+        EditText noteEdit = AuraUiHelper.createStyledInput(ctx, "Private Note (optional, synced encrypted)", rec.note != null ? rec.note : "", false);
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Edit Account");
-        b.setView(layout);
+        b.setView(AuraUiHelper.wrapDialogField(ctx, labelEdit, groupEdit, noteEdit));
         b.setPositiveButton("Save", (d, w) -> {
             AuraVaultManager.updateAccountMetadata(ctx, rec.id, labelEdit.getText().toString(), groupEdit.getText().toString(), noteEdit.getText().toString(), rec.pinned);
             listView.adapter.update(true);
@@ -480,28 +447,15 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
                 return;
             }
         }
-        LinearLayout layout = new LinearLayout(ctx);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(12), AndroidUtilities.dp(20), AndroidUtilities.dp(4));
-
-        EditText labelEdit = new EditText(ctx);
-        labelEdit.setHint("Optional Label (e.g., Work #15)");
-        labelEdit.setSingleLine(true);
-        layout.addView(labelEdit);
-
-        EditText groupEdit = new EditText(ctx);
-        groupEdit.setHint("Group (General, Work, Personal)");
-        groupEdit.setText(!"All".equals(selectedGroup) && !"Active".equals(selectedGroup) && !"Pinned".equals(selectedGroup) ? selectedGroup : AuraVaultManager.DEFAULT_GROUP);
-        groupEdit.setSingleLine(true);
-        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp2.topMargin = AndroidUtilities.dp(8);
-        layout.addView(groupEdit, lp2);
+        EditText labelEdit = AuraUiHelper.createStyledInput(ctx, "Optional Label (e.g., Work #15)", "", false);
+        EditText groupEdit = AuraUiHelper.createStyledInput(ctx, "Group (General, Work, Personal)",
+                !"All".equals(selectedGroup) && !"Active".equals(selectedGroup) && !"Pinned".equals(selectedGroup) ? selectedGroup : AuraVaultManager.DEFAULT_GROUP, false);
 
         int targetSlot = AuraVaultManager.pickTargetSlot(ctx);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Add Account to Vault");
         b.setMessage("Active slots are full (" + AuraConfig.maxActiveSlots + "/" + AuraConfig.maxActiveSlots + "). One active account will move safely into the sleeping Vault (0 MB RAM).");
-        b.setView(layout);
+        b.setView(AuraUiHelper.wrapDialogField(ctx, labelEdit, groupEdit));
         b.setPositiveButton("Continue to Login", (d, w) ->
                 AuraVaultManager.requestAddNewAccount(getParentActivity(), targetSlot, labelEdit.getText().toString(), groupEdit.getText().toString())
         );

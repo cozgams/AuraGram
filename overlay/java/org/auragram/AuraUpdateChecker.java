@@ -37,8 +37,9 @@ public final class AuraUpdateChecker {
         Toast.makeText(activity, "Checking GitHub Releases for updates...", Toast.LENGTH_SHORT).show();
         final Context app = activity.getApplicationContext();
         EXEC.execute(() -> {
+            HttpURLConnection conn = null;
             try {
-                HttpURLConnection conn = (HttpURLConnection) new URL(LATEST_RELEASE_API).openConnection();
+                conn = (HttpURLConnection) new URL(LATEST_RELEASE_API).openConnection();
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(10000);
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
@@ -53,6 +54,8 @@ public final class AuraUpdateChecker {
                     String line;
                     while ((line = br.readLine()) != null) sb.append(line);
                 }
+                conn.disconnect();
+                conn = null;
                 JSONObject rel = new JSONObject(sb.toString());
                 String tag = rel.optString("tag_name", "");
                 String title = rel.optString("name", tag);
@@ -92,6 +95,8 @@ public final class AuraUpdateChecker {
             } catch (Throwable e) {
                 FileLog.e(e);
                 showToast(activity, "Update check failed: " + e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
             }
         });
     }

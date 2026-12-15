@@ -527,12 +527,10 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     }
 
     private void promptCreateWorkspace(Context ctx) {
-        EditText et = new EditText(ctx);
-        et.setHint("e.g. crypto-miniapp, portfolio-site");
-        et.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(12), AndroidUtilities.dp(16), AndroidUtilities.dp(12));
+        EditText et = AuraUiHelper.createStyledInput(ctx, "e.g. crypto-miniapp, portfolio-site", "", false);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("New Project Workspace");
-        b.setView(et);
+        b.setView(AuraUiHelper.wrapDialogField(ctx, et));
         b.setPositiveButton("Create", (d, w) -> {
             String name = et.getText().toString().trim();
             if (!name.isEmpty()) {

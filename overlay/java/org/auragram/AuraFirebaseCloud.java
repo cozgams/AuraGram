@@ -913,23 +913,27 @@ public final class AuraFirebaseCloud {
 
     private static HttpResult httpJson(String method, String urlStr, String bearerToken, String jsonBody) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setRequestMethod(method);
-        conn.setConnectTimeout(10000);
-        conn.setReadTimeout(15000);
-        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-        if (!TextUtils.isEmpty(bearerToken)) {
-            conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
-        }
-        if (jsonBody != null) {
-            conn.setDoOutput(true);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
+        try {
+            conn.setRequestMethod(method);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            if (!TextUtils.isEmpty(bearerToken)) {
+                conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
             }
+            if (jsonBody != null) {
+                conn.setDoOutput(true);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            HttpResult res = new HttpResult();
+            res.code = conn.getResponseCode();
+            res.body = readStream(res.code >= 400 ? conn.getErrorStream() : conn.getInputStream());
+            return res;
+        } finally {
+            conn.disconnect();
         }
-        HttpResult res = new HttpResult();
-        res.code = conn.getResponseCode();
-        res.body = readStream(res.code >= 400 ? conn.getErrorStream() : conn.getInputStream());
-        return res;
     }
 
     private static String readStream(InputStream in) throws Exception {

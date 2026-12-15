@@ -141,7 +141,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asButton(ID_GENERAL, R.drawable.aura_ic_general, "General"));
         int aiKeys = ctx != null ? AuraAiKeyRouter.getEnabledCount(ctx) : 0;
         items.add(UItem.asButton(ID_AI_SETTINGS, R.drawable.aura_ic_ai, "Aura AI", aiKeys > 0 ? (aiKeys + " key(s)") : "Free AI"));
-        items.add(UItem.asButton(ID_VAULT, R.drawable.aura_ic_vault, "Account Vault", totalAccounts + " accounts"));
+        items.add(UItem.asButton(ID_VAULT, R.drawable.aura_ic_vault, "Account Vault", totalAccounts == 1 ? "1 account" : (totalAccounts + " accounts")));
         items.add(UItem.asButton(ID_CACHE, R.drawable.msg_clear, "Cache & Auto-Clean", AuraConfig.globalCacheLimitMb > 0 ? AuraConfig.globalCacheLimitMb + " MB" : "Off"));
         items.add(UItem.asButton(ID_PRIVACY_PERF, R.drawable.msg_secret, "Privacy & Performance"));
         items.add(UItem.asShadow(null));

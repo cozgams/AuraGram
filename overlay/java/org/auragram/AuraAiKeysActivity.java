@@ -193,14 +193,14 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
     }
 
     private EditText addField(Context ctx, LinearLayout parent, String hint, String val, boolean password) {
-        EditText et = new EditText(ctx);
-        et.setHint(hint);
-        et.setText(val != null ? val : "");
-        et.setSingleLine(true);
+        EditText et = AuraUiHelper.createStyledInput(ctx, hint, val != null ? val : "", false);
         if (password) {
             et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         }
-        parent.addView(et);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        if (parent.getChildCount() > 0) lp.topMargin = AndroidUtilities.dp(10);
+        parent.addView(et, lp);
         return et;
     }
 

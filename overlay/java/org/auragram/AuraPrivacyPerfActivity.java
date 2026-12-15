@@ -53,13 +53,13 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
         items.add(UItem.asHeader("Clean Experience & Free Unlocks"));
         items.add(UItem.asCheck(ID_BLOCK_ADS, "Block sponsored channel ads").setChecked(AuraConfig.blockSponsoredAds));
         items.add(UItem.asCheck(ID_HIDE_UPSELLS, "Hide all Subscribe & Premium prompts").setChecked(AuraConfig.hidePremiumUpsells));
-        items.add(UItem.asButtonCheck(ID_UNLOCK_LOCAL_STT, "Unlock on-device voice-to-text", "Free offline tinyasr speech AI.").setChecked(AuraConfig.unlockLocalStt));
-        items.add(UItem.asButtonCheck(ID_ALLOW_RESTRICTED_MEDIA, "Save restricted channel media", "Copy & save protected posts.").setChecked(AuraConfig.allowSaveRestrictedMedia));
+        items.add(UItem.asButtonCheck(ID_UNLOCK_LOCAL_STT, "On-device voice-to-text", "Free offline tinyasr speech.").setChecked(AuraConfig.unlockLocalStt));
+        items.add(UItem.asButtonCheck(ID_ALLOW_RESTRICTED_MEDIA, "Save restricted media", "Copy & save protected posts.").setChecked(AuraConfig.allowSaveRestrictedMedia));
         items.add(UItem.asCheck(ID_LIGHT_THEME, "Always use light theme").setChecked(AuraConfig.forceLightTheme));
         items.add(UItem.asShadow(null));
 
         items.add(UItem.asHeader("Privacy & Anti-Delete"));
-        items.add(UItem.asButtonCheck(ID_KEEP_DELETED, "Keep deleted messages locally", "Keep remotely deleted chats.").setChecked(AuraConfig.keepDeletedMessages));
+        items.add(UItem.asButtonCheck(ID_KEEP_DELETED, "Keep deleted messages", "Save remotely deleted chats.").setChecked(AuraConfig.keepDeletedMessages));
         items.add(UItem.asButtonCheck(ID_KEEP_EDIT_HISTORY, "Save message edit history", "Keep text before edits.").setChecked(AuraConfig.keepEditHistory));
         items.add(UItem.asCheck(ID_GHOST_READ, "Ghost Read Mode (no read ticks)").setChecked(AuraConfig.ghostReadMode));
         items.add(UItem.asCheck(ID_HIDE_TYPING, "Hide typing & recording status").setChecked(AuraConfig.hideTypingStatus));

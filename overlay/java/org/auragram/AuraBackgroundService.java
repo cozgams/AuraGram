@@ -17,13 +17,13 @@ import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.R;
 import org.telegram.ui.LaunchActivity;
 
+import java.util.concurrent.atomic.AtomicInteger;
+
 /**
- * AuraGram Lightweight Background Keep-Alive Service (v16):
- * - Only runs when EITHER:
- *     (1) A Telegram Mini App is open with Background Keep-Alive ON (keeps ad countdowns & timers running when you switch apps!)
- *     (2) Remote AI Control (Cloudflare MCP / Local MCP) is switched ON (prevents Android Doze from pausing Antigravity/OpenCode!)
- * - Automatically stops itself (0 MB RAM, 0% battery) the moment both are OFF.
- * - Includes a quiet low-priority notification with a 1-tap Stop button.
+ * AuraGram Lightweight Background Keep-Alive Service (v17):
+ * - Reference-counted Mini App Keep-Alive (safe with multiple Mini App tabs) + Remote AI Control keep-alive.
+ * - Android 15/16 (targetSdk 36) compliant: implements onTimeout(int, int) so dataSync FGS never crashes.
+ * - Automatically stops itself (0 MB RAM, 0% battery) the instant no Mini App and no Remote AI Control is active.
  */
 public class AuraBackgroundService extends Service {
 
@@ -32,7 +32,7 @@ public class AuraBackgroundService extends Service {
     private static final String ACTION_STOP_ALL = "org.auragram.ACTION_STOP_KEEPALIVE";
     private static final String ACTION_REFRESH = "org.auragram.ACTION_REFRESH_KEEPALIVE";
 
-    private static volatile boolean miniAppActive = false;
+    private static final AtomicInteger MINI_APP_REFS = new AtomicInteger(0);
     private static volatile boolean remoteControlActive = false;
     private static volatile boolean serviceRunning = false;
 
@@ -44,11 +44,23 @@ public class AuraBackgroundService extends Service {
     }
 
     public static boolean isMiniAppActive() {
-        return miniAppActive;
+        return MINI_APP_REFS.get() > 0;
     }
 
     public static synchronized void setMiniAppActive(Context ctx, boolean active) {
-        miniAppActive = active && AuraConfig.miniAppBackgroundKeepAlive;
+        if (active) {
+            if (AuraConfig.miniAppBackgroundKeepAlive) {
+                MINI_APP_REFS.incrementAndGet();
+            }
+        } else {
+            int cur = MINI_APP_REFS.decrementAndGet();
+            if (cur < 0) MINI_APP_REFS.set(0);
+        }
+        syncServiceState(ctx);
+    }
+
+    public static synchronized void clearAllMiniApps(Context ctx) {
+        MINI_APP_REFS.set(0);
         syncServiceState(ctx);
     }
 
@@ -60,7 +72,7 @@ public class AuraBackgroundService extends Service {
     public static synchronized void syncServiceState(Context ctx) {
         Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
         if (app == null) return;
-        boolean needService = miniAppActive || remoteControlActive;
+        boolean needService = (MINI_APP_REFS.get() > 0 && AuraConfig.miniAppBackgroundKeepAlive) || remoteControlActive;
         try {
             Intent i = new Intent(app, AuraBackgroundService.class);
             if (needService) {
@@ -74,6 +86,7 @@ public class AuraBackgroundService extends Service {
                 app.stopService(i);
             }
         } catch (Throwable ignore) {
+            // Gracefully handle Android 12+ ForegroundServiceStartNotAllowedException when started from background
         }
     }
 
@@ -88,7 +101,7 @@ public class AuraBackgroundService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP_ALL.equals(intent.getAction())) {
-            miniAppActive = false;
+            MINI_APP_REFS.set(0);
             remoteControlActive = false;
             if (AuraRemoteControl.isRunning()) {
                 AuraRemoteControl.stop();
@@ -96,11 +109,13 @@ public class AuraBackgroundService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (!miniAppActive && !remoteControlActive) {
+        boolean miniOn = MINI_APP_REFS.get() > 0 && AuraConfig.miniAppBackgroundKeepAlive;
+        if (!miniOn && !remoteControlActive) {
             stopSelf();
             return START_NOT_STICKY;
         }
-        Notification notif = buildNotification();
+        refreshWakeLock();
+        Notification notif = buildNotification(miniOn);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
@@ -111,9 +126,25 @@ public class AuraBackgroundService extends Service {
             try {
                 startForeground(NOTIF_ID, notif);
             } catch (Throwable ignore2) {
+                stopSelf();
+                return START_NOT_STICKY;
             }
         }
-        return START_STICKY;
+        return START_NOT_STICKY;
+    }
+
+    /**
+     * Required on Android 15/16 (targetSdk 35/36) for dataSync foreground services:
+     * cleanly stops service at OS timeout boundary instead of crashing with RemoteServiceException.
+     */
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        MINI_APP_REFS.set(0);
+        remoteControlActive = false;
+        if (AuraRemoteControl.isRunning()) {
+            AuraRemoteControl.stop();
+        }
+        stopSelf(startId);
     }
 
     @Override
@@ -146,12 +177,12 @@ public class AuraBackgroundService extends Service {
         }
     }
 
-    private Notification buildNotification() {
+    private Notification buildNotification(boolean miniOn) {
         String text;
-        if (miniAppActive && remoteControlActive) {
-            text = "Mini App Keep-Alive & Remote AI Control active";
-        } else if (miniAppActive) {
-            text = "Mini App running in background (ads & timers active)";
+        if (miniOn && remoteControlActive) {
+            text = "Mini App Keep-Alive & Remote AI active";
+        } else if (miniOn) {
+            text = "Mini App running in background (ad timers active)";
         } else {
             text = "Remote AI Control active (Antigravity / OpenCode)";
         }
@@ -173,8 +204,8 @@ public class AuraBackgroundService extends Service {
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
 
-        b.setSmallIcon(R.drawable.aura_ic_ai)
-                .setContentTitle("AuraGram Background Service")
+        b.setSmallIcon(R.drawable.aura_ic_keepalive)
+                .setContentTitle("AuraGram Keep-Alive")
                 .setContentText(text)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -203,6 +234,15 @@ public class AuraBackgroundService extends Service {
                 wifiLock = wm.createWifiLock(mode, "AuraGram:WifiKeepAlive");
                 wifiLock.setReferenceCounted(false);
                 wifiLock.acquire();
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
+    private void refreshWakeLock() {
+        try {
+            if (wakeLock != null) {
+                wakeLock.acquire(45 * 60 * 1000L);
             }
         } catch (Throwable ignore) {
         }

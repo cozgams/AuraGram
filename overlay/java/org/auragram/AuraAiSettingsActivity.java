@@ -62,25 +62,25 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
 
         // 1. Multi-Provider & Multi-Key API Router + Remote AI Control
         items.add(UItem.asHeader("API Keys & Remote Control"));
-        items.add(UItem.asButton(ID_KEYS, R.drawable.aura_ic_ai, "Providers & API Keys", keyCount + " key(s)"));
-        items.add(UItem.asButton(ID_REMOTE_CONTROL, R.drawable.aura_ic_cloud, "Remote AI Control", AuraRemoteControl.isRunning() ? "ON" : "Off"));
-        items.add(UItem.asShadow("Add multiple free keys per provider with 429 failover, or connect Antigravity / OpenCode remotely via Cloudflare MCP or Local Wi-Fi."));
+        items.add(UItem.asButton(ID_KEYS, R.drawable.aura_ic_key, "Providers & API Keys", keyCount > 0 ? (keyCount + " key(s)") : "Free AI"));
+        items.add(UItem.asButton(ID_REMOTE_CONTROL, R.drawable.aura_ic_remote, "Remote AI Control", AuraRemoteControl.isRunning() ? "ON" : "Off"));
+        items.add(UItem.asShadow("Free Cloudflare Llama 3.3 works out of the box. Add extra keys with 429 failover or connect Antigravity / OpenCode remotely."));
 
         // 2. Agent Control & Permissions (Antigravity / OpenCode / Hermes)
         items.add(UItem.asHeader("Agent Control & Modes"));
         items.add(UItem.asButton(ID_MODE, "Default AI Mode", AuraAiAgent.MODE_NAMES[AuraAiAgent.getMode(ctx)]));
         items.add(UItem.asButtonCheck(ID_FULL_ACCESS, "Full App Access", "Run actions without confirm.").setChecked(AuraAiAgent.isFullAccess(ctx)));
-        items.add(UItem.asButtonCheck(ID_PROTECT_SECRETS, "Protect Secret & Login Chats", "Block 777000 & secret chats.").setChecked(AuraAiAgent.isProtectSecrets(ctx)));
+        items.add(UItem.asButtonCheck(ID_PROTECT_SECRETS, "Protect Secret Chats", "Block 777000 & secret chats.").setChecked(AuraAiAgent.isProtectSecrets(ctx)));
         items.add(UItem.asButton(ID_MAX_STEPS, "Max Autonomous Steps", AuraAiAgent.getMaxSteps(ctx) + " steps"));
         items.add(UItem.asCheck(ID_AUTO_COMPACT, "Auto-compact long context").setChecked(AuraAiAgent.isAutoCompact(ctx)));
         String p = AuraAiAgent.getCustomPersona(ctx);
-        items.add(UItem.asButton(ID_PERSONA, "Custom Persona / Prompt", TextUtils.isEmpty(p) ? "Default" : "Custom"));
+        items.add(UItem.asButton(ID_PERSONA, "Custom Persona", TextUtils.isEmpty(p) ? "Default" : "Custom"));
         items.add(UItem.asShadow(null));
 
         // 3. MCP Servers, Skills & Plugins
         items.add(UItem.asHeader("MCP, Skills & Plugins"));
         int mcpTools = AuraMcpClient.countActiveTools(ctx);
-        items.add(UItem.asButton(ID_MCP, R.drawable.msg_link2, "MCP Servers", mcpTools + " tools"));
+        items.add(UItem.asButton(ID_MCP, R.drawable.aura_ic_mcp, "MCP Servers", mcpTools + " tools"));
         int skillCount = AuraAiWorkspace.listSkillFiles(ctx).size();
         items.add(UItem.asButton(ID_SKILLS_PLUGINS, R.drawable.aura_ic_general, "Skills, Plugins & Loops", skillCount + " skills"));
         items.add(UItem.asShadow(null));
@@ -88,8 +88,8 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         // 4. Hybrid Shell & Temporary Google Colab / Cloud Shell Bridge
         items.add(UItem.asHeader("Shell & Cloud Compute Bridge"));
         String bUrl = AuraAiWorkspace.getRemoteBridgeUrl(ctx);
-        items.add(UItem.asButton(ID_BRIDGE_URL, R.drawable.aura_ic_terminal, "Remote Compute Bridge", TextUtils.isEmpty(bUrl) ? "Local sh only" : "Connected"));
-        items.add(UItem.asButton(ID_BRIDGE_SCRIPT, "Copy Colab / Cloud Shell Script", "1-line"));
+        items.add(UItem.asButton(ID_BRIDGE_URL, R.drawable.aura_ic_terminal, "Remote Compute Bridge", TextUtils.isEmpty(bUrl) ? "Local sh" : "Connected"));
+        items.add(UItem.asButton(ID_BRIDGE_SCRIPT, "Copy Colab Bridge", "Script"));
         items.add(UItem.asButton(ID_OPEN_COLAB, "Open Google Colab", "Browser"));
         items.add(UItem.asButton(ID_OPEN_CLOUDSHELL, "Open Google Cloud Shell", "Browser"));
         items.add(UItem.asShadow("Light commands run instantly in the local app shell (0 MB idle RAM). Connect a temporary Colab or Cloud Shell bridge for heavy Python/GPU tasks."));

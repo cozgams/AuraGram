@@ -150,27 +150,16 @@ public class AuraCloudActivity extends AuraBaseFragment {
     private void showEmailDialog(boolean isSignUp) {
         Context ctx = getParentActivity();
         if (ctx == null) return;
-        LinearLayout layout = new LinearLayout(ctx);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(12), AndroidUtilities.dp(20), AndroidUtilities.dp(4));
 
-        EditText emailEdit = new EditText(ctx);
-        emailEdit.setHint("Email address");
+        EditText emailEdit = AuraUiHelper.createStyledInput(ctx, "Email address", "", false);
         emailEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
-        emailEdit.setSingleLine(true);
-        layout.addView(emailEdit);
 
-        EditText passEdit = new EditText(ctx);
-        passEdit.setHint("Password (min 6 characters)");
+        EditText passEdit = AuraUiHelper.createStyledInput(ctx, "Password (min 6 characters)", "", false);
         passEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        passEdit.setSingleLine(true);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = AndroidUtilities.dp(10);
-        layout.addView(passEdit, lp);
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(isSignUp ? "Create AuraGram Cloud Account" : "Sign In with Email");
-        b.setView(layout);
+        b.setView(AuraUiHelper.wrapDialogField(ctx, emailEdit, passEdit));
         b.setPositiveButton(isSignUp ? "Create Account" : "Sign In", (d, w) -> {
             String em = emailEdit.getText().toString().trim();
             String pw = passEdit.getText().toString();

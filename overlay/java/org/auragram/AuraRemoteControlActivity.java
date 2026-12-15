@@ -64,7 +64,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
         items.add(UItem.asButtonCheck(ID_ENABLE_CF, "Cloudflare Relay", "4G/5G anywhere, zero PC script.").setChecked(AuraRemoteControl.isCloudflareEnabled(ctx)));
         items.add(UItem.asButton(ID_CF_URL, "Worker URL", "Edit"));
         items.add(UItem.asButton(ID_COPY_CF_CONFIG, R.drawable.msg_copy, "Copy Cloudflare MCP", "JSON"));
-        items.add(UItem.asButton(ID_TEST_CF, R.drawable.aura_ic_cloud, "Test Connection", "Ping"));
+        items.add(UItem.asButton(ID_TEST_CF, R.drawable.aura_ic_remote, "Test Connection", "Ping"));
         items.add(UItem.asShadow("Live Global Endpoint:\n" + AuraRemoteControl.getCloudflareUrl(ctx) + "/mcp"));
 
         // 3. Local Wi-Fi / ADB MCP Server
@@ -132,12 +132,10 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 listView.adapter.update(true);
                 break;
             case ID_CF_URL: {
-                EditText et = new EditText(ctx);
-                et.setText(AuraRemoteControl.getCloudflareUrl(ctx));
-                et.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(12), AndroidUtilities.dp(18), AndroidUtilities.dp(12));
+                EditText et = AuraUiHelper.createStyledInput(ctx, "https://your-worker.workers.dev", AuraRemoteControl.getCloudflareUrl(ctx), false);
                 AlertDialog.Builder b = new AlertDialog.Builder(ctx);
                 b.setTitle("Cloudflare Worker URL");
-                b.setView(et);
+                b.setView(AuraUiHelper.wrapDialogField(ctx, et));
                 b.setPositiveButton("Save", (d, w) -> {
                     AuraRemoteControl.setCloudflareUrl(ctx, et.getText().toString());
                     AuraRemoteControl.restartIfRunning(ctx);

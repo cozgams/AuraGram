@@ -16,6 +16,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -30,6 +31,8 @@ import java.util.Date;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * AuraGram Remote AI Control Engine (v15):
@@ -58,6 +61,7 @@ public final class AuraRemoteControl {
     private static volatile ServerSocket serverSocket;
     private static Thread localServerThread;
     private static Thread cfPollerThread;
+    private static final ExecutorService LOCAL_CLIENT_POOL = Executors.newFixedThreadPool(4);
     private static final List<String> ACTIVITY_LOG = new ArrayList<>();
 
     private AuraRemoteControl() {
@@ -102,10 +106,11 @@ public final class AuraRemoteControl {
 
     public static String testCloudflareConnection(Context ctx) {
         long t0 = System.currentTimeMillis();
+        HttpURLConnection conn = null;
         try {
             String baseUrl = getCloudflareUrl(ctx);
             String tok = getOrCreateToken(ctx);
-            HttpURLConnection conn = (HttpURLConnection) new URL(baseUrl + "/phone/status").openConnection();
+            conn = (HttpURLConnection) new URL(baseUrl + "/phone/status").openConnection();
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(7000);
             conn.setReadTimeout(7000);
@@ -122,9 +127,12 @@ public final class AuraRemoteControl {
                         + "MCP Tools: " + tools + " ready\n"
                         + "Built-in Free AI: " + (ai ? "Ready (Llama 3.3 70B)" : "Off");
             }
+            readStream(conn.getErrorStream());
             return "Cloudflare HTTP " + code + " (" + ms + " ms)";
         } catch (Throwable e) {
             return "Connection failed: " + e.getMessage();
+        } finally {
+            if (conn != null) conn.disconnect();
         }
     }
 
@@ -300,7 +308,9 @@ public final class AuraRemoteControl {
     // ---- Mode 1: Lightweight Local HTTP MCP Server (port 8765) ----
     private static void runLocalServer(Context ctx) {
         try {
-            ServerSocket ss = new ServerSocket(LOCAL_PORT);
+            ServerSocket ss = new ServerSocket();
+            ss.setReuseAddress(true);
+            ss.bind(new InetSocketAddress(LOCAL_PORT));
             serverSocket = ss;
             addLog("Local", "MCP Server listening on :" + LOCAL_PORT);
             while (running && !ss.isClosed()) {
@@ -309,7 +319,7 @@ public final class AuraRemoteControl {
                     try { client.close(); } catch (Throwable ignore) {}
                     break;
                 }
-                new Thread(() -> handleLocalHttp(ctx, client), "AuraMcpClient").start();
+                LOCAL_CLIENT_POOL.execute(() -> handleLocalHttp(ctx, client));
             }
         } catch (Throwable e) {
             if (running) {
@@ -500,35 +510,41 @@ public final class AuraRemoteControl {
                 String pollUrl = baseUrl + "/phone/poll?device=" + URLEncoder.encode(device, "UTF-8")
                         + (needHb ? "&hb=1" : "&hb=0");
 
-                HttpURLConnection conn = (HttpURLConnection) new URL(pollUrl).openConnection();
-                conn.setRequestMethod("GET");
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(10000);
-                conn.setRequestProperty("Authorization", "Bearer " + tok);
+                HttpURLConnection conn = null;
+                try {
+                    conn = (HttpURLConnection) new URL(pollUrl).openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(10000);
+                    conn.setRequestProperty("Authorization", "Bearer " + tok);
 
-                int code = conn.getResponseCode();
-                if (code == 200) {
-                    if (needHb) lastHeartbeatWriteMs = now;
-                    lastRelayStatus = "Online · Cloudflare Connected";
-                    String raw = readStream(conn.getInputStream());
-                    JSONObject obj = new JSONObject(raw);
-                    JSONArray cmds = obj.optJSONArray("commands");
-                    if (cmds != null && cmds.length() > 0) {
-                        lastActivityMs = System.currentTimeMillis();
-                        for (int i = 0; i < cmds.length(); i++) {
-                            JSONObject c = cmds.optJSONObject(i);
-                            if (c == null) continue;
-                            String cmdId = c.optString("id", "");
-                            String tool = c.optString("tool", "");
-                            JSONObject args = new JSONObject(c.optString("args_json", "{}"));
-                            addLog("Cloudflare", "tools/call -> " + tool);
-                            String result = AuraAiAgent.executeRemoteTool(ctx, tool, args, isFullControl(ctx));
-                            postCloudflareResult(baseUrl, tok, cmdId, result);
+                    int code = conn.getResponseCode();
+                    if (code == 200) {
+                        if (needHb) lastHeartbeatWriteMs = now;
+                        lastRelayStatus = "Online · Cloudflare Connected";
+                        String raw = readStream(conn.getInputStream());
+                        JSONObject obj = new JSONObject(raw);
+                        JSONArray cmds = obj.optJSONArray("commands");
+                        if (cmds != null && cmds.length() > 0) {
+                            lastActivityMs = System.currentTimeMillis();
+                            for (int i = 0; i < cmds.length(); i++) {
+                                JSONObject c = cmds.optJSONObject(i);
+                                if (c == null) continue;
+                                String cmdId = c.optString("id", "");
+                                String tool = c.optString("tool", "");
+                                JSONObject args = new JSONObject(c.optString("args_json", "{}"));
+                                addLog("Cloudflare", "tools/call -> " + tool);
+                                String result = AuraAiAgent.executeRemoteTool(ctx, tool, args, isFullControl(ctx));
+                                postCloudflareResult(baseUrl, tok, cmdId, result);
+                            }
+                            continue; // immediately poll again if work was active
                         }
-                        continue; // immediately poll again if work was active
+                    } else {
+                        readStream(conn.getErrorStream());
+                        lastRelayStatus = "Cloudflare HTTP " + code;
                     }
-                } else {
-                    lastRelayStatus = "Cloudflare HTTP " + code;
+                } finally {
+                    if (conn != null) conn.disconnect();
                 }
             } catch (Throwable e) {
                 if (running) {
@@ -547,8 +563,9 @@ public final class AuraRemoteControl {
     }
 
     private static void postCloudflareResult(String baseUrl, String tok, String id, String result) {
+        HttpURLConnection conn = null;
         try {
-            HttpURLConnection conn = (HttpURLConnection) new URL(baseUrl + "/phone/result").openConnection();
+            conn = (HttpURLConnection) new URL(baseUrl + "/phone/result").openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(8000);
             conn.setReadTimeout(12000);
@@ -559,8 +576,11 @@ public final class AuraRemoteControl {
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }
-            conn.getResponseCode();
+            int code = conn.getResponseCode();
+            readStream(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
         } catch (Throwable ignore) {
+        } finally {
+            if (conn != null) conn.disconnect();
         }
     }
 

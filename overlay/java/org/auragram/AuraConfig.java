@@ -370,7 +370,7 @@ public final class AuraConfig {
             case KEY_MINIAPP_BG_KEEP_ALIVE:
                 miniAppBackgroundKeepAlive = value;
                 if (!value) {
-                    AuraBackgroundService.setMiniAppActive(ApplicationLoader.applicationContext, false);
+                    AuraBackgroundService.clearAllMiniApps(ApplicationLoader.applicationContext);
                 }
                 break;
         }

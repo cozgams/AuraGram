@@ -311,6 +311,25 @@ public final class AuraAiKeyRouter {
         return e;
     }
 
+    public static String prettyModelName(String model) {
+        if (TextUtils.isEmpty(model)) return "Aura AI";
+        String m = model.trim();
+        if (m.contains("llama-3.3-70b")) return "Llama 3.3 70B";
+        if (m.contains("gemini-2.5-flash")) return "Gemini 2.5 Flash";
+        if (m.contains("gemini-2.5-pro")) return "Gemini 2.5 Pro";
+        if (m.contains("qwen2.5-coder")) return "Qwen 2.5 Coder";
+        if (m.contains("qwen2.5-72b") || m.contains("Qwen2.5-72B")) return "Qwen 2.5 72B";
+        if (m.contains("deepseek-r1")) return "DeepSeek R1";
+        if (m.contains("deepseek-chat")) return "DeepSeek Chat";
+        if (m.contains("mistral-small")) return "Mistral Small";
+        int slash = m.lastIndexOf('/');
+        if (slash >= 0 && slash < m.length() - 1) m = m.substring(slash + 1);
+        int colon = m.indexOf(':');
+        if (colon > 0) m = m.substring(0, colon);
+        if (m.length() > 22) m = m.substring(0, 22);
+        return m;
+    }
+
     public static String getActiveSummary(Context ctx) {
         List<KeyEntry> keys = loadKeys(ctx);
         int enabled = 0;
@@ -322,12 +341,13 @@ public final class AuraAiKeyRouter {
             }
         }
         if (enabled == 0) {
-            return "Cloudflare Free AI · Llama 3.3";
+            return "Cloudflare · Llama 3.3";
         }
+        String pretty = prettyModelName(first.model);
         if (enabled == 1) {
-            return first.model + " · 1 key";
+            return pretty + " · 1 key";
         }
-        return first.model + " · " + enabled + " keys";
+        return pretty + " · " + enabled + " keys";
     }
 
     private static List<KeyEntry> buildCandidateOrder(Context ctx, int preferredTier) {

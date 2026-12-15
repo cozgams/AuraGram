@@ -635,6 +635,21 @@ new_bwc_vis = """        if (bot) {
 assert old_bwc_vis in s, "BotWebViewContainer preserveWebView hook not found"
 s = s.replace(old_bwc_vis, new_bwc_vis, 1)
 
+# 20b2. Also stop Keep-Alive ref when a minimized Mini App tab is destroyed
+old_bwc_dest = """            if (!preserving) {
+                webView.destroy();
+                onWebViewDestroyed(webView);
+            }"""
+new_bwc_dest = """            if (!preserving) {
+                if (bot) {
+                    org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), false);
+                }
+                webView.destroy();
+                onWebViewDestroyed(webView);
+            }"""
+assert old_bwc_dest in s, "BotWebViewContainer destroyWebView hook not found"
+s = s.replace(old_bwc_dest, new_bwc_dest, 1)
+
 # 20c. Inject ANTI_PAUSE_JS at DOCUMENT_START across all origins (including ad iframes!)
 old_bwc_docstart = """        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
                 && webView.botWebMessageShimHandler == null) {
@@ -773,7 +788,7 @@ old_bws_menu = """                webViewContainer.reload();
             })"""
 new_bws_menu = """                webViewContainer.reload();
             })
-            .add(R.drawable.aura_ic_cloud, org.auragram.AuraConfig.miniAppBackgroundKeepAlive ? "Background Keep-Alive: ON" : "Background Keep-Alive: OFF", () -> {
+            .add(R.drawable.aura_ic_keepalive, org.auragram.AuraConfig.miniAppBackgroundKeepAlive ? "Background Keep-Alive: ON" : "Background Keep-Alive: OFF", () -> {
                 boolean next = !org.auragram.AuraConfig.miniAppBackgroundKeepAlive;
                 org.auragram.AuraConfig.setBoolean(org.auragram.AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, next);
                 org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), next);

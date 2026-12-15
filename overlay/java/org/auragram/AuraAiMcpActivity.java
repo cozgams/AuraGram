@@ -100,28 +100,13 @@ public class AuraAiMcpActivity extends AuraBaseFragment {
     }
 
     private void showEditDialog(Context ctx, AuraMcpClient.McpServer server, boolean isNew) {
-        LinearLayout form = new LinearLayout(ctx);
-        form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10), AndroidUtilities.dp(20), AndroidUtilities.dp(4));
-
-        EditText nameEt = new EditText(ctx);
-        nameEt.setHint("Server Name (e.g. GitHub MCP)");
-        nameEt.setText(server.name != null ? server.name : "");
-        form.addView(nameEt);
-
-        EditText urlEt = new EditText(ctx);
-        urlEt.setHint("https://mcp.example.com/mcp");
-        urlEt.setText(server.url != null ? server.url : "");
-        form.addView(urlEt);
-
-        EditText tokEt = new EditText(ctx);
-        tokEt.setHint("Bearer Token (optional)");
-        tokEt.setText(server.authToken != null ? server.authToken : "");
-        form.addView(tokEt);
+        EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Server Name (e.g. GitHub MCP)", server.name != null ? server.name : "", false);
+        EditText urlEt = AuraUiHelper.createStyledInput(ctx, "https://mcp.example.com/mcp", server.url != null ? server.url : "", false);
+        EditText tokEt = AuraUiHelper.createStyledInput(ctx, "Bearer Token (optional)", server.authToken != null ? server.authToken : "", false);
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(isNew ? "Add MCP Server" : "Edit MCP Server");
-        b.setView(form);
+        b.setView(AuraUiHelper.wrapDialogField(ctx, nameEt, urlEt, tokEt));
         b.setPositiveButton("Save & Discover", (d, w) -> {
             server.name = nameEt.getText().toString().trim();
             server.url = urlEt.getText().toString().trim();

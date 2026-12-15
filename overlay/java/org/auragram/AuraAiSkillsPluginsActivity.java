@@ -68,7 +68,7 @@ public class AuraAiSkillsPluginsActivity extends AuraBaseFragment {
 
         // 3. Custom Webhook Plugins
         items.add(UItem.asHeader("Custom Webhook Plugins (" + plugins.size() + ")"));
-        items.add(UItem.asButton(ID_ADD_PLUGIN, R.drawable.msg_add, "Add Custom HTTP Plugin", "GET / POST"));
+        items.add(UItem.asButton(ID_ADD_PLUGIN, R.drawable.msg_add, "Add HTTP Plugin", "GET / POST"));
         for (int i = 0; i < plugins.size(); i++) {
             AuraAiWorkspace.CustomPlugin p = plugins.get(i);
             items.add(UItem.asButton(ID_PLUGIN_BASE + i, p.name, p.enabled ? p.method : "Off"));

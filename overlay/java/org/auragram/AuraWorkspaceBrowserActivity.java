@@ -128,14 +128,10 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     }
 
     private void openEditor(Context ctx, String relPath) {
-        EditText et = new EditText(ctx);
-        et.setText(AuraAiWorkspace.readFile(ctx, relPath));
-        et.setMinLines(6);
-        et.setMaxLines(14);
-        et.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(12), AndroidUtilities.dp(16), AndroidUtilities.dp(12));
+        EditText et = AuraUiHelper.createStyledInput(ctx, "File content...", AuraAiWorkspace.readFile(ctx, relPath), true);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(relPath);
-        b.setView(et);
+        b.setView(AuraUiHelper.wrapDialogField(ctx, et));
         b.setPositiveButton("Save", (d, w) -> {
             AuraAiWorkspace.writeFile(ctx, relPath, et.getText().toString());
             Toast.makeText(ctx, "Saved " + relPath, Toast.LENGTH_SHORT).show();

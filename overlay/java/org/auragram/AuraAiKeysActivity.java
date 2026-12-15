@@ -47,13 +47,13 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         items.add(UItem.asHeader("Router Strategy"));
         int mode = Math.max(0, Math.min(2, AuraAiKeyRouter.getRoutingMode(ctx)));
         items.add(UItem.asButton(ID_ROUTING_MODE, "Routing mode", AuraAiKeyRouter.ROUTING_LABELS[mode]));
-        items.add(UItem.asButton(ID_ADD_KEY, R.drawable.msg_add, "Add API Key / Provider", "10 presets"));
+        items.add(UItem.asButton(ID_ADD_KEY, R.drawable.msg_add, "Add API Key", "10 presets"));
         items.add(UItem.asButton(ID_TEST_ALL, R.drawable.aura_ic_sync, "Test All Keys", cachedKeys.size() + " total"));
         items.add(UItem.asShadow("Add multiple keys for the same provider (e.g. 5 Gemini keys + 3 Groq keys). Rate-limited keys (429) cool down automatically and failover to the next key."));
 
         items.add(UItem.asHeader("Configured Keys (" + cachedKeys.size() + ")"));
         if (cachedKeys.isEmpty()) {
-            items.add(UItem.asShadow("No API keys added yet. Tap 'Add API Key / Provider' above to add a free Google Gemini, Groq, OpenRouter, or Custom OpenAI key."));
+            items.add(UItem.asShadow("Built-in Cloudflare Free AI (Llama 3.3 70B) is active by default. Tap 'Add API Key' above to add Gemini, Groq, OpenRouter, or Custom keys."));
         } else {
             for (int i = 0; i < cachedKeys.size(); i++) {
                 AuraAiKeyRouter.KeyEntry k = cachedKeys.get(i);

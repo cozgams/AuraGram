@@ -633,7 +633,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             }
         });
         o.add(R.drawable.msg_folders, "Browse Workspace Files", () -> presentFragment(new AuraWorkspaceBrowserActivity()));
-        o.add(R.drawable.aura_ic_cloud, "Remote AI Control (MCP)", () -> presentFragment(new AuraRemoteControlActivity()));
+        o.add(R.drawable.aura_ic_remote, "Remote AI Control (MCP)", () -> presentFragment(new AuraRemoteControlActivity()));
         o.setGravity(Gravity.LEFT).show();
     }
 

@@ -89,7 +89,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
         // 5. General & Chat
         items.add(UItem.asHeader("General & Mini Apps"));
         items.add(UItem.asButtonCheck(ID_SHOW_AI_TAB, "Aura AI tab in bottom bar", "Replaces Contacts tab.").setChecked(AuraConfig.showAiBottomTab));
-        items.add(UItem.asButtonCheck(ID_MINIAPP_KEEP_ALIVE, "Mini App background keep-alive", "Ad timers keep running in other apps.").setChecked(AuraConfig.miniAppBackgroundKeepAlive));
+        items.add(UItem.asButtonCheck(ID_MINIAPP_KEEP_ALIVE, "Mini App keep-alive", "Ads keep running in other apps.").setChecked(AuraConfig.miniAppBackgroundKeepAlive));
         items.add(UItem.asCheck(ID_SKIP_MINIAPP_CLOSE, "Skip Mini App close confirm").setChecked(AuraConfig.skipMiniAppCloseConfirm));
         int pIdx = Math.max(0, Math.min(AuraWebAppHelper.PLATFORM_LABELS.length - 1, AuraConfig.miniAppPlatformMode));
         items.add(UItem.asButton(ID_MINIAPP_PLATFORM, "Mini App platform", AuraWebAppHelper.PLATFORM_LABELS[pIdx]));
@@ -97,7 +97,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asCheck(ID_ASK_CALL, "Ask before calling").setChecked(AuraConfig.confirmBeforeCalls));
         items.add(UItem.asCheck(ID_OPEN_ARCHIVE_PULLDOWN, "Open Archive on pulldown").setChecked(AuraConfig.openArchiveOnPulldown));
         items.add(UItem.asCheck(ID_HIDE_STORIES, "Hide Stories bar").setChecked(AuraConfig.hideStoriesBar));
-        items.add(UItem.asButton(ID_MARK_ALL_READ, "Mark all chats as read", "Active slot"));
+        items.add(UItem.asButton(ID_MARK_ALL_READ, "Mark all chats read", "Active"));
         items.add(UItem.asShadow("Every Mini App 3-dot menu also includes 1-tap Copy WebApp URL, Copy tgWebAppData, Open in Browser, Clear Cache & Send to Aura AI."));
 
         // 6. Chat Actions & Filters

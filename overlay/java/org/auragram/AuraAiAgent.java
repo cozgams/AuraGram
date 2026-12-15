@@ -429,7 +429,7 @@ public final class AuraAiAgent {
                             reply.pendingActionSummary = summary;
                             reply.pendingAccountUserId = UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId();
                             reply.trace = traceBuf.toString().trim();
-                            reply.meta = lastModelUsed + " · Awaiting Confirmation";
+                            reply.meta = AuraAiKeyRouter.prettyModelName(lastModelUsed) + " · Awaiting Confirmation";
                             finish(cb, reply);
                             return;
                         }
@@ -458,7 +458,7 @@ public final class AuraAiAgent {
                         reply.text = stripToolTags(raw);
                         reply.trace = traceBuf.toString().trim();
                         String sec = String.format(Locale.US, "%.1fs", totalLatency / 1000.0);
-                        reply.meta = lastModelUsed + " · " + sec + (toolCount > 0 ? (" · " + toolCount + " tool" + (toolCount == 1 ? "" : "s")) : "");
+                        reply.meta = AuraAiKeyRouter.prettyModelName(lastModelUsed) + " · " + sec + (toolCount > 0 ? (" · " + toolCount + " tool" + (toolCount == 1 ? "" : "s")) : "");
                         finish(cb, reply);
                         return;
                     }
@@ -468,7 +468,7 @@ public final class AuraAiAgent {
                     reply.text = "Reached max agent steps (" + maxSteps + "). Tap Continue or increase Max Steps in AI Settings.";
                 }
                 reply.trace = traceBuf.toString().trim();
-                reply.meta = lastModelUsed + " · " + toolCount + " tools";
+                reply.meta = AuraAiKeyRouter.prettyModelName(lastModelUsed) + " · " + toolCount + " tools";
                 finish(cb, reply);
             } catch (Throwable e) {
                 reply.text = "Agent error: " + e.getMessage();

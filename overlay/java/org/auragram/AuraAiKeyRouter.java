@@ -307,12 +307,12 @@ public final class AuraAiKeyRouter {
             }
         }
         if (enabled == 0) {
-            return "Offline Tools · Tap gear to add free API key";
+            return "Offline · Add free key";
         }
         if (enabled == 1) {
             return first.model + " · 1 key";
         }
-        return first.model + " · " + enabled + " routed keys";
+        return first.model + " · " + enabled + " keys";
     }
 
     private static List<KeyEntry> buildCandidateOrder(Context ctx, int preferredTier) {

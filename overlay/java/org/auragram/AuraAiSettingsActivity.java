@@ -60,7 +60,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
 
         // 1. Multi-Provider & Multi-Key API Router
         items.add(UItem.asHeader("API Keys & Router"));
-        items.add(UItem.asButton(ID_KEYS, R.drawable.aura_ic_ai, "Providers & API Keys", keyCount + " active · " + routeName));
+        items.add(UItem.asButton(ID_KEYS, R.drawable.aura_ic_ai, "Providers & API Keys", keyCount + " key(s)"));
         items.add(UItem.asShadow("Add multiple free keys per provider (Gemini, Groq, OpenRouter, Custom) with automatic 429 failover and live key testing."));
 
         // 2. Agent Control & Permissions (Antigravity / OpenCode / Hermes)

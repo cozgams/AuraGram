@@ -75,7 +75,7 @@ public class AuraPreviewActivity extends BaseFragment {
     @Override
     public View createView(Context context) {
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setAllowOverlayTitle(true);
+        actionBar.setAllowOverlayTitle(false);
         actionBar.setTitle("Live Preview");
         actionBar.setSubtitle(relPath);
         actionBar.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));

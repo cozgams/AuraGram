@@ -134,7 +134,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         actionBar.setTitleColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
         actionBar.setSubtitleColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
         actionBar.setItemsColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText), false);
-        actionBar.setAllowOverlayTitle(true);
+        actionBar.setAllowOverlayTitle(false);
         actionBar.setTitle("Aura AI");
         actionBar.setSubtitle(AuraAiKeyRouter.getActiveSummary(context));
         if (!hasMainTabs) {
@@ -165,6 +165,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFFF3F5F8);
+        // Reserve exact clearance below Telegram's ActionBar when hosted inside MainTabsActivity ViewPager
+        if (hasMainTabs) {
+            int topInset = AndroidUtilities.statusBarHeight + ActionBar.getCurrentActionBarHeight();
+            root.setPadding(0, topInset, 0, 0);
+        }
 
         // Compact Antigravity/OpenCode Top Control Bar: Workspace Selector + Unified 6-in-1 Mode Selector
         LinearLayout controlBar = new LinearLayout(context);
@@ -349,8 +354,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     private void applyBottomDockPadding(boolean kbOpen) {
         if (inputDock == null) return;
+        int navH = AndroidUtilities.navigationBarHeight;
         int extraBottom = (hasMainTabs && !kbOpen)
-                ? AndroidUtilities.dp(DialogsActivity.MAIN_TABS_HEIGHT + DialogsActivity.MAIN_TABS_MARGIN + 6)
+                ? (navH + AndroidUtilities.dp(DialogsActivity.MAIN_TABS_HEIGHT + DialogsActivity.MAIN_TABS_MARGIN + 12))
                 : 0;
         inputDock.setPadding(0, 0, 0, extraBottom);
     }

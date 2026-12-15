@@ -1153,10 +1153,10 @@ public final class AuraAiAgent {
             if (now - t.lastRunMs >= dueMs) {
                 t.lastRunMs = now;
                 AuraAiWorkspace.saveLoops(ctx, loops);
-                runAgentTurn(ctx, "loop_" + t.id, MODE_AUTO, t.prompt, null, null, new RunCallback() {
+                runTurnAsync(ctx, UserConfig.selectedAccount, "loop_" + t.id, t.prompt, null, null, new RunCallback() {
                     @Override public void onStatus(String status) {}
-                    @Override public void onStreamDelta(String partialText) {}
-                    @Override public void onComplete(UiMessage assistantReply) {
+                    @Override public void onStreamText(String partialText) {}
+                    @Override public void onFinished(UiMessage assistantReply) {
                         String log = "[" + t.id + "] " + t.prompt + " => " + (assistantReply != null ? assistantReply.text : "");
                         AuraAiWorkspace.appendWorkspaceMemory(ctx, AuraAiWorkspace.getActiveWorkspace(ctx), "MEMORY.md", log);
                     }
@@ -1181,10 +1181,10 @@ public final class AuraAiAgent {
         AuraAiWorkspace.saveLoops(ctx, loops);
         AtomicReference<String> outRef = new AtomicReference<>("Timed out running loop (20s).");
         CountDownLatch latch = new CountDownLatch(1);
-        runAgentTurn(ctx, "loop_" + target.id, MODE_AUTO, target.prompt, null, null, new RunCallback() {
+        runTurnAsync(ctx, UserConfig.selectedAccount, "loop_" + target.id, target.prompt, null, null, new RunCallback() {
             @Override public void onStatus(String status) {}
-            @Override public void onStreamDelta(String partialText) {}
-            @Override public void onComplete(UiMessage assistantReply) {
+            @Override public void onStreamText(String partialText) {}
+            @Override public void onFinished(UiMessage assistantReply) {
                 outRef.set(assistantReply != null ? assistantReply.text : "(empty)");
                 latch.countDown();
             }

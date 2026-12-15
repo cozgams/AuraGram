@@ -44,6 +44,8 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     private static final int ID_USER_MD = 16;
     private static final int ID_CLOUD_BACKUP = 17;
     private static final int ID_CLOUD_RESTORE = 18;
+    private static final int ID_REMOTE_CONTROL = 19;
+    private static final int ID_WORKSPACE_BROWSER = 20;
 
     @Override
     protected CharSequence getTitle() {
@@ -58,10 +60,11 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         int keyCount = AuraAiKeyRouter.getEnabledCount(ctx);
         String routeName = AuraAiKeyRouter.ROUTING_LABELS[Math.max(0, Math.min(2, AuraAiKeyRouter.getRoutingMode(ctx)))];
 
-        // 1. Multi-Provider & Multi-Key API Router
-        items.add(UItem.asHeader("API Keys & Router"));
+        // 1. Multi-Provider & Multi-Key API Router + Remote AI Control
+        items.add(UItem.asHeader("API Keys & Remote Control"));
         items.add(UItem.asButton(ID_KEYS, R.drawable.aura_ic_ai, "Providers & API Keys", keyCount + " key(s)"));
-        items.add(UItem.asShadow("Add multiple free keys per provider (Gemini, Groq, OpenRouter, Custom) with automatic 429 failover and live key testing."));
+        items.add(UItem.asButton(ID_REMOTE_CONTROL, R.drawable.aura_ic_cloud, "Remote AI Control", AuraRemoteControl.isRunning() ? "ON" : "Off"));
+        items.add(UItem.asShadow("Add multiple free keys per provider with 429 failover, or connect Antigravity / OpenCode remotely via Cloudflare MCP or Local Wi-Fi."));
 
         // 2. Agent Control & Permissions (Antigravity / OpenCode / Hermes)
         items.add(UItem.asHeader("Agent Control & Modes"));
@@ -94,14 +97,15 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         // 5. Project Workspaces & Hermes Memory (Protected from Auto-Clean)
         items.add(UItem.asHeader("Workspaces & Hermes Memory"));
         List<File> projs = AuraAiWorkspace.listProjects(ctx);
-        items.add(UItem.asButton(ID_PROJECTS, R.drawable.aura_ic_preview, "Mini App & Web Projects", projs.size() + " project(s)"));
-        items.add(UItem.asButton(ID_MEMORY, "Edit Workspace MEMORY.md", AuraAiWorkspace.getActiveWorkspace(ctx)));
-        items.add(UItem.asButton(ID_USER_MD, "Edit Global USER.md", "Preferences"));
+        items.add(UItem.asButton(ID_PROJECTS, R.drawable.aura_ic_preview, "Mini App Projects", projs.size() + " project(s)"));
+        items.add(UItem.asButton(ID_WORKSPACE_BROWSER, R.drawable.msg_folders, "Workspace Files", "Explore"));
+        items.add(UItem.asButton(ID_MEMORY, "Workspace MEMORY.md", AuraAiWorkspace.getActiveWorkspace(ctx)));
+        items.add(UItem.asButton(ID_USER_MD, "Global USER.md", "Preferences"));
         items.add(UItem.asShadow("Auto-Clean is hardcoded to never delete your AI projects, sessions, skills, memory, or API keys."));
 
         // 6. Encrypted Firebase Cloud Backup for AI
         items.add(UItem.asHeader("Firebase Encrypted AI Backup"));
-        items.add(UItem.asButton(ID_CLOUD_BACKUP, R.drawable.aura_ic_cloud_upload, "Backup AI to Firebase Cloud", "AES-256"));
+        items.add(UItem.asButton(ID_CLOUD_BACKUP, R.drawable.aura_ic_cloud_upload, "Backup AI to Cloud", "AES-256"));
         items.add(UItem.asButton(ID_CLOUD_RESTORE, R.drawable.aura_ic_cloud_download, "Restore AI from Cloud", "Decrypt"));
         items.add(UItem.asShadow("Encrypts API keys, MCP servers, skills, plugins, loops, and memory locally before uploading to your private Firebase account."));
     }
@@ -113,6 +117,12 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         switch (item.id) {
             case ID_KEYS:
                 presentFragment(new AuraAiKeysActivity());
+                break;
+            case ID_REMOTE_CONTROL:
+                presentFragment(new AuraRemoteControlActivity());
+                break;
+            case ID_WORKSPACE_BROWSER:
+                presentFragment(new AuraWorkspaceBrowserActivity());
                 break;
             case ID_MODE: {
                 ItemOptions o = ItemOptions.makeOptions(this, view);

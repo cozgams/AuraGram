@@ -255,12 +255,12 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         row.setGravity(Gravity.BOTTOM);
         row.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
 
-        // Attach Image / File button
+        // Smart '+' Context Picker (Attach Photo/File, Last Mini App URL, Telegram Chat, Workspace File)
         ImageView attachBtn = new ImageView(context);
         attachBtn.setImageResource(R.drawable.msg_add);
         attachBtn.setColorFilter(0xFF4B5563);
         attachBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
-        attachBtn.setOnClickListener(v -> openAttachPicker());
+        attachBtn.setOnClickListener(v -> showSmartContextMenu(context, v));
         row.addView(attachBtn, LayoutHelper.createLinear(40, 40, Gravity.BOTTOM));
 
         // Text input
@@ -617,6 +617,24 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         } catch (Throwable e) {
             Toast.makeText(ctx, "Voice input unavailable on this device", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private void showSmartContextMenu(Context ctx, View anchor) {
+        org.telegram.ui.Components.ItemOptions o = org.telegram.ui.Components.ItemOptions.makeOptions(this, anchor);
+        o.add(R.drawable.msg_add, "Attach Photo or File", this::openAttachPicker);
+        o.add(R.drawable.msg_link2, "Insert Last Mini App URL", () -> {
+            String u = AuraWebAppHelper.getLastCapturedUrl();
+            if (TextUtils.isEmpty(u)) {
+                Toast.makeText(ctx, "No Mini App opened in this session yet", Toast.LENGTH_SHORT).show();
+            } else if (inputBox != null) {
+                String cur = inputBox.getText().toString();
+                inputBox.setText((cur.isEmpty() ? "" : cur + "\n") + u);
+                inputBox.setSelection(inputBox.getText().length());
+            }
+        });
+        o.add(R.drawable.msg_folders, "Browse Workspace Files", () -> presentFragment(new AuraWorkspaceBrowserActivity()));
+        o.add(R.drawable.aura_ic_cloud, "Remote AI Control (MCP)", () -> presentFragment(new AuraRemoteControlActivity()));
+        o.setGravity(Gravity.LEFT).show();
     }
 
     private void openAttachPicker() {

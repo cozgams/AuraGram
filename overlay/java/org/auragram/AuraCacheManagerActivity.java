@@ -88,8 +88,8 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
 
         items.add(UItem.asHeader("Isolated Storage"));
         items.add(UItem.asButton(9001, "Total Cache Used", AuraCacheManager.formatBytes(totalBytes + webViewBytes)));
-        items.add(UItem.asButton(9002, "Active Slots / Sleeping Vault", AuraCacheManager.formatBytes(activeBytes) + " / " + AuraCacheManager.formatBytes(sleepingBytes)));
-        items.add(UItem.asButton(9003, "Mini App WebView / Sleeping DBs", AuraCacheManager.formatBytes(webViewBytes) + " / " + AuraCacheManager.formatBytes(sleepingDbBytes)));
+        items.add(UItem.asButton(9002, "Active / Sleeping", AuraCacheManager.formatBytes(activeBytes) + " / " + AuraCacheManager.formatBytes(sleepingBytes)));
+        items.add(UItem.asButton(9003, "WebView / Sleeping DBs", AuraCacheManager.formatBytes(webViewBytes) + " / " + AuraCacheManager.formatBytes(sleepingDbBytes)));
         items.add(UItem.asButton(ID_CLEAN_SLEEPING, R.drawable.msg_clear, "Clean Sleeping Accounts").accent());
         items.add(UItem.asButton(ID_RUN_AUTO, R.drawable.msg_reset, "Run Auto-Clean Now"));
         items.add(UItem.asButton(ID_CLEAN_ALL, R.drawable.msg_delete, "Clean All Temporary Media").red());

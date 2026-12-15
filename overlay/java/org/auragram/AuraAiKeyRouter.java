@@ -83,7 +83,8 @@ public final class AuraAiKeyRouter {
             new ProviderPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1/chat/completions", "deepseek-chat", false, "platform.deepseek.com"),
             new ProviderPreset("huggingface", "HuggingFace", "https://router.huggingface.co/v1/chat/completions", "Qwen/Qwen2.5-72B-Instruct", false, "Free inference at huggingface.co"),
             new ProviderPreset("nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1/chat/completions", "meta/llama-3.3-70b-instruct", false, "Free credits at build.nvidia.com"),
-            new ProviderPreset("custom", "Custom OpenAI-Compatible", "https://api.openai.com/v1/chat/completions", "gpt-4o-mini", false, "Any OpenAI URL (Ollama, Cloudflare, Proxy)")
+            new ProviderPreset("cloudflare", "Cloudflare Workers AI", "https://api.cloudflare.com/client/v4/accounts/0a9ea11bd9be8ba399d8c56be841d7a7/ai/v1/chat/completions", "@cf/meta/llama-3.3-70b-instruct-fp8-fast", false, "10,000 free neurons/day on Cloudflare"),
+            new ProviderPreset("custom", "Custom OpenAI-Compatible", "https://api.openai.com/v1/chat/completions", "gpt-4o-mini", false, "Any OpenAI URL (Ollama, Proxy, Local)")
     };
 
     public static final class KeyEntry {

@@ -309,6 +309,16 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
                 Toast.makeText(ctx, "Export failed", Toast.LENGTH_SHORT).show();
             }
         });
+        o.add(R.drawable.msg_copy, "Copy Account Info (ID / Phone)", () -> {
+            StringBuilder info = new StringBuilder();
+            info.append("Name: ").append(rec.getEffectiveTitle());
+            if (rec.userId > 0) info.append("\nUser ID: ").append(rec.userId);
+            if (!TextUtils.isEmpty(rec.username)) info.append("\nUsername: @").append(rec.username);
+            if (!TextUtils.isEmpty(rec.phone)) info.append("\nPhone: ").append(rec.phone);
+            if (!TextUtils.isEmpty(rec.note)) info.append("\nNote: ").append(rec.note);
+            AuraWebAppHelper.copyToClipboard(ctx, "Account Info", info.toString());
+            Toast.makeText(ctx, "Copied account details", Toast.LENGTH_SHORT).show();
+        });
         o.add(R.drawable.msg_clear, "Clean Account Cache", () -> {
             long freed = AuraCacheManager.cleanAccountCache(ctx, rec);
             cacheSizeMap.put(rec.id, 0L);

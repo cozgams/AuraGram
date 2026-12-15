@@ -47,7 +47,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         items.add(UItem.asHeader("Router Strategy"));
         int mode = Math.max(0, Math.min(2, AuraAiKeyRouter.getRoutingMode(ctx)));
         items.add(UItem.asButton(ID_ROUTING_MODE, "Routing mode", AuraAiKeyRouter.ROUTING_LABELS[mode]));
-        items.add(UItem.asButton(ID_ADD_KEY, R.drawable.msg_add, "Add API Key / Provider", "9 presets"));
+        items.add(UItem.asButton(ID_ADD_KEY, R.drawable.msg_add, "Add API Key / Provider", "10 presets"));
         items.add(UItem.asButton(ID_TEST_ALL, R.drawable.aura_ic_sync, "Test All Keys", cachedKeys.size() + " total"));
         items.add(UItem.asShadow("Add multiple keys for the same provider (e.g. 5 Gemini keys + 3 Groq keys). Rate-limited keys (429) cool down automatically and failover to the next key."));
 

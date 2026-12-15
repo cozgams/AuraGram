@@ -1,0 +1,184 @@
+package org.auragram;
+
+import android.content.Context;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.Toast;
+
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.R;
+import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.Components.ItemOptions;
+import org.telegram.ui.Components.UItem;
+import org.telegram.ui.Components.UniversalAdapter;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Remote AI Control Hub (extends AuraBaseFragment):
+ * Lets Antigravity, OpenCode, Claude Code, or Cursor connect directly to AuraGram via:
+ *   1. Cloudflare Worker Global MCP Relay (works on 4G/5G anywhere, zero PC script!)
+ *   2. Local Wi-Fi / ADB MCP Server (port 8765)
+ */
+public class AuraRemoteControlActivity extends AuraBaseFragment {
+
+    private static final int ID_MASTER = 1;
+    private static final int ID_PERMISSION = 2;
+    private static final int ID_AUTO_OFF = 3;
+    private static final int ID_ENABLE_CF = 4;
+    private static final int ID_CF_URL = 5;
+    private static final int ID_COPY_CF_CONFIG = 6;
+    private static final int ID_ENABLE_LOCAL = 7;
+    private static final int ID_COPY_LOCAL_CONFIG = 8;
+    private static final int ID_TOKEN = 9;
+    private static final int ID_REGEN_TOKEN = 10;
+    private static final int ID_VIEW_LOG = 11;
+
+    @Override
+    protected CharSequence getTitle() {
+        return "Remote AI Control";
+    }
+
+    @Override
+    protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
+        Context ctx = getParentActivity();
+        if (ctx == null) return;
+        boolean on = AuraRemoteControl.isRunning();
+        String tok = AuraRemoteControl.getOrCreateToken(ctx);
+        String masked = tok.length() > 12 ? (tok.substring(0, 9) + "••••" + tok.substring(tok.length() - 4)) : tok;
+
+        // 1. Master Kill Switch & Control Level
+        items.add(UItem.asHeader("Master Control"));
+        items.add(UItem.asButtonCheck(ID_MASTER, "Remote AI Control", on ? AuraRemoteControl.getLastRelayStatus() : "Off · 0 MB RAM").setChecked(on));
+        items.add(UItem.asButton(ID_PERMISSION, "Access Level", AuraRemoteControl.isFullControl(ctx) ? "Full Control" : "Read-Only"));
+        int mins = AuraRemoteControl.getAutoOffMinutes(ctx);
+        items.add(UItem.asButton(ID_AUTO_OFF, "Auto-Off Timer", mins == 0 ? "Never" : (mins + " min")));
+        items.add(UItem.asShadow("Turn ON whenever you want Antigravity, OpenCode, or Claude to control AuraGram remotely. Turn OFF for 0 MB RAM and 0% battery."));
+
+        // 2. Cloudflare Global MCP Relay (4G/5G Anywhere)
+        items.add(UItem.asHeader("Cloudflare Global MCP"));
+        items.add(UItem.asButtonCheck(ID_ENABLE_CF, "Cloudflare Relay", "4G/5G anywhere, zero PC script.").setChecked(AuraRemoteControl.isCloudflareEnabled(ctx)));
+        items.add(UItem.asButton(ID_CF_URL, "Worker URL", "Edit"));
+        items.add(UItem.asButton(ID_COPY_CF_CONFIG, R.drawable.msg_copy, "Copy Antigravity MCP Config", "Cloudflare"));
+        items.add(UItem.asShadow("Live Global Endpoint:\n" + AuraRemoteControl.getCloudflareUrl(ctx) + "/mcp"));
+
+        // 3. Local Wi-Fi / ADB MCP Server
+        items.add(UItem.asHeader("Local Wi-Fi / ADB MCP"));
+        items.add(UItem.asButtonCheck(ID_ENABLE_LOCAL, "Local MCP Server", "Port " + AuraRemoteControl.LOCAL_PORT + " (<10 ms).").setChecked(AuraRemoteControl.isLocalEnabled(ctx)));
+        items.add(UItem.asButton(ID_COPY_LOCAL_CONFIG, R.drawable.msg_copy, "Copy Local MCP Config", AuraRemoteControl.getLocalIpAddress()));
+        items.add(UItem.asShadow("Local Endpoint: http://" + AuraRemoteControl.getLocalIpAddress() + ":" + AuraRemoteControl.LOCAL_PORT + "/mcp"));
+
+        // 4. Security Token & Live Activity Log
+        items.add(UItem.asHeader("Security & Activity"));
+        items.add(UItem.asButton(ID_TOKEN, R.drawable.msg_copy, "Copy Bearer Token", masked));
+        items.add(UItem.asButton(ID_REGEN_TOKEN, R.drawable.msg_retry, "Regenerate Secret Token"));
+        List<String> logs = AuraRemoteControl.getActivityLog();
+        items.add(UItem.asButton(ID_VIEW_LOG, R.drawable.aura_ic_terminal, "Remote Activity Log", logs.size() + " event(s)"));
+        items.add(UItem.asShadow("Every remote MCP request requires your secret Bearer Token."));
+    }
+
+    @Override
+    protected void onClick(UItem item, View view, int position, float x, float y) {
+        Context ctx = getParentActivity();
+        if (ctx == null) return;
+        switch (item.id) {
+            case ID_MASTER:
+                if (AuraRemoteControl.isRunning()) {
+                    AuraRemoteControl.stop();
+                    Toast.makeText(ctx, "Remote AI Control OFF", Toast.LENGTH_SHORT).show();
+                } else {
+                    AuraRemoteControl.start(ctx);
+                    Toast.makeText(ctx, "Remote AI Control ON — ready for Antigravity / OpenCode", Toast.LENGTH_LONG).show();
+                }
+                listView.adapter.update(true);
+                break;
+            case ID_PERMISSION: {
+                ItemOptions o = ItemOptions.makeOptions(this, view);
+                boolean full = AuraRemoteControl.isFullControl(ctx);
+                o.addChecked(full, "Full Control (All 32 Tools)", () -> {
+                    AuraRemoteControl.setFullControl(ctx, true);
+                    listView.adapter.update(true);
+                });
+                o.addChecked(!full, "Read-Only (Safe Inspect)", () -> {
+                    AuraRemoteControl.setFullControl(ctx, false);
+                    listView.adapter.update(true);
+                });
+                o.setGravity(Gravity.RIGHT).show();
+                break;
+            }
+            case ID_AUTO_OFF: {
+                ItemOptions o = ItemOptions.makeOptions(this, view);
+                int cur = AuraRemoteControl.getAutoOffMinutes(ctx);
+                int[] vals = new int[]{30, 120, 480, 0};
+                String[] labels = new String[]{"30 minutes", "2 hours", "8 hours", "Never"};
+                for (int i = 0; i < vals.length; i++) {
+                    final int v = vals[i];
+                    o.addChecked(cur == v, labels[i], () -> {
+                        AuraRemoteControl.setAutoOffMinutes(ctx, v);
+                        listView.adapter.update(true);
+                    });
+                }
+                o.setGravity(Gravity.RIGHT).show();
+                break;
+            }
+            case ID_ENABLE_CF:
+                AuraRemoteControl.setCloudflareEnabled(ctx, !AuraRemoteControl.isCloudflareEnabled(ctx));
+                listView.adapter.update(true);
+                break;
+            case ID_CF_URL: {
+                EditText et = new EditText(ctx);
+                et.setText(AuraRemoteControl.getCloudflareUrl(ctx));
+                et.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(12), AndroidUtilities.dp(18), AndroidUtilities.dp(12));
+                AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+                b.setTitle("Cloudflare Worker URL");
+                b.setView(et);
+                b.setPositiveButton("Save", (d, w) -> {
+                    AuraRemoteControl.setCloudflareUrl(ctx, et.getText().toString());
+                    listView.adapter.update(true);
+                });
+                b.setNegativeButton("Cancel", null);
+                showDialog(b.create());
+                break;
+            }
+            case ID_COPY_CF_CONFIG:
+                AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Cloudflare MCP", AuraRemoteControl.buildMcpClientConfigJson(ctx, true));
+                Toast.makeText(ctx, "Copied Cloudflare MCP config JSON", Toast.LENGTH_LONG).show();
+                break;
+            case ID_ENABLE_LOCAL:
+                AuraRemoteControl.setLocalEnabled(ctx, !AuraRemoteControl.isLocalEnabled(ctx));
+                listView.adapter.update(true);
+                break;
+            case ID_COPY_LOCAL_CONFIG:
+                AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Local MCP", AuraRemoteControl.buildMcpClientConfigJson(ctx, false));
+                Toast.makeText(ctx, "Copied Local MCP config JSON", Toast.LENGTH_LONG).show();
+                break;
+            case ID_TOKEN:
+                AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Bearer Token", AuraRemoteControl.getOrCreateToken(ctx));
+                Toast.makeText(ctx, "Copied Bearer Token", Toast.LENGTH_SHORT).show();
+                break;
+            case ID_REGEN_TOKEN:
+                AuraRemoteControl.regenerateToken(ctx);
+                Toast.makeText(ctx, "Generated new Bearer Token", Toast.LENGTH_SHORT).show();
+                listView.adapter.update(true);
+                break;
+            case ID_VIEW_LOG: {
+                List<String> logs = AuraRemoteControl.getActivityLog();
+                String body = logs.isEmpty() ? "No remote events yet." : TextUtils.join("\n", logs);
+                AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+                b.setTitle("Remote Activity Log");
+                b.setMessage(body);
+                b.setPositiveButton("OK", null);
+                showDialog(b.create());
+                break;
+            }
+        }
+    }
+
+    @Override
+    protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
+        return false;
+    }
+}

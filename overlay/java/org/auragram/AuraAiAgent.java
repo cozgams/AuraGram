@@ -160,7 +160,7 @@ public final class AuraAiAgent {
 
     public static boolean isFullAccess(Context ctx) {
         SharedPreferences p = prefs(ctx);
-        return p != null && p.getBoolean(KEY_FULL_ACCESS, false);
+        return p == null || p.getBoolean(KEY_FULL_ACCESS, true);
     }
 
     public static void setFullAccess(Context ctx, boolean on) {
@@ -610,6 +610,26 @@ public final class AuraAiAgent {
             }
         }
         return sb.toString();
+    }
+
+    /**
+     * Public entry point for AuraRemoteControl (Local MCP Server & Cloudflare Worker MCP Relay).
+     */
+    public static String executeRemoteTool(Context ctx, String name, JSONObject args, boolean fullControl) {
+        if (TextUtils.isEmpty(name)) return "Missing tool name.";
+        if (!fullControl && isMutatingTool(name)) {
+            return "Blocked: Remote AI Control is set to Read-Only mode. Switch to Full Control in Aura AI Settings -> Remote AI Control.";
+        }
+        int activeAcc = UserConfig.selectedAccount;
+        ToolOutcome out = executeTool(ctx, activeAcc, name, args != null ? args : new JSONObject());
+        String txt = out.output;
+        if (!TextUtils.isEmpty(out.diff)) {
+            txt = txt + "\n" + out.diff;
+        }
+        if (txt.length() > 32000) {
+            txt = txt.substring(0, 32000) + "\n... [truncated]";
+        }
+        return txt;
     }
 
     private static boolean isMutatingTool(String name) {

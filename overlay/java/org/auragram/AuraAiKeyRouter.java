@@ -78,19 +78,30 @@ public final class AuraAiKeyRouter {
     }
 
     public static final ProviderPreset[] PRESETS = new ProviderPreset[]{
-            new ProviderPreset("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash", true, "Free at aistudio.google.com"),
-            new ProviderPreset("groq", "Groq", "https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile", false, "Free at console.groq.com"),
-            new ProviderPreset("openrouter", "OpenRouter", "https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct:free", false, "Free :free models at openrouter.ai"),
-            new ProviderPreset("cerebras", "Cerebras", "https://api.cerebras.ai/v1/chat/completions", "llama-3.3-70b", false, "Free fast tier at cloud.cerebras.ai"),
-            new ProviderPreset("mistral", "Mistral", "https://api.mistral.ai/v1/chat/completions", "mistral-small-latest", false, "Free experiment tier at console.mistral.ai"),
-            new ProviderPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1/chat/completions", "deepseek-chat", false, "platform.deepseek.com"),
-            new ProviderPreset("huggingface", "HuggingFace", "https://router.huggingface.co/v1/chat/completions", "Qwen/Qwen2.5-72B-Instruct", false, "Free inference at huggingface.co"),
-            new ProviderPreset("nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1/chat/completions", "meta/llama-3.3-70b-instruct", false, "Free credits at build.nvidia.com"),
-            new ProviderPreset("github", "GitHub Models", "https://models.github.ai/inference/chat/completions", "openai/gpt-4.1", false, "Free GPT-4.1 / GPT-4o / DeepSeek-R1 with GitHub token"),
-            new ProviderPreset("sambanova", "SambaNova Cloud", "https://api.sambanova.ai/v1/chat/completions", "DeepSeek-R1-0528", false, "Free 671B DeepSeek-R1 & Llama 3.3"),
-            new ProviderPreset("opencode", "OpenCode Free", "https://opencode.ai/inference/openai/v1/chat/completions", "", false, "No key needed · live free models"),
-            new ProviderPreset("cloudflare", "Cloudflare Free AI", "https://auragram-mcp.aaateam2.workers.dev/v1/chat/completions", "@cf/meta/llama-3.3-70b-instruct-fp8-fast", false, "Built-in 10,000 free neurons/day (zero extra key)"),
-            new ProviderPreset("custom", "Custom OpenAI-Compatible", "https://api.openai.com/v1/chat/completions", "gpt-4o-mini", false, "Any OpenAI URL (Ollama, Proxy, Local)")
+            new ProviderPreset("opencode", "OpenCode Free", "https://opencode.ai/inference/openai/v1/chat/completions", "", false, "0-key · live free models"),
+            new ProviderPreset("cloudflare", "Cloudflare Free AI", "https://auragram-mcp.aaateam2.workers.dev/v1/chat/completions", "@cf/meta/llama-3.3-70b-instruct-fp8-fast", false, "0-key · 10k free neurons/day"),
+            new ProviderPreset("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash", true, "Free API key · aistudio.google.com"),
+            new ProviderPreset("groq", "Groq", "https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile", false, "Free fast key · console.groq.com"),
+            new ProviderPreset("openrouter", "OpenRouter", "https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct:free", false, "Free :free models · openrouter.ai"),
+            new ProviderPreset("cerebras", "Cerebras", "https://api.cerebras.ai/v1/chat/completions", "llama-3.3-70b", false, "Free ultra-fast · cloud.cerebras.ai"),
+            new ProviderPreset("sambanova", "SambaNova Cloud", "https://api.sambanova.ai/v1/chat/completions", "DeepSeek-R1-0528", false, "Free 671B R1 · cloud.sambanova.ai"),
+            new ProviderPreset("github", "GitHub Models", "https://models.github.ai/inference/chat/completions", "openai/gpt-4.1", false, "Free GPT-4.1/o4 · github.com/marketplace/models"),
+            new ProviderPreset("chutes", "Chutes AI", "https://llm.chutes.ai/v1/chat/completions", "", false, "Free daily R1/Qwen/Gemma · chutes.ai"),
+            new ProviderPreset("mistral", "Mistral AI", "https://api.mistral.ai/v1/chat/completions", "mistral-small-latest", false, "Free tier · console.mistral.ai"),
+            new ProviderPreset("cohere", "Cohere", "https://api.cohere.ai/compatibility/v1/chat/completions", "", false, "Free Trial key · dashboard.cohere.com"),
+            new ProviderPreset("zai", "Z.AI (GLM Free)", "https://api.z.ai/api/paas/v4/chat/completions", "", false, "Free GLM Flash · z.ai"),
+            new ProviderPreset("huggingface", "HuggingFace", "https://router.huggingface.co/v1/chat/completions", "Qwen/Qwen2.5-72B-Instruct", false, "Free inference · huggingface.co"),
+            new ProviderPreset("nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1/chat/completions", "meta/llama-3.3-70b-instruct", false, "Free credits · build.nvidia.com"),
+            new ProviderPreset("siliconflow", "SiliconFlow", "https://api.siliconflow.com/v1/chat/completions", "", false, "Free Qwen/DeepSeek · cloud.siliconflow.com"),
+            new ProviderPreset("dashscope", "Alibaba Qwen (DashScope)", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions", "", false, "1M free tokens · modelstudio.console.alibabacloud.com"),
+            new ProviderPreset("scaleway", "Scaleway AI", "https://api.scaleway.ai/v1/chat/completions", "", false, "1M free tokens · console.scaleway.com"),
+            new ProviderPreset("together", "Together AI", "https://api.together.xyz/v1/chat/completions", "", false, "Free credits & models · api.together.ai"),
+            new ProviderPreset("fireworks", "Fireworks AI", "https://api.fireworks.ai/inference/v1/chat/completions", "", false, "Free starter credits · fireworks.ai"),
+            new ProviderPreset("novita", "Novita AI", "https://api.novita.ai/v3/openai/chat/completions", "", false, "Free trial credits · novita.ai"),
+            new ProviderPreset("moonshot", "Moonshot / Kimi", "https://api.moonshot.ai/v1/chat/completions", "", false, "Free starter credits · platform.moonshot.ai"),
+            new ProviderPreset("nebius", "Nebius Studio", "https://api.studio.nebius.com/v1/chat/completions", "", false, "Free credits · studio.nebius.com"),
+            new ProviderPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1/chat/completions", "deepseek-chat", false, "Direct API · platform.deepseek.com"),
+            new ProviderPreset("custom", "Custom Base URL + API Key", "https://api.openai.com/v1/chat/completions", "", false, "Any OpenAI proxy, relay, Ollama, or LM Studio")
     };
 
     public static final class KeyEntry {
@@ -211,7 +222,38 @@ public final class AuraAiKeyRouter {
     }
 
     public static boolean supportsPublicModelList(String providerId) {
-        return "openrouter".equals(providerId) || "cloudflare".equals(providerId) || "opencode".equals(providerId);
+        return "openrouter".equals(providerId)
+                || "cloudflare".equals(providerId)
+                || "opencode".equals(providerId)
+                || "sambanova".equals(providerId)
+                || "chutes".equals(providerId)
+                || "novita".equals(providerId);
+    }
+
+    public static boolean isKeylessAllowed(String providerId, String baseUrl) {
+        if ("opencode".equals(providerId)) return true;
+        if (TextUtils.isEmpty(baseUrl)) return false;
+        String lower = baseUrl.toLowerCase();
+        return lower.contains("127.0.0.1")
+                || lower.contains("localhost")
+                || lower.contains("192.168.")
+                || lower.contains("10.0.");
+    }
+
+    public static String normalizeOpenAiChatUrl(String baseUrl) {
+        if (TextUtils.isEmpty(baseUrl)) return "";
+        String u = baseUrl.trim().replaceAll("/+$", "");
+        if (u.endsWith("/chat/completions") || u.endsWith("/completions")) {
+            return u;
+        }
+        try {
+            String path = new URL(u).getPath();
+            if (TextUtils.isEmpty(path) || "/".equals(path)) {
+                return u + "/v1/chat/completions";
+            }
+        } catch (Throwable ignore) {
+        }
+        return u + "/chat/completions";
     }
 
     /**
@@ -303,6 +345,8 @@ public final class AuraAiKeyRouter {
         String urlStr = deriveModelsUrl(providerId, baseUrl);
         if (TextUtils.isEmpty(urlStr)) throw new Exception("Enter a valid Base URL first");
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        String raw = "";
+        int code = 0;
         try {
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(12000);
@@ -318,51 +362,73 @@ public final class AuraAiKeyRouter {
                 conn.setRequestProperty("HTTP-Referer", "https://github.com/cozgams/AuraGram");
                 conn.setRequestProperty("X-Title", "AuraGram AI");
             }
-            int code = conn.getResponseCode();
-            String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 3_500_000);
-            if (code < 200 || code >= 300) {
-                throw new Exception(extractShortError(code, raw));
-            }
-            String trimmed = raw.trim();
-            JSONArray arr = null;
-            if (trimmed.startsWith("[")) {
-                arr = new JSONArray(trimmed);
-            } else if (trimmed.startsWith("{")) {
-                JSONObject root = new JSONObject(trimmed);
-                arr = root.optJSONArray("data");
-                if (arr == null) arr = root.optJSONArray("models");
-            }
-            List<ModelRankItem> items = new ArrayList<>();
-            if (arr != null) {
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject o = arr.optJSONObject(i);
-                    if (o == null) continue;
-                    String id = o.optString("id", o.optString("name", "")).trim();
-                    if (TextUtils.isEmpty(id) || isNonChatModel(id)) continue;
-                    if ("opencode".equals(providerId) && !isFreeOpenCodeModel(o)) continue;
-                    long created = o.optLong("created", 0L);
-                    items.add(new ModelRankItem(id, created, o.optString("release_date", "")));
-                }
-            }
-            Collections.sort(items, (a, b) -> {
-                if ("opencode".equals(providerId)) {
-                    int byRelease = b.release.compareTo(a.release);
-                    if (byRelease != 0) return byRelease;
-                }
-                int sa = scoreModel(a.id, providerId);
-                int sb = scoreModel(b.id, providerId);
-                if (sa != sb) return Integer.compare(sb, sa);
-                if (a.created != b.created) return Long.compare(b.created, a.created);
-                return b.id.compareToIgnoreCase(a.id);
-            });
-            List<String> out = new ArrayList<>(items.size());
-            for (ModelRankItem it : items) {
-                if (!out.contains(it.id)) out.add(it.id);
-            }
-            return out;
+            code = conn.getResponseCode();
+            raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 3_500_000);
         } finally {
             conn.disconnect();
         }
+        // Fallback: if proxy baseUrl had a subpath like /api and models actually live at /api/v1/models
+        if (code == 404 && !urlStr.contains("/v1/models") && urlStr.endsWith("/models")) {
+            String altUrl = urlStr.substring(0, urlStr.length() - "/models".length()) + "/v1/models";
+            HttpURLConnection conn2 = (HttpURLConnection) new URL(altUrl).openConnection();
+            try {
+                conn2.setRequestMethod("GET");
+                conn2.setConnectTimeout(12000);
+                conn2.setReadTimeout(20000);
+                conn2.setRequestProperty("Accept", "application/json");
+                if (!TextUtils.isEmpty(apiKey)) {
+                    conn2.setRequestProperty("Authorization", "Bearer " + apiKey);
+                }
+                int altCode = conn2.getResponseCode();
+                String altRaw = readAllLimited(altCode >= 200 && altCode < 300 ? conn2.getInputStream() : conn2.getErrorStream(), 3_500_000);
+                if (altCode >= 200 && altCode < 300) {
+                    code = altCode;
+                    raw = altRaw;
+                }
+            } finally {
+                conn2.disconnect();
+            }
+        }
+        if (code < 200 || code >= 300) {
+            throw new Exception(extractShortError(code, raw));
+        }
+        String trimmed = raw.trim();
+        JSONArray arr = null;
+        if (trimmed.startsWith("[")) {
+            arr = new JSONArray(trimmed);
+        } else if (trimmed.startsWith("{")) {
+            JSONObject root = new JSONObject(trimmed);
+            arr = root.optJSONArray("data");
+            if (arr == null) arr = root.optJSONArray("models");
+        }
+        List<ModelRankItem> items = new ArrayList<>();
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String id = o.optString("id", o.optString("name", "")).trim();
+                if (TextUtils.isEmpty(id) || isNonChatModel(id)) continue;
+                if ("opencode".equals(providerId) && !isFreeOpenCodeModel(o)) continue;
+                long created = o.optLong("created", 0L);
+                items.add(new ModelRankItem(id, created, o.optString("release_date", "")));
+            }
+        }
+        Collections.sort(items, (a, b) -> {
+            if ("opencode".equals(providerId)) {
+                int byRelease = b.release.compareTo(a.release);
+                if (byRelease != 0) return byRelease;
+            }
+            int sa = scoreModel(a.id, providerId);
+            int sb = scoreModel(b.id, providerId);
+            if (sa != sb) return Integer.compare(sb, sa);
+            if (a.created != b.created) return Long.compare(b.created, a.created);
+            return b.id.compareToIgnoreCase(a.id);
+        });
+        List<String> out = new ArrayList<>(items.size());
+        for (ModelRankItem it : items) {
+            if (!out.contains(it.id)) out.add(it.id);
+        }
+        return out;
     }
 
     private static final class ModelRankItem {
@@ -412,6 +478,13 @@ public final class AuraAiKeyRouter {
             return u.substring(0, u.length() - "/completions".length()) + "/models";
         }
         if (u.endsWith("/models")) return u;
+        try {
+            String path = new URL(u).getPath();
+            if (TextUtils.isEmpty(path) || "/".equals(path)) {
+                return u + "/v1/models";
+            }
+        } catch (Throwable ignore) {
+        }
         return u + "/models";
     }
 
@@ -547,7 +620,7 @@ public final class AuraAiKeyRouter {
     public static int getEnabledCount(Context ctx) {
         int c = 0;
         for (KeyEntry e : loadKeys(ctx)) {
-            if (e.enabled && !TextUtils.isEmpty(e.apiKey)) c++;
+            if (e.enabled && (!TextUtils.isEmpty(e.apiKey) || isKeylessAllowed(e.providerId, e.baseUrl))) c++;
         }
         return c;
     }
@@ -601,7 +674,7 @@ public final class AuraAiKeyRouter {
         int enabled = 0;
         KeyEntry first = null;
         for (KeyEntry e : keys) {
-            if (e.enabled && !TextUtils.isEmpty(e.apiKey)) {
+            if (e.enabled && (!TextUtils.isEmpty(e.apiKey) || isKeylessAllowed(e.providerId, e.baseUrl))) {
                 if (first == null) first = e;
                 enabled++;
             }
@@ -624,7 +697,7 @@ public final class AuraAiKeyRouter {
         List<KeyEntry> cooling = new ArrayList<>();
 
         for (KeyEntry e : all) {
-            if (!e.enabled || TextUtils.isEmpty(e.apiKey)) continue;
+            if (!e.enabled || (TextUtils.isEmpty(e.apiKey) && !isKeylessAllowed(e.providerId, e.baseUrl))) continue;
             // OpenCode discovers its model from the live catalog; an empty
             // model is valid there but not for the fixed-model providers.
             if (TextUtils.isEmpty(e.model) && !"opencode".equals(e.providerId)) continue;
@@ -718,15 +791,19 @@ public final class AuraAiKeyRouter {
         return new CompletionResult(false, "", "All routed keys failed (" + errorTrail + ")", "", "", 0, 0);
     }
 
+    public static CompletionResult callSpecificKey(Context ctx, KeyEntry key, List<ChatMsg> messages) {
+        return callSpecificKey(ctx, key, messages, null);
+    }
+
     /**
      * Calls one specific KeyEntry directly (used by AuraAiTeam to run distinct specialist models in parallel).
      */
-    public static CompletionResult callSpecificKey(Context ctx, KeyEntry key, List<ChatMsg> messages) {
+    public static CompletionResult callSpecificKey(Context ctx, KeyEntry key, List<ChatMsg> messages, AtomicBoolean cancelled) {
         if (key == null) {
-            return complete(ctx, messages, TIER_ANY, false, null, null);
+            return complete(ctx, messages, TIER_ANY, false, null, cancelled);
         }
         long t0 = System.currentTimeMillis();
-        CallOutcome out = executeSingleKey(key, messages, false, null, null);
+        CallOutcome out = executeSingleKey(key, messages, false, null, cancelled);
         long elapsed = Math.max(1L, System.currentTimeMillis() - t0);
         if (out.ok) {
             if (!key.id.startsWith("builtin_cloudflare_")) {
@@ -762,7 +839,7 @@ public final class AuraAiKeyRouter {
                 os.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }
             int code = conn.getResponseCode();
-            String raw = readAll(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+            String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 3_500_000);
             if (code < 200 || code >= 300) {
                 return "ERROR: " + extractShortError(code, raw);
             }
@@ -1086,10 +1163,7 @@ public final class AuraAiKeyRouter {
     }
 
     private static CallOutcome callOpenAiCompat(KeyEntry key, List<ChatMsg> messages, boolean stream, StreamListener streamListener, AtomicBoolean cancelled) throws Exception {
-        String urlStr = key.baseUrl.trim();
-        if (!urlStr.endsWith("/chat/completions") && !urlStr.contains("/completions")) {
-            urlStr = urlStr.replaceAll("/+$", "") + "/chat/completions";
-        }
+        String urlStr = normalizeOpenAiChatUrl(key.baseUrl);
 
         JSONObject body = new JSONObject();
         body.put("model", key.model.trim());
@@ -1206,11 +1280,19 @@ public final class AuraAiKeyRouter {
             if (first != null) {
                 JSONObject msg = first.optJSONObject("message");
                 if (msg != null) {
-                    String c = msg.optString("content", "");
-                    if (!TextUtils.isEmpty(c)) return c;
+                    if (!msg.isNull("content")) {
+                        String c = msg.optString("content", "");
+                        if (!TextUtils.isEmpty(c)) return c;
+                    }
+                    if (!msg.isNull("reasoning_content")) {
+                        String r = msg.optString("reasoning_content", "");
+                        if (!TextUtils.isEmpty(r)) return r;
+                    }
                 }
-                String t = first.optString("text", "");
-                if (!TextUtils.isEmpty(t)) return t;
+                if (!first.isNull("text")) {
+                    String t = first.optString("text", "");
+                    if (!TextUtils.isEmpty(t)) return t;
+                }
             }
         }
         return "";

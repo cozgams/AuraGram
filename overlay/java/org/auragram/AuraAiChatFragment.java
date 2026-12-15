@@ -29,6 +29,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -74,6 +75,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private static final int RC_VOICE = 9601;
     private static final int RC_ATTACH = 9602;
     private static final Pattern CODE_BLOCK_RE = Pattern.compile("```(?:[a-zA-Z0-9_-]+)?\\n([\\s\\S]*?)```");
+    private static final java.util.concurrent.ExecutorService ATTACH_EXEC = Executors.newSingleThreadExecutor();
 
     private final boolean hasMainTabs;
     private MainTabsActivity parentTabsActivity;
@@ -83,12 +85,14 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private final List<AuraAiAgent.UiMessage> messages = new ArrayList<>();
     private ChatAdapter adapter;
     private RecyclerView recyclerView;
-    private TextView emptyHintView;
+    private LinearLayout emptyStateView;
+    private TextView emptyModelBadge;
     private TextView statusStrip;
     private TextView workspacePill;
     private TextView modePill;
     private TextView attachChip;
     private LinearLayout inputDock;
+    private LinearLayout composerPill;
     private EditText inputBox;
     private ImageView sendBtn;
 
@@ -116,6 +120,15 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     public void setParentTabsActivity(MainTabsActivity parent) {
         this.parentTabsActivity = parent;
+    }
+
+    private void openSubFragment(BaseFragment fragment) {
+        if (fragment == null) return;
+        if (parentTabsActivity != null) {
+            parentTabsActivity.presentFragment(fragment);
+        } else {
+            presentFragment(fragment);
+        }
     }
 
     public static void openWithContext(BaseFragment host, String prompt) {
@@ -158,14 +171,14 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     reloadSession(context);
                     Toast.makeText(context, "New chat started", Toast.LENGTH_SHORT).show();
                 } else if (id == MENU_SETTINGS) {
-                    presentFragment(new AuraAiSettingsActivity());
+                    openSubFragment(new AuraAiSettingsActivity());
                 }
             }
         });
 
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xFFF3F5F8);
+        root.setBackgroundColor(0xFFF8FAFC);
         // Reserve exact clearance below Telegram's ActionBar when hosted inside MainTabsActivity ViewPager
         if (hasMainTabs) {
             int topInset = AndroidUtilities.statusBarHeight + ActionBar.getCurrentActionBarHeight();
@@ -177,20 +190,20 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         controlBar.setOrientation(LinearLayout.HORIZONTAL);
         controlBar.setGravity(Gravity.CENTER_VERTICAL);
         controlBar.setBackgroundColor(0xFFFFFFFF);
-        controlBar.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
+        controlBar.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(7), AndroidUtilities.dp(12), AndroidUtilities.dp(9));
 
-        workspacePill = createControlPill(context, 0xFFF1F5F9, 0xFF334155);
+        workspacePill = createControlPill(context, 0xFFF8FAFC, 0xFFE2E8F0, 0xFF334155);
         workspacePill.setOnClickListener(v -> showWorkspacePicker(context));
         controlBar.addView(workspacePill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 8, 0));
 
-        modePill = createControlPill(context, 0xFFE8F4FD, 0xFF1569CF);
+        modePill = createControlPill(context, 0xFFEAF3FF, 0xFFBFDBFE, 0xFF1569CF);
         modePill.setOnClickListener(v -> showModePicker(context));
         controlBar.addView(modePill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 8, 0));
 
         View spacer = new View(context);
         controlBar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
 
-        TextView projectsBtn = createControlPill(context, 0xFFF1F5F9, 0xFF1569CF);
+        TextView projectsBtn = createControlPill(context, 0xFFF8FAFC, 0xFFE2E8F0, 0xFF1569CF);
         projectsBtn.setText("Preview");
         projectsBtn.setOnClickListener(v -> showProjectsPicker(context));
         controlBar.addView(projectsBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
@@ -199,7 +212,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
         // Hairline divider
         View div = new View(context);
-        div.setBackgroundColor(0xFFE5E7EB);
+        div.setBackgroundColor(0xFFE8EEF5);
         root.addView(div, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1));
 
         // Live Agent Status Strip (shown only while thinking/running tools)
@@ -207,7 +220,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         statusStrip.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
         statusStrip.setTypeface(AndroidUtilities.bold());
         statusStrip.setTextColor(0xFF1569CF);
-        statusStrip.setBackgroundColor(0xFFEBF5FF);
+        statusStrip.setBackgroundColor(0xFFEFF6FF);
         statusStrip.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(7), AndroidUtilities.dp(14), AndroidUtilities.dp(7));
         statusStrip.setVisibility(View.GONE);
         root.addView(statusStrip, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
@@ -218,28 +231,68 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         LinearLayoutManager lm = new LinearLayoutManager(context);
         lm.setStackFromEnd(true);
         recyclerView.setLayoutManager(lm);
+        recyclerView.setItemAnimator(null);
         recyclerView.setClipToPadding(false);
         recyclerView.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12));
         adapter = new ChatAdapter(context);
         recyclerView.setAdapter(adapter);
         listWrap.addView(recyclerView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
-        // Subtle clean empty-state welcome (no quick action chips!)
-        emptyHintView = new TextView(context);
-        emptyHintView.setText("Aura AI\nAsk naturally, build Mini Apps, manage chats, or type /help.");
-        emptyHintView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
-        emptyHintView.setTextColor(0xFF6B7280);
-        emptyHintView.setGravity(Gravity.CENTER);
-        emptyHintView.setPadding(AndroidUtilities.dp(32), AndroidUtilities.dp(24), AndroidUtilities.dp(32), AndroidUtilities.dp(24));
-        listWrap.addView(emptyHintView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
+        // Clean flagship empty-state hero (ZERO quick-action chips!)
+        emptyStateView = new LinearLayout(context);
+        emptyStateView.setOrientation(LinearLayout.VERTICAL);
+        emptyStateView.setGravity(Gravity.CENTER_HORIZONTAL);
+        emptyStateView.setPadding(AndroidUtilities.dp(28), AndroidUtilities.dp(20), AndroidUtilities.dp(28), AndroidUtilities.dp(20));
+
+        FrameLayout emblemCard = new FrameLayout(context);
+        GradientDrawable emblemBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFF65CAFF, 0xFF2991F2, 0xFF1569CF}
+        );
+        emblemBg.setCornerRadius(AndroidUtilities.dp(18));
+        emblemCard.setBackground(emblemBg);
+        emblemCard.setElevation(AndroidUtilities.dp(4));
+
+        ImageView emblemIcon = new ImageView(context);
+        emblemIcon.setImageResource(R.drawable.aura_ic_ai);
+        emblemIcon.setColorFilter(Color.WHITE);
+        emblemCard.addView(emblemIcon, LayoutHelper.createFrame(30, 30, Gravity.CENTER));
+        emptyStateView.addView(emblemCard, LayoutHelper.createLinear(60, 60, Gravity.CENTER_HORIZONTAL));
+
+        TextView heroTitle = new TextView(context);
+        heroTitle.setText("Aura AI");
+        heroTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
+        heroTitle.setTypeface(AndroidUtilities.bold());
+        heroTitle.setTextColor(0xFF0F172A);
+        heroTitle.setGravity(Gravity.CENTER);
+        heroTitle.setPadding(0, AndroidUtilities.dp(14), 0, 0);
+        emptyStateView.addView(heroTitle, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
+
+        emptyModelBadge = createControlPill(context, 0xFFEAF3FF, 0xFFBFDBFE, 0xFF1569CF);
+        emptyModelBadge.setOnClickListener(v -> openSubFragment(new AuraAiKeysActivity()));
+        emptyStateView.addView(emptyModelBadge, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 8, 0, 0));
+
+        TextView heroSub = new TextView(context);
+        heroSub.setText("Ask naturally, build Mini Apps, or manage Telegram.\nType /help for workspace and context tools.");
+        heroSub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        heroSub.setTextColor(0xFF64748B);
+        heroSub.setLineSpacing(AndroidUtilities.dp(3), 1.08f);
+        heroSub.setGravity(Gravity.CENTER);
+        heroSub.setPadding(0, AndroidUtilities.dp(10), 0, 0);
+        emptyStateView.addView(heroSub, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
+
+        listWrap.addView(emptyStateView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
 
         root.addView(listWrap, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Bottom Input Dock (auto-adjusts cleanly above floating glass tabs or keyboard!)
+        // Bottom Input Dock (polished rounded pill composer; auto-adjusts above floating tabs or keyboard!)
         inputDock = new LinearLayout(context);
         inputDock.setOrientation(LinearLayout.VERTICAL);
         inputDock.setBackgroundColor(0xFFFFFFFF);
-        inputDock.setElevation(AndroidUtilities.dp(3));
+
+        View dockTopDiv = new View(context);
+        dockTopDiv.setBackgroundColor(0xFFE8EEF5);
+        inputDock.addView(dockTopDiv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1));
 
         // Attachment chip (hidden unless photo/file attached)
         attachChip = new TextView(context);
@@ -251,56 +304,58 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         attachChip.setOnClickListener(v -> clearAttachment());
         inputDock.addView(attachChip, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        LinearLayout row = new LinearLayout(context);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.BOTTOM);
-        row.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
+        composerPill = new LinearLayout(context);
+        composerPill.setOrientation(LinearLayout.HORIZONTAL);
+        composerPill.setGravity(Gravity.BOTTOM);
+        composerPill.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(5), AndroidUtilities.dp(6), AndroidUtilities.dp(5));
+        GradientDrawable composerBg = new GradientDrawable();
+        composerBg.setColor(0xFFF4F6F9);
+        composerBg.setCornerRadius(AndroidUtilities.dp(24));
+        composerBg.setStroke(AndroidUtilities.dp(1), 0xFFDFE5EC);
+        composerPill.setBackground(composerBg);
 
-        // Smart '+' Context Picker (Attach Photo/File, Last Mini App URL, Telegram Chat, Workspace File)
+        // Smart '+' Context Picker (Attach Photo/File, Last Mini App URL, Telegram Chat, Workspace File, Providers)
         ImageView attachBtn = new ImageView(context);
         attachBtn.setImageResource(R.drawable.msg_add);
-        attachBtn.setColorFilter(0xFF4B5563);
-        attachBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
+        attachBtn.setColorFilter(0xFF475569);
+        attachBtn.setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(7), AndroidUtilities.dp(7), AndroidUtilities.dp(7));
         attachBtn.setOnClickListener(v -> showSmartContextMenu(context, v));
-        row.addView(attachBtn, LayoutHelper.createLinear(40, 40, Gravity.BOTTOM));
+        composerPill.addView(attachBtn, LayoutHelper.createLinear(36, 36, Gravity.BOTTOM));
 
-        // Text input
+        // Borderless clean text input inside rounded composer pill
         inputBox = new EditText(context);
-        inputBox.setHint("Message Aura AI...");
-        inputBox.setHintTextColor(0xFF9CA3AF);
-        inputBox.setTextColor(0xFF111827);
+        inputBox.setHint("Ask Aura AI...");
+        inputBox.setHintTextColor(0xFF94A3B8);
+        inputBox.setTextColor(0xFF0F172A);
         inputBox.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
         inputBox.setMaxLines(4);
         inputBox.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        GradientDrawable inputBg = new GradientDrawable();
-        inputBg.setColor(0xFFF3F4F6);
-        inputBg.setCornerRadius(AndroidUtilities.dp(20));
-        inputBox.setBackground(inputBg);
-        inputBox.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(9), AndroidUtilities.dp(14), AndroidUtilities.dp(9));
+        inputBox.setBackground(null);
+        inputBox.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(7), AndroidUtilities.dp(6), AndroidUtilities.dp(7));
         inputBox.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable s) { updateSendButtonState(); }
         });
-        row.addView(inputBox, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        composerPill.addView(inputBox, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         // Voice Mic button
         ImageView micBtn = new ImageView(context);
         micBtn.setImageResource(R.drawable.aura_ic_mic);
-        micBtn.setColorFilter(0xFF4B5563);
-        micBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
+        micBtn.setColorFilter(0xFF64748B);
+        micBtn.setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(7), AndroidUtilities.dp(7), AndroidUtilities.dp(7));
         micBtn.setOnClickListener(v -> startVoiceInput(context));
-        row.addView(micBtn, LayoutHelper.createLinear(40, 40, Gravity.BOTTOM, 2, 0, 2, 0));
+        composerPill.addView(micBtn, LayoutHelper.createLinear(36, 36, Gravity.BOTTOM, 2, 0, 2, 0));
 
         // Send / Stop circular button
         sendBtn = new ImageView(context);
         sendBtn.setImageResource(R.drawable.aura_ic_send);
         sendBtn.setColorFilter(0xFFFFFFFF);
-        sendBtn.setPadding(AndroidUtilities.dp(9), AndroidUtilities.dp(9), AndroidUtilities.dp(9), AndroidUtilities.dp(9));
+        sendBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
         sendBtn.setOnClickListener(v -> onSendOrStopClicked(context));
-        row.addView(sendBtn, LayoutHelper.createLinear(40, 40, Gravity.BOTTOM, 2, 0, 2, 0));
+        composerPill.addView(sendBtn, LayoutHelper.createLinear(36, 36, Gravity.BOTTOM, 2, 0, 2, 0));
 
-        inputDock.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        inputDock.addView(composerPill, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 10, 8, 10, 8));
         root.addView(inputDock, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         applyBottomDockPadding(false, 0);
@@ -342,6 +397,10 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     }
 
     private TextView createControlPill(Context ctx, int bgColor, int textColor) {
+        return createControlPill(ctx, bgColor, 0, textColor);
+    }
+
+    private TextView createControlPill(Context ctx, int bgColor, int strokeColor, int textColor) {
         TextView tv = new TextView(ctx);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
         tv.setTypeface(AndroidUtilities.bold());
@@ -349,8 +408,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(bgColor);
         bg.setCornerRadius(AndroidUtilities.dp(14));
+        if (strokeColor != 0) {
+            bg.setStroke(AndroidUtilities.dp(1), strokeColor);
+        }
         tv.setBackground(bg);
-        tv.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(5), AndroidUtilities.dp(10), AndroidUtilities.dp(5));
+        tv.setPadding(AndroidUtilities.dp(11), AndroidUtilities.dp(5), AndroidUtilities.dp(11), AndroidUtilities.dp(5));
         tv.setSingleLine(true);
         return tv;
     }
@@ -371,14 +433,18 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     private void refreshTopBarState(Context ctx) {
         if (ctx == null) return;
+        String summary = AuraAiKeyRouter.getActiveSummary(ctx);
         if (actionBar != null) {
-            actionBar.setSubtitle(AuraAiKeyRouter.getActiveSummary(ctx));
+            actionBar.setSubtitle(summary);
+        }
+        if (emptyModelBadge != null) {
+            emptyModelBadge.setText(summary + " \u203A");
         }
         if (workspacePill != null) {
-            workspacePill.setText(AuraAiWorkspace.getActiveWorkspace(ctx) + " ▾");
+            workspacePill.setText(AuraAiWorkspace.getActiveWorkspace(ctx) + " \u25BE");
         }
         if (modePill != null) {
-            modePill.setText(AuraAiAgent.MODE_NAMES[AuraAiAgent.getMode(ctx)] + " ▾");
+            modePill.setText(AuraAiAgent.MODE_NAMES[AuraAiAgent.getMode(ctx)] + " \u25BE");
         }
     }
 
@@ -386,7 +452,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         messages.clear();
         messages.addAll(AuraAiAgent.loadMessages(ctx, sessionId));
         if (adapter != null) adapter.notifyDataSetChanged();
-        if (emptyHintView != null) emptyHintView.setVisibility(messages.isEmpty() ? View.VISIBLE : View.GONE);
+        if (emptyStateView != null) emptyStateView.setVisibility(messages.isEmpty() ? View.VISIBLE : View.GONE);
         scrollToBottom();
     }
 
@@ -447,7 +513,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         messages.add(streaming);
         final int replyIdx = messages.size() - 1;
 
-        emptyHintView.setVisibility(View.GONE);
+        if (emptyStateView != null) emptyStateView.setVisibility(View.GONE);
         adapter.notifyDataSetChanged();
         scrollToBottom();
 
@@ -459,6 +525,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         activeCancelToken = AuraAiAgent.runTurnAsync(ctx, UserConfig.selectedAccount, sessionId, text, imgB64, imgMime, new AuraAiAgent.RunCallback() {
             @Override
             public void onStatus(String status) {
+                if (getParentActivity() == null) return;
                 if (statusStrip != null) {
                     statusStrip.setText(status);
                     statusStrip.setVisibility(View.VISIBLE);
@@ -467,6 +534,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
             @Override
             public void onStreamText(String partialText) {
+                if (getParentActivity() == null) return;
                 if (replyIdx < messages.size()) {
                     messages.get(replyIdx).text = partialText;
                     adapter.notifyItemChanged(replyIdx);
@@ -478,6 +546,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             public void onFinished(AuraAiAgent.UiMessage reply) {
                 isRunning = false;
                 activeCancelToken = null;
+                AuraAiAgent.saveMessages(ctx, sessionId, messages);
+                if (getParentActivity() == null) return;
                 if (statusStrip != null) statusStrip.setVisibility(View.GONE);
                 // Sync with disk in case Auto-Compress, /compact, or /clear rewrote session history during this run!
                 List<AuraAiAgent.UiMessage> onDisk = AuraAiAgent.loadMessages(ctx, sessionId);
@@ -575,7 +645,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         b.setItems(names, (d, which) -> {
             File f = projs.get(which);
             String rel = f.isDirectory() ? ("projects/" + f.getName() + "/index.html") : ("projects/" + f.getName());
-            presentFragment(new AuraPreviewActivity(rel, fixPrompt -> sendUserPrompt(ctx, fixPrompt, null, null)));
+            openSubFragment(new AuraPreviewActivity(rel, fixPrompt -> sendUserPrompt(ctx, fixPrompt, null, null)));
         });
         showDialog(b.create());
     }
@@ -660,8 +730,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         o.add(R.drawable.aura_ic_preview, "Mini App Bookmarks", () -> showMiniAppBookmarksDialog(ctx));
         o.add(R.drawable.msg_folders, "Mention Workspace File (@file)", () -> showMentionFilePicker(ctx));
         o.add(R.drawable.aura_ic_sync, "Compress Context (/compact)", () -> sendUserPrompt(ctx, "/compact", null, null));
-        o.add(R.drawable.msg_folders, "Browse Workspace Files", () -> presentFragment(new AuraWorkspaceBrowserActivity()));
-        o.add(R.drawable.aura_ic_remote, "Remote AI Control (MCP)", () -> presentFragment(new AuraRemoteControlActivity()));
+        o.add(R.drawable.msg_folders, "Browse Workspace Files", () -> openSubFragment(new AuraWorkspaceBrowserActivity()));
+        o.add(R.drawable.aura_ic_key, "Providers & API Keys", () -> openSubFragment(new AuraAiKeysActivity()));
+        o.add(R.drawable.aura_ic_remote, "Remote AI Control (MCP)", () -> openSubFragment(new AuraRemoteControlActivity()));
         o.setGravity(Gravity.LEFT).show();
     }
 
@@ -762,21 +833,26 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         } else if (requestCode == RC_ATTACH && data.getData() != null) {
             Uri uri = data.getData();
             String mime = ctx.getContentResolver().getType(uri);
-            Executors.newSingleThreadExecutor().execute(() -> {
-                try (InputStream is = ctx.getContentResolver().openInputStream(uri)) {
+            final Context appCtx = ctx.getApplicationContext();
+            ATTACH_EXEC.execute(() -> {
+                try (InputStream is = appCtx.getContentResolver().openInputStream(uri)) {
                     if (is == null) return;
                     if (mime != null && mime.startsWith("image/")) {
                         Bitmap bmp = BitmapFactory.decodeStream(is);
                         if (bmp != null) {
                             int max = 1024;
+                            Bitmap scaled = bmp;
                             if (bmp.getWidth() > max || bmp.getHeight() > max) {
                                 float scale = Math.min((float) max / bmp.getWidth(), (float) max / bmp.getHeight());
-                                bmp = Bitmap.createScaledBitmap(bmp, Math.max(1, (int) (bmp.getWidth() * scale)), Math.max(1, (int) (bmp.getHeight() * scale)), true);
+                                scaled = Bitmap.createScaledBitmap(bmp, Math.max(1, (int) (bmp.getWidth() * scale)), Math.max(1, (int) (bmp.getHeight() * scale)), true);
+                                if (scaled != bmp) bmp.recycle();
                             }
                             ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                            bmp.compress(Bitmap.CompressFormat.JPEG, 82, bos);
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 82, bos);
+                            scaled.recycle();
                             String b64 = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP);
                             AndroidUtilities.runOnUIThread(() -> {
+                                if (getParentActivity() == null || attachChip == null) return;
                                 pendingImageBase64 = b64;
                                 pendingImageMime = "image/jpeg";
                                 pendingFileText = null;
@@ -797,6 +873,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         String content = bos.toString("UTF-8");
                         String name = uri.getLastPathSegment() != null ? uri.getLastPathSegment() : "file.txt";
                         AndroidUtilities.runOnUIThread(() -> {
+                            if (getParentActivity() == null || attachChip == null) return;
                             pendingFileText = content;
                             pendingImageBase64 = null;
                             pendingAttachLabel = name;
@@ -806,7 +883,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         });
                     }
                 } catch (Throwable e) {
-                    AndroidUtilities.runOnUIThread(() -> Toast.makeText(ctx, "Attach failed: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (getParentActivity() != null) {
+                            Toast.makeText(getParentActivity(), "Attach failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                        }
+                    });
                 }
             });
         }
@@ -908,84 +989,194 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             h.root.removeAllViews();
             h.root.setGravity(isUser ? Gravity.RIGHT : Gravity.LEFT);
 
+            float r18 = AndroidUtilities.dp(18);
+            float r5 = AndroidUtilities.dp(5);
+
             LinearLayout bubble = new LinearLayout(ctx);
             bubble.setOrientation(LinearLayout.VERTICAL);
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(isUser ? 0xFFE3F2FD : 0xFFFFFFFF);
-            bg.setCornerRadius(AndroidUtilities.dp(16));
-            if (!isUser) bg.setStroke(AndroidUtilities.dp(1), 0xFFE2E8F0);
+            if (isUser) {
+                bg.setColor(0xFF1E88E5);
+                bg.setCornerRadii(new float[]{r18, r18, r18, r18, r5, r5, r18, r18});
+                bubble.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
+            } else {
+                bg.setColor(0xFFFFFFFF);
+                bg.setStroke(AndroidUtilities.dp(1), 0xFFE8EEF5);
+                bg.setCornerRadii(new float[]{r18, r18, r18, r18, r18, r18, r5, r5});
+                bubble.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(11));
+                bubble.setElevation(AndroidUtilities.dp(1));
+            }
             bubble.setBackground(bg);
-            bubble.setPadding(AndroidUtilities.dp(13), AndroidUtilities.dp(10), AndroidUtilities.dp(13), AndroidUtilities.dp(10));
 
             if (msg.hasImage) {
                 TextView imgTag = new TextView(ctx);
-                imgTag.setText("[Attached Image]");
+                imgTag.setText("Attached Image");
                 imgTag.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
                 imgTag.setTypeface(AndroidUtilities.bold());
-                imgTag.setTextColor(0xFF1569CF);
+                imgTag.setTextColor(isUser ? 0xFFE0F2FE : 0xFF1569CF);
+                imgTag.setPadding(0, 0, 0, AndroidUtilities.dp(4));
                 bubble.addView(imgTag);
             }
 
-            // Collapsible Tool Steps & Diffs Trace
+            if (isUser) {
+                TextView body = new TextView(ctx);
+                body.setText(msg.text);
+                body.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+                body.setTextColor(0xFFFFFFFF);
+                body.setLineSpacing(AndroidUtilities.dp(3), 1.06f);
+                body.setTextIsSelectable(true);
+                bubble.addView(body);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.leftMargin = AndroidUtilities.dp(52);
+                h.root.addView(bubble, lp);
+                return;
+            }
+
+            // Assistant Header Row: Prism emblem + Aura AI + active spinner or model/latency meta
+            LinearLayout headerRow = new LinearLayout(ctx);
+            headerRow.setOrientation(LinearLayout.HORIZONTAL);
+            headerRow.setGravity(Gravity.CENTER_VERTICAL);
+            headerRow.setPadding(0, 0, 0, AndroidUtilities.dp(8));
+
+            FrameLayout miniBadge = new FrameLayout(ctx);
+            GradientDrawable miniBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{0xFF65CAFF, 0xFF1569CF}
+            );
+            miniBg.setCornerRadius(AndroidUtilities.dp(7));
+            miniBadge.setBackground(miniBg);
+            ImageView miniIcon = new ImageView(ctx);
+            miniIcon.setImageResource(R.drawable.aura_ic_ai);
+            miniIcon.setColorFilter(Color.WHITE);
+            miniBadge.addView(miniIcon, LayoutHelper.createFrame(13, 13, Gravity.CENTER));
+            headerRow.addView(miniBadge, LayoutHelper.createLinear(22, 22, Gravity.CENTER_VERTICAL));
+
+            TextView brandTv = new TextView(ctx);
+            brandTv.setText("Aura AI");
+            brandTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+            brandTv.setTypeface(AndroidUtilities.bold());
+            brandTv.setTextColor(0xFF0F172A);
+            brandTv.setPadding(AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), 0);
+            headerRow.addView(brandTv, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
+
+            View headerSpacer = new View(ctx);
+            headerRow.addView(headerSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+            boolean isThinking = "...".equals(msg.text);
+            if (isThinking) {
+                ProgressBar spin = new ProgressBar(ctx, null, android.R.attr.progressBarStyleSmall);
+                headerRow.addView(spin, LayoutHelper.createLinear(16, 16, Gravity.CENTER_VERTICAL));
+            } else if (!TextUtils.isEmpty(msg.meta)) {
+                TextView metaTv = new TextView(ctx);
+                metaTv.setText(msg.meta);
+                metaTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+                metaTv.setTextColor(0xFF94A3B8);
+                metaTv.setSingleLine(true);
+                metaTv.setEllipsize(TextUtils.TruncateAt.END);
+                headerRow.addView(metaTv, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
+            }
+            bubble.addView(headerRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            // Collapsible Team Discussion or Tool Steps & Diffs pill
             if (!TextUtils.isEmpty(msg.trace)) {
+                boolean isTeam = msg.trace.startsWith("[1.");
+                String showLabel = isTeam ? "Team Discussion \u25BE" : "Tool steps & diffs \u25BE";
+                String hideLabel = isTeam ? "Hide team discussion \u25B4" : "Hide tool steps & diffs \u25B4";
+
+                LinearLayout traceCard = new LinearLayout(ctx);
+                traceCard.setOrientation(LinearLayout.VERTICAL);
+                GradientDrawable traceBg = new GradientDrawable();
+                traceBg.setColor(0xFFF8FAFC);
+                traceBg.setCornerRadius(AndroidUtilities.dp(10));
+                traceBg.setStroke(AndroidUtilities.dp(1), 0xFFE2E8F0);
+                traceCard.setBackground(traceBg);
+                traceCard.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(7), AndroidUtilities.dp(10), AndroidUtilities.dp(7));
+
                 TextView traceToggle = new TextView(ctx);
-                traceToggle.setText("Tool steps & diffs (tap to view)");
-                traceToggle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+                traceToggle.setText(showLabel);
+                traceToggle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
                 traceToggle.setTypeface(AndroidUtilities.bold());
                 traceToggle.setTextColor(0xFF1569CF);
-                traceToggle.setPadding(0, 0, 0, AndroidUtilities.dp(4));
 
                 TextView traceBody = new TextView(ctx);
                 traceBody.setText(msg.trace);
                 traceBody.setTypeface(Typeface.MONOSPACE);
                 traceBody.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
                 traceBody.setTextColor(0xFF334155);
-                traceBody.setBackgroundColor(0xFFF8FAFC);
-                traceBody.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8), AndroidUtilities.dp(6));
+                traceBody.setPadding(0, AndroidUtilities.dp(6), 0, 0);
                 traceBody.setVisibility(View.GONE);
 
                 traceToggle.setOnClickListener(v -> {
                     boolean show = traceBody.getVisibility() != View.VISIBLE;
                     traceBody.setVisibility(show ? View.VISIBLE : View.GONE);
-                    traceToggle.setText(show ? "Hide tool steps & diffs" : "Tool steps & diffs (tap to view)");
+                    traceToggle.setText(show ? hideLabel : showLabel);
                 });
-                bubble.addView(traceToggle);
-                bubble.addView(traceBody, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 6));
+                traceCard.addView(traceToggle);
+                traceCard.addView(traceBody, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+                bubble.addView(traceCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
             }
 
-            TextView body = new TextView(ctx);
-            body.setText(msg.text);
-            body.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
-            body.setTextColor(0xFF111827);
-            body.setTextIsSelectable(true);
-            bubble.addView(body);
+            // Rich Markdown & Code Cards Body
+            LinearLayout bodyWrap = new LinearLayout(ctx);
+            bodyWrap.setOrientation(LinearLayout.VERTICAL);
+            if (isThinking) {
+                TextView thinkingTv = new TextView(ctx);
+                thinkingTv.setText("Generating response...");
+                thinkingTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+                thinkingTv.setTypeface(null, Typeface.ITALIC);
+                thinkingTv.setTextColor(0xFF64748B);
+                bodyWrap.addView(thinkingTv);
+            } else {
+                AuraAiMarkdown.renderInto(ctx, bodyWrap, msg.text);
+            }
+            bubble.addView(bodyWrap, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             // Live Mini App / Website Preview Card
             if (!TextUtils.isEmpty(msg.previewRelPath)) {
-                TextView prevBtn = new TextView(ctx);
-                prevBtn.setText("Open Live Preview (" + msg.previewRelPath + ")");
-                prevBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
-                prevBtn.setTypeface(AndroidUtilities.bold());
-                prevBtn.setTextColor(0xFFFFFFFF);
+                LinearLayout prevBtn = new LinearLayout(ctx);
+                prevBtn.setOrientation(LinearLayout.HORIZONTAL);
+                prevBtn.setGravity(Gravity.CENTER);
                 GradientDrawable pBg = new GradientDrawable();
                 pBg.setColor(0xFF1E88E5);
-                pBg.setCornerRadius(AndroidUtilities.dp(10));
+                pBg.setCornerRadius(AndroidUtilities.dp(12));
                 prevBtn.setBackground(pBg);
-                prevBtn.setGravity(Gravity.CENTER);
-                prevBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
-                prevBtn.setOnClickListener(v -> presentFragment(new AuraPreviewActivity(
+                prevBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+
+                ImageView prevIv = new ImageView(ctx);
+                prevIv.setImageResource(R.drawable.aura_ic_preview);
+                prevIv.setColorFilter(Color.WHITE);
+                prevBtn.addView(prevIv, LayoutHelper.createLinear(16, 16, Gravity.CENTER_VERTICAL, 0, 0, 8, 0));
+
+                String shortFile = msg.previewRelPath.contains("/")
+                        ? msg.previewRelPath.substring(msg.previewRelPath.lastIndexOf('/') + 1)
+                        : msg.previewRelPath;
+                TextView prevTv = new TextView(ctx);
+                prevTv.setText("Open Live Preview (" + shortFile + ")");
+                prevTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+                prevTv.setTypeface(AndroidUtilities.bold());
+                prevTv.setTextColor(0xFFFFFFFF);
+                prevTv.setSingleLine(true);
+                prevTv.setEllipsize(TextUtils.TruncateAt.END);
+                prevBtn.addView(prevTv);
+
+                prevBtn.setOnClickListener(v -> openSubFragment(new AuraPreviewActivity(
                         msg.previewRelPath,
                         fixPrompt -> sendUserPrompt(ctx, fixPrompt, null, null)
                 )));
-                bubble.addView(prevBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 8, 0, 0));
+                bubble.addView(prevBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 10, 0, 0));
             }
 
             // Confirm / Cancel Guardrail Card (Account-Verified!)
             if (!TextUtils.isEmpty(msg.pendingActionJson)) {
                 LinearLayout confirmCard = new LinearLayout(ctx);
                 confirmCard.setOrientation(LinearLayout.VERTICAL);
-                confirmCard.setBackgroundColor(0xFFFFFBEB);
-                confirmCard.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(8));
+                GradientDrawable cBg = new GradientDrawable();
+                cBg.setColor(0xFFFFFBEB);
+                cBg.setCornerRadius(AndroidUtilities.dp(12));
+                cBg.setStroke(AndroidUtilities.dp(1), 0xFFFDE68A);
+                confirmCard.setBackground(cBg);
+                confirmCard.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
 
                 TextView sum = new TextView(ctx);
                 sum.setText(msg.pendingActionSummary);
@@ -1000,6 +1191,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 TextView okBtn = createControlPill(ctx, 0xFF16A34A, 0xFFFFFFFF);
                 okBtn.setText("Confirm & Run");
                 okBtn.setOnClickListener(v -> {
+                    int pos = h.getAdapterPosition();
+                    if (pos < 0 || pos >= messages.size()) return;
                     long curUid = UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId();
                     if (msg.pendingAccountUserId != 0 && curUid != 0 && msg.pendingAccountUserId != curUid) {
                         Toast.makeText(ctx, "Blocked: Active Telegram account changed since this action was drafted.", Toast.LENGTH_LONG).show();
@@ -1008,13 +1201,14 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     String actJson = msg.pendingActionJson;
                     msg.pendingActionJson = "";
                     AuraAiAgent.saveMessages(ctx, sessionId, messages);
-                    notifyItemChanged(position);
+                    notifyItemChanged(pos);
                     AuraAiAgent.executeConfirmedActionAsync(ctx, UserConfig.selectedAccount, actJson, new AuraAiAgent.RunCallback() {
                         @Override public void onStatus(String status) {}
                         @Override public void onStreamText(String partialText) {}
                         @Override public void onFinished(AuraAiAgent.UiMessage res) {
                             messages.add(res);
                             AuraAiAgent.saveMessages(ctx, sessionId, messages);
+                            if (getParentActivity() == null) return;
                             notifyDataSetChanged();
                             scrollToBottom();
                         }
@@ -1025,79 +1219,86 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 TextView cancelBtn = createControlPill(ctx, 0xFFE5E7EB, 0xFF374151);
                 cancelBtn.setText("Cancel");
                 cancelBtn.setOnClickListener(v -> {
+                    int pos = h.getAdapterPosition();
+                    if (pos < 0 || pos >= messages.size()) return;
                     msg.pendingActionJson = "";
                     msg.text = msg.text + "\n(Cancelled)";
                     AuraAiAgent.saveMessages(ctx, sessionId, messages);
-                    notifyItemChanged(position);
+                    notifyItemChanged(pos);
                 });
                 btnRow.addView(cancelBtn);
                 confirmCard.addView(btnRow);
-                bubble.addView(confirmCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 8, 0, 0));
+                bubble.addView(confirmCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 10, 0, 0));
             }
 
-            // Assistant compact footer: metadata + Copy + Copy Code + Undo + Speak
-            if (!isUser && !TextUtils.isEmpty(msg.text) && !"...".equals(msg.text)) {
+            // Assistant Pill Action Footer: Copy · Retry · Undo · Speak
+            if (!isThinking && !TextUtils.isEmpty(msg.text)) {
                 LinearLayout footer = new LinearLayout(ctx);
                 footer.setOrientation(LinearLayout.HORIZONTAL);
-                footer.setPadding(0, AndroidUtilities.dp(6), 0, 0);
+                footer.setGravity(Gravity.CENTER_VERTICAL);
+                footer.setPadding(0, AndroidUtilities.dp(10), 0, 0);
 
-                if (!TextUtils.isEmpty(msg.meta)) {
-                    TextView meta = new TextView(ctx);
-                    meta.setText(msg.meta);
-                    meta.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
-                    meta.setTextColor(0xFF9CA3AF);
-                    footer.addView(meta, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-                }
-
-                TextView copyBtn = makeActionLink(ctx, "Copy");
+                TextView copyBtn = makeFooterChip(ctx, "Copy");
                 copyBtn.setOnClickListener(v -> {
                     AuraWebAppHelper.copyToClipboard(ctx, "Aura AI", msg.text);
                     Toast.makeText(ctx, "Copied", Toast.LENGTH_SHORT).show();
                 });
-                footer.addView(copyBtn);
+                footer.addView(copyBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
 
-                Matcher cm = CODE_BLOCK_RE.matcher(msg.text);
-                if (cm.find()) {
-                    final String code = cm.group(1);
-                    TextView copyCode = makeActionLink(ctx, "Copy Code");
-                    copyCode.setOnClickListener(v -> {
-                        AuraWebAppHelper.copyToClipboard(ctx, "Aura AI Code", code);
-                        Toast.makeText(ctx, "Code copied", Toast.LENGTH_SHORT).show();
-                    });
-                    footer.addView(copyCode);
-                }
+                TextView retryBtn = makeFooterChip(ctx, "Retry");
+                retryBtn.setOnClickListener(v -> {
+                    if (isRunning) {
+                        Toast.makeText(ctx, "Wait for current turn or tap Stop first", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    int curPos = h.getAdapterPosition();
+                    String lastUserText = null;
+                    for (int k = Math.min(curPos, messages.size() - 1); k >= 0; k--) {
+                        AuraAiAgent.UiMessage m = messages.get(k);
+                        if ("user".equals(m.role) && !TextUtils.isEmpty(m.text)) {
+                            lastUserText = m.text;
+                            break;
+                        }
+                    }
+                    if (!TextUtils.isEmpty(lastUserText)) {
+                        sendUserPrompt(ctx, lastUserText, null, null);
+                    }
+                });
+                footer.addView(retryBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
 
                 if (!TextUtils.isEmpty(msg.trace) && msg.trace.contains("--- ")) {
-                    TextView undoBtn = makeActionLink(ctx, "Undo");
+                    TextView undoBtn = makeFooterChip(ctx, "Undo");
                     undoBtn.setOnClickListener(v -> {
                         String res = AuraAiWorkspace.undoLastEdit(ctx);
                         Toast.makeText(ctx, res, Toast.LENGTH_LONG).show();
                     });
-                    footer.addView(undoBtn);
+                    footer.addView(undoBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
                 }
 
-                TextView ttsBtn = makeActionLink(ctx, "Speak");
+                TextView ttsBtn = makeFooterChip(ctx, "Speak");
                 ttsBtn.setOnClickListener(v -> speakText(ctx, msg.text));
-                footer.addView(ttsBtn);
+                footer.addView(ttsBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
 
                 bubble.addView(footer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             }
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            );
-            lp.leftMargin = isUser ? AndroidUtilities.dp(42) : 0;
-            lp.rightMargin = isUser ? 0 : AndroidUtilities.dp(24);
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = AndroidUtilities.dp(10);
             h.root.addView(bubble, lp);
         }
 
-        private TextView makeActionLink(Context ctx, String text) {
+        private TextView makeFooterChip(Context ctx, String text) {
             TextView tv = new TextView(ctx);
             tv.setText(text);
             tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
             tv.setTypeface(AndroidUtilities.bold());
-            tv.setTextColor(0xFF1569CF);
-            tv.setPadding(AndroidUtilities.dp(8), 0, 0, 0);
+            tv.setTextColor(0xFF475569);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(0xFFF1F5F9);
+            bg.setCornerRadius(AndroidUtilities.dp(10));
+            tv.setBackground(bg);
+            tv.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(5), AndroidUtilities.dp(10), AndroidUtilities.dp(5));
             return tv;
         }
 

@@ -63,11 +63,16 @@ public class AuraCloudActivity extends AuraBaseFragment {
         boolean signedIn = AuraFirebaseCloud.isSignedIn(ctx);
 
         if (!signedIn) {
-            items.add(UItem.asHeader("Sign In to AuraGram Cloud"));
+            items.add(UItem.asCustomShadow(AuraUiHelper.createStatusHeroCard(
+                    ctx, R.drawable.aura_ic_cloud, 0xFF42A5F5, 0xFF1569CF,
+                    "Encrypted Cloud Vault", "AES-256", 0xFFEAF3FF, 0xFF1569CF,
+                    "Back up 100+ Telegram sessions, settings & AI keys."
+            )));
+            items.add(UItem.asHeader("Sign In"));
             items.add(UItem.asButton(ID_EMAIL_SIGNIN, R.drawable.aura_ic_email, "Sign in with Email").accent());
             items.add(UItem.asButton(ID_EMAIL_SIGNUP, R.drawable.msg_add, "Create Account with Email"));
             items.add(UItem.asButton(ID_GOOGLE_SIGNIN, R.drawable.aura_ic_google, "Continue with Google"));
-            items.add(UItem.asShadow("Sign in with Email or Google to store encrypted backups of your 100+ Telegram account sessions and AuraGram settings in your private Firebase Cloud."));
+            items.add(UItem.asShadow("Encrypted backups lock your sessions strictly to your private Firebase account."));
         } else {
             String email = AuraFirebaseCloud.getSignedInEmail(ctx);
             long lastMs = AuraFirebaseCloud.getLastSyncMs(ctx);
@@ -76,11 +81,17 @@ public class AuraCloudActivity extends AuraBaseFragment {
                     ? new SimpleDateFormat("MMM d, HH:mm", Locale.US).format(new Date(lastMs))
                     : "Never";
 
+            items.add(UItem.asCustomShadow(AuraUiHelper.createStatusHeroCard(
+                    ctx, R.drawable.aura_ic_cloud, 0xFF22C55E, 0xFF15803D,
+                    "Cloud Connected", cloudCount >= 0 ? (cloudCount + " saved") : "Active", 0xFFDCFCE7, 0xFF15803D,
+                    !TextUtils.isEmpty(email) ? email : "Firebase Account"
+            )));
+
             items.add(UItem.asHeader("Cloud Account"));
-            items.add(UItem.asButton(9001, "Signed in as", !TextUtils.isEmpty(email) ? email : "Firebase User"));
-            items.add(UItem.asButton(9002, "Last Sync", lastText));
+            items.add(UItem.asButton(9001, R.drawable.aura_ic_email, "Account", !TextUtils.isEmpty(email) ? email : "Firebase User"));
+            items.add(UItem.asButton(9002, R.drawable.aura_ic_timer, "Last Sync", lastText));
             if (cloudCount >= 0) {
-                items.add(UItem.asButton(9003, "Cloud Vault", cloudCount + " account(s)"));
+                items.add(UItem.asButton(9003, R.drawable.aura_ic_vault, "Cloud Vault", cloudCount + " saved"));
             }
             items.add(UItem.asShadow(null));
 
@@ -88,8 +99,11 @@ public class AuraCloudActivity extends AuraBaseFragment {
             items.add(UItem.asButton(ID_SYNC_NOW, R.drawable.aura_ic_cloud_upload, busy ? "Syncing..." : "Sync Accounts to Cloud").accent());
             items.add(UItem.asButton(ID_RESTORE_NOW, R.drawable.aura_ic_cloud_download, busy ? "Restoring..." : "Restore Accounts from Cloud"));
             items.add(UItem.asButton(ID_OPEN_VAULT, R.drawable.aura_ic_vault, "Open Account Vault"));
+            items.add(UItem.asShadow("Sessions are AES-256 encrypted before upload and load into Account Vault at 0 MB RAM."));
+
+            items.add(UItem.asHeader("Sync Preferences"));
             items.add(UItem.asButtonCheck(ID_AUTO_SYNC, "Auto Sync", "Sync settings automatically.").setChecked(AuraFirebaseCloud.isAutoSyncEnabled(ctx)));
-            items.add(UItem.asShadow("Sessions are AES-256 encrypted before upload and locked strictly to your Firebase account. Restored accounts load into Account Vault at 0 MB RAM."));
+            items.add(UItem.asShadow(null));
 
             items.add(UItem.asButton(ID_SIGN_OUT, R.drawable.msg_leave, "Sign Out of AuraGram Cloud").red());
             items.add(UItem.asShadow(null));
@@ -115,7 +129,8 @@ public class AuraCloudActivity extends AuraBaseFragment {
                 listView.adapter.update(true);
                 AuraFirebaseCloud.syncAllToCloud(ctx, (ok, msg) -> {
                     busy = false;
-                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
+                    Context act = getParentActivity();
+                    if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
                     if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 });
                 break;
@@ -124,7 +139,8 @@ public class AuraCloudActivity extends AuraBaseFragment {
                 listView.adapter.update(true);
                 AuraFirebaseCloud.restoreAllFromCloud(ctx, (ok, msg) -> {
                     busy = false;
-                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
+                    Context act = getParentActivity();
+                    if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
                     if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 });
                 break;

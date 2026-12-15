@@ -515,7 +515,7 @@ public final class AuraAiAgent {
 
                 // 2. Automatic Multi-Model AI Team (Lovable / Replit style — zero /swarm commands needed!)
                 if (AuraAiTeam.shouldActivateTeam(ctx, mode, effectivePrompt, !TextUtils.isEmpty(attachedImageBase64))) {
-                    AuraAiTeam.TeamResult teamRes = AuraAiTeam.runTeamTask(ctx, effectivePrompt, st -> postStatus(cb, st));
+                    AuraAiTeam.TeamResult teamRes = AuraAiTeam.runTeamTask(ctx, effectivePrompt, st -> postStatus(cb, st), cancelled);
                     reply.text = teamRes.finalAnswer;
                     reply.trace = teamRes.teamTrace;
                     reply.previewRelPath = teamRes.previewRelPath;

@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -121,30 +122,47 @@ public final class AuraAiTeam {
     }
 
     public static String describeRoster(Context ctx) {
-        AuraAiKeyRouter.KeyEntry arch = pickSpecialist(ctx, "architect", null);
         AuraAiKeyRouter.KeyEntry builder = pickSpecialist(ctx, "builder", null);
-        AuraAiKeyRouter.KeyEntry reviewer = pickSpecialist(ctx, "reviewer", builder.model);
-        return "Architect=" + AuraAiKeyRouter.prettyModelName(arch.model)
-                + ", Builder=" + AuraAiKeyRouter.prettyModelName(builder.model)
-                + ", Reviewer=" + AuraAiKeyRouter.prettyModelName(reviewer.model);
+        String avoidForArch = (builder.id != null ? builder.id : "") + "|" + (builder.model != null ? builder.model : "");
+        AuraAiKeyRouter.KeyEntry arch = pickSpecialist(ctx, "architect", avoidForArch);
+        String avoidForRev = avoidForArch + "|" + (arch.id != null ? arch.id : "") + "|" + (arch.model != null ? arch.model : "");
+        AuraAiKeyRouter.KeyEntry reviewer = pickSpecialist(ctx, "reviewer", avoidForRev);
+        String bName = TextUtils.isEmpty(builder.model) ? builder.displayName() : AuraAiKeyRouter.prettyModelName(builder.model);
+        String aName = TextUtils.isEmpty(arch.model) ? arch.displayName() : AuraAiKeyRouter.prettyModelName(arch.model);
+        String rName = TextUtils.isEmpty(reviewer.model) ? reviewer.displayName() : AuraAiKeyRouter.prettyModelName(reviewer.model);
+        return "Architect=" + aName + ", Builder=" + bName + ", Reviewer=" + rName;
+    }
+
+    private static boolean isAvoided(AuraAiKeyRouter.KeyEntry candidate, String avoidPipe) {
+        if (candidate == null || TextUtils.isEmpty(avoidPipe)) return false;
+        String[] parts = avoidPipe.split("\\|");
+        for (String p : parts) {
+            String t = p.trim();
+            if (t.isEmpty()) continue;
+            if (t.equals(candidate.id)) return true;
+            if (!TextUtils.isEmpty(candidate.model) && t.equals(candidate.model)) return true;
+        }
+        return false;
     }
 
     /**
      * Selects the best available specialist model from user's enabled keys, falling back cleanly
-     * to the 3 distinct built-in free Cloudflare Workers AI specialist models.
+     * to distinct built-in free Cloudflare Workers AI specialist models so 3 distinct models collaborate.
      */
-    private static AuraAiKeyRouter.KeyEntry pickSpecialist(Context ctx, String role, String avoidModel) {
+    private static AuraAiKeyRouter.KeyEntry pickSpecialist(Context ctx, String role, String avoidPipe) {
         List<AuraAiKeyRouter.KeyEntry> keys = AuraAiKeyRouter.loadKeys(ctx);
         long now = System.currentTimeMillis();
         List<AuraAiKeyRouter.KeyEntry> active = new ArrayList<>();
         for (AuraAiKeyRouter.KeyEntry k : keys) {
-            if (k.enabled && !TextUtils.isEmpty(k.apiKey) && k.cooldownUntilMs <= now) {
+            if (k.enabled
+                    && (!TextUtils.isEmpty(k.apiKey) || AuraAiKeyRouter.isKeylessAllowed(k.providerId, k.baseUrl))
+                    && k.cooldownUntilMs <= now) {
                 active.add(k);
             }
         }
-        // Prefer user's strongest matching key first
+        // Prefer user's strongest non-avoided matching key first
         for (AuraAiKeyRouter.KeyEntry k : active) {
-            if (avoidModel != null && avoidModel.equals(k.model) && active.size() > 1) continue;
+            if (isAvoided(k, avoidPipe)) continue;
             String m = k.model != null ? k.model.toLowerCase(Locale.US) : "";
             if ("builder".equals(role) && (m.contains("coder") || m.contains("gpt-4") || m.contains("gemini-2.5") || k.tier == AuraAiKeyRouter.TIER_SMART)) {
                 return k;
@@ -156,24 +174,28 @@ public final class AuraAiTeam {
                 return k;
             }
         }
-        // Any distinct user key
+        // Any distinct user key not in avoidPipe
         for (AuraAiKeyRouter.KeyEntry k : active) {
-            if (avoidModel == null || !avoidModel.equals(k.model)) return k;
+            if (!isAvoided(k, avoidPipe)) return k;
         }
         // Built-in zero-key 3-specialist Cloudflare Workers AI Team (3 distinct model families: Meta + Qwen + Mistral)!
+        AuraAiKeyRouter.KeyEntry qwen = AuraAiKeyRouter.buildBuiltInCloudflareModel(ctx, "@cf/qwen/qwen2.5-coder-32b-instruct", "Cloudflare Coder");
+        AuraAiKeyRouter.KeyEntry llama = AuraAiKeyRouter.buildBuiltInCloudflareModel(ctx, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "Cloudflare Architect");
+        AuraAiKeyRouter.KeyEntry mistral = AuraAiKeyRouter.buildBuiltInCloudflareModel(ctx, "@cf/mistralai/mistral-small-3.1-24b-instruct", "Cloudflare Reviewer");
+
         if ("builder".equals(role)) {
-            return AuraAiKeyRouter.buildBuiltInCloudflareModel(ctx, "@cf/qwen/qwen2.5-coder-32b-instruct", "Cloudflare Coder");
+            if (!isAvoided(qwen, avoidPipe)) return qwen;
+            return !isAvoided(llama, avoidPipe) ? llama : mistral;
         }
         if ("architect".equals(role)) {
-            return AuraAiKeyRouter.buildBuiltInCloudflareModel(ctx, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "Cloudflare Architect");
+            if (!isAvoided(llama, avoidPipe)) return llama;
+            return !isAvoided(qwen, avoidPipe) ? qwen : mistral;
         }
         if ("reviewer".equals(role)) {
-            if (avoidModel != null && avoidModel.contains("mistral")) {
-                return AuraAiKeyRouter.buildBuiltInCloudflareModel(ctx, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "Cloudflare Reviewer");
-            }
-            return AuraAiKeyRouter.buildBuiltInCloudflareModel(ctx, "@cf/mistralai/mistral-small-3.1-24b-instruct", "Cloudflare Reviewer");
+            if (!isAvoided(mistral, avoidPipe)) return mistral;
+            return !isAvoided(llama, avoidPipe) ? llama : qwen;
         }
-        return AuraAiKeyRouter.buildBuiltInCloudflareModel(ctx, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "Cloudflare Lead");
+        return !isAvoided(llama, avoidPipe) ? llama : mistral;
     }
 
     private static String stripThinkTags(String s) {
@@ -181,11 +203,15 @@ public final class AuraAiTeam {
         return s.replaceAll("(?s)<think>.*?</think>", "").trim();
     }
 
+    public static TeamResult runTeamTask(Context ctx, String userTask, TeamProgress progress) {
+        return runTeamTask(ctx, userTask, progress, null);
+    }
+
     /**
      * Runs the full Automatic Multi-Model AI Team (Architect + Builder + Cross-Model Reviewer)
-     * with live status updates and automatic workspace HTML/code file saving.
+     * with live status updates, immediate Stop-button cancellation support, and automatic workspace file saving.
      */
-    public static TeamResult runTeamTask(Context ctx, String userTask, TeamProgress progress) {
+    public static TeamResult runTeamTask(Context ctx, String userTask, TeamProgress progress, AtomicBoolean cancelled) {
         TeamResult result = new TeamResult();
         long t0 = System.currentTimeMillis();
         StringBuilder trace = new StringBuilder();
@@ -193,28 +219,34 @@ public final class AuraAiTeam {
         String activeWs = AuraAiWorkspace.getActiveWorkspace(ctx);
         boolean isBuildTask = isAppBuildRequest(userTask);
 
-        AuraAiKeyRouter.KeyEntry archKey = pickSpecialist(ctx, "architect", null);
         AuraAiKeyRouter.KeyEntry builderKey = pickSpecialist(ctx, "builder", null);
-        AuraAiKeyRouter.KeyEntry reviewerKey = pickSpecialist(ctx, "reviewer", builderKey.model);
+        String avoidForArch = (builderKey.id != null ? builderKey.id : "") + "|" + (builderKey.model != null ? builderKey.model : "");
+        AuraAiKeyRouter.KeyEntry archKey = pickSpecialist(ctx, "architect", avoidForArch);
+        String avoidForRev = avoidForArch + "|" + (archKey.id != null ? archKey.id : "") + "|" + (archKey.model != null ? archKey.model : "");
+        AuraAiKeyRouter.KeyEntry reviewerKey = pickSpecialist(ctx, "reviewer", avoidForRev);
 
-        String archName = AuraAiKeyRouter.prettyModelName(archKey.model);
-        String builderName = AuraAiKeyRouter.prettyModelName(builderKey.model);
-        String reviewerName = AuraAiKeyRouter.prettyModelName(reviewerKey.model);
+        String archName = TextUtils.isEmpty(archKey.model) ? archKey.displayName() : AuraAiKeyRouter.prettyModelName(archKey.model);
+        String builderName = TextUtils.isEmpty(builderKey.model) ? builderKey.displayName() : AuraAiKeyRouter.prettyModelName(builderKey.model);
+        String reviewerName = TextUtils.isEmpty(reviewerKey.model) ? reviewerKey.displayName() : AuraAiKeyRouter.prettyModelName(reviewerKey.model);
 
         try {
+            if (cancelled != null && cancelled.get()) {
+                result.finalAnswer = "Stopped.";
+                result.meta = "Stopped";
+                return result;
+            }
             // ---- Stage 1: Parallel Architect Planning + Live Context/Research ----
             if (progress != null) progress.onStatus("AI Team · Architect (" + archName + ") planning...");
             long s1 = System.currentTimeMillis();
 
-            Callable<String> archCall = () -> {
+            Callable<AuraAiKeyRouter.CompletionResult> archCall = () -> {
                 List<AuraAiKeyRouter.ChatMsg> msgs = new ArrayList<>();
                 msgs.add(new AuraAiKeyRouter.ChatMsg("system",
                         "You are the Lead Architect on AuraGram's multi-model AI Team.\n" + appContext
                                 + "Give a crisp, actionable implementation plan (max 10 bullet points). "
                                 + (isBuildTask ? "Specify exact filename projects/" + activeWs + "/index.html, light professional Telegram UI (no dark default, no emojis), and Telegram.WebApp SDK hooks." : "Focus on key facts, steps, and edge cases.")));
                 msgs.add(new AuraAiKeyRouter.ChatMsg("user", userTask));
-                AuraAiKeyRouter.CompletionResult r = AuraAiKeyRouter.callSpecificKey(ctx, archKey, msgs);
-                return r.ok ? stripThinkTags(r.text) : "";
+                return AuraAiKeyRouter.callSpecificKey(ctx, archKey, msgs, cancelled);
             };
 
             Callable<String> researchCall = () -> {
@@ -225,13 +257,28 @@ public final class AuraAiTeam {
                 return "Workspace files:\n" + AuraAiWorkspace.listFiles(ctx, "projects/" + activeWs);
             };
 
-            Future<String> archFut = TEAM_POOL.submit(archCall);
+            Future<AuraAiKeyRouter.CompletionResult> archFut = TEAM_POOL.submit(archCall);
             Future<String> resFut = TEAM_POOL.submit(researchCall);
 
+            AuraAiKeyRouter.CompletionResult archRes = null;
             String plan = "";
             String research = "";
-            try { plan = archFut.get(18, TimeUnit.SECONDS); } catch (Throwable ignore) {}
-            try { research = resFut.get(10, TimeUnit.SECONDS); } catch (Throwable ignore) {}
+            try { archRes = archFut.get(18, TimeUnit.SECONDS); } catch (Throwable ignore) { archFut.cancel(true); }
+            try { research = resFut.get(10, TimeUnit.SECONDS); } catch (Throwable ignore) { resFut.cancel(true); }
+            if (archRes != null && archRes.ok) {
+                plan = stripThinkTags(archRes.text);
+                if (!TextUtils.isEmpty(archRes.usedModel)) {
+                    archName = AuraAiKeyRouter.prettyModelName(archRes.usedModel);
+                }
+            }
+            if (cancelled != null && cancelled.get()) {
+                archFut.cancel(true);
+                resFut.cancel(true);
+                result.finalAnswer = "Stopped.";
+                result.teamTrace = trace.toString().trim();
+                result.meta = "Stopped";
+                return result;
+            }
             long d1 = System.currentTimeMillis() - s1;
             if (!TextUtils.isEmpty(plan)) {
                 trace.append("[1. Architect · ").append(archName).append(" · ").append(fmtSec(d1)).append("]\n")
@@ -253,9 +300,18 @@ public final class AuraAiTeam {
                             + (TextUtils.isEmpty(plan) ? "" : ("\n\nArchitect Plan:\n" + plan))
                             + (TextUtils.isEmpty(research) ? "" : ("\n\nContext/Research:\n" + clip(research, 1200)))));
 
-            AuraAiKeyRouter.CompletionResult buildRes = AuraAiKeyRouter.callSpecificKey(ctx, builderKey, buildMsgs);
-            if (!buildRes.ok) {
-                buildRes = AuraAiKeyRouter.complete(ctx, buildMsgs, AuraAiKeyRouter.TIER_ANY, false, null, null);
+            AuraAiKeyRouter.CompletionResult buildRes = AuraAiKeyRouter.callSpecificKey(ctx, builderKey, buildMsgs, cancelled);
+            if (!buildRes.ok && (cancelled == null || !cancelled.get())) {
+                buildRes = AuraAiKeyRouter.complete(ctx, buildMsgs, AuraAiKeyRouter.TIER_ANY, false, null, cancelled);
+            }
+            if (buildRes.ok && !TextUtils.isEmpty(buildRes.usedModel)) {
+                builderName = AuraAiKeyRouter.prettyModelName(buildRes.usedModel);
+            }
+            if (cancelled != null && cancelled.get()) {
+                result.finalAnswer = "Stopped.";
+                result.teamTrace = trace.toString().trim();
+                result.meta = "Stopped";
+                return result;
             }
             String draft = buildRes.ok ? stripThinkTags(buildRes.text) : ("Builder error: " + buildRes.error);
             long d2 = System.currentTimeMillis() - s2;
@@ -264,7 +320,7 @@ public final class AuraAiTeam {
                     .append("\n\n");
 
             // ---- Stage 3: Cross-Model Peer Review (Different Model Critiques Builder!) ----
-            if (buildRes.ok && draft.length() > 40) {
+            if (buildRes.ok && draft.length() > 40 && (cancelled == null || !cancelled.get())) {
                 if (progress != null) progress.onStatus("AI Team · Reviewer (" + reviewerName + ") reviewing...");
                 long s3 = System.currentTimeMillis();
                 List<AuraAiKeyRouter.ChatMsg> revMsgs = new ArrayList<>();
@@ -275,14 +331,17 @@ public final class AuraAiTeam {
                 revMsgs.add(new AuraAiKeyRouter.ChatMsg("user",
                         "Original Request: " + userTask + "\n\nBuilder Output:\n" + clip(draft, 5000)));
 
-                AuraAiKeyRouter.CompletionResult revRes = AuraAiKeyRouter.callSpecificKey(ctx, reviewerKey, revMsgs);
+                AuraAiKeyRouter.CompletionResult revRes = AuraAiKeyRouter.callSpecificKey(ctx, reviewerKey, revMsgs, cancelled);
+                if (revRes.ok && !TextUtils.isEmpty(revRes.usedModel)) {
+                    reviewerName = AuraAiKeyRouter.prettyModelName(revRes.usedModel);
+                }
                 String critique = revRes.ok ? stripThinkTags(revRes.text) : "PASS";
                 long d3 = System.currentTimeMillis() - s3;
                 trace.append("[3. Reviewer · ").append(reviewerName).append(" · ").append(fmtSec(d3)).append("]\n")
                         .append(clip(critique, 320)).append("\n\n");
 
                 // Automatic 1-round Builder Patch if Reviewer caught real bugs!
-                if (critique.toUpperCase(Locale.US).startsWith("FIX")) {
+                if (critique.toUpperCase(Locale.US).startsWith("FIX") && (cancelled == null || !cancelled.get())) {
                     if (progress != null) progress.onStatus("AI Team · Builder fixing reviewer feedback...");
                     long s4 = System.currentTimeMillis();
                     buildMsgs.add(new AuraAiKeyRouter.ChatMsg("assistant", draft));
@@ -290,10 +349,11 @@ public final class AuraAiTeam {
                             "Peer Reviewer (" + reviewerName + ") found these issues:\n" + critique
                                     + "\n\nApply every fix cleanly and output the complete corrected final version"
                                     + (isBuildTask ? " (keep the ```html file=projects/" + activeWs + "/index.html block intact)." : ".")));
-                    AuraAiKeyRouter.CompletionResult fixRes = AuraAiKeyRouter.callSpecificKey(ctx, builderKey, buildMsgs);
+                    AuraAiKeyRouter.CompletionResult fixRes = AuraAiKeyRouter.callSpecificKey(ctx, builderKey, buildMsgs, cancelled);
                     if (fixRes.ok && !TextUtils.isEmpty(fixRes.text)) {
                         draft = stripThinkTags(fixRes.text);
-                        trace.append("[4. Builder Patch · ").append(builderName).append(" · ").append(fmtSec(System.currentTimeMillis() - s4)).append("]\nApplied reviewer fixes.\n");
+                        String fixModel = !TextUtils.isEmpty(fixRes.usedModel) ? AuraAiKeyRouter.prettyModelName(fixRes.usedModel) : builderName;
+                        trace.append("[4. Builder Patch · ").append(fixModel).append(" · ").append(fmtSec(System.currentTimeMillis() - s4)).append("]\nApplied reviewer fixes.\n");
                     }
                 }
             }

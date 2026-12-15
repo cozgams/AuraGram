@@ -257,16 +257,22 @@ public final class AuraFirebaseCloud {
         String url = "https://securetoken.googleapis.com/v1/token?key=" + URLEncoder.encode(apiKey, "UTF-8");
         String form = "grant_type=refresh_token&refresh_token=" + URLEncoder.encode(refresh, "UTF-8");
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-        conn.setRequestMethod("POST");
-        conn.setDoOutput(true);
-        conn.setConnectTimeout(10000);
-        conn.setReadTimeout(12000);
-        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(form.getBytes(StandardCharsets.UTF_8));
+        int code;
+        String resp;
+        try {
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(12000);
+            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(form.getBytes(StandardCharsets.UTF_8));
+            }
+            code = conn.getResponseCode();
+            resp = readStream(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
+        } finally {
+            conn.disconnect();
         }
-        int code = conn.getResponseCode();
-        String resp = readStream(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
         if (code < 200 || code >= 300) {
             throw new IllegalStateException("Session expired. Please sign in again.");
         }
@@ -524,6 +530,13 @@ public final class AuraFirebaseCloud {
         bundle.put("aiMode", AuraAiAgent.getMode(app));
         bundle.put("fullAccess", AuraAiAgent.isFullAccess(app));
         bundle.put("maxSteps", AuraAiAgent.getMaxSteps(app));
+        bundle.put("autoCompact", AuraAiAgent.isAutoCompact(app));
+        bundle.put("teamMode", AuraAiTeam.getTeamMode(app));
+        JSONArray bmArr = new JSONArray();
+        for (AuraWebAppHelper.BookmarkEntry b : AuraWebAppHelper.loadBookmarks(app)) {
+            bmArr.put(new JSONObject().put("title", b.title).put("url", b.url));
+        }
+        bundle.put("miniAppBookmarks", bmArr);
 
         // 4. Hermes Memory & Skills
         bundle.put("memoryMd", AuraAiWorkspace.readFile(app, "memory/MEMORY.md"));
@@ -632,6 +645,15 @@ public final class AuraFirebaseCloud {
         if (bundle.has("aiMode")) AuraAiAgent.setMode(app, bundle.optInt("aiMode", 0));
         if (bundle.has("fullAccess")) AuraAiAgent.setFullAccess(app, bundle.optBoolean("fullAccess", false));
         if (bundle.has("maxSteps")) AuraAiAgent.setMaxSteps(app, bundle.optInt("maxSteps", 8));
+        if (bundle.has("autoCompact")) AuraAiAgent.setAutoCompact(app, bundle.optBoolean("autoCompact", true));
+        if (bundle.has("teamMode")) AuraAiTeam.setTeamMode(app, bundle.optInt("teamMode", AuraAiTeam.TEAM_AUTO));
+        JSONArray bmArr = bundle.optJSONArray("miniAppBookmarks");
+        if (bmArr != null) {
+            for (int i = bmArr.length() - 1; i >= 0; i--) {
+                JSONObject b = bmArr.optJSONObject(i);
+                if (b != null) AuraWebAppHelper.addBookmark(app, b.optString("title", "Mini App"), b.optString("url", ""));
+            }
+        }
 
         // 4. Restore Hermes Memory & Skills
         String mem = bundle.optString("memoryMd", "");
@@ -676,6 +698,9 @@ public final class AuraFirebaseCloud {
         payload.put("hideBlockedMessages", AuraConfig.hideBlockedMessages);
         payload.put("openArchiveOnPulldown", AuraConfig.openArchiveOnPulldown);
         payload.put("disableAutoPlayMedia", AuraConfig.disableAutoPlayMedia);
+        payload.put("miniAppBackgroundKeepAlive", AuraConfig.miniAppBackgroundKeepAlive);
+        payload.put("miniAppMuteAudio", AuraConfig.miniAppMuteAudio);
+        payload.put("skipMiniAppCloseConfirm", AuraConfig.skipMiniAppCloseConfirm);
 
         JSONObject fields = new JSONObject();
         fields.put("payload", fsString(payload.toString()));
@@ -726,6 +751,9 @@ public final class AuraFirebaseCloud {
                         AuraConfig.setBoolean(AuraConfig.KEY_HIDE_BLOCKED_MSGS, p.optBoolean("hideBlockedMessages", false));
                         AuraConfig.setBoolean(AuraConfig.KEY_OPEN_ARCHIVE_PULLDOWN, p.optBoolean("openArchiveOnPulldown", false));
                         AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTOPLAY_MEDIA, p.optBoolean("disableAutoPlayMedia", true));
+                        if (p.has("miniAppBackgroundKeepAlive")) AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, p.optBoolean("miniAppBackgroundKeepAlive", true));
+                        if (p.has("miniAppMuteAudio")) AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_MUTE_AUDIO, p.optBoolean("miniAppMuteAudio", false));
+                        if (p.has("skipMiniAppCloseConfirm")) AuraConfig.setBoolean(AuraConfig.KEY_SKIP_MINIAPP_CLOSE_CONFIRM, p.optBoolean("skipMiniAppCloseConfirm", false));
                     }
                 }
             }

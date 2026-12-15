@@ -1,8 +1,10 @@
 package org.auragram;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.service.quicksettings.TileService;
 import android.text.TextUtils;
 
 import org.json.JSONArray;
@@ -270,6 +272,7 @@ public final class AuraRemoteControl {
             cfPollerThread = new Thread(() -> runCloudflarePoller(app), "AuraCloudflareMcp");
             cfPollerThread.start();
         }
+        syncQuickSettingsTile(app);
     }
 
     public static synchronized void stop() {
@@ -293,6 +296,19 @@ public final class AuraRemoteControl {
             cfPollerThread = null;
         }
         addLog("System", "Remote AI Control stopped (0 MB RAM)");
+        syncQuickSettingsTile(ApplicationLoader.applicationContext);
+    }
+
+    private static void syncQuickSettingsTile(Context ctx) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+                if (app != null) {
+                    TileService.requestListeningState(app, new ComponentName(app, AuraRemoteTileService.class));
+                }
+            } catch (Throwable ignore) {
+            }
+        }
     }
 
     private static boolean checkAutoOff(Context ctx) {

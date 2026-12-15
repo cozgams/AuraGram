@@ -404,8 +404,9 @@ public final class AuraAiWorkspace {
     }
 
     private static String execRemoteBridge(String bridgeUrl, String token, String cmd) {
+        HttpURLConnection conn = null;
         try {
-            HttpURLConnection conn = (HttpURLConnection) new URL(bridgeUrl).openConnection();
+            conn = (HttpURLConnection) new URL(bridgeUrl).openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(45000);
@@ -431,6 +432,8 @@ public final class AuraAiWorkspace {
             return "Remote bridge HTTP " + code + ": " + resp;
         } catch (Throwable e) {
             return "Remote bridge error: " + e.getMessage();
+        } finally {
+            if (conn != null) conn.disconnect();
         }
     }
 
@@ -588,9 +591,11 @@ public final class AuraAiWorkspace {
     public static String webSearch(String query) {
         if (TextUtils.isEmpty(query)) return "Empty query.";
         StringBuilder out = new StringBuilder();
+        HttpURLConnection ddgConn = null;
         try {
             String urlStr = "https://html.duckduckgo.com/html/?q=" + URLEncoder.encode(query.trim(), "UTF-8");
             HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            ddgConn = conn;
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
             conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36");
@@ -607,15 +612,18 @@ public final class AuraAiWorkspace {
                 }
             }
         } catch (Throwable ignore) {
+        } finally {
+            if (ddgConn != null) ddgConn.disconnect();
         }
         // Fallback / enrich with Wikipedia OpenSearch (always fast & reliable)
         if (out.length() == 0) {
+            HttpURLConnection conn = null;
             try {
                 String wUrl = "https://en.wikipedia.org/w/api.php?action=opensearch&limit=5&format=json&search=" + URLEncoder.encode(query.trim(), "UTF-8");
-                HttpURLConnection conn = (HttpURLConnection) new URL(wUrl).openConnection();
+                conn = (HttpURLConnection) new URL(wUrl).openConnection();
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(10000);
-                conn.setRequestProperty("User-Agent", "AuraGram/14.0");
+                conn.setRequestProperty("User-Agent", "AuraGram/22.0");
                 JSONArray arr = new JSONArray(readStream(conn.getInputStream(), 32_768));
                 JSONArray titles = arr.optJSONArray(1);
                 JSONArray urls = arr.optJSONArray(3);
@@ -626,6 +634,8 @@ public final class AuraAiWorkspace {
                 }
             } catch (Throwable e) {
                 return "Web search error: " + e.getMessage();
+            } finally {
+                if (conn != null) conn.disconnect();
             }
         }
         return out.length() > 0 ? out.toString().trim() : "No search results found for: " + query;
@@ -633,8 +643,9 @@ public final class AuraAiWorkspace {
 
     public static String webFetch(String urlStr) {
         if (TextUtils.isEmpty(urlStr)) return "Empty URL.";
+        HttpURLConnection conn = null;
         try {
-            HttpURLConnection conn = (HttpURLConnection) new URL(urlStr.trim()).openConnection();
+            conn = (HttpURLConnection) new URL(urlStr.trim()).openConnection();
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             conn.setInstanceFollowRedirects(true);
@@ -646,6 +657,8 @@ public final class AuraAiWorkspace {
             return "[HTTP " + code + "]\n" + clean;
         } catch (Throwable e) {
             return "Fetch failed: " + e.getMessage();
+        } finally {
+            if (conn != null) conn.disconnect();
         }
     }
 
@@ -699,10 +712,11 @@ public final class AuraAiWorkspace {
         for (CustomPlugin cp : loadCustomPlugins(ctx)) {
             if (!cp.enabled) continue;
             if (cp.name.equalsIgnoreCase(pluginName) || AuraMcpClient.sanitize(cp.name).equalsIgnoreCase(pluginName)) {
+                HttpURLConnection conn = null;
                 try {
                     String q = args != null ? args.optString("query", args.optString("input", "")) : "";
                     String u = cp.url.replace("{{query}}", URLEncoder.encode(q, "UTF-8"));
-                    HttpURLConnection conn = (HttpURLConnection) new URL(u).openConnection();
+                    conn = (HttpURLConnection) new URL(u).openConnection();
                     conn.setConnectTimeout(10000);
                     conn.setReadTimeout(20000);
                     if ("POST".equalsIgnoreCase(cp.method)) {
@@ -719,6 +733,8 @@ public final class AuraAiWorkspace {
                     return "[Plugin " + cp.name + " HTTP " + code + "]\n" + readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 32_768);
                 } catch (Throwable e) {
                     return "Plugin error: " + e.getMessage();
+                } finally {
+                    if (conn != null) conn.disconnect();
                 }
             }
         }

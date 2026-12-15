@@ -51,31 +51,40 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
         String tok = AuraRemoteControl.getOrCreateToken(ctx);
         String masked = tok.length() > 12 ? (tok.substring(0, 9) + "••••" + tok.substring(tok.length() - 4)) : tok;
 
-        // 1. Master Kill Switch & Control Level
-        items.add(UItem.asHeader("Master Control"));
+        // 0. Status Hero Card
+        items.add(UItem.asCustomShadow(AuraUiHelper.createStatusHeroCard(
+                ctx,
+                R.drawable.aura_ic_remote,
+                on ? 0xFF22C55E : 0xFF42A5F5,
+                on ? 0xFF15803D : 0xFF1569CF,
+                on ? "Remote Relay Active" : "Remote Relay Standby",
+                on ? "57 MCP Tools" : "0 MB RAM",
+                on ? 0xFFDCFCE7 : 0xFFF1F5F9,
+                on ? 0xFF15803D : 0xFF475569,
+                on ? "Ready for Antigravity, OpenCode, or Claude." : "Enable anytime to control AuraGram via MCP."
+        )));
+
+        // 1. Connections (toggles grouped cleanly in one card)
+        items.add(UItem.asHeader("Connections"));
         items.add(UItem.asButtonCheck(ID_MASTER, "Remote AI Control", on ? AuraRemoteControl.getLastRelayStatus() : "Off · 0 MB RAM").setChecked(on));
-        items.add(UItem.asButton(ID_PERMISSION, "Access Level", AuraRemoteControl.isFullControl(ctx) ? "Full Control" : "Read-Only"));
+        items.add(UItem.asButtonCheck(ID_ENABLE_CF, "Cloudflare Global Relay", "4G/5G anywhere, zero PC script.").setChecked(AuraRemoteControl.isCloudflareEnabled(ctx)));
+        items.add(UItem.asButtonCheck(ID_ENABLE_LOCAL, "Local Wi-Fi / ADB Server", "Port " + AuraRemoteControl.LOCAL_PORT + " (<10 ms).").setChecked(AuraRemoteControl.isLocalEnabled(ctx)));
+        items.add(UItem.asShadow("Turn ON whenever you want external AI clients to connect. Turn OFF for 0 MB RAM and 0% battery."));
+
+        // 2. MCP Setup & Testing (uniform monochrome icons on all rows)
+        items.add(UItem.asHeader("MCP Setup & Testing"));
+        items.add(UItem.asButton(ID_PERMISSION, R.drawable.aura_ic_shield, "Access Level", AuraRemoteControl.isFullControl(ctx) ? "Full Control" : "Read-Only"));
         int mins = AuraRemoteControl.getAutoOffMinutes(ctx);
-        items.add(UItem.asButton(ID_AUTO_OFF, "Auto-Off Timer", mins == 0 ? "Never" : (mins + " min")));
-        items.add(UItem.asShadow("Turn ON whenever you want Antigravity, OpenCode, or Claude to control AuraGram remotely. Turn OFF for 0 MB RAM and 0% battery."));
-
-        // 2. Cloudflare Global MCP Relay (4G/5G Anywhere)
-        items.add(UItem.asHeader("Cloudflare Global MCP"));
-        items.add(UItem.asButtonCheck(ID_ENABLE_CF, "Cloudflare Relay", "4G/5G anywhere, zero PC script.").setChecked(AuraRemoteControl.isCloudflareEnabled(ctx)));
-        items.add(UItem.asButton(ID_CF_URL, "Worker URL", "Edit"));
-        items.add(UItem.asButton(ID_COPY_CF_CONFIG, R.drawable.msg_copy, "Copy Cloudflare MCP", "JSON"));
+        items.add(UItem.asButton(ID_AUTO_OFF, R.drawable.aura_ic_timer, "Auto-Off Timer", mins == 0 ? "Never" : (mins + " min")));
+        items.add(UItem.asButton(ID_COPY_CF_CONFIG, R.drawable.msg_copy, "Copy Cloudflare MCP", "JSON").accent());
         items.add(UItem.asButton(ID_TEST_CF, R.drawable.aura_ic_remote, "Test Connection", "Ping"));
-        items.add(UItem.asShadow("Live Global Endpoint:\n" + AuraRemoteControl.getCloudflareUrl(ctx) + "/mcp"));
+        items.add(UItem.asButton(ID_CF_URL, R.drawable.aura_ic_globe, "Worker URL", "Edit"));
+        items.add(UItem.asButton(ID_COPY_LOCAL_CONFIG, R.drawable.msg_link2, "Copy Local MCP", AuraRemoteControl.getLocalIpAddress()));
+        items.add(UItem.asShadow("Global Endpoint: " + AuraRemoteControl.getCloudflareUrl(ctx) + "/mcp"));
 
-        // 3. Local Wi-Fi / ADB MCP Server
-        items.add(UItem.asHeader("Local Wi-Fi / ADB MCP"));
-        items.add(UItem.asButtonCheck(ID_ENABLE_LOCAL, "Local MCP Server", "Port " + AuraRemoteControl.LOCAL_PORT + " (<10 ms).").setChecked(AuraRemoteControl.isLocalEnabled(ctx)));
-        items.add(UItem.asButton(ID_COPY_LOCAL_CONFIG, R.drawable.msg_copy, "Copy Local MCP", AuraRemoteControl.getLocalIpAddress()));
-        items.add(UItem.asShadow("Local Endpoint: http://" + AuraRemoteControl.getLocalIpAddress() + ":" + AuraRemoteControl.LOCAL_PORT + "/mcp"));
-
-        // 4. Security Token & Live Activity Log
+        // 3. Security & Activity (uniform monochrome icons on all rows)
         items.add(UItem.asHeader("Security & Activity"));
-        items.add(UItem.asButton(ID_TOKEN, R.drawable.msg_copy, "Copy Bearer Token", masked));
+        items.add(UItem.asButton(ID_TOKEN, R.drawable.aura_ic_key, "Copy Bearer Token", masked));
         items.add(UItem.asButton(ID_REGEN_TOKEN, R.drawable.msg_retry, "Regenerate Secret Token"));
         List<String> logs = AuraRemoteControl.getActivityLog();
         items.add(UItem.asButton(ID_VIEW_LOG, R.drawable.aura_ic_terminal, "Remote Activity Log", logs.size() + " event(s)"));

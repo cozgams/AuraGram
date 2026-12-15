@@ -163,13 +163,18 @@ public final class AuraTranslator {
                 + "&tl=" + URLEncoder.encode(toLng, "UTF-8")
                 + "&dt=t&q=" + URLEncoder.encode(text, "UTF-8");
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(10000);
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36");
-        int code = conn.getResponseCode();
-        if (code == 429) throw new RateLimitException();
-        if (code != 200) return null;
-        String body = readAll(conn);
+        String body;
+        try {
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36");
+            int code = conn.getResponseCode();
+            if (code == 429) throw new RateLimitException();
+            if (code != 200) return null;
+            body = readAll(conn);
+        } finally {
+            conn.disconnect();
+        }
         JSONArray root = new JSONArray(body);
         JSONArray sentences = root.optJSONArray(0);
         if (sentences == null) return null;
@@ -189,18 +194,23 @@ public final class AuraTranslator {
         String urlStr = "https://translate.yandex.net/api/v1/tr.json/translate?srv=android&lang="
                 + URLEncoder.encode(langParam, "UTF-8");
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setRequestMethod("POST");
-        conn.setDoOutput(true);
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(10000);
-        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-        conn.setRequestProperty("User-Agent", "ru.yandex.translate/21.15.4.21402814 (Android 14)");
-        byte[] post = ("text=" + URLEncoder.encode(text, "UTF-8")).getBytes(StandardCharsets.UTF_8);
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(post);
+        JSONObject obj;
+        try {
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+            conn.setRequestProperty("User-Agent", "ru.yandex.translate/21.15.4.21402814 (Android 14)");
+            byte[] post = ("text=" + URLEncoder.encode(text, "UTF-8")).getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(post);
+            }
+            if (conn.getResponseCode() != 200) return null;
+            obj = new JSONObject(readAll(conn));
+        } finally {
+            conn.disconnect();
         }
-        if (conn.getResponseCode() != 200) return null;
-        JSONObject obj = new JSONObject(readAll(conn));
         JSONArray arr = obj.optJSONArray("text");
         if (arr == null || arr.length() == 0) return null;
         StringBuilder sb = new StringBuilder();
@@ -217,21 +227,26 @@ public final class AuraTranslator {
         String urlStr = "https://api-edge.cognitive.microsofttranslator.com/translate?api-version=3.0&to="
                 + URLEncoder.encode(toLng, "UTF-8");
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setRequestMethod("POST");
-        conn.setDoOutput(true);
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(10000);
-        conn.setRequestProperty("Authorization", "Bearer " + token);
-        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-        JSONArray payload = new JSONArray();
-        JSONObject item = new JSONObject();
-        item.put("Text", text);
-        payload.put(item);
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+        JSONArray resp;
+        try {
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("Authorization", "Bearer " + token);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            JSONArray payload = new JSONArray();
+            JSONObject item = new JSONObject();
+            item.put("Text", text);
+            payload.put(item);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            if (conn.getResponseCode() != 200) return null;
+            resp = new JSONArray(readAll(conn));
+        } finally {
+            conn.disconnect();
         }
-        if (conn.getResponseCode() != 200) return null;
-        JSONArray resp = new JSONArray(readAll(conn));
         if (resp.length() == 0) return null;
         JSONArray translations = resp.getJSONObject(0).optJSONArray("translations");
         if (translations == null || translations.length() == 0) return null;
@@ -244,10 +259,15 @@ public final class AuraTranslator {
             return cachedMsToken;
         }
         HttpURLConnection conn = (HttpURLConnection) new URL("https://edge.microsoft.com/translate/auth").openConnection();
-        conn.setConnectTimeout(6000);
-        conn.setReadTimeout(6000);
-        if (conn.getResponseCode() != 200) return null;
-        String tok = readAll(conn).trim();
+        String tok;
+        try {
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(6000);
+            if (conn.getResponseCode() != 200) return null;
+            tok = readAll(conn).trim();
+        } finally {
+            conn.disconnect();
+        }
         if (!TextUtils.isEmpty(tok)) {
             cachedMsToken = tok;
             cachedMsTokenExpiry = now + 8L * 60L * 1000L;
@@ -259,11 +279,12 @@ public final class AuraTranslator {
         String[] hosts = new String[]{"https://lingva.ml", "https://lingva.lunar.icu"};
         String sl = TextUtils.isEmpty(fromLng) ? "auto" : fromLng;
         for (String host : hosts) {
+            HttpURLConnection conn = null;
             try {
                 String urlStr = host + "/api/v1/" + URLEncoder.encode(sl, "UTF-8")
                         + "/" + URLEncoder.encode(toLng, "UTF-8")
                         + "/" + URLEncoder.encode(text, "UTF-8").replace("+", "%20");
-                HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                conn = (HttpURLConnection) new URL(urlStr).openConnection();
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(8000);
                 conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
@@ -272,19 +293,22 @@ public final class AuraTranslator {
                     if (!TextUtils.isEmpty(out)) return out;
                 }
             } catch (Throwable ignore) {
+            } finally {
+                if (conn != null) conn.disconnect();
             }
         }
         return null;
     }
 
     private static String translateSimply(String text, String fromLng, String toLng) {
+        HttpURLConnection conn = null;
         try {
             String sl = TextUtils.isEmpty(fromLng) ? "auto" : fromLng;
             String urlStr = "https://simplytranslate.org/api/translate/?engine=google"
                     + "&from=" + URLEncoder.encode(sl, "UTF-8")
                     + "&to=" + URLEncoder.encode(toLng, "UTF-8")
                     + "&text=" + URLEncoder.encode(text, "UTF-8");
-            HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(8000);
             conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
@@ -293,6 +317,8 @@ public final class AuraTranslator {
                 if (!TextUtils.isEmpty(out)) return out;
             }
         } catch (Throwable ignore) {
+        } finally {
+            if (conn != null) conn.disconnect();
         }
         return null;
     }

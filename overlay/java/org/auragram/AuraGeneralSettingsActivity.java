@@ -46,6 +46,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
     private static final int ID_MINIAPP_PLATFORM = 25;
     private static final int ID_MARK_ALL_READ = 26;
     private static final int ID_MINIAPP_KEEP_ALIVE = 27;
+    private static final int ID_MINIAPP_MUTE_AUDIO = 28;
 
     private static final String[] DOUBLE_TAP_LABELS = new String[]{
             "Default Reaction", "Reply", "Copy", "Translate", "Save to Saved Messages", "Forward", "Off", "Ask Aura AI"
@@ -90,6 +91,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asHeader("General & Mini Apps"));
         items.add(UItem.asButtonCheck(ID_SHOW_AI_TAB, "Aura AI tab in bottom bar", "Replaces Contacts tab.").setChecked(AuraConfig.showAiBottomTab));
         items.add(UItem.asButtonCheck(ID_MINIAPP_KEEP_ALIVE, "Mini App keep-alive", "Ads keep running in other apps.").setChecked(AuraConfig.miniAppBackgroundKeepAlive));
+        items.add(UItem.asButtonCheck(ID_MINIAPP_MUTE_AUDIO, "Mute Mini App audio", "Silent ads while keep-alive runs.").setChecked(AuraConfig.miniAppMuteAudio));
         items.add(UItem.asCheck(ID_SKIP_MINIAPP_CLOSE, "Skip Mini App close confirm").setChecked(AuraConfig.skipMiniAppCloseConfirm));
         int pIdx = Math.max(0, Math.min(AuraWebAppHelper.PLATFORM_LABELS.length - 1, AuraConfig.miniAppPlatformMode));
         items.add(UItem.asButton(ID_MINIAPP_PLATFORM, "Mini App platform", AuraWebAppHelper.PLATFORM_LABELS[pIdx]));
@@ -282,6 +284,11 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 break;
             case ID_MINIAPP_KEEP_ALIVE:
                 AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, !AuraConfig.miniAppBackgroundKeepAlive);
+                listView.adapter.update(true);
+                break;
+            case ID_MINIAPP_MUTE_AUDIO:
+                AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_MUTE_AUDIO, !AuraConfig.miniAppMuteAudio);
+                AuraWebAppHelper.applyMuteToActiveWebView(AuraConfig.miniAppMuteAudio);
                 listView.adapter.update(true);
                 break;
             case ID_MINIAPP_PLATFORM: {

@@ -9,12 +9,15 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -30,8 +33,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Multi-Provider & Multi-Key API Router Manager with Live Key Tester.
- * Supports unlimited API keys including multiple keys for the same provider.
+ * Multi-Provider & Multi-Key API Router Manager with Live Key Tester & Base URL Support.
+ * Supports unlimited API keys across 24+ free/live providers and custom OpenAI Base URLs.
  */
 public class AuraAiKeysActivity extends AuraBaseFragment {
 
@@ -55,21 +58,32 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
 
         items.add(UItem.asHeader("Router Strategy"));
         int mode = Math.max(0, Math.min(2, AuraAiKeyRouter.getRoutingMode(ctx)));
-        items.add(UItem.asButton(ID_ROUTING_MODE, "Routing mode", AuraAiKeyRouter.ROUTING_LABELS[mode]));
-        items.add(UItem.asButton(ID_ADD_KEY, R.drawable.msg_add, "Add API Key", AuraAiKeyRouter.PRESETS.length + " presets · live"));
-        items.add(UItem.asButton(ID_TEST_ALL, R.drawable.aura_ic_sync, "Test All Keys", cachedKeys.size() + " total"));
-        items.add(UItem.asShadow("Add multiple keys for the same provider (e.g. 5 Gemini keys + 3 Groq keys). Models are fetched live from each provider's API when you paste a key. Rate-limited keys (429) cool down and failover automatically."));
+        items.add(UItem.asButton(ID_ROUTING_MODE, R.drawable.aura_ic_sync, "Routing mode", AuraAiKeyRouter.ROUTING_LABELS[mode]));
+        items.add(UItem.asButton(ID_ADD_KEY, R.drawable.msg_add, "Add API Key", AuraAiKeyRouter.PRESETS.length + " providers").accent());
+        items.add(UItem.asButton(ID_TEST_ALL, R.drawable.aura_ic_sparkle, "Test All Keys", cachedKeys.size() + " total"));
+        items.add(UItem.asShadow("Add API keys from " + AuraAiKeyRouter.PRESETS.length + " providers or any custom Base URL (OpenAI proxy, Ollama, vLLM). Live models auto-fetch when you paste a key or URL."));
 
         items.add(UItem.asHeader("Configured Keys (" + cachedKeys.size() + ")"));
         if (cachedKeys.isEmpty()) {
-            items.add(UItem.asShadow("Built-in 3-model Cloudflare Free AI Team (Llama 3.3 + Qwen Coder + DeepSeek-R1) is active by default. Tap 'Add API Key' above to add Gemini, Groq, GitHub Models, SambaNova, OpenRouter, or Custom keys."));
+            items.add(UItem.asShadow("Built-in 3-model Cloudflare Free AI Team is active by default. Tap 'Add API Key' above to add OpenCode Free, Gemini, Groq, Chutes, Z.AI, OpenRouter, or a Custom Base URL."));
         } else {
             for (int i = 0; i < cachedKeys.size(); i++) {
                 AuraAiKeyRouter.KeyEntry k = cachedKeys.get(i);
+                int icon = ("opencode".equals(k.providerId) || "cloudflare".equals(k.providerId))
+                        ? R.drawable.aura_ic_sparkle
+                        : R.drawable.aura_ic_key;
+                String title;
+                if ("opencode".equals(k.providerId)) {
+                    title = k.displayName() + " · Free";
+                } else if (TextUtils.isEmpty(k.apiKey) && AuraAiKeyRouter.isKeylessAllowed(k.providerId, k.baseUrl)) {
+                    title = k.displayName() + " · Local";
+                } else {
+                    title = k.displayName() + " (" + k.maskedKey() + ")";
+                }
                 String status = (k.enabled ? "" : "[OFF] ") + k.lastStatus;
-                items.add(UItem.asButton(ID_KEY_BASE + i, k.displayName() + " (" + k.maskedKey() + ")", status));
+                items.add(UItem.asButton(ID_KEY_BASE + i, icon, title, status));
             }
-            items.add(UItem.asShadow("Tap any key to test live latency, edit model/tier, toggle ON/OFF, or remove."));
+            items.add(UItem.asShadow("Tap any key to test live latency, switch model, edit Base URL / tier, toggle ON/OFF, or remove."));
         }
     }
 
@@ -97,8 +111,16 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             }
             Toast.makeText(ctx, "Testing " + cachedKeys.size() + " key(s)...", Toast.LENGTH_SHORT).show();
             AuraAiKeyRouter.testAllKeysAsync(ctx,
-                    () -> { if (listView != null && listView.adapter != null) listView.adapter.update(true); },
-                    () -> Toast.makeText(ctx, "All key tests completed", Toast.LENGTH_SHORT).show());
+                    () -> {
+                        if (getParentActivity() != null && listView != null && listView.adapter != null) {
+                            listView.adapter.update(true);
+                        }
+                    },
+                    () -> {
+                        if (getParentActivity() != null) {
+                            Toast.makeText(getParentActivity(), "All key tests completed", Toast.LENGTH_SHORT).show();
+                        }
+                    });
         } else if (item.id >= ID_KEY_BASE && item.id < ID_KEY_BASE + cachedKeys.size()) {
             AuraAiKeyRouter.KeyEntry entry = cachedKeys.get(item.id - ID_KEY_BASE);
             showKeyActionsMenu(ctx, view, entry);
@@ -106,31 +128,124 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
     }
 
     private void showProviderPicker(Context ctx) {
-        String[] labels = new String[AuraAiKeyRouter.PRESETS.length];
-        for (int i = 0; i < labels.length; i++) {
-            AuraAiKeyRouter.ProviderPreset p = AuraAiKeyRouter.PRESETS[i];
-            labels[i] = p.name + "  (" + p.freeHint + ")";
+        final List<AuraAiKeyRouter.ProviderPreset> ordered = new ArrayList<>();
+        AuraAiKeyRouter.ProviderPreset customPreset = null;
+        for (AuraAiKeyRouter.ProviderPreset p : AuraAiKeyRouter.PRESETS) {
+            if ("custom".equals(p.id)) {
+                customPreset = p;
+            } else {
+                ordered.add(p);
+            }
         }
+        // Pin Custom Base URL + API Key prominently at top row 0
+        if (customPreset != null) {
+            ordered.add(0, customPreset);
+        }
+
+        LinearLayout wrap = new LinearLayout(ctx);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(8), AndroidUtilities.dp(18), AndroidUtilities.dp(8));
+
+        EditText searchEt = AuraUiHelper.createStyledInput(ctx, "Search " + ordered.size() + " providers (Groq, Gemini, Custom...)...", "", false);
+        wrap.addView(searchEt, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        final List<AuraAiKeyRouter.ProviderPreset> filtered = new ArrayList<>(ordered);
+        ArrayAdapter<AuraAiKeyRouter.ProviderPreset> listAdapter = new ArrayAdapter<AuraAiKeyRouter.ProviderPreset>(ctx, 0, filtered) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                LinearLayout row;
+                TextView nameTv;
+                TextView hintTv;
+                if (convertView instanceof LinearLayout && convertView.getTag() instanceof TextView[]) {
+                    row = (LinearLayout) convertView;
+                    TextView[] refs = (TextView[]) convertView.getTag();
+                    nameTv = refs[0];
+                    hintTv = refs[1];
+                } else {
+                    row = new LinearLayout(ctx);
+                    row.setOrientation(LinearLayout.VERTICAL);
+                    row.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(4), AndroidUtilities.dp(10));
+                    nameTv = new TextView(ctx);
+                    nameTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+                    nameTv.setTypeface(AndroidUtilities.bold());
+                    nameTv.setTextColor(0xFF111827);
+                    nameTv.setSingleLine(true);
+                    nameTv.setEllipsize(TextUtils.TruncateAt.END);
+                    row.addView(nameTv);
+
+                    hintTv = new TextView(ctx);
+                    hintTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+                    hintTv.setTextColor(0xFF64748B);
+                    hintTv.setSingleLine(true);
+                    hintTv.setEllipsize(TextUtils.TruncateAt.END);
+                    hintTv.setPadding(0, AndroidUtilities.dp(2), 0, 0);
+                    row.addView(hintTv);
+                    row.setTag(new TextView[]{nameTv, hintTv});
+                }
+                AuraAiKeyRouter.ProviderPreset item = getItem(position);
+                if (item != null) {
+                    nameTv.setText(item.name);
+                    hintTv.setText(item.freeHint);
+                }
+                return row;
+            }
+        };
+
+        ListView lv = new ListView(ctx);
+        lv.setAdapter(listAdapter);
+        lv.setDividerHeight(1);
+        LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(340));
+        lvLp.topMargin = AndroidUtilities.dp(8);
+        wrap.addView(lv, lvLp);
+
+        searchEt.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                String q = s != null ? s.toString().toLowerCase(Locale.US).trim() : "";
+                filtered.clear();
+                for (AuraAiKeyRouter.ProviderPreset p : ordered) {
+                    if (q.isEmpty()
+                            || p.name.toLowerCase(Locale.US).contains(q)
+                            || p.id.toLowerCase(Locale.US).contains(q)
+                            || p.freeHint.toLowerCase(Locale.US).contains(q)) {
+                        filtered.add(p);
+                    }
+                }
+                listAdapter.notifyDataSetChanged();
+            }
+        });
+
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-        b.setTitle("Choose AI Provider");
-        b.setItems(labels, (d, which) -> {
-            AuraAiKeyRouter.ProviderPreset p = AuraAiKeyRouter.PRESETS[which];
+        b.setTitle("Choose AI Provider (" + ordered.size() + ")");
+        b.setView(wrap);
+        b.setNegativeButton("Cancel", null);
+        AlertDialog dlg = b.create();
+        lv.setOnItemClickListener((parent, view, pos, id) -> {
+            if (pos < 0 || pos >= filtered.size()) return;
+            AuraAiKeyRouter.ProviderPreset p = filtered.get(pos);
+            dlg.dismiss();
             AuraAiKeyRouter.KeyEntry fresh = new AuraAiKeyRouter.KeyEntry();
             fresh.providerId = p.id;
-            fresh.baseUrl = "cloudflare".equals(p.id)
-                    ? (AuraRemoteControl.getCloudflareUrl(ctx) + "/v1/chat/completions")
-                    : p.baseUrl;
-            fresh.model = ""; // Automatically fetched live from provider API (no stale hardcoded model!)
-            fresh.isGemini = p.isGemini;
             if ("cloudflare".equals(p.id)) {
+                fresh.baseUrl = AuraRemoteControl.getCloudflareUrl(ctx) + "/v1/chat/completions";
                 fresh.apiKey = AuraRemoteControl.getOrCreateToken(ctx);
-            } else if ("opencode".equals(p.id)) {
-                fresh.apiKey = "public";
+            } else if ("custom".equals(p.id)) {
+                fresh.baseUrl = "";
+            } else {
+                fresh.baseUrl = p.baseUrl;
+                if ("opencode".equals(p.id)) {
+                    fresh.apiKey = "public";
+                }
             }
+            fresh.model = ""; // Fetched live from provider API
+            fresh.isGemini = p.isGemini;
             fresh.label = p.name + " #" + (countProviderKeys(p.id) + 1);
             showEditKeyDialog(ctx, fresh, true);
         });
-        showDialog(b.create());
+        showDialog(dlg);
     }
 
     private int countProviderKeys(String providerId) {
@@ -146,26 +261,28 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         o.add(R.drawable.aura_ic_sync, "Test Key Now", () -> {
             Toast.makeText(ctx, "Testing " + entry.displayName() + "...", Toast.LENGTH_SHORT).show();
             AuraAiKeyRouter.testKeyAsync(ctx, entry, (ok, ms, msg) -> {
-                Toast.makeText(ctx, entry.displayName() + ": " + msg, Toast.LENGTH_LONG).show();
+                if (getParentActivity() == null) return;
+                Toast.makeText(getParentActivity(), entry.displayName() + ": " + msg, Toast.LENGTH_LONG).show();
                 if (listView != null && listView.adapter != null) listView.adapter.update(true);
             });
         });
         o.add(R.drawable.aura_ic_ai, "Switch Live Model", () -> {
             Toast.makeText(ctx, "Fetching latest models from " + entry.providerId + "...", Toast.LENGTH_SHORT).show();
             AuraAiKeyRouter.fetchModelsAsync(ctx, entry.providerId, entry.baseUrl, entry.apiKey, entry.isGemini, (ok, models, msg) -> {
+                if (getParentActivity() == null) return;
                 if (!ok || models.isEmpty()) {
-                    Toast.makeText(ctx, "Fetch failed: " + msg, Toast.LENGTH_LONG).show();
+                    Toast.makeText(getParentActivity(), "Fetch failed: " + msg, Toast.LENGTH_LONG).show();
                     return;
                 }
-                showSearchableModelPicker(ctx, entry.displayName() + " · Live Models (" + models.size() + ")", models, picked -> {
+                showSearchableModelPicker(getParentActivity(), entry.displayName() + " · Live Models (" + models.size() + ")", models, picked -> {
                     entry.model = picked;
-                    AuraAiKeyRouter.upsertKey(ctx, entry);
+                    AuraAiKeyRouter.upsertKey(getParentActivity(), entry);
                     if (listView != null && listView.adapter != null) listView.adapter.update(true);
-                    Toast.makeText(ctx, "Updated model to " + picked, Toast.LENGTH_SHORT).show();
+                    Toast.makeText(getParentActivity(), "Updated model to " + picked, Toast.LENGTH_SHORT).show();
                 });
             });
         });
-        o.add(R.drawable.msg_edit, "Edit Key / Model / Tier", () -> showEditKeyDialog(ctx, entry, false));
+        o.add(R.drawable.msg_edit, "Edit Key / Base URL / Tier", () -> showEditKeyDialog(ctx, entry, false));
         o.add(R.drawable.aura_ic_general, entry.enabled ? "Disable Key" : "Enable Key", () -> {
             entry.enabled = !entry.enabled;
             AuraAiKeyRouter.upsertKey(ctx, entry);
@@ -179,44 +296,110 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
     }
 
     private void showEditKeyDialog(Context ctx, AuraAiKeyRouter.KeyEntry entry, boolean isNew) {
+        final boolean isCustom = "custom".equals(entry.providerId);
+        final boolean isOpenCode = "opencode".equals(entry.providerId);
+
         LinearLayout form = new LinearLayout(ctx);
         form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10), AndroidUtilities.dp(20), AndroidUtilities.dp(4));
+        form.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(8), AndroidUtilities.dp(20), AndroidUtilities.dp(8));
 
-        EditText labelEt = addField(ctx, form, "Label (e.g. Gemini #1)", entry.label, false);
-        EditText keyEt = addField(ctx, form, "Paste API Key (auto-fetches live models)", entry.apiKey, true);
-        EditText modelEt = addField(ctx, form, "Model ID (auto-filled from live API)", entry.model, false);
+        final EditText urlEt;
+        final EditText keyEt;
+        final EditText modelEt;
+        final EditText labelEt;
+
+        if (isCustom) {
+            urlEt = addLabeledField(ctx, form, "Base URL", "https://your-proxy.com/v1", entry.baseUrl, false);
+            keyEt = addLabeledField(ctx, form, "API Key (optional for localhost / Ollama)", "sk-... (or leave empty for local)", entry.apiKey, true);
+        } else {
+            String keyHint = isOpenCode ? "No API key needed (OpenCode Free)" : "Paste API key (auto-fetches live models)";
+            String initKey = (isOpenCode && "public".equals(entry.apiKey)) ? "" : entry.apiKey;
+            keyEt = addLabeledField(ctx, form, "API Key", keyHint, initKey, true);
+            urlEt = AuraUiHelper.createStyledInput(ctx, "https://api.example.com/v1", entry.baseUrl != null ? entry.baseUrl : "", false);
+        }
 
         // Live Model Fetch & Searchable Picker Pill
         final List<String> fetchedModels = new ArrayList<>();
-        final String[] lastAutoKey = new String[]{""};
+        final String[] lastAutoSig = new String[]{""};
         final Handler debounceHandler = new Handler(Looper.getMainLooper());
 
         TextView fetchModelBtn = new TextView(ctx);
-        fetchModelBtn.setTextSize(13);
-        fetchModelBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        fetchModelBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        fetchModelBtn.setTypeface(AndroidUtilities.bold());
         fetchModelBtn.setTextColor(0xFF1569CF);
         fetchModelBtn.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable pillBg = new GradientDrawable();
         pillBg.setColor(0xFFEAF3FF);
         pillBg.setCornerRadius(AndroidUtilities.dp(10));
         fetchModelBtn.setBackground(pillBg);
-        fetchModelBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
+        fetchModelBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(9), AndroidUtilities.dp(12), AndroidUtilities.dp(9));
         fetchModelBtn.setText("Fetch Live Models from Provider");
         LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        pillLp.topMargin = AndroidUtilities.dp(8);
+        pillLp.topMargin = AndroidUtilities.dp(10);
         form.addView(fetchModelBtn, pillLp);
 
-        EditText urlEt = addField(ctx, form, "Base URL", entry.baseUrl, false);
+        modelEt = addLabeledField(ctx, form, "Model ID (auto-filled from live API)", "Auto-detected or pick above", entry.model, false);
+
+        final int[] selectedTier = new int[]{entry.tier};
+        TextView tierBtn = new TextView(ctx);
+        tierBtn.setText("Tier: " + AuraAiKeyRouter.TIER_LABELS[Math.max(0, Math.min(2, selectedTier[0]))] + " (tap to switch)");
+        tierBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        tierBtn.setTextColor(0xFF1569CF);
+        tierBtn.setPadding(0, AndroidUtilities.dp(10), 0, AndroidUtilities.dp(4));
+        tierBtn.setOnClickListener(v -> {
+            selectedTier[0] = (selectedTier[0] + 1) % 3;
+            tierBtn.setText("Tier: " + AuraAiKeyRouter.TIER_LABELS[selectedTier[0]] + " (tap to switch)");
+        });
+
+        if (isCustom) {
+            labelEt = addLabeledField(ctx, form, "Display Label", "e.g. Custom Proxy #1", entry.label, false);
+            form.addView(tierBtn);
+        } else {
+            AuraAiKeyRouter.ProviderPreset preset = AuraAiKeyRouter.findPreset(entry.providerId);
+            boolean customUrlEdited = !isNew && !TextUtils.isEmpty(entry.baseUrl) && !entry.baseUrl.equals(preset.baseUrl);
+            LinearLayout advGroup = new LinearLayout(ctx);
+            advGroup.setOrientation(LinearLayout.VERTICAL);
+            advGroup.setVisibility(customUrlEdited ? View.VISIBLE : View.GONE);
+
+            TextView advToggle = new TextView(ctx);
+            advToggle.setText(customUrlEdited ? "Hide Base URL & Advanced \u25B4" : "Base URL & Advanced \u25BE");
+            advToggle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+            advToggle.setTypeface(AndroidUtilities.bold());
+            advToggle.setTextColor(0xFF64748B);
+            advToggle.setPadding(0, AndroidUtilities.dp(10), 0, AndroidUtilities.dp(4));
+            advToggle.setOnClickListener(v -> {
+                boolean show = advGroup.getVisibility() != View.VISIBLE;
+                advGroup.setVisibility(show ? View.VISIBLE : View.GONE);
+                advToggle.setText(show ? "Hide Base URL & Advanced \u25B4" : "Base URL & Advanced \u25BE");
+            });
+            form.addView(advToggle);
+
+            addLabelOnly(ctx, advGroup, "Base URL");
+            advGroup.addView(urlEt, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            labelEt = addLabeledField(ctx, advGroup, "Display Label", "e.g. Groq #1", entry.label, false);
+            advGroup.addView(tierBtn);
+            form.addView(advGroup, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
 
         final Runnable[] triggerFetchRef = new Runnable[1];
         final boolean[] autoFillAllowed = new boolean[]{isNew || TextUtils.isEmpty(entry.model)};
 
         java.util.function.Consumer<Boolean> runLiveFetch = openPickerAfter -> {
-            String curKey = keyEt.getText().toString().trim();
+            String rawKey = keyEt.getText().toString().trim();
+            String curKey = (isOpenCode && TextUtils.isEmpty(rawKey)) ? "public" : rawKey;
             String curUrl = urlEt.getText().toString().trim();
-            if (TextUtils.isEmpty(curKey) && !AuraAiKeyRouter.supportsPublicModelList(entry.providerId)) {
+            if (TextUtils.isEmpty(curUrl) && !entry.isGemini && !"opencode".equals(entry.providerId)) {
+                if (openPickerAfter) {
+                    Toast.makeText(ctx, "Enter a valid Base URL first", Toast.LENGTH_SHORT).show();
+                }
+                return;
+            }
+            if (TextUtils.isEmpty(curKey)
+                    && !AuraAiKeyRouter.supportsPublicModelList(entry.providerId)
+                    && !AuraAiKeyRouter.isKeylessAllowed(entry.providerId, curUrl)) {
                 if (openPickerAfter) {
                     Toast.makeText(ctx, "Paste your API key first to fetch live models", Toast.LENGTH_SHORT).show();
                 }
@@ -224,6 +407,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             }
             fetchModelBtn.setText("Fetching live models from provider...");
             AuraAiKeyRouter.fetchModelsAsync(ctx, entry.providerId, curUrl, curKey, entry.isGemini, (ok, models, msg) -> {
+                if (getParentActivity() == null) return;
                 if (ok && !models.isEmpty()) {
                     fetchedModels.clear();
                     fetchedModels.addAll(models);
@@ -231,9 +415,9 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                         modelEt.setText(models.get(0));
                         autoFillAllowed[0] = false;
                     }
-                    fetchModelBtn.setText("Pick Live Model (" + models.size() + " available) ▾");
+                    fetchModelBtn.setText("Pick Live Model (" + models.size() + " available) \u25BE");
                     if (openPickerAfter) {
-                        showSearchableModelPicker(ctx, "Live Models (" + models.size() + ")", fetchedModels, picked -> {
+                        showSearchableModelPicker(getParentActivity(), "Live Models (" + models.size() + ")", fetchedModels, picked -> {
                             modelEt.setText(picked);
                             autoFillAllowed[0] = false;
                         });
@@ -241,7 +425,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 } else {
                     fetchModelBtn.setText("Retry Fetch Live Models (" + msg + ")");
                     if (openPickerAfter) {
-                        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
+                        Toast.makeText(getParentActivity(), msg, Toast.LENGTH_LONG).show();
                     }
                 }
             });
@@ -263,62 +447,70 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             return true;
         });
 
-        // Auto-fetch live models automatically as soon as the user pastes an API key!
-        keyEt.addTextChangedListener(new TextWatcher() {
+        Runnable scheduleAutoFetch = () -> {
+            String k = keyEt.getText() != null ? keyEt.getText().toString().trim() : "";
+            String u = urlEt.getText() != null ? urlEt.getText().toString().trim() : "";
+            String sig = u + "|" + k;
+            String hostPart = u.replaceFirst("^https?://", "");
+            boolean hasGoodUrl = (u.startsWith("http://") || u.startsWith("https://"))
+                    && hostPart.length() >= 3
+                    && (hostPart.contains(".") || hostPart.contains("localhost") || hostPart.contains(":"));
+            boolean ready = (k.length() >= 12) || (isCustom && hasGoodUrl && (AuraAiKeyRouter.isKeylessAllowed(entry.providerId, u) || k.length() >= 1));
+            if (!ready || sig.equals(lastAutoSig[0])) return;
+            if (triggerFetchRef[0] != null) debounceHandler.removeCallbacks(triggerFetchRef[0]);
+            triggerFetchRef[0] = () -> {
+                lastAutoSig[0] = sig;
+                fetchedModels.clear();
+                runLiveFetch.accept(false);
+            };
+            debounceHandler.postDelayed(triggerFetchRef[0], 650);
+        };
+
+        TextWatcher autoFetchWatcher = new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) {
-                String k = s != null ? s.toString().trim() : "";
-                if (k.length() < 12 || k.equals(lastAutoKey[0])) return;
-                if (triggerFetchRef[0] != null) debounceHandler.removeCallbacks(triggerFetchRef[0]);
-                triggerFetchRef[0] = () -> {
-                    lastAutoKey[0] = k;
-                    fetchedModels.clear();
-                    runLiveFetch.accept(false);
-                };
-                debounceHandler.postDelayed(triggerFetchRef[0], 650);
-            }
-        });
+            @Override public void afterTextChanged(Editable s) { scheduleAutoFetch.run(); }
+        };
+        keyEt.addTextChangedListener(autoFetchWatcher);
+        urlEt.addTextChangedListener(autoFetchWatcher);
 
-        // Instant auto-fetch for public/built-in catalogs (OpenRouter, Cloudflare) or existing keys!
         if (!TextUtils.isEmpty(entry.apiKey) || AuraAiKeyRouter.supportsPublicModelList(entry.providerId)) {
-            lastAutoKey[0] = entry.apiKey != null ? entry.apiKey.trim() : "";
+            lastAutoSig[0] = (entry.baseUrl != null ? entry.baseUrl.trim() : "") + "|" + (entry.apiKey != null ? entry.apiKey.trim() : "");
             runLiveFetch.accept(false);
         }
 
-        final int[] selectedTier = new int[]{entry.tier};
-        TextView tierBtn = new TextView(ctx);
-        tierBtn.setText("Tier: " + AuraAiKeyRouter.TIER_LABELS[Math.max(0, Math.min(2, selectedTier[0]))] + " (tap to switch)");
-        tierBtn.setTextColor(0xFF1569CF);
-        tierBtn.setPadding(0, AndroidUtilities.dp(10), 0, AndroidUtilities.dp(6));
-        tierBtn.setOnClickListener(v -> {
-            selectedTier[0] = (selectedTier[0] + 1) % 3;
-            tierBtn.setText("Tier: " + AuraAiKeyRouter.TIER_LABELS[selectedTier[0]] + " (tap to switch)");
-        });
-        form.addView(tierBtn);
+        ScrollView scrollWrap = new ScrollView(ctx);
+        scrollWrap.addView(form, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(isNew ? "Add API Key" : "Edit API Key");
-        b.setView(form);
+        b.setView(scrollWrap);
         b.setPositiveButton("Save & Test", (d, w) -> {
             if (triggerFetchRef[0] != null) debounceHandler.removeCallbacks(triggerFetchRef[0]);
             entry.label = labelEt.getText().toString().trim();
-            entry.apiKey = keyEt.getText().toString().trim();
+            String rawKey = keyEt.getText().toString().trim();
+            entry.apiKey = (isOpenCode && TextUtils.isEmpty(rawKey)) ? "public" : rawKey;
             entry.model = modelEt.getText().toString().trim();
             entry.baseUrl = urlEt.getText().toString().trim();
             entry.tier = selectedTier[0];
-            if (TextUtils.isEmpty(entry.apiKey)) {
-                Toast.makeText(ctx, "API Key is required", Toast.LENGTH_SHORT).show();
+            if (TextUtils.isEmpty(entry.baseUrl) && !entry.isGemini && !"opencode".equals(entry.providerId)) {
+                Toast.makeText(ctx, "Base URL is required", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (TextUtils.isEmpty(entry.apiKey) && !AuraAiKeyRouter.isKeylessAllowed(entry.providerId, entry.baseUrl)) {
+                Toast.makeText(ctx, "API Key is required (unless using localhost / OpenCode)", Toast.LENGTH_SHORT).show();
                 return;
             }
             if (TextUtils.isEmpty(entry.model)) {
                 Toast.makeText(ctx, "Fetching latest live model from provider...", Toast.LENGTH_SHORT).show();
                 AuraAiKeyRouter.fetchModelsAsync(ctx, entry.providerId, entry.baseUrl, entry.apiKey, entry.isGemini, (ok, models, msg) -> {
+                    if (getParentActivity() == null) return;
                     if (ok && !models.isEmpty()) {
                         entry.model = models.get(0);
-                        saveAndTestKey(ctx, entry);
+                        saveAndTestKey(getParentActivity(), entry);
                     } else {
-                        Toast.makeText(ctx, "Could not auto-detect model: " + msg, Toast.LENGTH_LONG).show();
+                        Toast.makeText(getParentActivity(), "Could not auto-detect model: " + msg, Toast.LENGTH_LONG).show();
                     }
                 });
                 return;
@@ -335,12 +527,14 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         AuraAiKeyRouter.upsertKey(ctx, entry);
         if (listView != null && listView.adapter != null) listView.adapter.update(true);
         AuraAiKeyRouter.testKeyAsync(ctx, entry, (ok, ms, msg) -> {
-            Toast.makeText(ctx, entry.displayName() + " (" + entry.model + "): " + msg, Toast.LENGTH_LONG).show();
+            if (getParentActivity() == null) return;
+            Toast.makeText(getParentActivity(), entry.displayName() + " (" + entry.model + "): " + msg, Toast.LENGTH_LONG).show();
             if (listView != null && listView.adapter != null) listView.adapter.update(true);
         });
     }
 
     private void showSearchableModelPicker(Context ctx, String title, List<String> allModels, java.util.function.Consumer<String> onPick) {
+        if (getParentActivity() == null) return;
         LinearLayout wrap = new LinearLayout(ctx);
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(8), AndroidUtilities.dp(18), AndroidUtilities.dp(8));
@@ -385,18 +579,31 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 dlg.dismiss();
             }
         });
-        showDialog(dlg);
+        // Call dlg.show() directly so the underlying Add / Edit API Key dialog stays open!
+        dlg.show();
     }
 
-    private EditText addField(Context ctx, LinearLayout parent, String hint, String val, boolean password) {
+    private void addLabelOnly(Context ctx, LinearLayout parent, String text) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        tv.setTypeface(AndroidUtilities.bold());
+        tv.setTextColor(0xFF475569);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        if (parent.getChildCount() > 0) lp.topMargin = AndroidUtilities.dp(10);
+        lp.bottomMargin = AndroidUtilities.dp(4);
+        parent.addView(tv, lp);
+    }
+
+    private EditText addLabeledField(Context ctx, LinearLayout parent, String label, String hint, String val, boolean password) {
+        addLabelOnly(ctx, parent, label);
         EditText et = AuraUiHelper.createStyledInput(ctx, hint, val != null ? val : "", false);
         if (password) {
             et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         }
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        if (parent.getChildCount() > 0) lp.topMargin = AndroidUtilities.dp(10);
-        parent.addView(et, lp);
+        parent.addView(et, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         return et;
     }
 

@@ -31,7 +31,7 @@ public final class AuraMcpClient {
 
     private static final String PREFS = "auragram_mcp_servers";
     private static final String KEY_LIST = "servers_v1";
-    private static final ExecutorService EXEC = Executors.newCachedThreadPool();
+    private static final ExecutorService EXEC = Executors.newFixedThreadPool(3);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     public static final String[][] FREE_PRESETS = new String[][]{
@@ -171,7 +171,7 @@ public final class AuraMcpClient {
                 JSONObject initParams = new JSONObject();
                 initParams.put("protocolVersion", "2024-11-05");
                 initParams.put("capabilities", new JSONObject());
-                initParams.put("clientInfo", new JSONObject().put("name", "AuraGram").put("version", "14.0"));
+                initParams.put("clientInfo", new JSONObject().put("name", "AuraGram").put("version", "22.0"));
                 String sessionId = sendRpcGetSession(server, "initialize", initParams);
 
                 // 2. tools/list

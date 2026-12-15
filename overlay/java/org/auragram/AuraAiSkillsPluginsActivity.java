@@ -58,11 +58,11 @@ public class AuraAiSkillsPluginsActivity extends AuraBaseFragment {
 
         // 2. Hermes Markdown Skills
         items.add(UItem.asHeader("Hermes Skills (" + skills.size() + ")"));
-        items.add(UItem.asButton(ID_ADD_SKILL, R.drawable.msg_add, "Create New Skill (.md)", "Custom"));
+        items.add(UItem.asButton(ID_ADD_SKILL, R.drawable.msg_add, "Create New Skill (.md)", "Custom").accent());
         for (int i = 0; i < skills.size(); i++) {
             File f = skills.get(i);
             boolean on = AuraAiWorkspace.isSkillEnabled(ctx, f.getName());
-            items.add(UItem.asButton(ID_SKILL_BASE + i, f.getName(), on ? "Enabled" : "Off"));
+            items.add(UItem.asButton(ID_SKILL_BASE + i, R.drawable.msg_edit, f.getName(), on ? "Enabled" : "Off"));
         }
         items.add(UItem.asShadow("Skills teach Aura AI reusable workflows. Aura AI can also create new skills automatically."));
 
@@ -71,7 +71,7 @@ public class AuraAiSkillsPluginsActivity extends AuraBaseFragment {
         items.add(UItem.asButton(ID_ADD_PLUGIN, R.drawable.msg_add, "Add HTTP Plugin", "GET / POST"));
         for (int i = 0; i < plugins.size(); i++) {
             AuraAiWorkspace.CustomPlugin p = plugins.get(i);
-            items.add(UItem.asButton(ID_PLUGIN_BASE + i, p.name, p.enabled ? p.method : "Off"));
+            items.add(UItem.asButton(ID_PLUGIN_BASE + i, R.drawable.aura_ic_globe, p.name, p.enabled ? p.method : "Off"));
         }
         items.add(UItem.asShadow(null));
 
@@ -81,7 +81,7 @@ public class AuraAiSkillsPluginsActivity extends AuraBaseFragment {
         for (int i = 0; i < loops.size(); i++) {
             AuraAiWorkspace.LoopTask t = loops.get(i);
             String title = t.prompt.length() > 30 ? t.prompt.substring(0, 30) + "..." : t.prompt;
-            items.add(UItem.asButton(ID_LOOP_BASE + i, title, "Every " + t.intervalMinutes + "m"));
+            items.add(UItem.asButton(ID_LOOP_BASE + i, R.drawable.aura_ic_timer, title, "Every " + t.intervalMinutes + "m"));
         }
         items.add(UItem.asShadow(null));
     }

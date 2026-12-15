@@ -59,57 +59,65 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         if (ctx == null) return;
 
         int keyCount = AuraAiKeyRouter.getEnabledCount(ctx);
-        String routeName = AuraAiKeyRouter.ROUTING_LABELS[Math.max(0, Math.min(2, AuraAiKeyRouter.getRoutingMode(ctx)))];
 
-        // 1. Multi-Provider & Multi-Key API Router + Remote AI Control
-        items.add(UItem.asHeader("API Keys & Remote Control"));
+        // 0. Status Hero Card
+        items.add(UItem.asCustomShadow(AuraUiHelper.createStatusHeroCard(
+                ctx,
+                R.drawable.aura_ic_ai,
+                0xFF65CAFF,
+                0xFF1569CF,
+                "Aura AI",
+                keyCount > 0 ? (keyCount + " Key(s)") : "Free AI",
+                0xFFEAF3FF,
+                0xFF1569CF,
+                AuraAiTeam.getModeLabel(ctx) + " · " + AuraAiKeyRouter.PRESETS.length + " live providers"
+        )));
+
+        // 1. Models & Remote Access (uniform monochrome icons on every row)
+        items.add(UItem.asHeader("Models & Remote Access"));
         items.add(UItem.asButton(ID_KEYS, R.drawable.aura_ic_key, "Providers & API Keys", keyCount > 0 ? (keyCount + " key(s)") : "Free AI"));
+        items.add(UItem.asButton(ID_MODE, R.drawable.aura_ic_sparkle, "Default AI Mode", AuraAiAgent.MODE_NAMES[AuraAiAgent.getMode(ctx)]));
+        items.add(UItem.asButton(ID_TEAM_MODE, R.drawable.aura_ic_team, "Multi-Model AI Team", AuraAiTeam.getModeLabel(ctx)));
+        items.add(UItem.asButton(ID_MAX_STEPS, R.drawable.aura_ic_timer, "Max Autonomous Steps", AuraAiAgent.getMaxSteps(ctx) + " steps"));
+        String p = AuraAiAgent.getCustomPersona(ctx);
+        items.add(UItem.asButton(ID_PERSONA, R.drawable.msg_edit, "Custom Persona", TextUtils.isEmpty(p) ? "Default" : "Custom"));
         items.add(UItem.asButton(ID_REMOTE_CONTROL, R.drawable.aura_ic_remote, "Remote AI Control", AuraRemoteControl.isRunning() ? "ON" : "Off"));
-        items.add(UItem.asShadow("Built-in 3-model free Cloudflare AI (Llama 3.3 + Qwen Coder + DeepSeek-R1) works out of the box. Add extra keys from 12 presets or connect Antigravity / OpenCode remotely."));
+        items.add(UItem.asShadow("Built-in 3-model free Cloudflare AI works out of the box. Add keys from " + AuraAiKeyRouter.PRESETS.length + " presets or connect Antigravity / OpenCode remotely."));
 
-        // 2. Agent Control & Permissions (Antigravity / OpenCode / Hermes)
-        items.add(UItem.asHeader("Agent Control & Modes"));
-        items.add(UItem.asButton(ID_MODE, "Default AI Mode", AuraAiAgent.MODE_NAMES[AuraAiAgent.getMode(ctx)]));
-        items.add(UItem.asButton(ID_TEAM_MODE, "Multi-Model AI Team", AuraAiTeam.getModeLabel(ctx)));
+        // 2. Safety & Context (toggles grouped cleanly in one card)
+        items.add(UItem.asHeader("Safety & Context"));
         items.add(UItem.asButtonCheck(ID_FULL_ACCESS, "Full App Access", "Run actions without confirm.").setChecked(AuraAiAgent.isFullAccess(ctx)));
         items.add(UItem.asButtonCheck(ID_PROTECT_SECRETS, "Protect Secret Chats", "Block 777000 & secret chats.").setChecked(AuraAiAgent.isProtectSecrets(ctx)));
-        items.add(UItem.asButton(ID_MAX_STEPS, "Max Autonomous Steps", AuraAiAgent.getMaxSteps(ctx) + " steps"));
-        items.add(UItem.asButtonCheck(ID_AUTO_COMPACT, "Auto-Compress AI Context", "OpenCode-style checkpoint at ~9k tok.").setChecked(AuraAiAgent.isAutoCompact(ctx)));
-        String p = AuraAiAgent.getCustomPersona(ctx);
-        items.add(UItem.asButton(ID_PERSONA, "Custom Persona", TextUtils.isEmpty(p) ? "Default" : "Custom"));
+        items.add(UItem.asButtonCheck(ID_AUTO_COMPACT, "Auto-Compress AI Context", "Checkpoint context at ~9k tok.").setChecked(AuraAiAgent.isAutoCompact(ctx)));
         items.add(UItem.asShadow(null));
 
-        // 3. MCP Servers, Skills & Plugins
-        items.add(UItem.asHeader("MCP, Skills & Plugins"));
+        // 3. Extensions & Compute (uniform monochrome icons on every row)
+        items.add(UItem.asHeader("Extensions & Compute"));
         int mcpTools = AuraMcpClient.countActiveTools(ctx);
         items.add(UItem.asButton(ID_MCP, R.drawable.aura_ic_mcp, "MCP Servers", mcpTools + " tools"));
         int skillCount = AuraAiWorkspace.listSkillFiles(ctx).size();
         items.add(UItem.asButton(ID_SKILLS_PLUGINS, R.drawable.aura_ic_general, "Skills, Plugins & Loops", skillCount + " skills"));
-        items.add(UItem.asShadow(null));
-
-        // 4. Hybrid Shell & Temporary Google Colab / Cloud Shell Bridge
-        items.add(UItem.asHeader("Shell & Cloud Compute Bridge"));
         String bUrl = AuraAiWorkspace.getRemoteBridgeUrl(ctx);
         items.add(UItem.asButton(ID_BRIDGE_URL, R.drawable.aura_ic_terminal, "Remote Compute Bridge", TextUtils.isEmpty(bUrl) ? "Local sh" : "Connected"));
-        items.add(UItem.asButton(ID_BRIDGE_SCRIPT, "Copy Colab Bridge", "Script"));
-        items.add(UItem.asButton(ID_OPEN_COLAB, "Open Google Colab", "Browser"));
-        items.add(UItem.asButton(ID_OPEN_CLOUDSHELL, "Open Google Cloud Shell", "Browser"));
-        items.add(UItem.asShadow("Light commands run instantly in the local app shell (0 MB idle RAM). Connect a temporary Colab or Cloud Shell bridge for heavy Python/GPU tasks."));
+        items.add(UItem.asButton(ID_BRIDGE_SCRIPT, R.drawable.msg_copy, "Copy Colab Bridge", "Script"));
+        items.add(UItem.asButton(ID_OPEN_COLAB, R.drawable.aura_ic_globe, "Open Google Colab", "Browser"));
+        items.add(UItem.asButton(ID_OPEN_CLOUDSHELL, R.drawable.aura_ic_cloud, "Open Cloud Shell", "Browser"));
+        items.add(UItem.asShadow("Light commands run in local sh at 0 MB idle RAM. Connect a temporary Colab or Cloud Shell bridge for heavy Python/GPU work."));
 
-        // 5. Project Workspaces & Hermes Memory (Protected from Auto-Clean)
-        items.add(UItem.asHeader("Workspaces & Hermes Memory"));
+        // 4. Workspaces & Memory (uniform monochrome icons on every row)
+        items.add(UItem.asHeader("Workspaces & Memory"));
         List<File> projs = AuraAiWorkspace.listProjects(ctx);
         items.add(UItem.asButton(ID_PROJECTS, R.drawable.aura_ic_preview, "Mini App Projects", projs.size() + " project(s)"));
         items.add(UItem.asButton(ID_WORKSPACE_BROWSER, R.drawable.msg_folders, "Workspace Files", "Explore"));
-        items.add(UItem.asButton(ID_MEMORY, "Workspace MEMORY.md", AuraAiWorkspace.getActiveWorkspace(ctx)));
-        items.add(UItem.asButton(ID_USER_MD, "Global USER.md", "Preferences"));
-        items.add(UItem.asShadow("Auto-Clean is hardcoded to never delete your AI projects, sessions, skills, memory, or API keys."));
+        items.add(UItem.asButton(ID_MEMORY, R.drawable.msg_edit, "Workspace MEMORY.md", AuraAiWorkspace.getActiveWorkspace(ctx)));
+        items.add(UItem.asButton(ID_USER_MD, R.drawable.aura_ic_sparkle, "Global USER.md", "Preferences"));
+        items.add(UItem.asShadow("Auto-Clean never deletes AI projects, sessions, skills, memory, or API keys."));
 
-        // 6. Encrypted Firebase Cloud Backup for AI
-        items.add(UItem.asHeader("Firebase Encrypted AI Backup"));
+        // 5. Encrypted AI Cloud Backup
+        items.add(UItem.asHeader("Encrypted AI Cloud Backup"));
         items.add(UItem.asButton(ID_CLOUD_BACKUP, R.drawable.aura_ic_cloud_upload, "Backup AI to Cloud", "AES-256"));
         items.add(UItem.asButton(ID_CLOUD_RESTORE, R.drawable.aura_ic_cloud_download, "Restore AI from Cloud", "Decrypt"));
-        items.add(UItem.asShadow("Encrypts API keys, MCP servers, skills, plugins, loops, and memory locally before uploading to your private Firebase account."));
+        items.add(UItem.asShadow("Encrypts API keys, MCP servers, skills, plugins, loops, and memory locally before uploading to Firebase."));
     }
 
     @Override
@@ -225,11 +233,15 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 break;
             }
             case ID_CLOUD_BACKUP:
-                AuraFirebaseCloud.syncAiBackupToCloud(ctx, (ok, msg) -> Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show());
+                AuraFirebaseCloud.syncAiBackupToCloud(ctx, (ok, msg) -> {
+                    Context act = getParentActivity();
+                    if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+                });
                 break;
             case ID_CLOUD_RESTORE:
                 AuraFirebaseCloud.restoreAiBackupFromCloud(ctx, (ok, msg) -> {
-                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
+                    Context act = getParentActivity();
+                    if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
                     if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 });
                 break;

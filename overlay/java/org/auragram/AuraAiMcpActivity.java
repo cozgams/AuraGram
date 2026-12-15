@@ -53,7 +53,7 @@ public class AuraAiMcpActivity extends AuraBaseFragment {
             for (int i = 0; i < servers.size(); i++) {
                 AuraMcpClient.McpServer s = servers.get(i);
                 String right = (s.enabled ? "" : "[OFF] ") + s.lastStatus;
-                items.add(UItem.asButton(ID_BASE + i, s.name, right));
+                items.add(UItem.asButton(ID_BASE + i, R.drawable.aura_ic_mcp, s.name, right));
             }
             items.add(UItem.asShadow("Tap a server to discover tools, inspect tool list, edit, or delete."));
         }
@@ -73,7 +73,8 @@ public class AuraAiMcpActivity extends AuraBaseFragment {
             o.add(R.drawable.aura_ic_sync, "Test & Discover Tools", () -> {
                 Toast.makeText(ctx, "Connecting to " + s.name + "...", Toast.LENGTH_SHORT).show();
                 AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
-                    Toast.makeText(ctx, s.name + ": " + summary, Toast.LENGTH_LONG).show();
+                    if (getParentActivity() == null) return;
+                    Toast.makeText(getParentActivity(), s.name + ": " + summary, Toast.LENGTH_LONG).show();
                     if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 });
             });
@@ -124,7 +125,8 @@ public class AuraAiMcpActivity extends AuraBaseFragment {
             if (listView != null && listView.adapter != null) listView.adapter.update(true);
             Toast.makeText(ctx, "Connecting to " + s.name + "...", Toast.LENGTH_SHORT).show();
             AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
-                Toast.makeText(ctx, s.name + ": " + summary, Toast.LENGTH_LONG).show();
+                if (getParentActivity() == null) return;
+                Toast.makeText(getParentActivity(), s.name + ": " + summary, Toast.LENGTH_LONG).show();
                 if (listView != null && listView.adapter != null) listView.adapter.update(true);
             });
         });
@@ -156,7 +158,9 @@ public class AuraAiMcpActivity extends AuraBaseFragment {
                 }
                 Toast.makeText(ctx, "Running " + toolName + "...", Toast.LENGTH_SHORT).show();
                 AuraMcpClient.callToolAsync(ctx, server.id, toolName, args, output -> {
-                    AlertDialog.Builder outDlg = new AlertDialog.Builder(ctx);
+                    Context act = getParentActivity();
+                    if (act == null) return;
+                    AlertDialog.Builder outDlg = new AlertDialog.Builder(act);
                     outDlg.setTitle(toolName + " Result");
                     outDlg.setMessage(output.length() > 3500 ? (output.substring(0, 3500) + "\n... [truncated]") : output);
                     outDlg.setPositiveButton("OK", null);
@@ -189,7 +193,8 @@ public class AuraAiMcpActivity extends AuraBaseFragment {
             AuraMcpClient.upsertServer(ctx, server);
             listView.adapter.update(true);
             AuraMcpClient.discoverToolsAsync(ctx, server, (ok, summary, tools) -> {
-                Toast.makeText(ctx, server.name + ": " + summary, Toast.LENGTH_LONG).show();
+                if (getParentActivity() == null) return;
+                Toast.makeText(getParentActivity(), server.name + ": " + summary, Toast.LENGTH_LONG).show();
                 if (listView != null && listView.adapter != null) listView.adapter.update(true);
             });
         });

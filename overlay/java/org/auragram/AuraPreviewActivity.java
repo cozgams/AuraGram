@@ -22,6 +22,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
@@ -162,6 +163,9 @@ public class AuraPreviewActivity extends BaseFragment {
                 injectTelegramWebAppShim(view);
                 if (AuraConfig.miniAppBackgroundKeepAlive) {
                     view.evaluateJavascript(AuraWebAppHelper.ANTI_PAUSE_JS, null);
+                }
+                if (AuraConfig.miniAppMuteAudio) {
+                    view.evaluateJavascript(AuraWebAppHelper.MUTE_AUDIO_JS, null);
                 }
             }
         });
@@ -375,7 +379,7 @@ public class AuraPreviewActivity extends BaseFragment {
     @Override
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
-        AuraBackgroundService.setMiniAppActive(getParentActivity(), false);
+        AuraBackgroundService.setMiniAppActive(ApplicationLoader.applicationContext, false);
         if (webView != null) {
             try {
                 webView.loadUrl("about:blank");

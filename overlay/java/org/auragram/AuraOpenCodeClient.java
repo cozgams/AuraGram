@@ -213,7 +213,11 @@ final class AuraOpenCodeClient {
             String content = m.text;
             if ("system".equals(m.role)) {
                 hasSystem = true;
-                content = content + "\n\n" + ENV_BLOCK;
+                // Keep one environment block. Aura AI's own system prompt may
+                // already include the marker the gate looks for.
+                if (!content.contains("<env>") || !content.contains("Working directory:")) {
+                    content = content + "\n\n" + ENV_BLOCK;
+                }
             }
             o.put("content", content);
             msgs.put(o);

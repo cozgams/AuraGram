@@ -216,7 +216,7 @@ Those names are **test output only**, not a hardcoded list. If OpenCode adds or 
 ### `AuraOpenCodeClient.java`
 
 - `complete(model, messages, sessionKey, listener, cancelled)` — opens the TLS socket, sends the request, parses SSE, returns `Result`.
-- `buildBody()` — OpenAI-style body with `<env>`, `read`/`shell` tools, `stream:true`.
+- `buildBody()` — OpenAI-style body with `<env>`, `read`/`shell` tools, `stream:true`. It does not append a second `<env>` block if the system prompt already contains both `<env>` and `Working directory:`.
 - `openSocket()` — TLS cipher/protocol/ALPN setup.
 - `sessionFor()` / `newSessionId()` — stable `ses_` IDs.
 - `ChunkedInputStream` — HTTP/1.1 de-chunking.
@@ -230,7 +230,7 @@ Those names are **test output only**, not a hardcoded list. If OpenCode adds or 
 - `fetchOpenAiCompatModelsSync()` filters zero-cost chat models and sorts by release date.
 - `executeSingleKey()` routes `providerId == "opencode"` to `callOpenCode()`.
 - `callOpenCode()`:
-  - fetches a live model if the key has none,
+  - fetches a live model if the key has none; `buildCandidateOrder()` also keeps an OpenCode key with an empty model because discovery is valid for this provider,
   - tries the selected model, then falls back across the live zero-cost catalog on `429`/`403`/`404`/`400`/`5xx`,
   - deduplicates candidates and stops on a transport error or after streaming starts,
   - maps `ChatMsg` to `AuraOpenCodeClient.Msg`,
@@ -259,7 +259,7 @@ Those names are **test output only**, not a hardcoded list. If OpenCode adds or 
 - Test mode: `client`.
 - Model: `flint-v1.1-free`.
 - Result: `client ok=true code=200` with streamed content.
-- The final client, with TLS hostname verification enabled, returned `200` and clean text (`... CLIENT_OK`). It ignores JSON `null` delta values, which `org.json.optString` would otherwise turn into literal `"null"` suffixes.
+- The final client, with TLS hostname verification enabled and the duplicate-`<env>` guard in place, returned `200` and clean text (`... CLIENT_OK`). It ignores JSON `null` delta values, which `org.json.optString` would otherwise turn into literal `"null"` suffixes.
 - The earlier raw-socket test also returned `HTTP/1.1 200 OK`; default `HttpsURLConnection` returned `429`.
 
 ### Full APK

@@ -624,7 +624,10 @@ public final class AuraAiKeyRouter {
         List<KeyEntry> cooling = new ArrayList<>();
 
         for (KeyEntry e : all) {
-            if (!e.enabled || TextUtils.isEmpty(e.apiKey) || TextUtils.isEmpty(e.model)) continue;
+            if (!e.enabled || TextUtils.isEmpty(e.apiKey)) continue;
+            // OpenCode discovers its model from the live catalog; an empty
+            // model is valid there but not for the fixed-model providers.
+            if (TextUtils.isEmpty(e.model) && !"opencode".equals(e.providerId)) continue;
             boolean tierMatch = (preferredTier == TIER_ANY) || (e.tier == TIER_ANY) || (e.tier == preferredTier);
             if (e.cooldownUntilMs > now) {
                 cooling.add(e);

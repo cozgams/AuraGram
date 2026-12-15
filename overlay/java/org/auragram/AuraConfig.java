@@ -61,6 +61,11 @@ public final class AuraConfig {
     public static final String KEY_MINIAPP_MUTE_AUDIO = "miniapp_mute_audio";
     public static final String KEY_LAST_AUTO_CLEAN_MS = "last_auto_clean_ms";
     public static final String KEY_TOTAL_CLEANED_BYTES = "total_cleaned_bytes";
+    public static final String KEY_CUSTOM_API_ID = "custom_api_id";
+    public static final String KEY_CUSTOM_API_HASH = "custom_api_hash";
+    public static final String KEY_CUSTOM_DC_ID = "custom_dc_id";
+    public static final String KEY_CUSTOM_DC_IP = "custom_dc_ip";
+    public static final String KEY_CUSTOM_DC_PORT = "custom_dc_port";
 
     private static volatile SharedPreferences prefs;
 
@@ -115,6 +120,11 @@ public final class AuraConfig {
     public static volatile int miniAppPlatformMode = 0; // 0=Android, 1=iOS, 2=Desktop, 3=Web
     public static volatile boolean miniAppBackgroundKeepAlive = true;
     public static volatile boolean miniAppMuteAudio = false;
+    public static volatile int customApiId = 0;
+    public static volatile String customApiHash = "";
+    public static volatile int customDcId = 0;
+    public static volatile String customDcIp = "";
+    public static volatile int customDcPort = 443;
 
     private static volatile boolean loaded = false;
 
@@ -191,7 +201,53 @@ public final class AuraConfig {
         miniAppPlatformMode = p.getInt(KEY_MINIAPP_PLATFORM_MODE, 0);
         miniAppBackgroundKeepAlive = p.getBoolean(KEY_MINIAPP_BG_KEEP_ALIVE, true);
         miniAppMuteAudio = p.getBoolean(KEY_MINIAPP_MUTE_AUDIO, false);
+        customApiId = p.getInt(KEY_CUSTOM_API_ID, 0);
+        customApiHash = p.getString(KEY_CUSTOM_API_HASH, "");
+        customDcId = p.getInt(KEY_CUSTOM_DC_ID, 0);
+        customDcIp = p.getString(KEY_CUSTOM_DC_IP, "");
+        customDcPort = p.getInt(KEY_CUSTOM_DC_PORT, 443);
+        applyCustomApiToBuildVars();
         loaded = true;
+    }
+
+    public static void applyCustomApiToBuildVars() {
+        try {
+            if (customApiId > 0 && customApiHash != null && customApiHash.trim().length() == 32) {
+                org.telegram.messenger.BuildVars.APP_ID = customApiId;
+                org.telegram.messenger.BuildVars.APP_HASH = customApiHash.trim();
+            } else {
+                org.telegram.messenger.BuildVars.APP_ID = org.telegram.messenger.BuildConfig.AURAGRAM_API_ID;
+                org.telegram.messenger.BuildVars.APP_HASH = org.telegram.messenger.BuildConfig.AURAGRAM_API_HASH;
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
+    public static void setCustomApi(Context ctx, int apiId, String apiHash) {
+        customApiId = Math.max(0, apiId);
+        customApiHash = apiHash != null ? apiHash.trim() : "";
+        SharedPreferences p = getPrefs(ctx);
+        if (p != null) {
+            p.edit()
+                    .putInt(KEY_CUSTOM_API_ID, customApiId)
+                    .putString(KEY_CUSTOM_API_HASH, customApiHash)
+                    .apply();
+        }
+        applyCustomApiToBuildVars();
+    }
+
+    public static void setCustomBackendDc(Context ctx, int dcId, String ip, int port) {
+        customDcId = Math.max(0, dcId);
+        customDcIp = ip != null ? ip.trim() : "";
+        customDcPort = port > 0 ? port : 443;
+        SharedPreferences p = getPrefs(ctx);
+        if (p != null) {
+            p.edit()
+                    .putInt(KEY_CUSTOM_DC_ID, customDcId)
+                    .putString(KEY_CUSTOM_DC_IP, customDcIp)
+                    .putInt(KEY_CUSTOM_DC_PORT, customDcPort)
+                    .apply();
+        }
     }
 
     public static void ensureLoaded() {

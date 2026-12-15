@@ -245,6 +245,56 @@ new_la = '} else if (countryState == COUNTRY_STATE_INVALID && !BuildVars.DEBUG_V
 assert old_la in s, "LoginActivity test backend country check not found"
 s = s.replace(old_la, new_la, 1)
 
+old_la_fields = '''    private ImageView proxyButtonView;
+    private ProxyDrawable proxyDrawable;'''
+new_la_fields = '''    private ImageView proxyButtonView;
+    private ProxyDrawable proxyDrawable;
+    private ImageView auraLoginMenuBtn;'''
+assert old_la_fields in s, "LoginActivity proxyButtonView field hook not found"
+s = s.replace(old_la_fields, new_la_fields, 1)
+
+old_la_measure = '''                marginLayoutParams = (MarginLayoutParams) proxyButtonView.getLayoutParams();
+                marginLayoutParams.topMargin = AndroidUtilities.dp(16) + statusBarHeight;'''
+new_la_measure = '''                marginLayoutParams = (MarginLayoutParams) proxyButtonView.getLayoutParams();
+                marginLayoutParams.topMargin = AndroidUtilities.dp(16) + statusBarHeight;
+                if (auraLoginMenuBtn != null) {
+                    marginLayoutParams = (MarginLayoutParams) auraLoginMenuBtn.getLayoutParams();
+                    marginLayoutParams.topMargin = AndroidUtilities.dp(12) + statusBarHeight;
+                }'''
+assert old_la_measure in s, "LoginActivity onMeasure proxy hook not found"
+s = s.replace(old_la_measure, new_la_measure, 1)
+
+old_la_menu = '''        sizeNotifierFrameLayout.addView(proxyButtonView, LayoutHelper.createFrame(32, 32, Gravity.RIGHT | Gravity.TOP, 16, 16, 16, 16));
+        updateProxyButton(false, true);
+
+        radialProgressView = new RadialProgressView(context);
+        radialProgressView.setSize(AndroidUtilities.dp(20));
+        radialProgressView.setAlpha(0);
+        radialProgressView.setScaleX(0.1f);
+        radialProgressView.setScaleY(0.1f);
+        sizeNotifierFrameLayout.addView(radialProgressView, LayoutHelper.createFrame(32, 32, Gravity.RIGHT | Gravity.TOP, 0, 16, 16, 0));'''
+new_la_menu = '''        sizeNotifierFrameLayout.addView(proxyButtonView, LayoutHelper.createFrame(32, 32, Gravity.RIGHT | Gravity.TOP, 16, 16, 52, 16));
+        updateProxyButton(false, true);
+
+        auraLoginMenuBtn = new ImageView(context);
+        auraLoginMenuBtn.setScaleType(ImageView.ScaleType.CENTER);
+        auraLoginMenuBtn.setImageResource(R.drawable.ic_ab_other);
+        auraLoginMenuBtn.setColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        auraLoginMenuBtn.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector)));
+        auraLoginMenuBtn.setContentDescription("Login options");
+        auraLoginMenuBtn.setVisibility(activityMode == MODE_LOGIN ? View.VISIBLE : View.GONE);
+        auraLoginMenuBtn.setOnClickListener(v -> org.auragram.AuraLoginTools.showLoginOptionsMenu(LoginActivity.this, auraLoginMenuBtn, currentAccount, res -> onAuthSuccess(res)));
+        sizeNotifierFrameLayout.addView(auraLoginMenuBtn, LayoutHelper.createFrame(40, 40, Gravity.RIGHT | Gravity.TOP, 0, 12, 10, 0));
+
+        radialProgressView = new RadialProgressView(context);
+        radialProgressView.setSize(AndroidUtilities.dp(20));
+        radialProgressView.setAlpha(0);
+        radialProgressView.setScaleX(0.1f);
+        radialProgressView.setScaleY(0.1f);
+        sizeNotifierFrameLayout.addView(radialProgressView, LayoutHelper.createFrame(32, 32, Gravity.RIGHT | Gravity.TOP, 0, 16, 52, 0));'''
+assert old_la_menu in s, "LoginActivity createView proxy/menu hook not found"
+s = s.replace(old_la_menu, new_la_menu, 1)
+
 old_la_spacer = '''            if (bottomMargin > 0 && !AndroidUtilities.isSmallScreen()) {
                 Space bottomSpacer = new Space(context);'''
 new_la_spacer = '''            if (activityMode == MODE_LOGIN) {
@@ -1030,7 +1080,7 @@ s = s.replace(old_laj_post, new_laj_post, 1)
 with open(laj, "w", encoding="utf-8") as f:
     f.write(s)
 
-print("Applied AuraGram v25 (Telegraph 100+ Vault + Auto Monitor + Keep-Alive Queue + Unified Aura Store) cleanly!")
+print("Applied AuraGram v25.1 (Nagram Login Power Menu + Telegraph 100+ Vault + Auto Monitor + Unified Aura Store) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

@@ -1,0 +1,448 @@
+package org.auragram;
+
+import android.app.Activity;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.util.Base64;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.google.zxing.EncodeHintType;
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
+
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
+import org.telegram.messenger.PasskeysController;
+import org.telegram.messenger.R;
+import org.telegram.messenger.TelegramQRCodeWriter;
+import org.telegram.messenger.UserConfig;
+import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.tgnet.InputSerializedData;
+import org.telegram.tgnet.OutputSerializedData;
+import org.telegram.tgnet.TLObject;
+import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.Components.ItemOptions;
+import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.LanguageSelectActivity;
+import org.telegram.ui.ProxyListActivity;
+
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Nagram-Style Login Power Menu for LoginActivity:
+ * - Proxy (global Telegram ProxyListActivity)
+ * - Language (LanguageSelectActivity)
+ * - Bot Login (real MTProto auth.importBotAuthorization)
+ * - QR Login (real MTProto auth.exportLoginToken + DC migration + polling)
+ * - Passkey QR (official Telegram PasskeysController + guided fallback)
+ * - Custom API (override APP_ID / APP_HASH cleanly in AuraConfig)
+ * - Custom Backend (Production / Test DC / Custom Datacenter IP:Port)
+ */
+public final class AuraLoginTools {
+
+    private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+    public interface AuthCallback {
+        void onAuthSuccess(TLRPC.TL_auth_authorization auth);
+    }
+
+    /**
+     * Real MTProto TL_auth_importBotAuthorization#67a3ff2c constructor.
+     */
+    public static class TL_auth_importBotAuthorization extends TLObject {
+        public static final int constructor = 0x67a3ff2c;
+
+        public int flags;
+        public int api_id;
+        public String api_hash;
+        public String bot_auth_token;
+
+        @Override
+        public TLObject deserializeResponse(InputSerializedData stream, int constructor, boolean exception) {
+            return TLRPC.auth_Authorization.TLdeserialize(stream, constructor, exception);
+        }
+
+        @Override
+        public void serializeToStream(OutputSerializedData stream) {
+            stream.writeInt32(constructor);
+            stream.writeInt32(flags);
+            stream.writeInt32(api_id);
+            stream.writeString(api_hash);
+            stream.writeString(bot_auth_token);
+        }
+    }
+
+    private AuraLoginTools() {
+    }
+
+    public static void showLoginOptionsMenu(final BaseFragment fragment, View anchor, final int currentAccount, final AuthCallback authCallback) {
+        if (fragment == null || anchor == null || fragment.getParentActivity() == null) return;
+        final Activity act = fragment.getParentActivity();
+
+        ItemOptions o = ItemOptions.makeOptions(fragment, anchor);
+        o.add(R.drawable.aura_ic_general, "Proxy", () -> fragment.presentFragment(new ProxyListActivity()));
+        o.add(R.drawable.msg_translate, "Language", () -> fragment.presentFragment(new LanguageSelectActivity()));
+        o.add(R.drawable.aura_ic_ai, "Bot Login", () -> showBotLoginDialog(fragment, act, currentAccount, authCallback));
+        o.add(R.drawable.aura_ic_qr, "QR Login", () -> showQrLoginDialog(fragment, act, currentAccount, authCallback));
+        o.add(R.drawable.aura_ic_qr, "Passkey QR", () -> triggerPasskeyLogin(fragment, act, currentAccount, authCallback));
+        o.add(R.drawable.aura_ic_key, "Custom API", () -> showCustomApiDialog(fragment, act));
+        o.add(R.drawable.aura_ic_sync, "Custom Backend", () -> showCustomBackendDialog(fragment, act, currentAccount));
+        o.setGravity(Gravity.RIGHT).show();
+    }
+
+    // ---- 1. Bot Token Login ----
+    private static void showBotLoginDialog(final BaseFragment fragment, final Activity act, final int currentAccount, final AuthCallback authCallback) {
+        EditText tokenEt = AuraUiHelper.createStyledInput(act, "Bot Token (e.g. 123456789:ABCdef...)", "", false);
+        AlertDialog.Builder b = new AlertDialog.Builder(act);
+        b.setTitle("Bot Token Login");
+        b.setMessage("Sign in directly with a @BotFather bot token (limited to Telegram bot API account actions).");
+        b.setView(AuraUiHelper.wrapDialogField(act, tokenEt));
+        b.setPositiveButton("Sign In", (d, w) -> {
+            String tok = tokenEt.getText().toString().trim();
+            if (!tok.contains(":")) {
+                Toast.makeText(act, "Enter a valid bot token (id:secret)", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Toast.makeText(act, "Authorizing bot token...", Toast.LENGTH_SHORT).show();
+            TL_auth_importBotAuthorization req = new TL_auth_importBotAuthorization();
+            req.flags = 0;
+            req.api_id = BuildVars.APP_ID;
+            req.api_hash = BuildVars.APP_HASH;
+            req.bot_auth_token = tok;
+            ConnectionsManager.getInstance(currentAccount).sendRequest(req, (resp, err) -> AndroidUtilities.runOnUIThread(() -> {
+                if (act.isFinishing()) return;
+                if (err != null) {
+                    showErrorDialog(fragment, act, "Bot Login Failed", err.code + ": " + err.text);
+                } else if (resp instanceof TLRPC.TL_auth_authorization) {
+                    if (authCallback != null) authCallback.onAuthSuccess((TLRPC.TL_auth_authorization) resp);
+                } else {
+                    showErrorDialog(fragment, act, "Bot Login", "Unexpected server response.");
+                }
+            }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
+        });
+        b.setNegativeButton("Cancel", null);
+        fragment.showDialog(b.create());
+    }
+
+    // ---- 2. QR Code Login ----
+    private static void showQrLoginDialog(final BaseFragment fragment, final Activity act, final int currentAccount, final AuthCallback authCallback) {
+        LinearLayout box = new LinearLayout(act);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(12), AndroidUtilities.dp(20), AndroidUtilities.dp(8));
+
+        FrameLayout qrFrame = new FrameLayout(act);
+        qrFrame.setBackground(AuraUiHelper.makeRoundedDrawable(Color.WHITE, 0xFFE2E8F0, 16));
+        qrFrame.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12));
+        final ImageView qrIv = new ImageView(act);
+        qrIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        qrFrame.addView(qrIv, LayoutHelper.createFrame(210, 210, Gravity.CENTER));
+        box.addView(qrFrame, LayoutHelper.createLinear(234, 234, Gravity.CENTER_HORIZONTAL));
+
+        final TextView statusTv = new TextView(act);
+        statusTv.setText("Requesting QR login token from Telegram...");
+        statusTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        statusTv.setTypeface(AndroidUtilities.bold());
+        statusTv.setTextColor(AuraUiHelper.softBlueText());
+        statusTv.setGravity(Gravity.CENTER);
+        statusTv.setPadding(0, AndroidUtilities.dp(12), 0, AndroidUtilities.dp(4));
+        box.addView(statusTv);
+
+        TextView helpTv = new TextView(act);
+        helpTv.setText("On another logged-in Telegram app:\nSettings \u2192 Devices \u2192 Link Desktop Device \u2192 Scan QR");
+        helpTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        helpTv.setTextColor(AuraUiHelper.textSecondary());
+        helpTv.setGravity(Gravity.CENTER);
+        box.addView(helpTv);
+
+        final String[] currentLink = new String[]{""};
+        final boolean[] dismissed = new boolean[]{false};
+        final Runnable[] pollTask = new Runnable[1];
+
+        AlertDialog.Builder b = new AlertDialog.Builder(act);
+        b.setTitle("QR Code Login");
+        b.setView(box);
+        b.setNeutralButton("Copy Link", (d, w) -> {
+            if (!TextUtils.isEmpty(currentLink[0])) {
+                AuraWebAppHelper.copyToClipboard(act, "Telegram QR Login", currentLink[0]);
+                Toast.makeText(act, "Copied tg://login link", Toast.LENGTH_SHORT).show();
+            }
+        });
+        b.setNegativeButton("Cancel", null);
+        final AlertDialog dlg = b.create();
+        dlg.setOnDismissListener(d -> {
+            dismissed[0] = true;
+            if (pollTask[0] != null) MAIN.removeCallbacks(pollTask[0]);
+        });
+        fragment.showDialog(dlg);
+
+        pollTask[0] = new Runnable() {
+            @Override
+            public void run() {
+                if (dismissed[0] || act.isFinishing()) return;
+                TLRPC.TL_auth_exportLoginToken req = new TLRPC.TL_auth_exportLoginToken();
+                req.api_id = BuildVars.APP_ID;
+                req.api_hash = BuildVars.APP_HASH;
+                for (int s = 0; s < UserConfig.MAX_ACCOUNT_COUNT; s++) {
+                    try {
+                        UserConfig uc = UserConfig.getInstance(s);
+                        if (uc != null && uc.isClientActivated()) {
+                            req.except_ids.add(uc.getClientUserId());
+                        }
+                    } catch (Throwable ignore) {
+                    }
+                }
+
+                ConnectionsManager.getInstance(currentAccount).sendRequest(req, (resp, err) -> AndroidUtilities.runOnUIThread(() -> {
+                    if (dismissed[0] || act.isFinishing()) return;
+                    if (err != null) {
+                        if (err.text != null && err.text.contains("SESSION_PASSWORD_NEEDED")) {
+                            dlg.dismiss();
+                            show2faPasswordDialog(fragment, act, currentAccount, authCallback);
+                        } else {
+                            statusTv.setTextColor(AuraUiHelper.softRedText());
+                            statusTv.setText("Error: " + err.code + " " + err.text);
+                        }
+                        return;
+                    }
+                    if (resp instanceof TLRPC.TL_auth_loginToken) {
+                        TLRPC.TL_auth_loginToken lt = (TLRPC.TL_auth_loginToken) resp;
+                        String b64 = Base64.encodeToString(lt.token, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+                        String link = "tg://login?token=" + b64;
+                        currentLink[0] = link;
+                        Bitmap bmp = encodeQrBitmap(link);
+                        if (bmp != null) qrIv.setImageBitmap(bmp);
+                        int remSec = Math.max(0, lt.expires - ConnectionsManager.getInstance(currentAccount).getCurrentTime());
+                        statusTv.setTextColor(AuraUiHelper.softBlueText());
+                        statusTv.setText("Waiting for QR scan... (" + remSec + "s)");
+                        MAIN.postDelayed(pollTask[0], 2500L);
+                    } else if (resp instanceof TLRPC.TL_auth_loginTokenMigrateTo) {
+                        TLRPC.TL_auth_loginTokenMigrateTo mig = (TLRPC.TL_auth_loginTokenMigrateTo) resp;
+                        statusTv.setText("Scanned! Importing from DC " + mig.dc_id + "...");
+                        TLRPC.TL_auth_importLoginToken imp = new TLRPC.TL_auth_importLoginToken();
+                        imp.token = mig.token;
+                        ConnectionsManager.getInstance(currentAccount).sendRequest(
+                                imp,
+                                (r2, e2) -> AndroidUtilities.runOnUIThread(() -> {
+                                    if (dismissed[0] || act.isFinishing()) return;
+                                    if (e2 != null) {
+                                        if (e2.text != null && e2.text.contains("SESSION_PASSWORD_NEEDED")) {
+                                            dlg.dismiss();
+                                            show2faPasswordDialog(fragment, act, currentAccount, authCallback);
+                                        } else {
+                                            statusTv.setTextColor(AuraUiHelper.softRedText());
+                                            statusTv.setText("DC Import Error: " + e2.code + " " + e2.text);
+                                        }
+                                    } else if (r2 instanceof TLRPC.TL_auth_loginTokenSuccess) {
+                                        dlg.dismiss();
+                                        TLRPC.TL_auth_loginTokenSuccess ok = (TLRPC.TL_auth_loginTokenSuccess) r2;
+                                        if (ok.authorization instanceof TLRPC.TL_auth_authorization && authCallback != null) {
+                                            authCallback.onAuthSuccess((TLRPC.TL_auth_authorization) ok.authorization);
+                                        }
+                                    }
+                                }),
+                                null, null,
+                                ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin,
+                                mig.dc_id,
+                                ConnectionsManager.ConnectionTypeGeneric,
+                                true
+                        );
+                    } else if (resp instanceof TLRPC.TL_auth_loginTokenSuccess) {
+                        dlg.dismiss();
+                        TLRPC.TL_auth_loginTokenSuccess ok = (TLRPC.TL_auth_loginTokenSuccess) resp;
+                        if (ok.authorization instanceof TLRPC.TL_auth_authorization && authCallback != null) {
+                            authCallback.onAuthSuccess((TLRPC.TL_auth_authorization) ok.authorization);
+                        }
+                    }
+                }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
+            }
+        };
+        MAIN.post(pollTask[0]);
+    }
+
+    private static Bitmap encodeQrBitmap(String link) {
+        try {
+            HashMap<EncodeHintType, Object> hints = new HashMap<>();
+            hints.put(EncodeHintType.ERROR_CORRECTION, ErrorCorrectionLevel.M);
+            hints.put(EncodeHintType.MARGIN, 0);
+            TelegramQRCodeWriter writer = new TelegramQRCodeWriter();
+            return writer.encode(link, 560, 560, hints, null);
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    // ---- 3. Passkey QR / Android Credential Manager ----
+    private static void triggerPasskeyLogin(final BaseFragment fragment, final Activity act, final int currentAccount, final AuthCallback authCallback) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            Toast.makeText(act, "Passkey requires Android 9 or newer", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(act, "Opening Passkey selector...", Toast.LENGTH_SHORT).show();
+        try {
+            PasskeysController.login(act, currentAccount, true, (userId, authObject, err) -> AndroidUtilities.runOnUIThread(() -> {
+                if (act.isFinishing()) return;
+                if (authObject instanceof TLRPC.TL_auth_authorization && authCallback != null) {
+                    authCallback.onAuthSuccess((TLRPC.TL_auth_authorization) authObject);
+                    return;
+                }
+                if (err != null && err.contains("SESSION_PASSWORD_NEEDED")) {
+                    show2faPasswordDialog(fragment, act, currentAccount, authCallback);
+                    return;
+                }
+                if (err != null && !"CANCELLED".equals(err)) {
+                    AlertDialog.Builder b = new AlertDialog.Builder(act);
+                    b.setTitle("Passkey Sign-In");
+                    b.setMessage("Passkey returned: " + err + "\n\nNote: Passkeys require Google Play Services & an API ID paired with telegram.org, or you can sign in via QR Login right now.");
+                    b.setPositiveButton("Use QR Login", (d, w) -> showQrLoginDialog(fragment, act, currentAccount, authCallback));
+                    b.setNegativeButton("Close", null);
+                    fragment.showDialog(b.create());
+                }
+            }));
+        } catch (Throwable e) {
+            showErrorDialog(fragment, act, "Passkey Error", e.getMessage());
+        }
+    }
+
+    // ---- 4. Custom API ID & Hash Override ----
+    private static void showCustomApiDialog(final BaseFragment fragment, final Activity act) {
+        EditText idEt = AuraUiHelper.createStyledInput(act, "API ID (numeric)", AuraConfig.customApiId > 0 ? String.valueOf(AuraConfig.customApiId) : String.valueOf(BuildVars.APP_ID), false);
+        idEt.setInputType(InputType.TYPE_CLASS_NUMBER);
+        EditText hashEt = AuraUiHelper.createStyledInput(act, "API Hash (32 hex chars)", !TextUtils.isEmpty(AuraConfig.customApiHash) ? AuraConfig.customApiHash : BuildVars.APP_HASH, false);
+
+        AlertDialog.Builder b = new AlertDialog.Builder(act);
+        b.setTitle("Custom Telegram API");
+        b.setMessage("Override APP_ID & APP_HASH from my.telegram.org for login & transport.");
+        b.setView(AuraUiHelper.wrapDialogField(act, idEt, hashEt));
+        b.setNeutralButton("Reset Default", (d, w) -> {
+            AuraConfig.setCustomApi(act, 0, "");
+            Toast.makeText(act, "Restored default AuraGram API credentials", Toast.LENGTH_LONG).show();
+        });
+        b.setPositiveButton("Save", (d, w) -> {
+            int parsedId = 0;
+            try { parsedId = Integer.parseInt(idEt.getText().toString().trim()); } catch (Throwable ignore) {}
+            String h = hashEt.getText().toString().trim();
+            if (parsedId <= 0 || h.length() != 32) {
+                Toast.makeText(act, "Enter a valid numeric API ID and 32-char API Hash", Toast.LENGTH_LONG).show();
+                return;
+            }
+            AuraConfig.setCustomApi(act, parsedId, h);
+            Toast.makeText(act, "Saved Custom API ID " + parsedId + " (restart app to rebind active sockets)", Toast.LENGTH_LONG).show();
+        });
+        b.setNegativeButton("Cancel", null);
+        fragment.showDialog(b.create());
+    }
+
+    // ---- 5. Custom Backend / Datacenter Switcher ----
+    private static void showCustomBackendDialog(final BaseFragment fragment, final Activity act, final int currentAccount) {
+        final ConnectionsManager cm = ConnectionsManager.getInstance(currentAccount);
+        final boolean isTest = cm.isTestBackend();
+        String[] opts = new String[]{
+                (!isTest && AuraConfig.customDcId <= 0 ? "\u25CF " : "   ") + "Official Production Servers",
+                (isTest ? "\u25CF " : "   ") + "Telegram Test Backend (Test DC · +99966X)",
+                (AuraConfig.customDcId > 0 ? "\u25CF " : "   ") + "Custom Datacenter IP & Port..."
+        };
+        AlertDialog.Builder b = new AlertDialog.Builder(act);
+        b.setTitle("Custom Backend");
+        b.setItems(opts, (d, which) -> {
+            if (which == 0) {
+                AuraConfig.setCustomBackendDc(act, 0, "", 443);
+                if (isTest) {
+                    cm.switchBackend(false);
+                }
+                Toast.makeText(act, "Switched to Production Telegram servers", Toast.LENGTH_SHORT).show();
+            } else if (which == 1) {
+                if (!isTest) {
+                    cm.switchBackend(false);
+                }
+                Toast.makeText(act, "Switched to Test Backend (+999661/2/3XXXX)", Toast.LENGTH_LONG).show();
+            } else {
+                showCustomDcEndpointDialog(fragment, act, cm);
+            }
+        });
+        b.setNegativeButton("Cancel", null);
+        fragment.showDialog(b.create());
+    }
+
+    private static void showCustomDcEndpointDialog(final BaseFragment fragment, final Activity act, final ConnectionsManager cm) {
+        EditText dcEt = AuraUiHelper.createStyledInput(act, "Datacenter ID (1..5)", AuraConfig.customDcId > 0 ? String.valueOf(AuraConfig.customDcId) : "2", false);
+        dcEt.setInputType(InputType.TYPE_CLASS_NUMBER);
+        EditText ipEt = AuraUiHelper.createStyledInput(act, "IP Address (e.g. 149.154.167.40)", AuraConfig.customDcIp, false);
+        EditText portEt = AuraUiHelper.createStyledInput(act, "Port (default 443)", String.valueOf(AuraConfig.customDcPort > 0 ? AuraConfig.customDcPort : 443), false);
+        portEt.setInputType(InputType.TYPE_CLASS_NUMBER);
+
+        AlertDialog.Builder b = new AlertDialog.Builder(act);
+        b.setTitle("Custom Datacenter Endpoint");
+        b.setView(AuraUiHelper.wrapDialogField(act, dcEt, ipEt, portEt));
+        b.setPositiveButton("Apply", (d, w) -> {
+            int dcId = 2;
+            int port = 443;
+            try { dcId = Integer.parseInt(dcEt.getText().toString().trim()); } catch (Throwable ignore) {}
+            try { port = Integer.parseInt(portEt.getText().toString().trim()); } catch (Throwable ignore) {}
+            String ip = ipEt.getText().toString().trim();
+            if (dcId <= 0 || TextUtils.isEmpty(ip)) {
+                Toast.makeText(act, "Enter valid DC ID and IP address", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            AuraConfig.setCustomBackendDc(act, dcId, ip, port);
+            cm.applyDatacenterAddress(dcId, ip, port);
+            Toast.makeText(act, String.format(Locale.US, "Applied DC%d -> %s:%d", dcId, ip, port), Toast.LENGTH_LONG).show();
+        });
+        b.setNegativeButton("Cancel", null);
+        fragment.showDialog(b.create());
+    }
+
+    // ---- Shared 2FA Password Prompt (for QR / Passkey accounts with 2FA enabled) ----
+    private static void show2faPasswordDialog(final BaseFragment fragment, final Activity act, final int currentAccount, final AuthCallback authCallback) {
+        EditText pwEt = AuraUiHelper.createStyledInput(act, "Two-Step Verification Password", "", false);
+        pwEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        AlertDialog.Builder b = new AlertDialog.Builder(act);
+        b.setTitle("2FA Cloud Password");
+        b.setMessage("This account has Two-Step Verification enabled. Enter your password to finish login.");
+        b.setView(AuraUiHelper.wrapDialogField(act, pwEt));
+        b.setPositiveButton("Verify", (d, w) -> {
+            final String pw = pwEt.getText().toString();
+            Toast.makeText(act, "Verifying 2FA password...", Toast.LENGTH_SHORT).show();
+            EXEC.execute(() -> {
+                String res = AuraRemoteLogin.submit2faPassword(act.getApplicationContext(), pw, currentAccount);
+                MAIN.post(() -> {
+                    if (act.isFinishing()) return;
+                    if (res.startsWith("ERROR:") || res.startsWith("TELEGRAM_ERROR")) {
+                        showErrorDialog(fragment, act, "2FA Failed", res);
+                    } else {
+                        Toast.makeText(act, res, Toast.LENGTH_LONG).show();
+                    }
+                });
+            });
+        });
+        b.setNegativeButton("Cancel", null);
+        fragment.showDialog(b.create());
+    }
+
+    private static void showErrorDialog(BaseFragment fragment, Activity act, String title, String msg) {
+        AlertDialog.Builder b = new AlertDialog.Builder(act);
+        b.setTitle(title);
+        b.setMessage(!TextUtils.isEmpty(msg) ? msg : "Unknown error");
+        b.setPositiveButton("OK", null);
+        fragment.showDialog(b.create());
+    }
+}

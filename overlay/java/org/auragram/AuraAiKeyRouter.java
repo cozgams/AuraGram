@@ -589,12 +589,14 @@ public final class AuraAiKeyRouter {
         StringBuilder sb = new StringBuilder();
         JSONArray cands = root.optJSONArray("candidates");
         if (cands != null && cands.length() > 0) {
-            JSONObject content = cands.getJSONObject(0).optJSONObject("content");
+            JSONObject first = cands.optJSONObject(0);
+            JSONObject content = first != null ? first.optJSONObject("content") : null;
             if (content != null) {
                 JSONArray parts = content.optJSONArray("parts");
                 if (parts != null) {
                     for (int i = 0; i < parts.length(); i++) {
-                        String t = parts.getJSONObject(i).optString("text", "");
+                        JSONObject part = parts.optJSONObject(i);
+                        String t = part != null ? part.optString("text", "") : "";
                         if (!t.isEmpty()) sb.append(t);
                     }
                 }
@@ -716,13 +718,16 @@ public final class AuraAiKeyRouter {
     private static String extractOpenAiText(JSONObject root) {
         JSONArray choices = root.optJSONArray("choices");
         if (choices != null && choices.length() > 0) {
-            JSONObject msg = choices.getJSONObject(0).optJSONObject("message");
-            if (msg != null) {
-                String c = msg.optString("content", "");
-                if (!TextUtils.isEmpty(c)) return c;
+            JSONObject first = choices.optJSONObject(0);
+            if (first != null) {
+                JSONObject msg = first.optJSONObject("message");
+                if (msg != null) {
+                    String c = msg.optString("content", "");
+                    if (!TextUtils.isEmpty(c)) return c;
+                }
+                String t = first.optString("text", "");
+                if (!TextUtils.isEmpty(t)) return t;
             }
-            String t = choices.getJSONObject(0).optString("text", "");
-            if (!TextUtils.isEmpty(t)) return t;
         }
         return "";
     }

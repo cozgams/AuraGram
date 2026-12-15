@@ -683,12 +683,12 @@ public final class AuraVaultManager {
         File oldPrefs = new File(profileDir, "prefs_old");
         deleteRecursive(oldFiles);
         deleteRecursive(oldPrefs);
-        if (dstFiles.exists()) dstFiles.renameTo(oldFiles);
-        if (dstPrefs.exists()) dstPrefs.renameTo(oldPrefs);
-        tmpFiles.renameTo(dstFiles);
-        tmpPrefs.renameTo(dstPrefs);
-        deleteRecursive(oldFiles);
-        deleteRecursive(oldPrefs);
+        if (dstFiles.exists()) moveFileOrDir(dstFiles, oldFiles);
+        if (dstPrefs.exists()) moveFileOrDir(dstPrefs, oldPrefs);
+        moveFileOrDir(tmpFiles, dstFiles);
+        moveFileOrDir(tmpPrefs, dstPrefs);
+        if (dstFiles.exists()) deleteRecursive(oldFiles);
+        if (dstPrefs.exists()) deleteRecursive(oldPrefs);
 
         // 3. Move isolated per-account media cache atomically (same mount = instant <1 ms)
         File liveCache = AuraCacheManager.getSlotCacheRoot(ctx, slot);
@@ -1079,8 +1079,8 @@ public final class AuraVaultManager {
      */
     public static synchronized int importVaultBackup(Context ctx, File zipFile) {
         if (ctx == null || zipFile == null || !zipFile.exists()) return 0;
+        File tmpDir = new File(getVaultRoot(ctx), "restore_tmp_" + System.currentTimeMillis());
         try {
-            File tmpDir = new File(getVaultRoot(ctx), "restore_tmp_" + System.currentTimeMillis());
             tmpDir.mkdirs();
             String canonicalTmp = tmpDir.getCanonicalPath();
             try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(zipFile)))) {
@@ -1116,6 +1116,7 @@ public final class AuraVaultManager {
                         AccountRecord rec = AccountRecord.fromJson(item);
                         if (TextUtils.isEmpty(rec.id)) continue;
                         if (findById(current, rec.id) != null) continue;
+                        if (rec.userId > 0 && findByUserIdOrSlot(current, rec.userId, -1) != null) continue;
                         File srcProfile = new File(new File(tmpDir, PROFILES_DIR_NAME), rec.id);
                         if (!srcProfile.exists()) continue;
                         rec.activeSlot = -1; // Always import safely as sleeping (0 MB RAM)
@@ -1130,11 +1131,12 @@ public final class AuraVaultManager {
                     }
                 }
             }
-            deleteRecursive(tmpDir);
             return restoredCount;
         } catch (Exception e) {
             FileLog.e(e);
             return 0;
+        } finally {
+            deleteRecursive(tmpDir);
         }
     }
 

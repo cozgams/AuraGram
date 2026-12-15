@@ -171,7 +171,7 @@ public final class AuraMcpClient {
                 JSONObject initParams = new JSONObject();
                 initParams.put("protocolVersion", "2024-11-05");
                 initParams.put("capabilities", new JSONObject());
-                initParams.put("clientInfo", new JSONObject().put("name", "AuraGram").put("version", "22.0"));
+                initParams.put("clientInfo", new JSONObject().put("name", "AuraGram").put("version", "24.0"));
                 String sessionId = sendRpcGetSession(server, "initialize", initParams);
 
                 // 2. tools/list
@@ -237,7 +237,7 @@ public final class AuraMcpClient {
                 JSONObject initParams = new JSONObject();
                 initParams.put("protocolVersion", "2024-11-05");
                 initParams.put("capabilities", new JSONObject());
-                initParams.put("clientInfo", new JSONObject().put("name", "AuraGram").put("version", "20.0"));
+                initParams.put("clientInfo", new JSONObject().put("name", "AuraGram").put("version", "24.0"));
                 sessionId = sendRpcGetSession(target, "initialize", initParams);
             } catch (Throwable ignore) {
             }
@@ -324,12 +324,23 @@ public final class AuraMcpClient {
             if (trimmed.startsWith("{")) {
                 return new JSONObject(trimmed);
             }
+            JSONObject lastJson = null;
             for (String line : trimmed.split("\n")) {
                 if (line.startsWith("data:")) {
                     String d = line.substring(5).trim();
-                    if (d.startsWith("{")) return new JSONObject(d);
+                    if (d.startsWith("{")) {
+                        try {
+                            JSONObject obj = new JSONObject(d);
+                            lastJson = obj;
+                            if (obj.has("result") || obj.has("error")) {
+                                return obj;
+                            }
+                        } catch (Throwable ignore) {
+                        }
+                    }
                 }
             }
+            if (lastJson != null) return lastJson;
             throw new Exception("Invalid MCP response");
         } finally {
             conn.disconnect();

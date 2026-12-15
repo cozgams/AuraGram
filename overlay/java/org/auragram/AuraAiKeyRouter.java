@@ -763,6 +763,10 @@ public final class AuraAiKeyRouter {
             CallOutcome out = executeSingleKey(key, messages, stream, streamListener, cancelled);
             long elapsed = Math.max(1L, System.currentTimeMillis() - t0);
 
+            if (cancelled != null && cancelled.get()) {
+                return new CompletionResult(false, "", "Cancelled by user.", key.displayName(), key.model, elapsed, 0);
+            }
+
             if (out.ok) {
                 updateKeyHealth(ctx, key.id, elapsed, "OK · " + elapsed + " ms", 0L, true);
                 updateKeyModel(ctx, key.id, key.model);
@@ -802,9 +806,15 @@ public final class AuraAiKeyRouter {
         if (key == null) {
             return complete(ctx, messages, TIER_ANY, false, null, cancelled);
         }
+        if (cancelled != null && cancelled.get()) {
+            return new CompletionResult(false, "", "Cancelled by user.", key.displayName(), key.model, 0, 0);
+        }
         long t0 = System.currentTimeMillis();
         CallOutcome out = executeSingleKey(key, messages, false, null, cancelled);
         long elapsed = Math.max(1L, System.currentTimeMillis() - t0);
+        if (cancelled != null && cancelled.get()) {
+            return new CompletionResult(false, "", "Cancelled by user.", key.displayName(), key.model, elapsed, 0);
+        }
         if (out.ok) {
             if (!key.id.startsWith("builtin_cloudflare_")) {
                 updateKeyHealth(ctx, key.id, elapsed, "OK · " + elapsed + " ms", 0L, true);
@@ -1113,7 +1123,7 @@ public final class AuraAiKeyRouter {
                         if (jsonStr.isEmpty() || "[DONE]".equals(jsonStr)) continue;
                         try {
                             JSONObject chunkObj = new JSONObject(jsonStr);
-                            String delta = extractGeminiText(chunkObj);
+                            String delta = extractGeminiText(chunkObj, false);
                             if (!TextUtils.isEmpty(delta)) {
                                 full.append(delta);
                                 final String d = delta;
@@ -1124,6 +1134,9 @@ public final class AuraAiKeyRouter {
                         }
                     }
                 }
+                if (cancelled != null && cancelled.get()) {
+                    return new CallOutcome(false, 0, full.toString().trim(), "Cancelled by user.");
+                }
                 String res = full.toString().trim();
                 if (res.isEmpty()) {
                     return new CallOutcome(false, code, "", "Empty response from Gemini");
@@ -1131,7 +1144,7 @@ public final class AuraAiKeyRouter {
                 return new CallOutcome(true, code, res, "");
             } else {
                 String raw = readAll(conn.getInputStream());
-                String text = extractGeminiText(new JSONObject(raw)).trim();
+                String text = extractGeminiText(new JSONObject(raw), true).trim();
                 if (text.isEmpty()) {
                     return new CallOutcome(false, code, "", "Empty response from Gemini");
                 }
@@ -1142,8 +1155,9 @@ public final class AuraAiKeyRouter {
         }
     }
 
-    private static String extractGeminiText(JSONObject root) {
+    private static String extractGeminiText(JSONObject root, boolean allowThoughtFallback) {
         StringBuilder sb = new StringBuilder();
+        StringBuilder thoughtBuf = new StringBuilder();
         JSONArray cands = root.optJSONArray("candidates");
         if (cands != null && cands.length() > 0) {
             JSONObject first = cands.optJSONObject(0);
@@ -1153,13 +1167,20 @@ public final class AuraAiKeyRouter {
                 if (parts != null) {
                     for (int i = 0; i < parts.length(); i++) {
                         JSONObject part = parts.optJSONObject(i);
-                        String t = part != null ? part.optString("text", "") : "";
-                        if (!t.isEmpty()) sb.append(t);
+                        if (part == null || part.isNull("text")) continue;
+                        String t = part.optString("text", "");
+                        if (t.isEmpty()) continue;
+                        if (part.optBoolean("thought", false)) {
+                            thoughtBuf.append(t);
+                        } else {
+                            sb.append(t);
+                        }
                     }
                 }
             }
         }
-        return sb.toString();
+        if (sb.length() > 0) return sb.toString();
+        return allowThoughtFallback ? thoughtBuf.toString() : "";
     }
 
     private static CallOutcome callOpenAiCompat(KeyEntry key, List<ChatMsg> messages, boolean stream, StreamListener streamListener, AtomicBoolean cancelled) throws Exception {
@@ -1216,6 +1237,7 @@ public final class AuraAiKeyRouter {
 
             if (stream && streamListener != null) {
                 StringBuilder full = new StringBuilder();
+                StringBuilder reasoningFallback = new StringBuilder();
                 StringBuilder rawFallback = new StringBuilder();
                 boolean sawSse = false;
                 try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
@@ -1231,13 +1253,21 @@ public final class AuraAiKeyRouter {
                                 JSONArray choices = chunk.optJSONArray("choices");
                                 if (choices != null && choices.length() > 0) {
                                     JSONObject delta = choices.getJSONObject(0).optJSONObject("delta");
-                                    if (delta != null && !delta.isNull("content")) {
-                                        String content = delta.optString("content", "");
-                                        if (!content.isEmpty()) {
-                                            full.append(content);
-                                            final String d = content;
-                                            final String acc = full.toString();
-                                            MAIN.post(() -> streamListener.onDelta(d, acc));
+                                    if (delta != null) {
+                                        if (!delta.isNull("content")) {
+                                            String content = delta.optString("content", "");
+                                            if (!content.isEmpty()) {
+                                                full.append(content);
+                                                final String d = content;
+                                                final String acc = full.toString();
+                                                MAIN.post(() -> streamListener.onDelta(d, acc));
+                                            }
+                                        }
+                                        if (!delta.isNull("reasoning_content")) {
+                                            String rc = delta.optString("reasoning_content", "");
+                                            if (!rc.isEmpty()) {
+                                                reasoningFallback.append(rc);
+                                            }
                                         }
                                     }
                                 }
@@ -1248,14 +1278,23 @@ public final class AuraAiKeyRouter {
                         }
                     }
                 }
+                if (cancelled != null && cancelled.get()) {
+                    return new CallOutcome(false, 0, full.toString().trim(), "Cancelled by user.");
+                }
                 if (!sawSse && rawFallback.length() > 0) {
-                    String parsed = extractOpenAiText(new JSONObject(rawFallback.toString()));
-                    if (!parsed.isEmpty()) {
-                        MAIN.post(() -> streamListener.onDelta(parsed, parsed));
-                        return new CallOutcome(true, code, parsed.trim(), "");
+                    try {
+                        String parsed = extractOpenAiText(new JSONObject(rawFallback.toString()));
+                        if (!parsed.isEmpty()) {
+                            MAIN.post(() -> streamListener.onDelta(parsed, parsed));
+                            return new CallOutcome(true, code, parsed.trim(), "");
+                        }
+                    } catch (Throwable ignore) {
                     }
                 }
                 String res = full.toString().trim();
+                if (res.isEmpty() && reasoningFallback.length() > 0) {
+                    res = reasoningFallback.toString().trim();
+                }
                 if (res.isEmpty()) {
                     return new CallOutcome(false, code, "", "Empty streamed response");
                 }

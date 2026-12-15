@@ -153,7 +153,7 @@ public class AuraPreviewActivity extends BaseFragment {
         ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
         if (AuraConfig.miniAppBackgroundKeepAlive) {
-            AuraBackgroundService.setMiniAppActive(context, true);
+            AuraBackgroundService.setMiniAppActive(context, this, true);
         }
 
         webView.setWebViewClient(new WebViewClient() {
@@ -379,7 +379,7 @@ public class AuraPreviewActivity extends BaseFragment {
     @Override
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
-        AuraBackgroundService.setMiniAppActive(ApplicationLoader.applicationContext, false);
+        AuraBackgroundService.setMiniAppActive(ApplicationLoader.applicationContext, this, false);
         if (webView != null) {
             try {
                 webView.loadUrl("about:blank");

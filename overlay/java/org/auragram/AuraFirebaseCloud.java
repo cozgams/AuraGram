@@ -529,6 +529,7 @@ public final class AuraFirebaseCloud {
         bundle.put("customPersona", AuraAiAgent.getCustomPersona(app));
         bundle.put("aiMode", AuraAiAgent.getMode(app));
         bundle.put("fullAccess", AuraAiAgent.isFullAccess(app));
+        bundle.put("protectSecrets", AuraAiAgent.isProtectSecrets(app));
         bundle.put("maxSteps", AuraAiAgent.getMaxSteps(app));
         bundle.put("autoCompact", AuraAiAgent.isAutoCompact(app));
         bundle.put("teamMode", AuraAiTeam.getTeamMode(app));
@@ -538,9 +539,13 @@ public final class AuraFirebaseCloud {
         }
         bundle.put("miniAppBookmarks", bmArr);
 
-        // 4. Hermes Memory & Skills
-        bundle.put("memoryMd", AuraAiWorkspace.readFile(app, "memory/MEMORY.md"));
-        bundle.put("userMd", AuraAiWorkspace.readFile(app, "memory/USER.md"));
+        // 4. Hermes Memory & Skills (bounded cleanly to keep encrypted bundle under 64 KB)
+        String memMd = AuraAiWorkspace.readFile(app, "memory/MEMORY.md");
+        if (memMd.length() > 8192) memMd = memMd.substring(0, 8192);
+        String usrMd = AuraAiWorkspace.readFile(app, "memory/USER.md");
+        if (usrMd.length() > 8192) usrMd = usrMd.substring(0, 8192);
+        bundle.put("memoryMd", memMd);
+        bundle.put("userMd", usrMd);
         JSONObject skillsObj = new JSONObject();
         for (File sf : AuraAiWorkspace.listSkillFiles(app)) {
             String txt = AuraAiWorkspace.readTextRaw(sf, 4096);
@@ -643,7 +648,8 @@ public final class AuraFirebaseCloud {
         }
         if (bundle.has("customPersona")) AuraAiAgent.setCustomPersona(app, bundle.optString("customPersona", ""));
         if (bundle.has("aiMode")) AuraAiAgent.setMode(app, bundle.optInt("aiMode", 0));
-        if (bundle.has("fullAccess")) AuraAiAgent.setFullAccess(app, bundle.optBoolean("fullAccess", false));
+        if (bundle.has("fullAccess")) AuraAiAgent.setFullAccess(app, bundle.optBoolean("fullAccess", true));
+        if (bundle.has("protectSecrets")) AuraAiAgent.setProtectSecrets(app, bundle.optBoolean("protectSecrets", true));
         if (bundle.has("maxSteps")) AuraAiAgent.setMaxSteps(app, bundle.optInt("maxSteps", 8));
         if (bundle.has("autoCompact")) AuraAiAgent.setAutoCompact(app, bundle.optBoolean("autoCompact", true));
         if (bundle.has("teamMode")) AuraAiTeam.setTeamMode(app, bundle.optInt("teamMode", AuraAiTeam.TEAM_AUTO));
@@ -698,6 +704,13 @@ public final class AuraFirebaseCloud {
         payload.put("hideBlockedMessages", AuraConfig.hideBlockedMessages);
         payload.put("openArchiveOnPulldown", AuraConfig.openArchiveOnPulldown);
         payload.put("disableAutoPlayMedia", AuraConfig.disableAutoPlayMedia);
+        payload.put("autoCleanWebView", AuraConfig.autoCleanWebView);
+        payload.put("trimSleepingDb", AuraConfig.trimSleepingDb);
+        payload.put("showAiBottomTab", AuraConfig.showAiBottomTab);
+        payload.put("unlockLocalStt", AuraConfig.unlockLocalStt);
+        payload.put("allowSaveRestrictedMedia", AuraConfig.allowSaveRestrictedMedia);
+        payload.put("silenceNonContacts", AuraConfig.silenceNonContacts);
+        payload.put("miniAppPlatformMode", AuraConfig.miniAppPlatformMode);
         payload.put("miniAppBackgroundKeepAlive", AuraConfig.miniAppBackgroundKeepAlive);
         payload.put("miniAppMuteAudio", AuraConfig.miniAppMuteAudio);
         payload.put("skipMiniAppCloseConfirm", AuraConfig.skipMiniAppCloseConfirm);
@@ -751,6 +764,13 @@ public final class AuraFirebaseCloud {
                         AuraConfig.setBoolean(AuraConfig.KEY_HIDE_BLOCKED_MSGS, p.optBoolean("hideBlockedMessages", false));
                         AuraConfig.setBoolean(AuraConfig.KEY_OPEN_ARCHIVE_PULLDOWN, p.optBoolean("openArchiveOnPulldown", false));
                         AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTOPLAY_MEDIA, p.optBoolean("disableAutoPlayMedia", true));
+                        if (p.has("autoCleanWebView")) AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_WEBVIEW, p.optBoolean("autoCleanWebView", true));
+                        if (p.has("trimSleepingDb")) AuraConfig.setBoolean(AuraConfig.KEY_TRIM_SLEEPING_DB, p.optBoolean("trimSleepingDb", true));
+                        if (p.has("showAiBottomTab")) AuraConfig.setBoolean(AuraConfig.KEY_SHOW_AI_BOTTOM_TAB, p.optBoolean("showAiBottomTab", true));
+                        if (p.has("unlockLocalStt")) AuraConfig.setBoolean(AuraConfig.KEY_UNLOCK_LOCAL_STT, p.optBoolean("unlockLocalStt", true));
+                        if (p.has("allowSaveRestrictedMedia")) AuraConfig.setBoolean(AuraConfig.KEY_ALLOW_SAVE_RESTRICTED, p.optBoolean("allowSaveRestrictedMedia", true));
+                        if (p.has("silenceNonContacts")) AuraConfig.setBoolean(AuraConfig.KEY_SILENCE_NON_CONTACTS, p.optBoolean("silenceNonContacts", false));
+                        if (p.has("miniAppPlatformMode")) AuraConfig.setInt(AuraConfig.KEY_MINIAPP_PLATFORM_MODE, p.optInt("miniAppPlatformMode", 0));
                         if (p.has("miniAppBackgroundKeepAlive")) AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, p.optBoolean("miniAppBackgroundKeepAlive", true));
                         if (p.has("miniAppMuteAudio")) AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_MUTE_AUDIO, p.optBoolean("miniAppMuteAudio", false));
                         if (p.has("skipMiniAppCloseConfirm")) AuraConfig.setBoolean(AuraConfig.KEY_SKIP_MINIAPP_CLOSE_CONFIRM, p.optBoolean("skipMiniAppCloseConfirm", false));

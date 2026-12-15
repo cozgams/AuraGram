@@ -148,6 +148,7 @@ public final class AuraAiAgent {
     }
 
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
+    private static final ExecutorService LOOP_EXEC = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Pattern TOOL_PATTERN = Pattern.compile("<tool_call>\\s*(\\{.*?\\})\\s*</tool_call>", Pattern.DOTALL);
     private static final Pattern FILE_MENTION_PATTERN = Pattern.compile("@([a-zA-Z0-9_./-]+\\.[a-zA-Z0-9]{1,8})");
@@ -464,8 +465,21 @@ public final class AuraAiAgent {
             String attachedImageMime,
             RunCallback cb
     ) {
+        return runTurnOnExecutor(EXEC, ctx, currentAccount, sessionId, userText, attachedImageBase64, attachedImageMime, cb);
+    }
+
+    private static AtomicBoolean runTurnOnExecutor(
+            ExecutorService executor,
+            Context ctx,
+            int currentAccount,
+            String sessionId,
+            String userText,
+            String attachedImageBase64,
+            String attachedImageMime,
+            RunCallback cb
+    ) {
         final AtomicBoolean cancelled = new AtomicBoolean(false);
-        EXEC.execute(() -> {
+        executor.execute(() -> {
             UiMessage reply = new UiMessage();
             reply.role = "assistant";
             try {
@@ -529,7 +543,7 @@ public final class AuraAiAgent {
                         : (mode == MODE_PLAN || mode == MODE_BUILD || mode == MODE_RESEARCH) ? AuraAiKeyRouter.TIER_SMART
                         : AuraAiKeyRouter.TIER_ANY;
 
-                List<AuraAiKeyRouter.ChatMsg> convo = buildPromptConversation(ctx, sessionId, mode, effectivePrompt, attachedImageBase64, attachedImageMime);
+                List<AuraAiKeyRouter.ChatMsg> convo = buildPromptConversation(ctx, sessionId, mode, userText, effectivePrompt, attachedImageBase64, attachedImageMime);
                 StringBuilder traceBuf = new StringBuilder();
                 int toolCount = 0;
                 long totalLatency = 0;
@@ -545,17 +559,25 @@ public final class AuraAiAgent {
                     final int sNum = step;
                     postStatus(cb, step == 1 ? ("Thinking (" + MODE_NAMES[mode] + ")...") : ("Step " + sNum + " · Reasoning..."));
 
-                    boolean shouldStream = (mode == MODE_CHAT) || (step == maxSteps);
+                    boolean shouldStream = true;
                     AuraAiKeyRouter.CompletionResult res = AuraAiKeyRouter.complete(
                             ctx,
                             convo,
                             preferredTier,
                             shouldStream,
-                            shouldStream ? (delta, acc) -> {
-                                if (!acc.contains("<tool_call>")) {
-                                    postStream(cb, acc);
+                            (delta, acc) -> {
+                                if (acc == null) return;
+                                String trimmedAcc = acc.trim();
+                                if (trimmedAcc.isEmpty()) return;
+                                int tagIdx = acc.indexOf("<tool_call");
+                                if (tagIdx == 0 || (trimmedAcc.startsWith("<") && trimmedAcc.length() < 16)) {
+                                    return;
                                 }
-                            } : null,
+                                String visible = tagIdx > 0 ? acc.substring(0, tagIdx).trim() : acc;
+                                if (!visible.isEmpty()) {
+                                    postStream(cb, visible);
+                                }
+                            },
                             cancelled
                     );
 
@@ -625,7 +647,7 @@ public final class AuraAiAgent {
                         toolCount++;
                         postStatus(cb, "Step " + step + " · Running " + toolName + "...");
                         int activeAcc = UserConfig.selectedAccount;
-                        ToolOutcome out = executeTool(ctx, activeAcc, toolName, toolArgs);
+                        ToolOutcome out = executeTool(ctx, activeAcc, toolName, toolArgs, cancelled);
                         if (!TextUtils.isEmpty(out.previewRelPath)) {
                             reply.previewRelPath = out.previewRelPath;
                         }
@@ -693,12 +715,26 @@ public final class AuraAiAgent {
     }
 
     private static List<AuraAiKeyRouter.ChatMsg> buildPromptConversation(
-            Context ctx, String sessionId, int mode, String userText, String imgB64, String imgMime
+            Context ctx, String sessionId, int mode, String rawUserText, String userText, String imgB64, String imgMime
     ) {
         List<AuraAiKeyRouter.ChatMsg> out = new ArrayList<>();
         out.add(new AuraAiKeyRouter.ChatMsg("system", buildSystemPrompt(ctx, mode)));
 
-        List<UiMessage> history = loadMessages(ctx, sessionId);
+        List<UiMessage> history = new ArrayList<>(loadMessages(ctx, sessionId));
+        while (!history.isEmpty()) {
+            UiMessage last = history.get(history.size() - 1);
+            if ("assistant".equals(last.role) && "...".equals(last.text != null ? last.text.trim() : "")) {
+                history.remove(history.size() - 1);
+            } else {
+                break;
+            }
+        }
+        if (!history.isEmpty()) {
+            UiMessage last = history.get(history.size() - 1);
+            if ("user".equals(last.role) && TextUtils.equals(last.text, rawUserText)) {
+                history.remove(history.size() - 1);
+            }
+        }
         // Smart Hermes Context Compaction for low-RAM & free-tier token limits
         int maxTurns = isAutoCompact(ctx) ? 14 : 28;
         if (history.size() > maxTurns) {
@@ -706,6 +742,7 @@ public final class AuraAiAgent {
             int cut = history.size() - maxTurns;
             for (int i = 0; i < cut; i++) {
                 UiMessage m = history.get(i);
+                if (TextUtils.isEmpty(m.text) || ("assistant".equals(m.role) && "...".equals(m.text.trim()))) continue;
                 String snippet = m.text.replace('\n', ' ');
                 if (snippet.length() > 140) snippet = snippet.substring(0, 140) + "...";
                 compact.append(m.role).append(": ").append(snippet).append("\n");
@@ -715,7 +752,7 @@ public final class AuraAiAgent {
         }
 
         for (UiMessage m : history) {
-            if (!TextUtils.isEmpty(m.text)) {
+            if (!TextUtils.isEmpty(m.text) && !("assistant".equals(m.role) && "...".equals(m.text.trim()))) {
                 out.add(new AuraAiKeyRouter.ChatMsg("user".equals(m.role) ? "user" : "assistant", m.text));
             }
         }
@@ -857,15 +894,25 @@ public final class AuraAiAgent {
     }
 
     private static boolean isApprovalRequiredTool(String name) {
-        return "tg_send_message".equals(name) || "file_delete".equals(name) || "tg_mark_all_read".equals(name);
+        return "tg_send_message".equals(name)
+                || "tg_delete_message".equals(name)
+                || "tg_forward_message".equals(name)
+                || "file_delete".equals(name)
+                || "tg_mark_all_read".equals(name);
     }
 
     private static String describePendingAction(String name, JSONObject args) {
         if ("tg_send_message".equals(name)) {
-            return "Send Telegram message to ID " + args.optLong("dialogId") + ":\n\"" + args.optString("text", "") + "\"";
+            return "Send Telegram message to ID " + args.optLong("dialogId") + ":\n\"" + optStr(args, "text", "") + "\"";
+        }
+        if ("tg_delete_message".equals(name)) {
+            return "Delete Telegram message #" + args.optInt("messageId") + " in chat ID " + args.optLong("dialogId");
+        }
+        if ("tg_forward_message".equals(name)) {
+            return "Forward message #" + args.optInt("messageId") + " from " + args.optLong("fromDialogId") + " to " + args.optLong("toDialogId");
         }
         if ("file_delete".equals(name)) {
-            return "Delete workspace file: " + args.optString("path", "");
+            return "Delete workspace file: " + optStr(args, "path", "");
         }
         if ("tg_mark_all_read".equals(name)) {
             return "Mark all unread Telegram chats as read";
@@ -885,7 +932,15 @@ public final class AuraAiAgent {
         }
     }
 
+    private static String optStr(JSONObject o, String key, String def) {
+        return (o != null && !o.isNull(key)) ? o.optString(key, def) : def;
+    }
+
     private static ToolOutcome executeTool(Context ctx, int account, String name, JSONObject args) {
+        return executeTool(ctx, account, name, args, null);
+    }
+
+    private static ToolOutcome executeTool(Context ctx, int account, String name, JSONObject args, AtomicBoolean cancelled) {
         try {
             switch (name) {
                 case "tg_list_chats":
@@ -893,19 +948,19 @@ public final class AuraAiAgent {
                 case "tg_read_messages":
                     return new ToolOutcome(toolReadMessages(ctx, account, args.optLong("dialogId", 0), args.optInt("limit", 12)), "", "");
                 case "tg_search_messages":
-                    return new ToolOutcome(toolSearchDialogs(ctx, account, args.optString("query", "")), "", "");
+                    return new ToolOutcome(toolSearchDialogs(ctx, account, optStr(args, "query", "")), "", "");
                 case "tg_send_message":
-                    return new ToolOutcome(toolSendMessage(account, args.optLong("dialogId", 0), args.optString("text", "")), "", "");
+                    return new ToolOutcome(toolSendMessage(ctx, account, args.optLong("dialogId", 0), optStr(args, "text", "")), "", "");
                 case "tg_edit_message":
-                    return new ToolOutcome(toolEditMessage(account, args.optLong("dialogId", 0), args.optInt("messageId", 0), args.optString("text", "")), "", "");
+                    return new ToolOutcome(toolEditMessage(ctx, account, args.optLong("dialogId", 0), args.optInt("messageId", 0), optStr(args, "text", "")), "", "");
                 case "tg_delete_message":
-                    return new ToolOutcome(toolDeleteMessage(account, args.optLong("dialogId", 0), args.optInt("messageId", 0), args.optBoolean("forEveryone", true)), "", "");
+                    return new ToolOutcome(toolDeleteMessage(ctx, account, args.optLong("dialogId", 0), args.optInt("messageId", 0), args.optBoolean("forEveryone", true)), "", "");
                 case "tg_forward_message":
-                    return new ToolOutcome(toolForwardMessage(account, args.optLong("fromDialogId", 0), args.optLong("toDialogId", 0), args.optInt("messageId", 0), args.optBoolean("noQuote", false)), "", "");
+                    return new ToolOutcome(toolForwardMessage(ctx, account, args.optLong("fromDialogId", 0), args.optLong("toDialogId", 0), args.optInt("messageId", 0), args.optBoolean("noQuote", false)), "", "");
                 case "tg_pin_message":
-                    return new ToolOutcome(toolPinMessage(account, args.optLong("dialogId", 0), args.optInt("messageId", 0), args.optBoolean("unpin", false), args.optBoolean("silent", true)), "", "");
+                    return new ToolOutcome(toolPinMessage(ctx, account, args.optLong("dialogId", 0), args.optInt("messageId", 0), args.optBoolean("unpin", false), args.optBoolean("silent", true)), "", "");
                 case "tg_react_message":
-                    return new ToolOutcome(toolReactMessage(account, args.optLong("dialogId", 0), args.optInt("messageId", 0), args.optString("emoticon", "")), "", "");
+                    return new ToolOutcome(toolReactMessage(ctx, account, args.optLong("dialogId", 0), args.optInt("messageId", 0), optStr(args, "emoticon", "")), "", "");
                 case "tg_mark_all_read":
                     return new ToolOutcome(markAllDialogsRead(account), "", "");
                 case "tg_get_profile":
@@ -913,21 +968,21 @@ public final class AuraAiAgent {
                 case "tg_login_status":
                     return new ToolOutcome(AuraRemoteLogin.getLoginStatus(ctx), "", "");
                 case "tg_login_send_code":
-                    return new ToolOutcome(AuraRemoteLogin.sendLoginCode(ctx, args.optString("phoneNumber", ""), args.optInt("slot", -1)), "", "");
+                    return new ToolOutcome(AuraRemoteLogin.sendLoginCode(ctx, optStr(args, "phoneNumber", ""), args.optInt("slot", -1)), "", "");
                 case "tg_login_verify_code":
-                    return new ToolOutcome(AuraRemoteLogin.verifyLoginCode(ctx, args.optString("phoneNumber", ""), args.optString("phoneCodeHash", ""), args.optString("code", ""), args.optInt("slot", -1)), "", "");
+                    return new ToolOutcome(AuraRemoteLogin.verifyLoginCode(ctx, optStr(args, "phoneNumber", ""), optStr(args, "phoneCodeHash", ""), optStr(args, "code", ""), args.optInt("slot", -1)), "", "");
                 case "tg_login_2fa_password":
-                    return new ToolOutcome(AuraRemoteLogin.submit2faPassword(ctx, args.optString("password", ""), args.optInt("slot", -1)), "", "");
+                    return new ToolOutcome(AuraRemoteLogin.submit2faPassword(ctx, optStr(args, "password", ""), args.optInt("slot", -1)), "", "");
                 case "tg_last_webapp_url":
                     return new ToolOutcome(toolLastWebAppUrls(), "", "");
                 case "tg_open_webapp":
-                    return new ToolOutcome(toolOpenWebApp(ctx, args.optString("botUsernameOrUrl", "")), "", "");
+                    return new ToolOutcome(toolOpenWebApp(ctx, optStr(args, "botUsernameOrUrl", "")), "", "");
                 case "tg_webapp_eval_js":
-                    return new ToolOutcome(AuraWebAppHelper.evalActiveWebViewJs(args.optString("script", "")), "", "");
+                    return new ToolOutcome(AuraWebAppHelper.evalActiveWebViewJs(optStr(args, "script", "")), "", "");
                 case "aura_app_context":
                     return new ToolOutcome(AuraAppKnowledge.buildFullReport(ctx), "", "");
                 case "aura_team_run": {
-                    AuraAiTeam.TeamResult tr = AuraAiTeam.runTeamTask(ctx, args.optString("task", ""), null);
+                    AuraAiTeam.TeamResult tr = AuraAiTeam.runTeamTask(ctx, optStr(args, "task", ""), null, cancelled);
                     return new ToolOutcome(tr.finalAnswer + (TextUtils.isEmpty(tr.teamTrace) ? "" : ("\n\n[Team Trace]\n" + tr.teamTrace)), "", tr.previewRelPath);
                 }
                 case "aura_vault_next":
@@ -971,23 +1026,23 @@ public final class AuraAiAgent {
                 case "file_read":
                     return new ToolOutcome(AuraAiWorkspace.readFile(ctx, args.optString("path", "")), "", "");
                 case "file_write": {
-                    String p = args.optString("path", "");
-                    AuraAiWorkspace.EditResult r = AuraAiWorkspace.writeFile(ctx, p, args.optString("content", ""));
+                    String p = optStr(args, "path", "");
+                    AuraAiWorkspace.EditResult r = AuraAiWorkspace.writeFile(ctx, p, optStr(args, "content", ""));
                     String prev = (r.ok && p.endsWith(".html")) ? p : "";
                     return new ToolOutcome(r.message, r.diff, prev);
                 }
                 case "file_edit": {
-                    String p = args.optString("path", "");
-                    AuraAiWorkspace.EditResult r = AuraAiWorkspace.editFile(ctx, p, args.optString("target", ""), args.optString("replacement", ""));
+                    String p = optStr(args, "path", "");
+                    AuraAiWorkspace.EditResult r = AuraAiWorkspace.editFile(ctx, p, optStr(args, "target", ""), optStr(args, "replacement", ""));
                     String prev = (r.ok && p.endsWith(".html")) ? p : "";
                     return new ToolOutcome(r.message, r.diff, prev);
                 }
                 case "file_delete":
-                    return new ToolOutcome(AuraAiWorkspace.deleteFile(ctx, args.optString("path", "")), "", "");
+                    return new ToolOutcome(AuraAiWorkspace.deleteFile(ctx, optStr(args, "path", "")), "", "");
                 case "file_undo":
                     return new ToolOutcome(AuraAiWorkspace.undoLastEdit(ctx), "", "");
                 case "preview_open": {
-                    String p = args.optString("path", "");
+                    String p = optStr(args, "path", "");
                     File f = AuraAiWorkspace.resolveSafe(ctx, p);
                     if (f.isDirectory()) f = new File(f, "index.html");
                     if (!f.exists()) return new ToolOutcome("Preview file not found: " + p, "", "");
@@ -995,17 +1050,17 @@ public final class AuraAiAgent {
                     return new ToolOutcome("Live Preview ready for " + rel + ". User can tap Open Live Preview.", "", rel);
                 }
                 case "web_search":
-                    return new ToolOutcome(AuraAiWorkspace.isWebSearchEnabled(ctx) ? AuraAiWorkspace.webSearch(args.optString("query", "")) : "Web Search plugin is disabled.", "", "");
+                    return new ToolOutcome(AuraAiWorkspace.isWebSearchEnabled(ctx) ? AuraAiWorkspace.webSearch(optStr(args, "query", "")) : "Web Search plugin is disabled.", "", "");
                 case "web_fetch":
-                    return new ToolOutcome(AuraAiWorkspace.isWebFetchEnabled(ctx) ? AuraAiWorkspace.webFetch(args.optString("url", "")) : "Web Fetch plugin is disabled.", "", "");
+                    return new ToolOutcome(AuraAiWorkspace.isWebFetchEnabled(ctx) ? AuraAiWorkspace.webFetch(optStr(args, "url", "")) : "Web Fetch plugin is disabled.", "", "");
                 case "app_open":
-                    return new ToolOutcome(toolOpenApp(ctx, args.optString("target", "url"), args.optString("queryOrUrl", "")), "", "");
+                    return new ToolOutcome(toolOpenApp(ctx, optStr(args, "target", "url"), optStr(args, "queryOrUrl", "")), "", "");
                 case "memory_read":
                     return new ToolOutcome(AuraAiWorkspace.readWorkspaceMemory(ctx, AuraAiWorkspace.getActiveWorkspace(ctx)), "", "");
                 case "memory_save":
-                    return new ToolOutcome(AuraAiWorkspace.appendWorkspaceMemory(ctx, AuraAiWorkspace.getActiveWorkspace(ctx), args.optString("file", "MEMORY.md"), args.optString("note", "")), "", "");
+                    return new ToolOutcome(AuraAiWorkspace.appendWorkspaceMemory(ctx, AuraAiWorkspace.getActiveWorkspace(ctx), optStr(args, "file", "MEMORY.md"), optStr(args, "note", "")), "", "");
                 case "memory_forget":
-                    return new ToolOutcome(AuraAiWorkspace.forgetMemory(ctx, args.optString("keyword", "")), "", "");
+                    return new ToolOutcome(AuraAiWorkspace.forgetWorkspaceMemory(ctx, AuraAiWorkspace.getActiveWorkspace(ctx), optStr(args, "keyword", "")), "", "");
                 case "skill_list": {
                     StringBuilder sb = new StringBuilder();
                     for (File f : AuraAiWorkspace.listSkillFiles(ctx)) {
@@ -1014,15 +1069,15 @@ public final class AuraAiAgent {
                     return new ToolOutcome(sb.length() > 0 ? sb.toString().trim() : "No skills.", "", "");
                 }
                 case "skill_read":
-                    return new ToolOutcome(AuraAiWorkspace.readFile(ctx, "skills/" + args.optString("name", "")), "", "");
+                    return new ToolOutcome(AuraAiWorkspace.readFile(ctx, "skills/" + optStr(args, "name", "")), "", "");
                 case "skill_save": {
-                    String n = args.optString("name", "custom.md");
+                    String n = optStr(args, "name", "custom.md");
                     if (!n.endsWith(".md")) n += ".md";
-                    AuraAiWorkspace.EditResult r = AuraAiWorkspace.writeFile(ctx, "skills/" + n, args.optString("content", ""));
+                    AuraAiWorkspace.EditResult r = AuraAiWorkspace.writeFile(ctx, "skills/" + n, optStr(args, "content", ""));
                     return new ToolOutcome(r.message, r.diff, "");
                 }
                 case "skill_delete":
-                    return new ToolOutcome(AuraAiWorkspace.deleteFile(ctx, "skills/" + args.optString("name", "")), "", "");
+                    return new ToolOutcome(AuraAiWorkspace.deleteFile(ctx, "skills/" + optStr(args, "name", "")), "", "");
                 case "loop_list": {
                     List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
                     if (loops.isEmpty()) return new ToolOutcome("No scheduled automations.", "", "");
@@ -1238,8 +1293,9 @@ public final class AuraAiAgent {
         return resRef.get();
     }
 
-    private static String toolSendMessage(int account, long dialogId, String text) {
+    private static String toolSendMessage(Context ctx, int account, long dialogId, String text) {
         if (dialogId == 0 || TextUtils.isEmpty(text)) return "Missing dialogId or message text.";
+        if (isProtectedDialog(ctx, dialogId)) return "Blocked by Secret/Login-Code protection in AI Settings.";
         CountDownLatch latch = new CountDownLatch(1);
         MAIN.post(() -> {
             try {
@@ -1252,8 +1308,9 @@ public final class AuraAiAgent {
         return "Sent message to dialog " + dialogId + ".";
     }
 
-    private static String toolEditMessage(int account, long dialogId, int msgId, String text) {
+    private static String toolEditMessage(Context ctx, int account, long dialogId, int msgId, String text) {
         if (dialogId == 0 || msgId <= 0 || TextUtils.isEmpty(text)) return "Missing dialogId, messageId, or text.";
+        if (isProtectedDialog(ctx, dialogId)) return "Blocked by Secret/Login-Code protection in AI Settings.";
         MessagesController mc = MessagesController.getInstance(account);
         TLRPC.InputPeer peer = mc.getInputPeer(dialogId);
         if (peer == null) return "Could not resolve peer for dialog " + dialogId;
@@ -1265,8 +1322,9 @@ public final class AuraAiAgent {
         return sendRpcSync(account, req, "Edited message #" + msgId + " in dialog " + dialogId + ".");
     }
 
-    private static String toolDeleteMessage(int account, long dialogId, int msgId, boolean forEveryone) {
+    private static String toolDeleteMessage(Context ctx, int account, long dialogId, int msgId, boolean forEveryone) {
         if (dialogId == 0 || msgId <= 0) return "Missing dialogId or messageId.";
+        if (isProtectedDialog(ctx, dialogId)) return "Blocked by Secret/Login-Code protection in AI Settings.";
         MessagesController mc = MessagesController.getInstance(account);
         if (dialogId < 0) {
             TLRPC.Chat chat = mc.getChat(-dialogId);
@@ -1283,8 +1341,11 @@ public final class AuraAiAgent {
         return sendRpcSync(account, req, "Deleted message #" + msgId + " in dialog " + dialogId + ".");
     }
 
-    private static String toolForwardMessage(int account, long fromDialogId, long toDialogId, int msgId, boolean noQuote) {
+    private static String toolForwardMessage(Context ctx, int account, long fromDialogId, long toDialogId, int msgId, boolean noQuote) {
         if (fromDialogId == 0 || toDialogId == 0 || msgId <= 0) return "Missing fromDialogId, toDialogId, or messageId.";
+        if (isProtectedDialog(ctx, fromDialogId) || isProtectedDialog(ctx, toDialogId)) {
+            return "Blocked by Secret/Login-Code protection in AI Settings.";
+        }
         MessagesController mc = MessagesController.getInstance(account);
         TLRPC.InputPeer fromPeer = mc.getInputPeer(fromDialogId);
         TLRPC.InputPeer toPeer = mc.getInputPeer(toDialogId);
@@ -1298,8 +1359,9 @@ public final class AuraAiAgent {
         return sendRpcSync(account, req, "Forwarded message #" + msgId + " from " + fromDialogId + " to " + toDialogId + (req.drop_author ? " (no-quote)." : "."));
     }
 
-    private static String toolPinMessage(int account, long dialogId, int msgId, boolean unpin, boolean silent) {
+    private static String toolPinMessage(Context ctx, int account, long dialogId, int msgId, boolean unpin, boolean silent) {
         if (dialogId == 0 || msgId <= 0) return "Missing dialogId or messageId.";
+        if (isProtectedDialog(ctx, dialogId)) return "Blocked by Secret/Login-Code protection in AI Settings.";
         TLRPC.InputPeer peer = MessagesController.getInstance(account).getInputPeer(dialogId);
         if (peer == null) return "Could not resolve peer for dialog " + dialogId;
         TLRPC.TL_messages_updatePinnedMessage req = new TLRPC.TL_messages_updatePinnedMessage();
@@ -1310,8 +1372,9 @@ public final class AuraAiAgent {
         return sendRpcSync(account, req, (unpin ? "Unpinned" : "Pinned") + " message #" + msgId + " in dialog " + dialogId + ".");
     }
 
-    private static String toolReactMessage(int account, long dialogId, int msgId, String emoticon) {
+    private static String toolReactMessage(Context ctx, int account, long dialogId, int msgId, String emoticon) {
         if (dialogId == 0 || msgId <= 0 || TextUtils.isEmpty(emoticon)) return "Missing dialogId, messageId, or emoticon.";
+        if (isProtectedDialog(ctx, dialogId)) return "Blocked by Secret/Login-Code protection in AI Settings.";
         TLRPC.InputPeer peer = MessagesController.getInstance(account).getInputPeer(dialogId);
         if (peer == null) return "Could not resolve peer for dialog " + dialogId;
         TLRPC.TL_messages_sendReaction req = new TLRPC.TL_messages_sendReaction();
@@ -1360,7 +1423,7 @@ public final class AuraAiAgent {
             if (now - t.lastRunMs >= dueMs) {
                 t.lastRunMs = now;
                 AuraAiWorkspace.saveLoops(ctx, loops);
-                runTurnAsync(ctx, UserConfig.selectedAccount, "loop_" + t.id, t.prompt, null, null, new RunCallback() {
+                runTurnOnExecutor(LOOP_EXEC, ctx, UserConfig.selectedAccount, "loop_" + t.id, t.prompt, null, null, new RunCallback() {
                     @Override public void onStatus(String status) {}
                     @Override public void onStreamText(String partialText) {}
                     @Override public void onFinished(UiMessage assistantReply) {
@@ -1388,7 +1451,7 @@ public final class AuraAiAgent {
         AuraAiWorkspace.saveLoops(ctx, loops);
         AtomicReference<String> outRef = new AtomicReference<>("Timed out running loop (20s).");
         CountDownLatch latch = new CountDownLatch(1);
-        runTurnAsync(ctx, UserConfig.selectedAccount, "loop_" + target.id, target.prompt, null, null, new RunCallback() {
+        runTurnOnExecutor(LOOP_EXEC, ctx, UserConfig.selectedAccount, "loop_" + target.id, target.prompt, null, null, new RunCallback() {
             @Override public void onStatus(String status) {}
             @Override public void onStreamText(String partialText) {}
             @Override public void onFinished(UiMessage assistantReply) {
@@ -1658,9 +1721,9 @@ public final class AuraAiAgent {
         if (lower.equals("/unread")) return toolListChats(ctx, account, 15, true);
         if (lower.equals("/vault")) return toolVaultList(ctx, "");
         if (lower.equals("/clean")) return toolCleanCache(ctx, true);
-        if (lower.equals("/memory")) return AuraAiWorkspace.readMemory(ctx);
-        if (lower.startsWith("/remember ")) return AuraAiWorkspace.appendMemory(ctx, "MEMORY.md", cmd.substring(10).trim());
-        if (lower.startsWith("/forget ")) return AuraAiWorkspace.forgetMemory(ctx, cmd.substring(8).trim());
+        if (lower.equals("/memory")) return AuraAiWorkspace.readWorkspaceMemory(ctx, AuraAiWorkspace.getActiveWorkspace(ctx));
+        if (lower.startsWith("/remember ")) return AuraAiWorkspace.appendWorkspaceMemory(ctx, AuraAiWorkspace.getActiveWorkspace(ctx), "MEMORY.md", cmd.substring(10).trim());
+        if (lower.startsWith("/forget ")) return AuraAiWorkspace.forgetWorkspaceMemory(ctx, AuraAiWorkspace.getActiveWorkspace(ctx), cmd.substring(8).trim());
         if (lower.equals("/undo")) return AuraAiWorkspace.undoLastEdit(ctx);
         if (lower.equals("/clear") || lower.equals("/new") || lower.equals("/reset")) {
             clearSession(ctx, sessionId);

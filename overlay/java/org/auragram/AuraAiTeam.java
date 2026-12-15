@@ -260,11 +260,10 @@ public final class AuraAiTeam {
             Future<AuraAiKeyRouter.CompletionResult> archFut = TEAM_POOL.submit(archCall);
             Future<String> resFut = TEAM_POOL.submit(researchCall);
 
-            AuraAiKeyRouter.CompletionResult archRes = null;
+            AuraAiKeyRouter.CompletionResult archRes = awaitFuture(archFut, 18_000L, cancelled);
             String plan = "";
-            String research = "";
-            try { archRes = archFut.get(18, TimeUnit.SECONDS); } catch (Throwable ignore) { archFut.cancel(true); }
-            try { research = resFut.get(10, TimeUnit.SECONDS); } catch (Throwable ignore) { resFut.cancel(true); }
+            String research = awaitFuture(resFut, 10_000L, cancelled);
+            if (research == null) research = "";
             if (archRes != null && archRes.ok) {
                 plan = stripThinkTags(archRes.text);
                 if (!TextUtils.isEmpty(archRes.usedModel)) {
@@ -373,6 +372,50 @@ public final class AuraAiTeam {
                 }
             }
 
+            // Guarantee real working HTML output on build tasks even if a weak free model skipped file= markers
+            if (isBuildTask && savedFiles.isEmpty() && (cancelled == null || !cancelled.get())) {
+                String recoveredHtml = extractRawHtmlBlock(draft);
+                String targetRel = "projects/" + activeWs + "/index.html";
+                if (TextUtils.isEmpty(recoveredHtml)) {
+                    if (progress != null) progress.onStatus("AI Team · Coder generating HTML file...");
+                    long sRec = System.currentTimeMillis();
+                    AuraAiKeyRouter.KeyEntry coderKey = AuraAiKeyRouter.buildBuiltInCloudflareModel(
+                            ctx, "@cf/qwen/qwen2.5-coder-32b-instruct", "Cloudflare Coder");
+                    List<AuraAiKeyRouter.ChatMsg> recMsgs = new ArrayList<>();
+                    recMsgs.add(new AuraAiKeyRouter.ChatMsg("system",
+                            "Output ONLY a complete, mobile-friendly self-contained HTML5 Mini App formatted EXACTLY as:\n"
+                                    + "```html file=" + targetRel + "\n<!doctype html>...\n```\n"
+                                    + "Use crisp light Telegram styling (#FFFFFF cards, #F5F7FA background, #1E88E5 accent, zero emojis) "
+                                    + "and include window.Telegram?.WebApp?.ready(). No prose outside the code block."));
+                    recMsgs.add(new AuraAiKeyRouter.ChatMsg("user",
+                            "User Goal: " + userTask + (TextUtils.isEmpty(plan) ? "" : ("\n\nArchitect Plan:\n" + plan))));
+                    AuraAiKeyRouter.CompletionResult recRes = AuraAiKeyRouter.callSpecificKey(ctx, coderKey, recMsgs, cancelled);
+                    if (recRes.ok && !TextUtils.isEmpty(recRes.text)) {
+                        String cleanRec = stripThinkTags(recRes.text);
+                        Matcher rm = FILE_BLOCK_PATTERN.matcher(cleanRec);
+                        if (rm.find()) {
+                            recoveredHtml = rm.group(2);
+                            targetRel = rm.group(1).trim();
+                        } else {
+                            recoveredHtml = extractRawHtmlBlock(cleanRec);
+                        }
+                        trace.append("[Coder Recovery · Qwen 2.5 Coder · ").append(fmtSec(System.currentTimeMillis() - sRec)).append("]\n");
+                    }
+                }
+                if (!TextUtils.isEmpty(recoveredHtml)) {
+                    AuraAiWorkspace.EditResult er = AuraAiWorkspace.writeFile(ctx, targetRel, recoveredHtml);
+                    if (er.ok) {
+                        savedFiles.add(targetRel);
+                        if (targetRel.endsWith(".html")) {
+                            result.previewRelPath = targetRel;
+                        }
+                        if (!buildRes.ok) {
+                            result.ok = true;
+                        }
+                    }
+                }
+            }
+
             if (!savedFiles.isEmpty()) {
                 // Present a sleek Lovable/Replit-style summary instead of dumping 300 lines of raw HTML into chat!
                 StringBuilder summary = new StringBuilder();
@@ -390,7 +433,7 @@ public final class AuraAiTeam {
 
             result.teamTrace = trace.toString().trim();
             result.meta = "AI Team (3 models) · " + fmtSec(System.currentTimeMillis() - t0);
-            result.ok = buildRes.ok;
+            result.ok = buildRes.ok || !savedFiles.isEmpty();
             return result;
         } catch (Throwable e) {
             result.finalAnswer = "AI Team error: " + e.getMessage();
@@ -399,6 +442,47 @@ public final class AuraAiTeam {
             result.ok = false;
             return result;
         }
+    }
+
+    private static <T> T awaitFuture(Future<T> fut, long timeoutMs, AtomicBoolean cancelled) {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            if (cancelled != null && cancelled.get()) {
+                fut.cancel(true);
+                return null;
+            }
+            try {
+                return fut.get(200, TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.TimeoutException te) {
+                // poll until deadline or cancellation
+            } catch (Throwable ignore) {
+                fut.cancel(true);
+                return null;
+            }
+        }
+        fut.cancel(true);
+        return null;
+    }
+
+    private static String extractRawHtmlBlock(String text) {
+        if (TextUtils.isEmpty(text)) return "";
+        Pattern fence = Pattern.compile("```(?:html|htm)?\\s*\\n([\\s\\S]*?)```", Pattern.CASE_INSENSITIVE);
+        Matcher fm = fence.matcher(text);
+        while (fm.find()) {
+            String candidate = fm.group(1).trim();
+            String low = candidate.toLowerCase(Locale.US);
+            if (low.contains("<!doctype html") || (low.contains("<html") && low.contains("</html>"))) {
+                return candidate;
+            }
+        }
+        String lower = text.toLowerCase(Locale.US);
+        int start = lower.indexOf("<!doctype html");
+        if (start < 0) start = lower.indexOf("<html");
+        int end = lower.lastIndexOf("</html>");
+        if (start >= 0 && end > start) {
+            return text.substring(start, end + 7).trim();
+        }
+        return "";
     }
 
     private static boolean isAppBuildRequest(String text) {

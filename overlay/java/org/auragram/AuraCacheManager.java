@@ -169,7 +169,8 @@ public final class AuraCacheManager {
     private static boolean isProtectedPath(File f) {
         if (f == null) return false;
         String p = f.getAbsolutePath();
-        return p.contains("aura_workspace") || p.contains("auragram_ai") || p.contains("auragram_mcp");
+        return p.contains("aura_workspace") || p.contains("auragram_ai")
+                || p.contains("auragram_mcp") || p.contains("auragram_vault");
     }
 
     public static long getWebViewCacheBytes(Context ctx) {
@@ -280,10 +281,11 @@ public final class AuraCacheManager {
         for (AuraVaultManager.AccountRecord rec : accounts) {
             freed += cleanDirectoryContents(getAccountCacheDir(ctx, rec));
         }
-        // Also clean any leftover slot dirs
+        // Also clean any leftover slot dirs & disposable WebView HTTP/GPU caches
         for (int s = 0; s < 2; s++) {
             freed += cleanDirectoryContents(getSlotCacheRoot(ctx, s));
         }
+        freed += cleanWebViewCacheDirs(ctx);
         if (freed > 0) {
             AuraConfig.recordCleanup(ctx, freed);
         }
@@ -383,12 +385,12 @@ public final class AuraCacheManager {
     }
 
     private static long deleteFilesOlderThan(File dir, long cutoffMs) {
-        if (dir == null || !dir.exists()) return 0L;
+        if (dir == null || !dir.exists() || isProtectedPath(dir)) return 0L;
         long freed = 0L;
         File[] children = dir.listFiles();
         if (children != null) {
             for (File c : children) {
-                if (".nomedia".equals(c.getName())) continue;
+                if (".nomedia".equals(c.getName()) || isProtectedPath(c)) continue;
                 if (c.isDirectory()) {
                     freed += deleteFilesOlderThan(c, cutoffMs);
                 } else if (c.lastModified() > 0 && c.lastModified() < cutoffMs) {
@@ -403,13 +405,14 @@ public final class AuraCacheManager {
     }
 
     private static long trimDirectoryToTarget(File dir, long currentBytes, long targetBytes) {
+        if (dir == null || !dir.exists() || isProtectedPath(dir)) return 0L;
         List<File> files = new ArrayList<>();
         collectFiles(dir, files);
         Collections.sort(files, Comparator.comparingLong(File::lastModified));
         long freed = 0L;
         for (File f : files) {
             if (currentBytes - freed <= targetBytes) break;
-            if (".nomedia".equals(f.getName())) continue;
+            if (".nomedia".equals(f.getName()) || isProtectedPath(f)) continue;
             long len = f.length();
             if (f.delete()) {
                 freed += len;
@@ -419,10 +422,11 @@ public final class AuraCacheManager {
     }
 
     private static void collectFiles(File dir, List<File> out) {
-        if (dir == null || !dir.exists()) return;
+        if (dir == null || !dir.exists() || isProtectedPath(dir)) return;
         File[] children = dir.listFiles();
         if (children != null) {
             for (File c : children) {
+                if (isProtectedPath(c)) continue;
                 if (c.isDirectory()) {
                     collectFiles(c, out);
                 } else {

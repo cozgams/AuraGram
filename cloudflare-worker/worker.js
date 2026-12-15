@@ -19,7 +19,7 @@ const TOOLS = [
   { name: "tg_list_chats", description: "List recent or unread Telegram chats on active account", inputSchema: { type: "object", properties: { limit: { type: "integer" }, unreadOnly: { type: "boolean" } } } },
   { name: "tg_read_messages", description: "Read real recent messages (with message IDs) from local Telegram SQLite history", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, limit: { type: "integer" } }, required: ["dialogId"] } },
   { name: "tg_search_messages", description: "Search loaded Telegram chats and messages by keyword", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
-  { name: "tg_send_message", description: "Send a Telegram text message to dialogId (requires Full Control)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, text: { type: "string" }, replyToMsgId: { type: "integer" } }, required: ["dialogId", "text"] } },
+  { name: "tg_send_message", description: "Send a Telegram text message to dialogId (requires Full Control)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, text: { type: "string" } }, required: ["dialogId", "text"] } },
   { name: "tg_edit_message", description: "Edit an existing Telegram message in dialogId (returns real Telegram RPC result)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, messageId: { type: "integer" }, text: { type: "string" } }, required: ["dialogId", "messageId", "text"] } },
   { name: "tg_delete_message", description: "Delete a message by messageId in dialogId (returns real Telegram RPC result)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, messageId: { type: "integer" }, forEveryone: { type: "boolean" } }, required: ["dialogId", "messageId"] } },
   { name: "tg_forward_message", description: "Forward a message from fromDialogId to toDialogId (optional noQuote)", inputSchema: { type: "object", properties: { fromDialogId: { type: "integer" }, toDialogId: { type: "integer" }, messageId: { type: "integer" }, noQuote: { type: "boolean" } }, required: ["fromDialogId", "toDialogId", "messageId"] } },
@@ -143,7 +143,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "21.0.0",
+        version: "24.0.0",
         protocol: "2024-11-05",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -217,6 +217,82 @@ export default {
         };
         if (Array.isArray(body.tools) && body.tools.length > 0) {
           aiReq.tools = body.tools;
+        }
+        const wantsStream = body.stream === true && !(Array.isArray(body.tools) && body.tools.length > 0);
+        if (wantsStream) {
+          const cfStream = await env.AI.run(model, { ...aiReq, stream: true });
+          if (cfStream && typeof cfStream.getReader === "function") {
+            const streamId = "cf-" + crypto.randomUUID().slice(0, 12);
+            const created = Math.floor(Date.now() / 1000);
+            const decoder = new TextDecoder();
+            const encoder = new TextEncoder();
+            let buf = "";
+            let doneSent = false;
+            const processLine = (controller, rawLine) => {
+              const line = rawLine.replace(/\r$/, "");
+              if (!line.startsWith("data:")) return;
+              const payload = line.slice(5).trim();
+              if (!payload) return;
+              if (payload === "[DONE]") {
+                if (!doneSent) {
+                  doneSent = true;
+                  controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+                }
+                return;
+              }
+              try {
+                const chunk = JSON.parse(payload);
+                const delta = (chunk.choices && chunk.choices[0] && chunk.choices[0].delta && typeof chunk.choices[0].delta.content === "string")
+                  ? chunk.choices[0].delta.content
+                  : (typeof chunk.response === "string" ? chunk.response : "");
+                if (delta) {
+                  const sseObj = {
+                    id: streamId,
+                    object: "chat.completion.chunk",
+                    created,
+                    model,
+                    choices: [{ index: 0, delta: { content: delta }, finish_reason: null }]
+                  };
+                  controller.enqueue(encoder.encode("data: " + JSON.stringify(sseObj) + "\n\n"));
+                }
+              } catch (_) {}
+            };
+            const ts = new TransformStream({
+              transform(chunk, controller) {
+                buf += decoder.decode(chunk, { stream: true });
+                let idx;
+                while ((idx = buf.indexOf("\n")) >= 0) {
+                  const line = buf.slice(0, idx);
+                  buf = buf.slice(idx + 1);
+                  processLine(controller, line);
+                }
+              },
+              flush(controller) {
+                buf += decoder.decode();
+                if (buf) processLine(controller, buf);
+                if (!doneSent) {
+                  doneSent = true;
+                  controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+                }
+              }
+            });
+            return new Response(cfStream.pipeThrough(ts), {
+              status: 200,
+              headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", ...CORS }
+            });
+          }
+          // Non-stream fallback below if Workers AI returns an eager object
+          const res = cfStream;
+          const text = typeof res === "string"
+            ? res
+            : (res && res.response != null ? String(res.response) : (res && res.choices && res.choices[0] && res.choices[0].message ? res.choices[0].message.content : ""));
+          return jsonResp({
+            id: "cf-" + crypto.randomUUID().slice(0, 12),
+            object: "chat.completion",
+            created: Math.floor(Date.now() / 1000),
+            model,
+            choices: [{ index: 0, message: { role: "assistant", content: text || "" }, finish_reason: "stop" }]
+          });
         }
         const res = await env.AI.run(model, aiReq);
         const text = typeof res === "string"
@@ -321,7 +397,7 @@ export default {
           result: {
             protocolVersion: "2024-11-05",
             capabilities: { tools: {} },
-            serverInfo: { name: "auragram-mcp", version: "20.0.0" }
+            serverInfo: { name: "auragram-mcp", version: "24.0.0" }
           }
         });
       }

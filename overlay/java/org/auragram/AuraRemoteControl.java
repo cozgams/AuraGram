@@ -11,7 +11,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.ApplicationLoader;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -347,11 +349,25 @@ public final class AuraRemoteControl {
     private static void handleLocalHttp(Context ctx, Socket sock) {
         try {
             sock.setSoTimeout(15000);
-            InputStream in = sock.getInputStream();
+            BufferedInputStream bis = new BufferedInputStream(sock.getInputStream());
             OutputStream out = sock.getOutputStream();
-            BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
 
-            String reqLine = br.readLine();
+            ByteArrayOutputStream hdrBuf = new ByteArrayOutputStream(512);
+            int ch;
+            while (hdrBuf.size() < 16_384 && (ch = bis.read()) != -1) {
+                hdrBuf.write(ch);
+                if (ch == '\n') {
+                    byte[] arr = hdrBuf.toByteArray();
+                    int len = arr.length;
+                    if ((len >= 4 && arr[len - 4] == '\r' && arr[len - 3] == '\n' && arr[len - 2] == '\r' && arr[len - 1] == '\n')
+                            || (len >= 2 && arr[len - 2] == '\n' && arr[len - 1] == '\n')) {
+                        break;
+                    }
+                }
+            }
+            String hdrText = new String(hdrBuf.toByteArray(), StandardCharsets.ISO_8859_1);
+            String[] hdrLines = hdrText.split("\\r?\\n");
+            String reqLine = hdrLines.length > 0 ? hdrLines[0] : "";
             if (TextUtils.isEmpty(reqLine)) return;
             String[] parts = reqLine.split(" ");
             String method = parts.length > 0 ? parts[0] : "GET";
@@ -359,8 +375,9 @@ public final class AuraRemoteControl {
 
             int contentLength = 0;
             String authHeader = "";
-            String line;
-            while ((line = br.readLine()) != null && !line.isEmpty()) {
+            for (int i = 1; i < hdrLines.length; i++) {
+                String line = hdrLines[i];
+                if (TextUtils.isEmpty(line)) continue;
                 String lower = line.toLowerCase(Locale.US);
                 if (lower.startsWith("content-length:")) {
                     try { contentLength = Integer.parseInt(line.substring(15).trim()); } catch (Throwable ignore) {}
@@ -384,20 +401,20 @@ public final class AuraRemoteControl {
                 return;
             }
 
-            StringBuilder body = new StringBuilder();
+            String bodyStr = "";
             if (contentLength > 0 && contentLength < 262_144) {
-                char[] buf = new char[contentLength];
+                byte[] bodyBytes = new byte[contentLength];
                 int read = 0;
                 while (read < contentLength) {
-                    int n = br.read(buf, read, contentLength - read);
+                    int n = bis.read(bodyBytes, read, contentLength - read);
                     if (n < 0) break;
                     read += n;
                 }
-                body.append(buf, 0, read);
+                bodyStr = new String(bodyBytes, 0, read, StandardCharsets.UTF_8);
             }
 
             if (path.startsWith("/mcp") && "POST".equalsIgnoreCase(method)) {
-                String respJson = handleLocalMcpRpc(ctx, body.toString());
+                String respJson = handleLocalMcpRpc(ctx, bodyStr);
                 writeHttp(out, 200, respJson);
             } else {
                 writeHttp(out, 404, "{\"error\":\"Not found\"}");
@@ -417,7 +434,7 @@ public final class AuraRemoteControl {
             JSONObject res = new JSONObject()
                     .put("protocolVersion", "2024-11-05")
                     .put("capabilities", new JSONObject().put("tools", new JSONObject()))
-                    .put("serverInfo", new JSONObject().put("name", "auragram-local-mcp").put("version", "20.0.0"));
+                    .put("serverInfo", new JSONObject().put("name", "auragram-local-mcp").put("version", "24.0.0"));
             return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", res).toString();
         }
         if ("notifications/initialized".equals(method)) {
@@ -562,9 +579,14 @@ public final class AuraRemoteControl {
                                 if (c == null) continue;
                                 String cmdId = c.optString("id", "");
                                 String tool = c.optString("tool", "");
-                                JSONObject args = new JSONObject(c.optString("args_json", "{}"));
-                                addLog("Cloudflare", "tools/call -> " + tool);
-                                String result = AuraAiAgent.executeRemoteTool(ctx, tool, args, isFullControl(ctx));
+                                String result;
+                                try {
+                                    JSONObject args = new JSONObject(c.optString("args_json", "{}"));
+                                    addLog("Cloudflare", "tools/call -> " + tool);
+                                    result = AuraAiAgent.executeRemoteTool(ctx, tool, args, isFullControl(ctx));
+                                } catch (Throwable cmdErr) {
+                                    result = "Command error (" + tool + "): " + cmdErr.getMessage();
+                                }
                                 postCloudflareResult(baseUrl, tok, cmdId, result);
                             }
                             continue; // immediately poll again if work was active

@@ -596,7 +596,7 @@ new_bwc_att = """    @Override
         super.onAttachedToWindow();
         d("attached");
         if (bot && org.auragram.AuraConfig.miniAppBackgroundKeepAlive) {
-            org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), true);
+            org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), this, true);
         }"""
 assert old_bwc_att in s, "BotWebViewContainer onAttachedToWindow hook not found"
 s = s.replace(old_bwc_att, new_bwc_att, 1)
@@ -610,7 +610,7 @@ new_bwc_det = """    @Override
         super.onDetachedFromWindow();
         d("detached");
         if (bot && !preserving) {
-            org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), false);
+            org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), this, false);
         }"""
 assert old_bwc_det in s, "BotWebViewContainer onDetachedFromWindow hook not found"
 s = s.replace(old_bwc_det, new_bwc_det, 1)
@@ -637,7 +637,7 @@ old_bwc_dest = """            if (!preserving) {
 new_bwc_dest = """            if (!preserving) {
                 org.auragram.AuraWebAppHelper.clearActiveWebView(webView);
                 if (bot) {
-                    org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), false);
+                    org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), this, false);
                 }
                 webView.destroy();
                 onWebViewDestroyed(webView);
@@ -800,7 +800,7 @@ new_bws_menu = """                webViewContainer.reload();
             .add(R.drawable.aura_ic_keepalive, org.auragram.AuraConfig.miniAppBackgroundKeepAlive ? "Background Keep-Alive: ON" : "Background Keep-Alive: OFF", () -> {
                 boolean next = !org.auragram.AuraConfig.miniAppBackgroundKeepAlive;
                 org.auragram.AuraConfig.setBoolean(org.auragram.AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, next);
-                org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), next);
+                org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), webViewContainer, next);
                 if (next && webViewContainer != null && webViewContainer.getWebView() != null) {
                     webViewContainer.getWebView().evaluateJavascript(org.auragram.AuraWebAppHelper.ANTI_PAUSE_JS, null);
                 }
@@ -948,7 +948,7 @@ if "org.auragram.AuraBackgroundService" not in s:
     with open(mf, "w", encoding="utf-8") as f:
         f.write(s.replace(old_mf, new_mf, 1))
 
-print("Applied AuraGram v20 (Auto Multi-Model AI Team + Full App Awareness + Free Flux Image Gen + Pro MCP Hub + Mini App Mute/Bookmarks/JS Bridge + Quick Settings Tile + 57 MCP Tools) cleanly!")
+print("Applied AuraGram v24 (Workers AI Streaming SSE + UTF-8 MCP + Deadlock/Security/Keep-Alive/Sync/Team Fixes) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

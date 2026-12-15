@@ -103,6 +103,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     private AtomicBoolean activeCancelToken = null;
     private boolean isRunning = false;
+    private long activeTurnId = 0L;
+    private long lastStreamUiMs = 0L;
     private boolean keyboardVisible = false;
     private int lastKeypadHeight = 0;
     private ViewTreeObserver.OnGlobalLayoutListener keyboardListener;
@@ -481,9 +483,22 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     private void onSendOrStopClicked(Context ctx) {
         if (isRunning) {
+            activeTurnId++;
             if (activeCancelToken != null) activeCancelToken.set(true);
+            activeCancelToken = null;
             isRunning = false;
-            statusStrip.setVisibility(View.GONE);
+            if (statusStrip != null) statusStrip.setVisibility(View.GONE);
+            if (!messages.isEmpty()) {
+                AuraAiAgent.UiMessage last = messages.get(messages.size() - 1);
+                if ("assistant".equals(last.role)) {
+                    if (TextUtils.isEmpty(last.text) || "...".equals(last.text.trim())) {
+                        last.text = "Stopped.";
+                    }
+                    last.meta = "Stopped";
+                    AuraAiAgent.saveMessages(ctx, sessionId, messages);
+                    if (adapter != null) adapter.notifyDataSetChanged();
+                }
+            }
             updateSendButtonState();
             return;
         }
@@ -527,10 +542,12 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         statusStrip.setVisibility(View.VISIBLE);
 
         final String turnSessionId = sessionId;
+        final long thisTurnId = ++activeTurnId;
+        lastStreamUiMs = 0L;
         activeCancelToken = AuraAiAgent.runTurnAsync(ctx, UserConfig.selectedAccount, turnSessionId, text, imgB64, imgMime, new AuraAiAgent.RunCallback() {
             @Override
             public void onStatus(String status) {
-                if (getParentActivity() == null || !turnSessionId.equals(sessionId)) return;
+                if (thisTurnId != activeTurnId || getParentActivity() == null || !turnSessionId.equals(sessionId)) return;
                 if (statusStrip != null) {
                     statusStrip.setText(status);
                     statusStrip.setVisibility(View.VISIBLE);
@@ -539,33 +556,34 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
             @Override
             public void onStreamText(String partialText) {
-                if (getParentActivity() == null || !turnSessionId.equals(sessionId)) return;
+                if (thisTurnId != activeTurnId || getParentActivity() == null || !turnSessionId.equals(sessionId)) return;
                 if (replyIdx < messages.size()) {
                     messages.get(replyIdx).text = partialText;
-                    adapter.notifyItemChanged(replyIdx);
-                    scrollToBottom();
+                    long now = android.os.SystemClock.uptimeMillis();
+                    if (now - lastStreamUiMs >= 65L) {
+                        lastStreamUiMs = now;
+                        adapter.notifyItemChanged(replyIdx);
+                        scrollToBottom();
+                    }
                 }
             }
 
             @Override
             public void onFinished(AuraAiAgent.UiMessage reply) {
-                if (!turnSessionId.equals(sessionId)) {
-                    List<AuraAiAgent.UiMessage> bgList = AuraAiAgent.loadMessages(ctx, turnSessionId);
-                    if (!bgList.isEmpty() && "assistant".equals(bgList.get(bgList.size() - 1).role) && "...".equals(bgList.get(bgList.size() - 1).text)) {
-                        bgList.set(bgList.size() - 1, reply);
-                    } else {
-                        bgList.add(reply);
+                if (thisTurnId != activeTurnId) {
+                    if (!turnSessionId.equals(sessionId) && reply != null && !"Stopped.".equals(reply.text)) {
+                        List<AuraAiAgent.UiMessage> bgList = AuraAiAgent.loadMessages(ctx, turnSessionId);
+                        if (!bgList.isEmpty() && "assistant".equals(bgList.get(bgList.size() - 1).role) && "...".equals(bgList.get(bgList.size() - 1).text)) {
+                            bgList.set(bgList.size() - 1, reply);
+                        } else {
+                            bgList.add(reply);
+                        }
+                        AuraAiAgent.saveMessages(ctx, turnSessionId, bgList);
                     }
-                    AuraAiAgent.saveMessages(ctx, turnSessionId, bgList);
                     return;
                 }
                 isRunning = false;
                 activeCancelToken = null;
-                if (getParentActivity() == null) {
-                    AuraAiAgent.saveMessages(ctx, turnSessionId, messages);
-                    return;
-                }
-                if (statusStrip != null) statusStrip.setVisibility(View.GONE);
                 // Sync with disk in case Auto-Compress, /compact, or /clear rewrote session history during this run!
                 List<AuraAiAgent.UiMessage> onDisk = AuraAiAgent.loadMessages(ctx, turnSessionId);
                 boolean wasCompressed = !onDisk.isEmpty() && onDisk.get(0).text != null
@@ -582,6 +600,10 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     messages.add(reply);
                 }
                 AuraAiAgent.saveMessages(ctx, turnSessionId, messages);
+                if (getParentActivity() == null) {
+                    return;
+                }
+                if (statusStrip != null) statusStrip.setVisibility(View.GONE);
                 if (emptyStateView != null) emptyStateView.setVisibility(messages.isEmpty() ? View.VISIBLE : View.GONE);
                 if (adapter != null) adapter.notifyDataSetChanged();
                 scrollToBottom();

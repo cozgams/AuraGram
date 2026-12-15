@@ -17,7 +17,8 @@ import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.R;
 import org.telegram.ui.LaunchActivity;
 
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * AuraGram Lightweight Background Keep-Alive Service (v17):
@@ -32,7 +33,8 @@ public class AuraBackgroundService extends Service {
     private static final String ACTION_STOP_ALL = "org.auragram.ACTION_STOP_KEEPALIVE";
     private static final String ACTION_REFRESH = "org.auragram.ACTION_REFRESH_KEEPALIVE";
 
-    private static final AtomicInteger MINI_APP_REFS = new AtomicInteger(0);
+    private static final int DEFAULT_OWNER_KEY = 0;
+    private static final Set<Integer> MINI_APP_OWNERS = new HashSet<>();
     private static volatile boolean remoteControlActive = false;
     private static volatile boolean serviceRunning = false;
 
@@ -43,24 +45,28 @@ public class AuraBackgroundService extends Service {
         return serviceRunning;
     }
 
-    public static boolean isMiniAppActive() {
-        return MINI_APP_REFS.get() > 0;
+    public static synchronized boolean isMiniAppActive() {
+        return !MINI_APP_OWNERS.isEmpty();
     }
 
     public static synchronized void setMiniAppActive(Context ctx, boolean active) {
+        setMiniAppActive(ctx, null, active);
+    }
+
+    public static synchronized void setMiniAppActive(Context ctx, Object owner, boolean active) {
+        int key = owner != null ? System.identityHashCode(owner) : DEFAULT_OWNER_KEY;
         if (active) {
             if (AuraConfig.miniAppBackgroundKeepAlive) {
-                MINI_APP_REFS.incrementAndGet();
+                MINI_APP_OWNERS.add(key);
             }
         } else {
-            int cur = MINI_APP_REFS.decrementAndGet();
-            if (cur < 0) MINI_APP_REFS.set(0);
+            MINI_APP_OWNERS.remove(key);
         }
         syncServiceState(ctx);
     }
 
     public static synchronized void clearAllMiniApps(Context ctx) {
-        MINI_APP_REFS.set(0);
+        MINI_APP_OWNERS.clear();
         syncServiceState(ctx);
     }
 
@@ -72,7 +78,7 @@ public class AuraBackgroundService extends Service {
     public static synchronized void syncServiceState(Context ctx) {
         Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
         if (app == null) return;
-        boolean needService = (MINI_APP_REFS.get() > 0 && AuraConfig.miniAppBackgroundKeepAlive) || remoteControlActive;
+        boolean needService = (!MINI_APP_OWNERS.isEmpty() && AuraConfig.miniAppBackgroundKeepAlive) || remoteControlActive;
         try {
             Intent i = new Intent(app, AuraBackgroundService.class);
             if (needService) {
@@ -101,7 +107,7 @@ public class AuraBackgroundService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP_ALL.equals(intent.getAction())) {
-            MINI_APP_REFS.set(0);
+            clearAllMiniApps(this);
             remoteControlActive = false;
             if (AuraRemoteControl.isRunning()) {
                 AuraRemoteControl.stop();
@@ -109,7 +115,7 @@ public class AuraBackgroundService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        boolean miniOn = MINI_APP_REFS.get() > 0 && AuraConfig.miniAppBackgroundKeepAlive;
+        boolean miniOn = isMiniAppActive() && AuraConfig.miniAppBackgroundKeepAlive;
         if (!miniOn && !remoteControlActive) {
             stopSelf();
             return START_NOT_STICKY;
@@ -139,8 +145,10 @@ public class AuraBackgroundService extends Service {
      */
     @Override
     public void onTimeout(int startId, int fgsType) {
-        MINI_APP_REFS.set(0);
-        remoteControlActive = false;
+        synchronized (AuraBackgroundService.class) {
+            MINI_APP_OWNERS.clear();
+            remoteControlActive = false;
+        }
         if (AuraRemoteControl.isRunning()) {
             AuraRemoteControl.stop();
         }

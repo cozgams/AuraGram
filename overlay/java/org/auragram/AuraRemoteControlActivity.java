@@ -38,6 +38,8 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
     private static final int ID_VIEW_LOG = 11;
     private static final int ID_TEST_CF = 12;
 
+    private boolean testingCf = false;
+
     @Override
     protected CharSequence getTitle() {
         return "Remote AI Control";
@@ -159,10 +161,13 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 Toast.makeText(ctx, "Copied Cloudflare MCP config JSON", Toast.LENGTH_LONG).show();
                 break;
             case ID_TEST_CF:
+                if (testingCf) return;
+                testingCf = true;
                 Toast.makeText(ctx, "Testing Cloudflare Worker...", Toast.LENGTH_SHORT).show();
                 new Thread(() -> {
                     String res = AuraRemoteControl.testCloudflareConnection(ctx);
                     AndroidUtilities.runOnUIThread(() -> {
+                        testingCf = false;
                         if (getParentActivity() == null) return;
                         AlertDialog.Builder b = new AlertDialog.Builder(getParentActivity());
                         b.setTitle("Cloudflare MCP Status");

@@ -2,6 +2,7 @@ package org.auragram;
 
 import android.app.Activity;
 import android.content.Context;
+import android.os.Build;
 import android.text.TextUtils;
 import android.widget.Toast;
 
@@ -84,7 +85,7 @@ public final class AuraUpdateChecker {
                 final String sizeStr = apkSize > 0 ? (" (" + AuraCacheManager.formatBytes(apkSize) + ")") : "";
 
                 AndroidUtilities.runOnUIThread(() -> {
-                    if (activity.isFinishing()) return;
+                    if (activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) return;
                     AlertDialog.Builder b = new AlertDialog.Builder(activity);
                     b.setTitle("AuraGram Update");
                     b.setMessage(finalTitle + "\nTag: " + finalTag + sizeStr + "\nInstalled: AuraGram " + BuildVars.BUILD_VERSION_STRING + " (7421)\n\nTap Download APK to install the latest build.");
@@ -103,7 +104,7 @@ public final class AuraUpdateChecker {
 
     private static void showToast(Activity act, String msg) {
         AndroidUtilities.runOnUIThread(() -> {
-            if (!act.isFinishing()) {
+            if (!act.isFinishing() && (Build.VERSION.SDK_INT < 17 || !act.isDestroyed())) {
                 Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
             }
         });

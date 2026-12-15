@@ -623,7 +623,7 @@ public final class AuraAiWorkspace {
                 conn = (HttpURLConnection) new URL(wUrl).openConnection();
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(10000);
-                conn.setRequestProperty("User-Agent", "AuraGram/22.0");
+                conn.setRequestProperty("User-Agent", "AuraGram/24.0");
                 JSONArray arr = new JSONArray(readStream(conn.getInputStream(), 32_768));
                 JSONArray titles = arr.optJSONArray(1);
                 JSONArray urls = arr.optJSONArray(3);
@@ -813,6 +813,37 @@ public final class AuraAiWorkspace {
         if (current.toLowerCase().contains(trimmed.toLowerCase())) return "Already remembered in " + rel + ".";
         writeFile(ctx, rel, current.trim() + "\n- " + trimmed + "\n");
         return "Saved to " + rel + ": " + trimmed;
+    }
+
+    public static String forgetWorkspaceMemory(Context ctx, String workspace, String keyword) {
+        if (TextUtils.isEmpty(keyword)) return "Provide a keyword to forget.";
+        String clean = sanitizeWorkspaceName(workspace);
+        int removed = 0;
+        List<String> targets = new ArrayList<>();
+        if (!DEFAULT_WORKSPACE.equals(clean)) {
+            targets.add("projects/" + clean + "/MEMORY.md");
+        }
+        targets.add("memory/MEMORY.md");
+        targets.add("memory/USER.md");
+        String needle = keyword.toLowerCase();
+        for (String rel : targets) {
+            String txt = readFile(ctx, rel);
+            if (txt.startsWith("File not found")) continue;
+            StringBuilder out = new StringBuilder();
+            boolean fileChanged = false;
+            for (String line : txt.split("\n")) {
+                if (line.startsWith("-") && line.toLowerCase().contains(needle)) {
+                    removed++;
+                    fileChanged = true;
+                } else {
+                    out.append(line).append("\n");
+                }
+            }
+            if (fileChanged) {
+                writeFile(ctx, rel, out.toString().trim() + "\n");
+            }
+        }
+        return removed > 0 ? ("Forgot " + removed + " matching memory item(s).") : "No matching memory found.";
     }
 
     // ---- Projects (Mini Apps & Websites) ----

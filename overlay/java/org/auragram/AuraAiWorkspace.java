@@ -772,21 +772,29 @@ public final class AuraAiWorkspace {
                     conn = (HttpURLConnection) new URL(u).openConnection();
                     conn.setConnectTimeout(10000);
                     conn.setReadTimeout(20000);
+                    boolean hasContentType = false;
                     if (!TextUtils.isEmpty(cp.headersJson)) {
                         try {
                             JSONObject hObj = new JSONObject(cp.headersJson);
                             java.util.Iterator<String> keys = hObj.keys();
                             while (keys.hasNext()) {
                                 String k = keys.next();
+                                if ("content-type".equalsIgnoreCase(k)) {
+                                    hasContentType = true;
+                                }
                                 conn.setRequestProperty(k, hObj.optString(k, ""));
                             }
                         } catch (Throwable ignore) {
                         }
                     }
-                    if ("POST".equalsIgnoreCase(cp.method)) {
-                        conn.setRequestMethod("POST");
+                    String method = TextUtils.isEmpty(cp.method) ? "GET" : cp.method.trim().toUpperCase(java.util.Locale.US);
+                    if ("POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method)
+                            || ("DELETE".equals(method) && !TextUtils.isEmpty(cp.bodyTemplate))) {
+                        conn.setRequestMethod(method);
                         conn.setDoOutput(true);
-                        conn.setRequestProperty("Content-Type", "application/json");
+                        if (!hasContentType) {
+                            conn.setRequestProperty("Content-Type", "application/json");
+                        }
                         String payload = !TextUtils.isEmpty(cp.bodyTemplate)
                                 ? cp.bodyTemplate.replace("{{query}}", JSONObject.quote(q).replaceAll("^\"|\"$", ""))
                                 : (args != null ? args.toString() : "{}");
@@ -794,7 +802,7 @@ public final class AuraAiWorkspace {
                             os.write(payload.getBytes(StandardCharsets.UTF_8));
                         }
                     } else {
-                        conn.setRequestMethod("GET");
+                        conn.setRequestMethod("DELETE".equals(method) ? "DELETE" : "GET");
                     }
                     int code = conn.getResponseCode();
                     return "[Plugin " + cp.name + " HTTP " + code + "]\n" + readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 32_768);

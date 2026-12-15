@@ -42,7 +42,7 @@ public class AuraAiMcpActivity extends AuraBaseFragment {
         servers = AuraMcpClient.loadServers(ctx);
 
         items.add(UItem.asHeader("Model Context Protocol"));
-        items.add(UItem.asButton(ID_ADD_PRESET, R.drawable.aura_ic_mcp, "Free MCP Presets", "3 free"));
+        items.add(UItem.asButton(ID_ADD_PRESET, R.drawable.aura_ic_mcp, "Free MCP Presets", AuraMcpClient.FREE_PRESETS.length + " free"));
         items.add(UItem.asButton(ID_ADD, R.drawable.msg_add, "Add Custom MCP", "HTTP"));
         items.add(UItem.asShadow("Connect any Streamable-HTTP MCP server. Free presets need zero API keys and give Aura AI live documentation and GitHub code search."));
 

@@ -126,12 +126,13 @@ assert old_pa in s, "ProfileActivity Bot API ID hook not found"
 with open(pa, "w", encoding="utf-8") as f:
     f.write(s.replace(old_pa, new_pa, 1))
 
-# 5. Wire Prefer IPv6 in ConnectionsManager
+# 5. Wire Prefer IPv6 and persisted Custom Backend DC in ConnectionsManager
 cm = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java")
 with open(cm, "r", encoding="utf-8") as f:
     s = f.read()
 old_cm = '        forceTryIpV6 = mainPreferences.getBoolean("forceTryIpV6", false);'
-new_cm = '        forceTryIpV6 = org.auragram.AuraConfig.preferIpv6 || mainPreferences.getBoolean("forceTryIpV6", false);'
+new_cm = '''        forceTryIpV6 = org.auragram.AuraConfig.preferIpv6 || mainPreferences.getBoolean("forceTryIpV6", false);
+        try { org.auragram.AuraConfig.applyCustomBackendDcTo(this); } catch (Throwable ignore) {}'''
 assert old_cm in s, "ConnectionsManager IPv6 hook not found"
 with open(cm, "w", encoding="utf-8") as f:
     f.write(s.replace(old_cm, new_cm, 1))

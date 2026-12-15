@@ -209,6 +209,18 @@ public final class AuraVaultMonitor {
 
     // ---- Full Vault Audit ----
     public static VaultSummary scanAllSync(Context ctx) {
+        return scanInternal(ctx, true);
+    }
+
+    /**
+     * Fast light scan for synchronous UI callers (e.g. Settings Accounts Card):
+     * skips recursive media/database size traversal so 100+ accounts evaluate in <3 ms.
+     */
+    public static VaultSummary scanLightSync(Context ctx) {
+        return scanInternal(ctx, false);
+    }
+
+    private static VaultSummary scanInternal(Context ctx, boolean includeDiskSizes) {
         VaultSummary summary = new VaultSummary();
         if (ctx == null) return summary;
         Context app = ctx.getApplicationContext();
@@ -276,7 +288,7 @@ public final class AuraVaultMonitor {
                 if (!h.sessionValid && "OK".equals(h.lastHealthNote)) {
                     h.lastHealthNote = "Missing session files";
                 }
-                if (filesDir.exists() && filesDir.isDirectory()) {
+                if (includeDiskSizes && filesDir.exists() && filesDir.isDirectory()) {
                     File[] children = filesDir.listFiles();
                     if (children != null) {
                         for (File c : children) {
@@ -293,13 +305,15 @@ public final class AuraVaultMonitor {
                 summary.sessionIssueCount++;
             }
 
-            h.cacheBytes = AuraCacheManager.getAccountCacheBytes(app, rec);
-            h.bloatedCache = h.cacheBytes > (80L * 1024L * 1024L) || h.dbBytes > (25L * 1024L * 1024L);
-            if (h.bloatedCache) {
-                summary.bloatedCount++;
+            if (includeDiskSizes) {
+                h.cacheBytes = AuraCacheManager.getAccountCacheBytes(app, rec);
+                h.bloatedCache = h.cacheBytes > (80L * 1024L * 1024L) || h.dbBytes > (25L * 1024L * 1024L);
+                if (h.bloatedCache) {
+                    summary.bloatedCount++;
+                }
+                summary.totalCacheBytes += h.cacheBytes;
+                summary.totalDbBytes += h.dbBytes;
             }
-            summary.totalCacheBytes += h.cacheBytes;
-            summary.totalDbBytes += h.dbBytes;
             summary.byId.put(rec.id, h);
         }
         return summary;
@@ -320,6 +334,9 @@ public final class AuraVaultMonitor {
                 if (h != null && h.bloatedCache) {
                     autoFreed += AuraCacheManager.cleanAccountCache(app, rec);
                 }
+            }
+            if (AuraConfig.trimSleepingDb) {
+                autoFreed += AuraCacheManager.trimSleepingChatDatabases(app);
             }
             if (autoFreed > 0) {
                 s = scanAllSync(app);
@@ -375,6 +392,9 @@ public final class AuraVaultMonitor {
         try {
             NotificationManager nm = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !nm.areNotificationsEnabled()) {
+                return;
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 NotificationChannel ch = new NotificationChannel(
                         CHANNEL_ID, "Account Vault Auto Monitor", NotificationManager.IMPORTANCE_LOW);
@@ -401,6 +421,10 @@ public final class AuraVaultMonitor {
             if (s.sessionIssueCount > 0) {
                 if (sb.length() > 0) sb.append(" · ");
                 sb.append(s.sessionIssueCount).append(" session alert");
+            }
+            if (s.duplicateGhostCount > 0) {
+                if (sb.length() > 0) sb.append(" · ");
+                sb.append(s.duplicateGhostCount).append(" duplicate/ghost");
             }
             if (s.unsyncedCount > 0) {
                 if (sb.length() > 0) sb.append(" · ");

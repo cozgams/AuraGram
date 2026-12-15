@@ -73,16 +73,17 @@ public class AuraAccountVaultActivity extends BaseFragment {
     private static final String KEY_MONITOR_COLLAPSED = "monitor_collapsed";
 
     private static final int MENU_DENSITY = 1;
-    private static final int MENU_SORT = 2;
-    private static final int MENU_MONITOR_SETTINGS = 3;
-    private static final int MENU_KEEP_ALIVE_QUEUE = 4;
-    private static final int MENU_DUPLICATES = 5;
-    private static final int MENU_SYNC_CLOUD = 6;
-    private static final int MENU_RESTORE_CLOUD = 7;
-    private static final int MENU_EXPORT_ALL = 8;
-    private static final int MENU_IMPORT_ZIP = 9;
-    private static final int MENU_CLEAN_SLEEPING = 10;
-    private static final int MENU_CACHE_SETTINGS = 11;
+    private static final int MENU_ADD = 2;
+    private static final int MENU_SORT = 3;
+    private static final int MENU_MONITOR_SETTINGS = 4;
+    private static final int MENU_KEEP_ALIVE_QUEUE = 5;
+    private static final int MENU_DUPLICATES = 6;
+    private static final int MENU_SYNC_CLOUD = 7;
+    private static final int MENU_RESTORE_CLOUD = 8;
+    private static final int MENU_EXPORT_ALL = 9;
+    private static final int MENU_IMPORT_ZIP = 10;
+    private static final int MENU_CLEAN_SLEEPING = 11;
+    private static final int MENU_CACHE_SETTINGS = 12;
 
     private static final int SORT_DEFAULT = 0;
     private static final int SORT_IDLE = 1;
@@ -174,8 +175,9 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
         ActionBarMenu menu = actionBar.createMenu();
         menu.addItem(MENU_DENSITY, R.drawable.aura_ic_density);
-        menu.addItem(MENU_SORT, R.drawable.aura_ic_general);
+        menu.addItem(MENU_ADD, R.drawable.msg_add);
         ActionBarMenuItem more = menu.addItem(0, R.drawable.ic_ab_other);
+        more.addSubItem(MENU_SORT, R.drawable.aura_ic_general, "Sort Accounts");
         more.addSubItem(MENU_MONITOR_SETTINGS, R.drawable.aura_ic_monitor, "Auto Monitor Rules & Log");
         more.addSubItem(MENU_KEEP_ALIVE_QUEUE, R.drawable.aura_ic_keepalive, "Start Keep-Alive Queue");
         more.addSubItem(MENU_DUPLICATES, R.drawable.aura_ic_shield, "Find Duplicates & Ghosts");
@@ -205,6 +207,9 @@ public class AuraAccountVaultActivity extends BaseFragment {
                         uiPrefs(act).edit().putBoolean(KEY_COMPACT_MODE, compactMode).apply();
                         Toast.makeText(act, compactMode ? "Compact 100+ View" : "Detailed Card View", Toast.LENGTH_SHORT).show();
                         if (adapter != null) adapter.notifyDataSetChanged();
+                        break;
+                    case MENU_ADD:
+                        showAddAccountDialog();
                         break;
                     case MENU_SORT:
                         showSortDialog(act);
@@ -259,11 +264,11 @@ public class AuraAccountVaultActivity extends BaseFragment {
         batchBar.setVisibility(View.GONE);
         contentCol.addView(batchBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        // 4. Recycling List for 100+ accounts
+        // 4. Recycling List for 100+ accounts (clear ActionBar top +, zero overlapping FAB)
         recyclerView = new RecyclerView(context);
         recyclerView.setLayoutManager(new LinearLayoutManager(context));
         recyclerView.setClipToPadding(false);
-        recyclerView.setPadding(0, AndroidUtilities.dp(8), 0, AndroidUtilities.dp(88));
+        recyclerView.setPadding(0, AndroidUtilities.dp(8), 0, AndroidUtilities.dp(18));
         adapter = new VaultAdapter();
         recyclerView.setAdapter(adapter);
         contentCol.addView(recyclerView, new LinearLayout.LayoutParams(
@@ -271,23 +276,18 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
         root.addView(contentCol, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
-        // 5. Floating Action Button (+ Add Account)
-        FrameLayout fab = new FrameLayout(context);
-        GradientDrawable fabBg = new GradientDrawable();
-        fabBg.setShape(GradientDrawable.OVAL);
-        fabBg.setColor(0xFF1E88E5);
-        fab.setBackground(fabBg);
-        fab.setElevation(AndroidUtilities.dp(5));
-        ImageView fabIv = new ImageView(context);
-        fabIv.setImageResource(R.drawable.msg_add);
-        fabIv.setColorFilter(Color.WHITE);
-        fab.addView(fabIv, LayoutHelper.createFrame(24, 24, Gravity.CENTER));
-        fab.setOnClickListener(v -> showAddAccountDialog());
-        root.addView(fab, LayoutHelper.createFrame(54, 54, Gravity.BOTTOM | Gravity.RIGHT, 0, 0, 18, 18));
-
         fragmentView = root;
         refreshVaultAsync(context);
         return fragmentView;
+    }
+
+    @Override
+    public boolean onBackPressed(boolean invoked) {
+        if (batchMode) {
+            if (invoked) exitBatchMode();
+            return false;
+        }
+        return super.onBackPressed(invoked);
     }
 
     @Override
@@ -393,6 +393,19 @@ public class AuraAccountVaultActivity extends BaseFragment {
         dailyProgressTv.setTextColor(AuraUiHelper.textSecondary());
         dailyStrip.addView(dailyProgressTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
+        TextView sortBtn = new TextView(ctx);
+        sortBtn.setText("Sort \u25BE");
+        sortBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        sortBtn.setTypeface(AndroidUtilities.bold());
+        sortBtn.setTextColor(AuraUiHelper.textPrimary());
+        sortBtn.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 10));
+        sortBtn.setPadding(AndroidUtilities.dp(9), AndroidUtilities.dp(3), AndroidUtilities.dp(9), AndroidUtilities.dp(3));
+        sortBtn.setOnClickListener(v -> showSortDialog(ctx));
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        sbLp.rightMargin = AndroidUtilities.dp(6);
+        dailyStrip.addView(sortBtn, sbLp);
+
         TextView nextUndoneBtn = new TextView(ctx);
         nextUndoneBtn.setText("Next Undone \u203A");
         nextUndoneBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
@@ -473,11 +486,14 @@ public class AuraAccountVaultActivity extends BaseFragment {
         boolean auto = AuraVaultMonitor.isKeepAliveAutoCycle(ctx);
         keepAliveToggleBtn.setText(auto ? "Auto" : "Paused");
 
-        if (keepAliveTickRunnable == null && (resumeKeepAlive || auto)) {
+        if (!auto) {
+            stopKeepAliveTicker();
+            keepAliveTimerTv.setText("Paused · Tap Next when ready");
+        } else if (keepAliveTickRunnable == null && resumeKeepAlive) {
             keepAliveCountdownSec = AuraVaultMonitor.getKeepAliveDelaySec(ctx);
             startKeepAliveTicker(ctx);
         } else {
-            keepAliveTimerTv.setText(auto ? ("Syncing dialogs · " + keepAliveCountdownSec + "s") : "Paused · Tap Next when ready");
+            keepAliveTimerTv.setText("Syncing dialogs · " + keepAliveCountdownSec + "s");
         }
     }
 
@@ -634,9 +650,8 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 allAccounts = loaded;
                 monitorSummary = sum;
                 if (actionBar != null) {
-                    String sub = sum.totalCount + (sum.totalCount == 1 ? " account" : " accounts")
-                            + " · " + sum.activeCount + "/" + AuraConfig.maxActiveSlots + " in RAM"
-                            + " · " + AuraCacheManager.formatBytes(sum.totalCacheBytes + sum.totalDbBytes);
+                    String sub = sum.totalCount + " total · " + sum.activeCount + "/" + AuraConfig.maxActiveSlots + " RAM · "
+                            + AuraCacheManager.formatBytes(sum.totalCacheBytes + sum.totalDbBytes);
                     actionBar.setSubtitle(sub);
                 }
                 if (dailyStrip != null) {
@@ -1210,7 +1225,6 @@ public class AuraAccountVaultActivity extends BaseFragment {
         final LinearLayout card;
         final FrameLayout avatarSlot;
         final TextView titleTv;
-        final TextView groupPill;
         final TextView doneBtn;
         final TextView subTv;
         final LinearLayout pillsRow;
@@ -1248,22 +1262,13 @@ public class AuraAccountVaultActivity extends BaseFragment {
             titleTv.setEllipsize(TextUtils.TruncateAt.END);
             titleRow.addView(titleTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-            groupPill = new TextView(ctx);
-            groupPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f);
-            groupPill.setTypeface(AndroidUtilities.bold());
-            groupPill.setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(2), AndroidUtilities.dp(7), AndroidUtilities.dp(2));
-            LinearLayout.LayoutParams gpLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            gpLp.leftMargin = AndroidUtilities.dp(6);
-            titleRow.addView(groupPill, gpLp);
-
             doneBtn = new TextView(ctx);
             doneBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
             doneBtn.setTypeface(AndroidUtilities.bold());
             doneBtn.setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(2), AndroidUtilities.dp(7), AndroidUtilities.dp(2));
             LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            dLp.leftMargin = AndroidUtilities.dp(5);
+            dLp.leftMargin = AndroidUtilities.dp(6);
             titleRow.addView(doneBtn, dLp);
 
             center.addView(titleRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
@@ -1350,10 +1355,6 @@ public class AuraAccountVaultActivity extends BaseFragment {
             titleTv.setText(rec.getEffectiveTitle());
             titleTv.setTextColor(AuraUiHelper.textPrimary());
 
-            groupPill.setText(TextUtils.isEmpty(rec.group) ? AuraVaultManager.DEFAULT_GROUP : rec.group);
-            groupPill.setTextColor(AuraUiHelper.softGrayText());
-            groupPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softGrayBg(), 0, 8));
-
             final boolean done = AuraVaultManager.isDoneToday(ctx, rec);
             doneBtn.setText(done ? "\u2713 Done" : "\u25CB");
             doneBtn.setTextColor(done ? AuraUiHelper.softGreenText() : AuraUiHelper.textSecondary());
@@ -1380,6 +1381,8 @@ public class AuraAccountVaultActivity extends BaseFragment {
             addMetaPill(ctx, pillsRow, rec.cloudSyncedMs > 0 ? "Cloud" : "Local",
                     rec.cloudSyncedMs > 0 ? AuraUiHelper.softBlueBg() : AuraUiHelper.softGrayBg(),
                     rec.cloudSyncedMs > 0 ? AuraUiHelper.softBlueText() : AuraUiHelper.textSecondary());
+            addMetaPill(ctx, pillsRow, TextUtils.isEmpty(rec.group) ? AuraVaultManager.DEFAULT_GROUP : rec.group,
+                    AuraUiHelper.softGrayBg(), AuraUiHelper.softGrayText());
 
             if (health != null) {
                 if (!health.sessionValid) {
@@ -1800,12 +1803,21 @@ public class AuraAccountVaultActivity extends BaseFragment {
         if (rec.activeSlot < 0) {
             o.add(R.drawable.msg_openin, "Switch to Account", () -> activateAccount(rec));
             if (AuraConfig.maxActiveSlots >= 2) {
-                o.add(R.drawable.msg_groups, "Load in Slot 1", () -> AuraVaultManager.requestActivateAccount(getParentActivity(), rec.id, 0));
-                o.add(R.drawable.msg_groups, "Load in Slot 2", () -> AuraVaultManager.requestActivateAccount(getParentActivity(), rec.id, 1));
+                o.add(R.drawable.msg_groups, "Load in Slot 1", () -> {
+                    Activity act = getParentActivity();
+                    if (act != null && !act.isFinishing()) AuraVaultManager.requestActivateAccount(act, rec.id, 0);
+                });
+                o.add(R.drawable.msg_groups, "Load in Slot 2", () -> {
+                    Activity act = getParentActivity();
+                    if (act != null && !act.isFinishing()) AuraVaultManager.requestActivateAccount(act, rec.id, 1);
+                });
             }
         } else {
             o.add(R.drawable.msg_openin, "Open Chats", () -> activateAccount(rec));
-            o.add(R.drawable.msg_archive, "Put to Sleep (0 MB RAM)", () -> AuraVaultManager.requestSleepSlot(getParentActivity(), rec.activeSlot));
+            o.add(R.drawable.msg_archive, "Put to Sleep (0 MB RAM)", () -> {
+                Activity act = getParentActivity();
+                if (act != null && !act.isFinishing()) AuraVaultManager.requestSleepSlot(act, rec.activeSlot);
+            });
         }
         o.add(R.drawable.aura_ic_skill, doneToday ? "Mark Undone Today" : "Mark Done Today \u2713", () -> {
             AuraVaultManager.setDoneToday(ctx, rec.id, !doneToday);
@@ -1818,6 +1830,11 @@ public class AuraAccountVaultActivity extends BaseFragment {
         });
         o.add(R.drawable.aura_ic_general, "Move Up in Custom Order", () -> {
             AuraVaultManager.moveAccountOrder(ctx, rec.id, true);
+            sortMode = SORT_CUSTOM;
+            refreshVaultAsync(ctx);
+        });
+        o.add(R.drawable.aura_ic_general, "Move Down in Custom Order", () -> {
+            AuraVaultManager.moveAccountOrder(ctx, rec.id, false);
             sortMode = SORT_CUSTOM;
             refreshVaultAsync(ctx);
         });
@@ -1989,9 +2006,12 @@ public class AuraAccountVaultActivity extends BaseFragment {
         b.setMessage("Active RAM slots are full (" + AuraConfig.maxActiveSlots + "/" + AuraConfig.maxActiveSlots
                 + "). " + occName + " will move safely to the sleeping Vault (0 MB RAM).");
         b.setView(AuraUiHelper.wrapDialogField(ctx, labelEdit, groupEdit));
-        b.setPositiveButton("Sleep " + occName + " & Add", (d, w) ->
-                AuraVaultManager.requestAddNewAccount(getParentActivity(), targetSlot, labelEdit.getText().toString(), groupEdit.getText().toString())
-        );
+        b.setPositiveButton("Sleep " + occName + " & Add", (d, w) -> {
+            Activity act = getParentActivity();
+            if (act != null && !act.isFinishing()) {
+                AuraVaultManager.requestAddNewAccount(act, targetSlot, labelEdit.getText().toString(), groupEdit.getText().toString());
+            }
+        });
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
     }

@@ -191,7 +191,7 @@ public final class AuraStoreCatalog {
         // ---- 4. DATA & RESEARCH ----
         list.add(new CatalogItem(
                 KIND_PLUGIN, AuraBuiltInPlugins.ID_PAPERS,
-                "Scientific Papers (arXiv & PubMed)", "Search research preprints & biomedical literature",
+                "Scientific Papers", "Search research preprints & biomedical literature",
                 CAT_RESEARCH, R.drawable.aura_ic_plugin, "Free", 0xFF0891B2,
                 AuraBuiltInPlugins.ID_PAPERS, "none", "", "", ""));
         list.add(new CatalogItem(

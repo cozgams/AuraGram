@@ -80,6 +80,8 @@ public final class AuraMcpClient {
         public String authType = "none"; // "none", "bearer", "header", "oauth"
         public String customHeaderName = "";
         public String refreshToken = "";
+        public String tokenEndpoint = "";
+        public String clientId = "";
         public String description = "";
         public String category = "";
         public int accentColor = 0xFF1E88E5;
@@ -96,6 +98,8 @@ public final class AuraMcpClient {
             o.put("authType", authType != null ? authType : "none");
             o.put("customHeaderName", customHeaderName != null ? customHeaderName : "");
             o.put("refreshToken", refreshToken != null ? refreshToken : "");
+            o.put("tokenEndpoint", tokenEndpoint != null ? tokenEndpoint : "");
+            o.put("clientId", clientId != null ? clientId : "");
             o.put("description", description != null ? description : "");
             o.put("category", category != null ? category : "");
             o.put("accentColor", accentColor);
@@ -121,6 +125,8 @@ public final class AuraMcpClient {
             s.authType = o.optString("authType", TextUtils.isEmpty(s.authToken) ? "none" : "bearer");
             s.customHeaderName = o.optString("customHeaderName", "");
             s.refreshToken = o.optString("refreshToken", "");
+            s.tokenEndpoint = o.optString("tokenEndpoint", "");
+            s.clientId = o.optString("clientId", "");
             s.description = o.optString("description", "");
             s.category = o.optString("category", "");
             s.accentColor = o.optInt("accentColor", 0xFF1E88E5);
@@ -209,12 +215,21 @@ public final class AuraMcpClient {
     public static synchronized void upsertServer(Context ctx, McpServer server) {
         List<McpServer> list = loadServers(ctx);
         if (TextUtils.isEmpty(server.id)) server.id = UUID.randomUUID().toString();
+        String normUrl = server.url != null ? server.url.trim().toLowerCase(java.util.Locale.US) : "";
         boolean replaced = false;
-        for (int i = 0; i < list.size(); i++) {
-            if (server.id.equals(list.get(i).id)) {
-                list.set(i, server);
-                replaced = true;
-                break;
+        for (int i = list.size() - 1; i >= 0; i--) {
+            McpServer cur = list.get(i);
+            String curUrl = cur.url != null ? cur.url.trim().toLowerCase(java.util.Locale.US) : "";
+            boolean sameId = server.id.equals(cur.id);
+            boolean sameUrl = !normUrl.isEmpty() && normUrl.equals(curUrl);
+            if (sameId || sameUrl) {
+                if (!replaced) {
+                    if (!sameId && !TextUtils.isEmpty(cur.id)) server.id = cur.id;
+                    list.set(i, server);
+                    replaced = true;
+                } else {
+                    list.remove(i);
+                }
             }
         }
         if (!replaced) list.add(server);
@@ -258,33 +273,7 @@ public final class AuraMcpClient {
         final Context app = ctx.getApplicationContext();
         EXEC.execute(() -> {
             try {
-                JSONObject initParams = new JSONObject();
-                initParams.put("protocolVersion", "2025-03-26");
-                initParams.put("capabilities", new JSONObject());
-                initParams.put("clientInfo", new JSONObject().put("name", "AuraGram").put("version", "25.0"));
-                String sessionId = sendRpcGetSession(server, "initialize", initParams);
-                sendNotificationQuiet(server, "notifications/initialized", sessionId);
-
-                JSONObject res = sendRpc(server, "tools/list", new JSONObject(), sessionId);
-                JSONObject result = res.optJSONObject("result");
-                List<McpTool> discovered = new ArrayList<>();
-                if (result != null) {
-                    JSONArray arr = result.optJSONArray("tools");
-                    if (arr != null) {
-                        for (int i = 0; i < arr.length(); i++) {
-                            JSONObject t = arr.getJSONObject(i);
-                            String name = t.optString("name", "");
-                            String desc = t.optString("description", "");
-                            String schemaSummary = summarizeSchema(t.optJSONObject("inputSchema"));
-                            if (!name.isEmpty()) discovered.add(new McpTool(name, desc, schemaSummary));
-                        }
-                    }
-                }
-                server.tools = discovered;
-                server.lastStatus = "Connected · " + discovered.size() + " tools";
-                upsertServer(app, server);
-                final String summary = server.lastStatus;
-                if (cb != null) MAIN.post(() -> cb.onDone(true, summary, discovered));
+                discoverToolsInternal(app, server, true, cb);
             } catch (Throwable e) {
                 String err = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
                 if (err.length() > 80) err = err.substring(0, 80);
@@ -294,6 +283,45 @@ public final class AuraMcpClient {
                 if (cb != null) MAIN.post(() -> cb.onDone(false, finalErr, server.tools));
             }
         });
+    }
+
+    private static void discoverToolsInternal(Context app, McpServer server, boolean allowRefresh, DiscoverCallback cb) throws Exception {
+        try {
+            JSONObject initParams = new JSONObject();
+            initParams.put("protocolVersion", "2025-03-26");
+            initParams.put("capabilities", new JSONObject());
+            initParams.put("clientInfo", new JSONObject().put("name", "AuraGram").put("version", "25.0"));
+            String sessionId = sendRpcGetSession(server, "initialize", initParams);
+            sendNotificationQuiet(server, "notifications/initialized", sessionId);
+
+            JSONObject res = sendRpc(server, "tools/list", new JSONObject(), sessionId);
+            JSONObject result = res.optJSONObject("result");
+            List<McpTool> discovered = new ArrayList<>();
+            if (result != null) {
+                JSONArray arr = result.optJSONArray("tools");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject t = arr.getJSONObject(i);
+                        String name = t.optString("name", "");
+                        String desc = t.optString("description", "");
+                        String schemaSummary = summarizeSchema(t.optJSONObject("inputSchema"));
+                        if (!name.isEmpty()) discovered.add(new McpTool(name, desc, schemaSummary));
+                    }
+                }
+            }
+            server.tools = discovered;
+            server.lastStatus = "Connected · " + discovered.size() + " tools";
+            upsertServer(app, server);
+            final String summary = server.lastStatus;
+            if (cb != null) MAIN.post(() -> cb.onDone(true, summary, discovered));
+        } catch (Exception e) {
+            if (allowRefresh && e.getMessage() != null && e.getMessage().contains("HTTP 401")
+                    && tryRefreshOAuthTokenSync(app, server)) {
+                discoverToolsInternal(app, server, false, cb);
+                return;
+            }
+            throw e;
+        }
     }
 
     private static String summarizeSchema(JSONObject schema) {
@@ -331,6 +359,10 @@ public final class AuraMcpClient {
     }
 
     public static String callToolSync(Context ctx, String serverNameOrId, String toolName, JSONObject args) {
+        return callToolInternal(ctx, serverNameOrId, toolName, args, true);
+    }
+
+    private static String callToolInternal(Context ctx, String serverNameOrId, String toolName, JSONObject args, boolean allowRefresh) {
         McpServer target = null;
         for (McpServer s : loadServers(ctx)) {
             if (!s.enabled) continue;
@@ -351,7 +383,11 @@ public final class AuraMcpClient {
                 initParams.put("clientInfo", new JSONObject().put("name", "AuraGram").put("version", "25.0"));
                 sessionId = sendRpcGetSession(target, "initialize", initParams);
                 sendNotificationQuiet(target, "notifications/initialized", sessionId);
-            } catch (Throwable ignore) {
+            } catch (Throwable initErr) {
+                if (allowRefresh && initErr.getMessage() != null && initErr.getMessage().contains("HTTP 401")
+                        && tryRefreshOAuthTokenSync(ctx, target)) {
+                    return callToolInternal(ctx, serverNameOrId, toolName, args, false);
+                }
             }
             JSONObject params = new JSONObject();
             params.put("name", toolName);
@@ -380,6 +416,10 @@ public final class AuraMcpClient {
             }
             return result.toString();
         } catch (Throwable e) {
+            if (allowRefresh && e.getMessage() != null && e.getMessage().contains("HTTP 401")
+                    && tryRefreshOAuthTokenSync(ctx, target)) {
+                return callToolInternal(ctx, serverNameOrId, toolName, args, false);
+            }
             return "MCP call failed: " + e.getMessage();
         }
     }
@@ -464,13 +504,22 @@ public final class AuraMcpClient {
                 URL u = new URL(server.url.trim());
                 String origin = u.getProtocol() + "://" + u.getAuthority();
                 String authServerOrigin = origin;
+                String rawPath = u.getPath();
 
-                JSONObject pr = fetchJsonQuiet(origin + "/.well-known/oauth-protected-resource");
+                JSONObject pr = null;
+                if (!TextUtils.isEmpty(rawPath) && !"/".equals(rawPath)) {
+                    pr = fetchJsonQuiet(origin + "/.well-known/oauth-protected-resource" + rawPath);
+                }
+                if (pr == null) {
+                    pr = fetchJsonQuiet(origin + "/.well-known/oauth-protected-resource");
+                }
+                String scopeStr = "";
                 if (pr != null) {
                     JSONArray authServers = pr.optJSONArray("authorization_servers");
                     if (authServers != null && authServers.length() > 0) {
                         authServerOrigin = authServers.optString(0, origin).replaceAll("/+$", "");
                     }
+                    scopeStr = joinScopes(pr.optJSONArray("scopes_supported"));
                 }
 
                 JSONObject asMeta = fetchJsonQuiet(authServerOrigin + "/.well-known/oauth-authorization-server");
@@ -480,6 +529,9 @@ public final class AuraMcpClient {
                 if (asMeta == null) {
                     if (cb != null) MAIN.post(() -> cb.onNeedsManualKey("No public OAuth metadata found; paste API key or Bearer token instead."));
                     return;
+                }
+                if (TextUtils.isEmpty(scopeStr)) {
+                    scopeStr = joinScopes(asMeta.optJSONArray("scopes_supported"));
                 }
 
                 String authEp = asMeta.optString("authorization_endpoint", "");
@@ -513,6 +565,8 @@ public final class AuraMcpClient {
                 String state = UUID.randomUUID().toString().replace("-", "");
 
                 if (TextUtils.isEmpty(server.id)) server.id = UUID.randomUUID().toString();
+                server.tokenEndpoint = tokenEp;
+                server.clientId = clientId;
                 JSONObject pending = new JSONObject();
                 pending.put("state", state);
                 pending.put("clientId", clientId);
@@ -522,14 +576,17 @@ public final class AuraMcpClient {
                 SharedPreferences p = prefs(app);
                 if (p != null) p.edit().putString(KEY_PENDING_OAUTH, pending.toString()).apply();
 
-                Uri authUri = Uri.parse(authEp).buildUpon()
+                Uri.Builder authBuilder = Uri.parse(authEp).buildUpon()
                         .appendQueryParameter("response_type", "code")
                         .appendQueryParameter("client_id", clientId)
                         .appendQueryParameter("redirect_uri", OAUTH_REDIRECT_URI)
                         .appendQueryParameter("state", state)
                         .appendQueryParameter("code_challenge", codeChallenge)
-                        .appendQueryParameter("code_challenge_method", "S256")
-                        .build();
+                        .appendQueryParameter("code_challenge_method", "S256");
+                if (!TextUtils.isEmpty(scopeStr)) {
+                    authBuilder.appendQueryParameter("scope", scopeStr);
+                }
+                Uri authUri = authBuilder.build();
 
                 MAIN.post(() -> {
                     try {
@@ -603,6 +660,8 @@ public final class AuraMcpClient {
                 server.authType = "oauth";
                 server.authToken = accessToken;
                 server.refreshToken = tok.optString("refresh_token", "");
+                server.tokenEndpoint = tokenEp;
+                server.clientId = clientId;
                 server.enabled = true;
                 upsertServer(app, server);
                 if (p != null) p.edit().remove(KEY_PENDING_OAUTH).apply();
@@ -677,17 +736,69 @@ public final class AuraMcpClient {
         return s.toLowerCase().replaceAll("[^a-z0-9]+", "_").replaceAll("^_+|_+$", "");
     }
 
-    private static String sendRpcGetSession(McpServer server, String method, JSONObject params) throws Exception {
-        HttpURLConnection conn = openPost(server);
-        try {
-            JSONObject req = new JSONObject();
-            req.put("jsonrpc", "2.0");
-            req.put("id", 1);
-            req.put("method", method);
-            req.put("params", params);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(req.toString().getBytes(StandardCharsets.UTF_8));
+    private static String joinScopes(JSONArray arr) {
+        if (arr == null || arr.length() == 0) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < Math.min(8, arr.length()); i++) {
+            String s = arr.optString(i, "").trim();
+            if (!s.isEmpty()) {
+                if (sb.length() > 0) sb.append(" ");
+                sb.append(s);
             }
+        }
+        return sb.toString();
+    }
+
+    public static boolean tryRefreshOAuthTokenSync(Context ctx, McpServer server) {
+        if (ctx == null || server == null || !"oauth".equalsIgnoreCase(server.authType)
+                || TextUtils.isEmpty(server.refreshToken) || TextUtils.isEmpty(server.tokenEndpoint)) {
+            return false;
+        }
+        HttpURLConnection conn = null;
+        try {
+            StringBuilder form = new StringBuilder();
+            form.append("grant_type=refresh_token");
+            form.append("&refresh_token=").append(URLEncoder.encode(server.refreshToken, "UTF-8"));
+            if (!TextUtils.isEmpty(server.clientId)) {
+                form.append("&client_id=").append(URLEncoder.encode(server.clientId, "UTF-8"));
+            }
+            conn = (HttpURLConnection) new URL(server.tokenEndpoint).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(12000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+            conn.setRequestProperty("Accept", "application/json");
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(form.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int httpCode = conn.getResponseCode();
+            if (httpCode < 200 || httpCode >= 300) return false;
+            JSONObject tok = new JSONObject(readBody(conn.getInputStream()));
+            String nextAccess = tok.optString("access_token", "");
+            if (TextUtils.isEmpty(nextAccess)) return false;
+            server.authToken = nextAccess;
+            String nextRefresh = tok.optString("refresh_token", "");
+            if (!TextUtils.isEmpty(nextRefresh)) {
+                server.refreshToken = nextRefresh;
+            }
+            upsertServer(ctx.getApplicationContext(), server);
+            return true;
+        } catch (Throwable ignore) {
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String sendRpcGetSession(McpServer server, String method, JSONObject params) throws Exception {
+        JSONObject req = new JSONObject();
+        req.put("jsonrpc", "2.0");
+        req.put("id", 1);
+        req.put("method", method);
+        req.put("params", params);
+        HttpURLConnection conn = openPostFollowingRedirect(server, null, req.toString());
+        try {
             int code = conn.getResponseCode();
             String sid = conn.getHeaderField("Mcp-Session-Id");
             readBody(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
@@ -703,16 +814,10 @@ public final class AuraMcpClient {
     private static void sendNotificationQuiet(McpServer server, String method, String sessionId) {
         HttpURLConnection conn = null;
         try {
-            conn = openPost(server);
-            if (!TextUtils.isEmpty(sessionId)) {
-                conn.setRequestProperty("Mcp-Session-Id", sessionId);
-            }
             JSONObject req = new JSONObject();
             req.put("jsonrpc", "2.0");
             req.put("method", method);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(req.toString().getBytes(StandardCharsets.UTF_8));
-            }
+            conn = openPostFollowingRedirect(server, sessionId, req.toString());
             conn.getResponseCode();
         } catch (Throwable ignore) {
         } finally {
@@ -721,19 +826,13 @@ public final class AuraMcpClient {
     }
 
     private static JSONObject sendRpc(McpServer server, String method, JSONObject params, String sessionId) throws Exception {
-        HttpURLConnection conn = openPost(server);
+        JSONObject req = new JSONObject();
+        req.put("jsonrpc", "2.0");
+        req.put("id", 2);
+        req.put("method", method);
+        req.put("params", params);
+        HttpURLConnection conn = openPostFollowingRedirect(server, sessionId, req.toString());
         try {
-            if (!TextUtils.isEmpty(sessionId)) {
-                conn.setRequestProperty("Mcp-Session-Id", sessionId);
-            }
-            JSONObject req = new JSONObject();
-            req.put("jsonrpc", "2.0");
-            req.put("id", 2);
-            req.put("method", method);
-            req.put("params", params);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(req.toString().getBytes(StandardCharsets.UTF_8));
-            }
             int code = conn.getResponseCode();
             String body = readBody(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
             if (code < 200 || code >= 300) {
@@ -766,8 +865,33 @@ public final class AuraMcpClient {
         }
     }
 
-    private static HttpURLConnection openPost(McpServer server) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(server.url.trim()).openConnection();
+    private static HttpURLConnection openPostFollowingRedirect(McpServer server, String sessionId, String jsonPayload) throws Exception {
+        String targetUrl = server.url.trim();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            HttpURLConnection conn = openPostUrl(server, targetUrl);
+            if (!TextUtils.isEmpty(sessionId)) {
+                conn.setRequestProperty("Mcp-Session-Id", sessionId);
+            }
+            conn.setInstanceFollowRedirects(false);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(jsonPayload.getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            if (attempt == 0 && (code == 301 || code == 302 || code == 307 || code == 308)) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (!TextUtils.isEmpty(loc)) {
+                    targetUrl = new URL(new URL(targetUrl), loc).toString();
+                    continue;
+                }
+            }
+            return conn;
+        }
+        return openPostUrl(server, targetUrl);
+    }
+
+    private static HttpURLConnection openPostUrl(McpServer server, String urlStr) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         conn.setRequestMethod("POST");
         conn.setConnectTimeout(12000);
         conn.setReadTimeout(30000);

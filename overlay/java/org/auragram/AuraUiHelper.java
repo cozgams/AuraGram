@@ -262,7 +262,7 @@ public final class AuraUiHelper {
 
         AuraVaultManager.syncActiveSlotsFromLive(act);
         List<AuraVaultManager.AccountRecord> all = AuraVaultManager.loadAccounts(act);
-        AuraVaultMonitor.VaultSummary mon = AuraVaultMonitor.scanAllSync(act);
+        AuraVaultMonitor.VaultSummary mon = AuraVaultMonitor.scanLightSync(act);
         int warnDays = AuraVaultMonitor.getIdleWarnDays(act);
         int attentionCount = mon.attentionCount();
 

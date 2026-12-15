@@ -1,9 +1,9 @@
 /**
- * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v20)
+ * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v25.2.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + Workers AI 10,000 free neurons/day).
  *
  * Endpoints:
- *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (56 real tools)
+ *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (67 real tools)
  *   POST /v1/chat/completions  Free Cloudflare Text / Coder / Reasoner / Vision AI (zero extra API key!)
  *   POST /v1/images/generations Free Cloudflare Flux 1 Schnell Image Generator (zero extra API key!)
  *   GET  /phone/poll           Phone relay heartbeat + pending tool queue (D1-optimized)
@@ -43,6 +43,11 @@ const TOOLS = [
   { name: "aura_vault_next", description: "Cycle immediately to the next Telegram account in the 100+ Account Vault", inputSchema: { type: "object", properties: { group: { type: "string" } } } },
   { name: "aura_vault_prepare_new_slot", description: "Park an active slot into the 0 MB Vault to open an empty slot for logging in another Telegram account remotely", inputSchema: { type: "object", properties: { label: { type: "string" }, group: { type: "string" }, targetSlot: { type: "integer" } } } },
   { name: "aura_vault_note", description: "Update note or group on a Vault account", inputSchema: { type: "object", properties: { accountId: { type: "string" }, note: { type: "string" }, group: { type: "string" } }, required: ["accountId"] } },
+  { name: "aura_vault_health", description: "Run All-Account Auto Monitor audit for idle risk, session issues, sync coverage, and storage", inputSchema: { type: "object", properties: {} } },
+  { name: "aura_vault_mark_done", description: "Mark a Vault account daily routine done or undone today", inputSchema: { type: "object", properties: { accountId: { type: "string" }, done: { type: "boolean" } }, required: ["accountId"] } },
+  { name: "aura_vault_next_undone", description: "Switch directly to the next account not marked Done today", inputSchema: { type: "object", properties: { group: { type: "string" } } } },
+  { name: "aura_vault_clean_sleeping", description: "Clean bloated caches and chat DBs on sleeping Vault accounts safely", inputSchema: { type: "object", properties: {} } },
+  { name: "aura_vault_batch_group", description: "Move multiple Vault accounts to a target group", inputSchema: { type: "object", properties: { accountIds: { type: "array", items: { type: "string" } }, group: { type: "string" } }, required: ["accountIds", "group"] } },
   { name: "aura_clean_cache", description: "Inspect or run AuraGram Auto-Clean (AI workspace strictly protected)", inputSchema: { type: "object", properties: { cleanNow: { type: "boolean" } } } },
   { name: "aura_cloud_sync", description: "Run real encrypted Firebase Cloud Sync for all Vault accounts & settings right now", inputSchema: { type: "object", properties: {} } },
   { name: "aura_cloud_restore", description: "Restore all encrypted Vault accounts & AI settings from Firebase Cloud right now", inputSchema: { type: "object", properties: {} } },
@@ -59,6 +64,11 @@ const TOOLS = [
   { name: "preview_open", description: "Verify and prepare a built Mini App / HTML project for Live Preview Studio", inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
   { name: "web_search", description: "Run free live web search from AuraGram", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
   { name: "web_fetch", description: "Fetch and extract clean text from a URL", inputSchema: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } },
+  { name: "youtube_research", description: "Lookup YouTube video metadata, channel, and description", inputSchema: { type: "object", properties: { urlOrQuery: { type: "string" } }, required: ["urlOrQuery"] } },
+  { name: "research_papers", description: "Search scientific papers and abstracts on arXiv & PubMed", inputSchema: { type: "object", properties: { query: { type: "string" }, source: { type: "string" } }, required: ["query"] } },
+  { name: "crypto_prices", description: "Get live USD crypto & TON prices with 24h change via CoinGecko", inputSchema: { type: "object", properties: { coins: { type: "string" } }, required: ["coins"] } },
+  { name: "weather_forecast", description: "Get current weather and 3-day forecast via Open-Meteo", inputSchema: { type: "object", properties: { city: { type: "string" } }, required: ["city"] } },
+  { name: "github_public", description: "Search public GitHub repositories or inspect stars and latest releases", inputSchema: { type: "object", properties: { query: { type: "string" }, repo: { type: "string" } } } },
   { name: "app_open", description: "Open YouTube, Chrome, Colab, Cloud Shell, Drive, or any URL on the phone", inputSchema: { type: "object", properties: { target: { type: "string" }, queryOrUrl: { type: "string" } }, required: ["target"] } },
   { name: "memory_read", description: "Read active workspace MEMORY.md and global USER.md", inputSchema: { type: "object", properties: {} } },
   { name: "memory_save", description: "Append a persistent memory note to MEMORY.md or USER.md", inputSchema: { type: "object", properties: { note: { type: "string" }, file: { type: "string" } }, required: ["note"] } },
@@ -143,8 +153,8 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "24.0.0",
-        protocol: "2024-11-05",
+        version: "25.2.0",
+        protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
         freeModels: [

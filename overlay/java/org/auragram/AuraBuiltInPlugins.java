@@ -271,7 +271,9 @@ public final class AuraBuiltInPlugins {
         StringBuilder resolved = new StringBuilder();
         for (String p : parts) {
             if (p.isEmpty()) continue;
-            String mapped = COIN_ALIASES.containsKey(p) ? COIN_ALIASES.get(p) : p;
+            String clean = p.replaceAll("^\\$+", "").replaceAll("/(usd|usdt)$", "").replaceAll("-(usd|usdt)$", "");
+            if (clean.isEmpty()) continue;
+            String mapped = COIN_ALIASES.containsKey(clean) ? COIN_ALIASES.get(clean) : clean;
             if (resolved.length() > 0) resolved.append(",");
             resolved.append(mapped);
         }
@@ -384,11 +386,22 @@ public final class AuraBuiltInPlugins {
 
     private static String extractXmlTag(String block, String tag) {
         Matcher m = Pattern.compile("<" + tag + "[^>]*>([\\s\\S]*?)</" + tag + ">").matcher(block);
-        return m.find() ? m.group(1).trim() : "";
+        if (!m.find()) return "";
+        String s = m.group(1).trim();
+        if (s.startsWith("<![CDATA[") && s.endsWith("]]>")) {
+            s = s.substring(9, s.length() - 3).trim();
+        }
+        return s.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'");
     }
 
     private static String unescapeJsonString(String s) {
-        return s.replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\");
+        if (s == null) return "";
+        try {
+            return new JSONObject("{\"v\":\"" + s + "\"}").getString("v");
+        } catch (Throwable ignore) {
+            return s.replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\");
+        }
     }
 
     private static String httpGet(String urlStr, int maxChars, String bearerPat) throws Exception {

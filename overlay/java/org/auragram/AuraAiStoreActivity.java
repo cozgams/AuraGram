@@ -161,7 +161,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         recyclerView = new RecyclerView(context);
         recyclerView.setLayoutManager(new LinearLayoutManager(context));
         recyclerView.setClipToPadding(false);
-        recyclerView.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(86));
+        recyclerView.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(104));
         adapter = new StoreAdapter();
         recyclerView.setAdapter(adapter);
         content.addView(recyclerView, new LinearLayout.LayoutParams(
@@ -293,8 +293,14 @@ public class AuraAiStoreActivity extends BaseFragment {
         List<AuraStoreCatalog.CatalogItem> catalog = AuraStoreCatalog.getAllItems();
 
         int activeConn = AuraMcpClient.countEnabledServers(ctx);
-        int activePlug = AuraBuiltInPlugins.countEnabled(ctx) + customPlugins.size();
-        int activeSkills = installedSkills.size();
+        int activePlug = AuraBuiltInPlugins.countEnabled(ctx);
+        for (AuraAiWorkspace.CustomPlugin cp : customPlugins) {
+            if (cp.enabled) activePlug++;
+        }
+        int activeSkills = 0;
+        for (File sf : installedSkills) {
+            if (AuraAiWorkspace.isSkillEnabled(ctx, sf.getName())) activeSkills++;
+        }
         if (actionBar != null) {
             actionBar.setTitle(activeCategory != null ? activeCategory : "Aura Store");
             actionBar.setSubtitle(activeConn + " connectors · " + activePlug + " plugins · " + activeSkills + " skills");
@@ -426,7 +432,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         StoreRow btnRow = new StoreRow();
         btnRow.type = StoreRow.TYPE_REGISTRY_BTN;
         btnRow.title = registryLoading ? "Searching registry.modelcontextprotocol.io..."
-                : (TextUtils.isEmpty(searchQuery) ? "Browse Live Remote MCP Servers" : ("Search Registry for \"" + searchQuery + "\""));
+                : (TextUtils.isEmpty(searchQuery) ? "Browse Live MCP Registry" : ("Search Registry: \"" + searchQuery + "\""));
         btnRow.subtitle = TextUtils.isEmpty(registryError)
                 ? "Finds phone-ready Streamable-HTTP MCP servers (filters out desktop stdio)"
                 : ("Last check: " + registryError);
@@ -657,6 +663,8 @@ public class AuraAiStoreActivity extends BaseFragment {
             cardRow.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 14));
             titleTv.setTextColor(AuraUiHelper.textPrimary());
             descTv.setTextColor(AuraUiHelper.textSecondary());
+            titleTv.setSingleLine(true);
+            titleTv.setMaxLines(1);
 
             if (row.type == StoreRow.TYPE_CATALOG) {
                 bindCatalog(ctx, row.catalog);
@@ -684,6 +692,8 @@ public class AuraAiStoreActivity extends BaseFragment {
                 final AuraMcpClient.RegistryItem ri = row.regItem;
                 final AuraMcpClient.McpServer existing = AuraMcpClient.findByUrl(ctx, ri.remoteUrl);
                 setIconBadge(R.drawable.aura_ic_mcp, 0xFF6366F1);
+                titleTv.setSingleLine(false);
+                titleTv.setMaxLines(2);
                 titleTv.setText(ri.title);
                 descTv.setText(ri.description);
                 boolean installed = existing != null;
@@ -920,8 +930,9 @@ public class AuraAiStoreActivity extends BaseFragment {
         EditText tokEt = AuraUiHelper.createStyledInput(ctx, "Paste API Key / Bearer Token", "", false);
         LinearLayout box = AuraUiHelper.wrapDialogField(ctx, tokEt);
 
+        TextView oauthBtn = null;
         if ("oauth".equals(ci.authMode)) {
-            TextView oauthBtn = new TextView(ctx);
+            oauthBtn = new TextView(ctx);
             oauthBtn.setText("Sign In with Browser (OAuth 2.1 + PKCE)");
             oauthBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
             oauthBtn.setTypeface(AndroidUtilities.bold());
@@ -933,24 +944,6 @@ public class AuraAiStoreActivity extends BaseFragment {
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             oLp.topMargin = AndroidUtilities.dp(10);
             box.addView(oauthBtn, oLp);
-            oauthBtn.setOnClickListener(v -> {
-                Toast.makeText(ctx, "Checking OAuth metadata...", Toast.LENGTH_SHORT).show();
-                AuraMcpClient.startOAuthFlowAsync(ctx, s, new AuraMcpClient.OAuthStartCallback() {
-                    @Override
-                    public void onLaunchedBrowser() {
-                        if (getParentActivity() != null) {
-                            Toast.makeText(getParentActivity(), "Finish sign-in in browser to connect " + ci.title, Toast.LENGTH_LONG).show();
-                        }
-                    }
-
-                    @Override
-                    public void onNeedsManualKey(String reason) {
-                        if (getParentActivity() != null) {
-                            Toast.makeText(getParentActivity(), reason, Toast.LENGTH_LONG).show();
-                        }
-                    }
-                });
-            });
         }
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
@@ -983,7 +976,29 @@ public class AuraAiStoreActivity extends BaseFragment {
             });
         });
         b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+        final AlertDialog dlg = b.create();
+        if (oauthBtn != null) {
+            oauthBtn.setOnClickListener(v -> {
+                Toast.makeText(ctx, "Checking OAuth metadata...", Toast.LENGTH_SHORT).show();
+                AuraMcpClient.startOAuthFlowAsync(ctx, s, new AuraMcpClient.OAuthStartCallback() {
+                    @Override
+                    public void onLaunchedBrowser() {
+                        if (dlg.isShowing()) dlg.dismiss();
+                        if (getParentActivity() != null) {
+                            Toast.makeText(getParentActivity(), "Finish sign-in in browser to connect " + ci.title, Toast.LENGTH_LONG).show();
+                        }
+                    }
+
+                    @Override
+                    public void onNeedsManualKey(String reason) {
+                        if (getParentActivity() != null) {
+                            Toast.makeText(getParentActivity(), reason, Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+            });
+        }
+        showDialog(dlg);
     }
 
     private void showMcpOptions(View anchor, final AuraMcpClient.McpServer s) {
@@ -1201,10 +1216,24 @@ public class AuraAiStoreActivity extends BaseFragment {
         EditText urlEt = AuraUiHelper.createStyledInput(ctx, "Streamable-HTTP URL (https://...)", s.url, false);
         EditText tokEt = AuraUiHelper.createStyledInput(ctx, "Bearer Token / API Key (optional)", s.authToken, false);
         EditText hdrEt = AuraUiHelper.createStyledInput(ctx, "Custom Header Name (optional, e.g. x-api-key)", s.customHeaderName, false);
+        LinearLayout box = AuraUiHelper.wrapDialogField(ctx, nameEt, urlEt, tokEt, hdrEt);
+
+        TextView oauthBtn = new TextView(ctx);
+        oauthBtn.setText("Sign In with Browser (OAuth 2.1)");
+        oauthBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        oauthBtn.setTypeface(AndroidUtilities.bold());
+        oauthBtn.setGravity(Gravity.CENTER);
+        oauthBtn.setTextColor(AuraUiHelper.softBlueText());
+        oauthBtn.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 10));
+        oauthBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(9), AndroidUtilities.dp(12), AndroidUtilities.dp(9));
+        LinearLayout.LayoutParams oLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        oLp.topMargin = AndroidUtilities.dp(10);
+        box.addView(oauthBtn, oLp);
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(isNew ? "Add Custom MCP Server" : "Edit " + s.name);
-        b.setView(AuraUiHelper.wrapDialogField(ctx, nameEt, urlEt, tokEt, hdrEt));
+        b.setView(box);
         b.setPositiveButton("Save & Connect", (d, w) -> {
             String u = urlEt.getText().toString().trim();
             if (!u.startsWith("http")) {
@@ -1226,7 +1255,34 @@ public class AuraAiStoreActivity extends BaseFragment {
             });
         });
         b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+        final AlertDialog dlg = b.create();
+        oauthBtn.setOnClickListener(v -> {
+            String u = urlEt.getText().toString().trim();
+            if (!u.startsWith("http")) {
+                Toast.makeText(ctx, "Enter an https:// MCP URL first", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            s.name = TextUtils.isEmpty(nameEt.getText().toString().trim()) ? "MCP Server" : nameEt.getText().toString().trim();
+            s.url = u;
+            Toast.makeText(ctx, "Checking OAuth metadata...", Toast.LENGTH_SHORT).show();
+            AuraMcpClient.startOAuthFlowAsync(ctx, s, new AuraMcpClient.OAuthStartCallback() {
+                @Override
+                public void onLaunchedBrowser() {
+                    if (dlg.isShowing()) dlg.dismiss();
+                    if (getParentActivity() != null) {
+                        Toast.makeText(getParentActivity(), "Complete sign-in in browser", Toast.LENGTH_LONG).show();
+                    }
+                }
+
+                @Override
+                public void onNeedsManualKey(String reason) {
+                    if (getParentActivity() != null) {
+                        Toast.makeText(getParentActivity(), reason, Toast.LENGTH_LONG).show();
+                    }
+                }
+            });
+        });
+        showDialog(dlg);
     }
 
     private void showTestMcpToolDialog(final Context ctx, final AuraMcpClient.McpServer s) {
@@ -1271,8 +1327,9 @@ public class AuraAiStoreActivity extends BaseFragment {
         EditText descEt = AuraUiHelper.createStyledInput(ctx, "Description for AI", existing != null ? existing.description : "", false);
         EditText urlEt = AuraUiHelper.createStyledInput(ctx, "URL (use {{query}} for input)", existing != null ? existing.url : "", false);
         EditText hdrEt = AuraUiHelper.createStyledInput(ctx, "Headers JSON (optional)", existing != null ? existing.headersJson : "", false);
+        EditText bodyEt = AuraUiHelper.createStyledInput(ctx, "Body Template (optional JSON/text, use {{query}})", existing != null ? existing.bodyTemplate : "", true);
 
-        final String[] method = new String[]{existing != null && "POST".equalsIgnoreCase(existing.method) ? "POST" : "GET"};
+        final String[] method = new String[]{existing != null && !TextUtils.isEmpty(existing.method) ? existing.method.toUpperCase(Locale.US) : "GET"};
         TextView methodPill = new TextView(ctx);
         methodPill.setText("HTTP Method: " + method[0] + " (tap to switch)");
         methodPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
@@ -1281,11 +1338,11 @@ public class AuraAiStoreActivity extends BaseFragment {
         methodPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 10));
         methodPill.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(9), AndroidUtilities.dp(12), AndroidUtilities.dp(9));
         methodPill.setOnClickListener(v -> {
-            method[0] = "GET".equals(method[0]) ? "POST" : "GET";
+            method[0] = "GET".equals(method[0]) ? "POST" : ("POST".equals(method[0]) ? "PUT" : ("PUT".equals(method[0]) ? "DELETE" : "GET"));
             methodPill.setText("HTTP Method: " + method[0] + " (tap to switch)");
         });
 
-        LinearLayout box = AuraUiHelper.wrapDialogField(ctx, nameEt, descEt, urlEt, hdrEt);
+        LinearLayout box = AuraUiHelper.wrapDialogField(ctx, nameEt, descEt, urlEt, hdrEt, bodyEt);
         LinearLayout.LayoutParams mpLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         mpLp.topMargin = AndroidUtilities.dp(10);
@@ -1317,6 +1374,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             target.description = descEt.getText().toString().trim();
             target.url = u;
             target.headersJson = hdrEt.getText().toString().trim();
+            target.bodyTemplate = bodyEt.getText().toString().trim();
             target.method = method[0];
             AuraAiWorkspace.saveCustomPlugins(ctx, all);
             rebuildRows(ctx);
@@ -1349,7 +1407,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         b.setTitle(TextUtils.isEmpty(existingName) ? "New AI Skill (.md)" : "Edit " + existingName);
         b.setView(AuraUiHelper.wrapDialogField(ctx, nameEt, bodyEt));
         b.setPositiveButton("Save", (d, w) -> {
-            String n = nameEt.getText().toString().trim();
+            String n = nameEt.getText().toString().trim().replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("^\\.+", "");
             if (n.isEmpty()) return;
             if (!n.endsWith(".md")) n += ".md";
             AuraAiWorkspace.writeFile(ctx, "skills/" + n, bodyEt.getText().toString());
@@ -1366,6 +1424,7 @@ public class AuraAiStoreActivity extends BaseFragment {
     private void showAddLoopDialog(final Context ctx) {
         EditText promptEt = AuraUiHelper.createStyledInput(ctx, "Prompt (e.g. Summarize my unread chats)", "", false);
         EditText minEt = AuraUiHelper.createStyledInput(ctx, "Interval in minutes (e.g. 60)", "60", false);
+        minEt.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Add /loop Automation");
         b.setView(AuraUiHelper.wrapDialogField(ctx, promptEt, minEt));

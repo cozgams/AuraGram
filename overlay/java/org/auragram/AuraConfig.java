@@ -250,6 +250,16 @@ public final class AuraConfig {
         }
     }
 
+    public static void applyCustomBackendDcTo(org.telegram.tgnet.ConnectionsManager cm) {
+        try {
+            ensureLoaded();
+            if (cm != null && customDcId > 0 && !android.text.TextUtils.isEmpty(customDcIp)) {
+                cm.applyDatacenterAddress(customDcId, customDcIp, customDcPort > 0 ? customDcPort : 443);
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
     public static void ensureLoaded() {
         if (!loaded) {
             load(ApplicationLoader.applicationContext);

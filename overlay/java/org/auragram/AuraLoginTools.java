@@ -123,24 +123,41 @@ public final class AuraLoginTools {
                 return;
             }
             Toast.makeText(act, "Authorizing bot token...", Toast.LENGTH_SHORT).show();
-            TL_auth_importBotAuthorization req = new TL_auth_importBotAuthorization();
-            req.flags = 0;
-            req.api_id = BuildVars.APP_ID;
-            req.api_hash = BuildVars.APP_HASH;
-            req.bot_auth_token = tok;
-            ConnectionsManager.getInstance(currentAccount).sendRequest(req, (resp, err) -> AndroidUtilities.runOnUIThread(() -> {
-                if (act.isFinishing()) return;
-                if (err != null) {
-                    showErrorDialog(fragment, act, "Bot Login Failed", err.code + ": " + err.text);
-                } else if (resp instanceof TLRPC.TL_auth_authorization) {
-                    if (authCallback != null) authCallback.onAuthSuccess((TLRPC.TL_auth_authorization) resp);
-                } else {
-                    showErrorDialog(fragment, act, "Bot Login", "Unexpected server response.");
-                }
-            }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
+            sendBotAuthRequest(fragment, act, currentAccount, tok, authCallback, true);
         });
         b.setNegativeButton("Cancel", null);
         fragment.showDialog(b.create());
+    }
+
+    private static void sendBotAuthRequest(final BaseFragment fragment, final Activity act, final int currentAccount,
+                                           final String tok, final AuthCallback authCallback, final boolean allowMigrate) {
+        TL_auth_importBotAuthorization req = new TL_auth_importBotAuthorization();
+        req.flags = 0;
+        req.api_id = BuildVars.APP_ID;
+        req.api_hash = BuildVars.APP_HASH;
+        req.bot_auth_token = tok;
+        ConnectionsManager.getInstance(currentAccount).sendRequest(req, (resp, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (act.isFinishing()) return;
+            if (err != null) {
+                if (allowMigrate && err.text != null && (err.text.startsWith("USER_MIGRATE_")
+                        || err.text.startsWith("PHONE_MIGRATE_") || err.text.startsWith("NETWORK_MIGRATE_"))) {
+                    try {
+                        int dc = Integer.parseInt(err.text.replaceAll("[^0-9]", ""));
+                        if (dc >= 1 && dc <= 5) {
+                            ConnectionsManager.getInstance(currentAccount).setDefaultDatacenterId(dc);
+                            sendBotAuthRequest(fragment, act, currentAccount, tok, authCallback, false);
+                            return;
+                        }
+                    } catch (Throwable ignore) {
+                    }
+                }
+                showErrorDialog(fragment, act, "Bot Login Failed", err.code + ": " + err.text);
+            } else if (resp instanceof TLRPC.TL_auth_authorization) {
+                if (authCallback != null) authCallback.onAuthSuccess((TLRPC.TL_auth_authorization) resp);
+            } else {
+                showErrorDialog(fragment, act, "Bot Login", "Unexpected server response.");
+            }
+        }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
     }
 
     // ---- 2. QR Code Login ----
@@ -175,18 +192,14 @@ public final class AuraLoginTools {
         box.addView(helpTv);
 
         final String[] currentLink = new String[]{""};
+        final String[] lastRenderedLink = new String[]{""};
         final boolean[] dismissed = new boolean[]{false};
         final Runnable[] pollTask = new Runnable[1];
 
         AlertDialog.Builder b = new AlertDialog.Builder(act);
         b.setTitle("QR Code Login");
         b.setView(box);
-        b.setNeutralButton("Copy Link", (d, w) -> {
-            if (!TextUtils.isEmpty(currentLink[0])) {
-                AuraWebAppHelper.copyToClipboard(act, "Telegram QR Login", currentLink[0]);
-                Toast.makeText(act, "Copied tg://login link", Toast.LENGTH_SHORT).show();
-            }
-        });
+        b.setNeutralButton("Copy Link", null);
         b.setNegativeButton("Cancel", null);
         final AlertDialog dlg = b.create();
         dlg.setOnDismissListener(d -> {
@@ -194,6 +207,17 @@ public final class AuraLoginTools {
             if (pollTask[0] != null) MAIN.removeCallbacks(pollTask[0]);
         });
         fragment.showDialog(dlg);
+        View copyBtn = dlg.getButton(android.content.DialogInterface.BUTTON_NEUTRAL);
+        if (copyBtn != null) {
+            copyBtn.setOnClickListener(v -> {
+                if (!TextUtils.isEmpty(currentLink[0])) {
+                    AuraWebAppHelper.copyToClipboard(act, "Telegram QR Login", currentLink[0]);
+                    Toast.makeText(act, "Copied tg://login link", Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(act, "Waiting for QR link...", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
 
         pollTask[0] = new Runnable() {
             @Override
@@ -229,8 +253,17 @@ public final class AuraLoginTools {
                         String b64 = Base64.encodeToString(lt.token, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
                         String link = "tg://login?token=" + b64;
                         currentLink[0] = link;
-                        Bitmap bmp = encodeQrBitmap(link);
-                        if (bmp != null) qrIv.setImageBitmap(bmp);
+                        if (!link.equals(lastRenderedLink[0])) {
+                            lastRenderedLink[0] = link;
+                            EXEC.execute(() -> {
+                                Bitmap bmp = encodeQrBitmap(link);
+                                MAIN.post(() -> {
+                                    if (!dismissed[0] && bmp != null) {
+                                        qrIv.setImageBitmap(bmp);
+                                    }
+                                });
+                            });
+                        }
                         int remSec = Math.max(0, lt.expires - ConnectionsManager.getInstance(currentAccount).getCurrentTime());
                         statusTv.setTextColor(AuraUiHelper.softBlueText());
                         statusTv.setText("Waiting for QR scan... (" + remSec + "s)");
@@ -238,6 +271,7 @@ public final class AuraLoginTools {
                     } else if (resp instanceof TLRPC.TL_auth_loginTokenMigrateTo) {
                         TLRPC.TL_auth_loginTokenMigrateTo mig = (TLRPC.TL_auth_loginTokenMigrateTo) resp;
                         statusTv.setText("Scanned! Importing from DC " + mig.dc_id + "...");
+                        ConnectionsManager.getInstance(currentAccount).setDefaultDatacenterId(mig.dc_id);
                         TLRPC.TL_auth_importLoginToken imp = new TLRPC.TL_auth_importLoginToken();
                         imp.token = mig.token;
                         ConnectionsManager.getInstance(currentAccount).sendRequest(

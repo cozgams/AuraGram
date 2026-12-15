@@ -96,8 +96,14 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         // 3. Extensions & Compute (uniform monochrome icons on every row)
         items.add(UItem.asHeader("Extensions & Compute"));
         int mcpCount = AuraMcpClient.countEnabledServers(ctx);
-        int plugCount = AuraBuiltInPlugins.countEnabled(ctx) + AuraAiWorkspace.loadCustomPlugins(ctx).size();
-        int skillCount = AuraAiWorkspace.listSkillFiles(ctx).size();
+        int plugCount = AuraBuiltInPlugins.countEnabled(ctx);
+        for (AuraAiWorkspace.CustomPlugin cp : AuraAiWorkspace.loadCustomPlugins(ctx)) {
+            if (cp.enabled) plugCount++;
+        }
+        int skillCount = 0;
+        for (File sf : AuraAiWorkspace.listSkillFiles(ctx)) {
+            if (AuraAiWorkspace.isSkillEnabled(ctx, sf.getName())) skillCount++;
+        }
         items.add(UItem.asButton(ID_STORE, R.drawable.aura_ic_store, "Aura Store · MCP, Plugins & Skills", (mcpCount + plugCount + skillCount) + " active").accent());
         int loopCount = AuraAiWorkspace.loadLoops(ctx).size();
         items.add(UItem.asButton(ID_LOOPS, R.drawable.aura_ic_timer, "Saved Automations (/loop)", loopCount + " saved"));

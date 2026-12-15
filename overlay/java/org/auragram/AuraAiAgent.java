@@ -1110,13 +1110,17 @@ public final class AuraAiAgent {
                 case "skill_read":
                     return new ToolOutcome(AuraAiWorkspace.readFile(ctx, "skills/" + optStr(args, "name", "")), "", "");
                 case "skill_save": {
-                    String n = optStr(args, "name", "custom.md");
+                    String n = optStr(args, "name", "custom.md").replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("^\\.+", "");
+                    if (n.isEmpty()) n = "custom.md";
                     if (!n.endsWith(".md")) n += ".md";
                     AuraAiWorkspace.EditResult r = AuraAiWorkspace.writeFile(ctx, "skills/" + n, optStr(args, "content", ""));
                     return new ToolOutcome(r.message, r.diff, "");
                 }
-                case "skill_delete":
-                    return new ToolOutcome(AuraAiWorkspace.deleteFile(ctx, "skills/" + optStr(args, "name", "")), "", "");
+                case "skill_delete": {
+                    String n = optStr(args, "name", "").replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("^\\.+", "");
+                    if (n.isEmpty()) return new ToolOutcome("Provide valid skill filename.", "", "");
+                    return new ToolOutcome(AuraAiWorkspace.deleteFile(ctx, "skills/" + n), "", "");
+                }
                 case "loop_list": {
                     List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
                     if (loops.isEmpty()) return new ToolOutcome("No scheduled automations.", "", "");
@@ -1553,12 +1557,18 @@ public final class AuraAiAgent {
         }
         AuraVaultManager.AccountRecord next = pool.get((curIdx + 1) % pool.size());
         if (next.activeSlot >= 0) {
-            int target = next.activeSlot;
-            UserConfig.selectedAccount = target;
-            UserConfig.getInstance(0).saveConfig(false);
+            final int target = next.activeSlot;
+            MAIN.post(() -> {
+                if (LaunchActivity.instance != null) {
+                    LaunchActivity.instance.switchToAccount(target, true);
+                } else {
+                    UserConfig.selectedAccount = target;
+                    UserConfig.getInstance(0).saveConfig(false);
+                }
+            });
             return "Switched active slot to " + next.getEffectiveTitle() + " (Slot " + (target + 1) + ").";
         }
-        return toolVaultSwitch(ctx, next.id, UserConfig.selectedAccount);
+        return toolVaultSwitch(ctx, next.id, AuraVaultManager.pickTargetSlot(ctx));
     }
 
     public static String markAllDialogsRead(int account) {
@@ -1691,8 +1701,15 @@ public final class AuraAiAgent {
         AuraVaultManager.AccountRecord next = AuraVaultManager.pickNextUndoneAccount(ctx, group);
         if (next == null) return "All matching accounts are marked Done today.";
         if (next.activeSlot >= 0) {
-            UserConfig.selectedAccount = next.activeSlot;
-            UserConfig.getInstance(0).saveConfig(false);
+            final int target = next.activeSlot;
+            MAIN.post(() -> {
+                if (LaunchActivity.instance != null) {
+                    LaunchActivity.instance.switchToAccount(target, true);
+                } else {
+                    UserConfig.selectedAccount = target;
+                    UserConfig.getInstance(0).saveConfig(false);
+                }
+            });
             return "Switched to next undone account: " + next.getEffectiveTitle() + " (Slot " + (next.activeSlot + 1) + ").";
         }
         return toolVaultSwitch(ctx, next.id, AuraVaultManager.pickTargetSlot(ctx));

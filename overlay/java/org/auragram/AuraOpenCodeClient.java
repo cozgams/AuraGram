@@ -290,8 +290,12 @@ final class AuraOpenCodeClient {
 
         try {
             SSLParameters params = socket.getSSLParameters();
-            java.lang.reflect.Method m = SSLParameters.class.getMethod("setApplicationProtocols", String[].class);
-            m.invoke(params, (Object) new String[]{"http/1.1"});
+            params.setEndpointIdentificationAlgorithm("HTTPS");
+            try {
+                java.lang.reflect.Method m = SSLParameters.class.getMethod("setApplicationProtocols", String[].class);
+                m.invoke(params, (Object) new String[]{"http/1.1"});
+            } catch (Throwable ignore) {
+            }
             socket.setSSLParameters(params);
         } catch (Throwable ignore) {
         }

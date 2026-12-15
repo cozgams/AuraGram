@@ -879,15 +879,14 @@ public final class AuraAiKeyRouter {
     private static CallOutcome callOpenCode(KeyEntry key, List<ChatMsg> messages,
                                             StreamListener streamListener, AtomicBoolean cancelled) {
         try {
-            String model = key.model != null ? key.model.trim() : "";
-            if (TextUtils.isEmpty(model)) {
-                List<String> models = fetchOpenAiCompatModelsSync("opencode", key.baseUrl, "");
-                if (!models.isEmpty()) {
-                    model = models.get(0);
-                    key.model = model;
-                }
+            String requested = key.model != null ? key.model.trim() : "";
+            List<String> candidates = new ArrayList<>();
+            if (!TextUtils.isEmpty(requested)) {
+                candidates.add(requested);
+            } else {
+                candidates.addAll(fetchOpenAiCompatModelsSync("opencode", key.baseUrl, ""));
             }
-            if (TextUtils.isEmpty(model)) {
+            if (candidates.isEmpty()) {
                 return new CallOutcome(false, 0, "", "No OpenCode free model available");
             }
 
@@ -896,11 +895,38 @@ public final class AuraAiKeyRouter {
                 msgs.add(new AuraOpenCodeClient.Msg(m.role, m.text));
             }
             final StreamListener listener = streamListener;
+            final AtomicBoolean gotDelta = new AtomicBoolean(false);
             AuraOpenCodeClient.Listener relay = listener == null ? null
-                    : (delta, accumulated) -> MAIN.post(() -> listener.onDelta(delta, accumulated));
+                    : (delta, accumulated) -> {
+                        gotDelta.set(true);
+                        MAIN.post(() -> listener.onDelta(delta, accumulated));
+                    };
             String sessionKey = !TextUtils.isEmpty(key.id) ? key.id : "opencode-default";
-            AuraOpenCodeClient.Result result = AuraOpenCodeClient.complete(model, msgs, sessionKey, relay, cancelled);
-            return new CallOutcome(result.ok, result.httpCode, result.text, result.error);
+
+            // The free allowance is per model. In auto mode try the newest
+            // models until one answers, so one exhausted model doesn't fail
+            // the whole chat.
+            AuraOpenCodeClient.Result last = null;
+            int attempts = 0;
+            for (String model : candidates) {
+                if (cancelled != null && cancelled.get()) {
+                    return new CallOutcome(false, 0, "", "Cancelled");
+                }
+                if (TextUtils.isEmpty(model)) continue;
+                attempts++;
+                last = AuraOpenCodeClient.complete(model, msgs, sessionKey, relay, cancelled);
+                if (last.ok) {
+                    if (TextUtils.isEmpty(requested)) key.model = model;
+                    return new CallOutcome(true, last.httpCode, last.text, "");
+                }
+                // If the user picked a model, respect it. If a model already
+                // streamed text, retrying would duplicate the answer.
+                if (!TextUtils.isEmpty(requested) || gotDelta.get() || attempts >= 5) break;
+            }
+            if (last == null) {
+                return new CallOutcome(false, 0, "", "No OpenCode free model available");
+            }
+            return new CallOutcome(false, last.httpCode, "", last.error);
         } catch (Throwable e) {
             String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             if (msg.length() > 90) msg = msg.substring(0, 90);

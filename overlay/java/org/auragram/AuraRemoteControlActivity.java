@@ -100,7 +100,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
             case ID_PERMISSION: {
                 ItemOptions o = ItemOptions.makeOptions(this, view);
                 boolean full = AuraRemoteControl.isFullControl(ctx);
-                o.addChecked(full, "Full Control (All 44 Tools)", () -> {
+                o.addChecked(full, "Full Control (All 51 Tools)", () -> {
                     AuraRemoteControl.setFullControl(ctx, true);
                     listView.adapter.update(true);
                 });

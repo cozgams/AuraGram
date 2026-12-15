@@ -238,6 +238,17 @@ new_la_spacer = '''            if (activityMode == MODE_LOGIN) {
                 cloudRestoreBtn.setBackground(Theme.createRadSelectorDrawable(Theme.getColor(Theme.key_listSelector), AndroidUtilities.dp(8), AndroidUtilities.dp(8)));
                 cloudRestoreBtn.setOnClickListener(v -> presentFragment(new org.auragram.AuraCloudActivity()));
                 addView(cloudRestoreBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.TOP, 20, 12, 92, 0));
+
+                TextView remoteMcpBtn = new TextView(context);
+                remoteMcpBtn.setText("Remote AI Control (Antigravity / MCP)");
+                remoteMcpBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+                remoteMcpBtn.setTypeface(AndroidUtilities.bold());
+                remoteMcpBtn.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4));
+                remoteMcpBtn.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+                remoteMcpBtn.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
+                remoteMcpBtn.setBackground(Theme.createRadSelectorDrawable(Theme.getColor(Theme.key_listSelector), AndroidUtilities.dp(8), AndroidUtilities.dp(8)));
+                remoteMcpBtn.setOnClickListener(v -> presentFragment(new org.auragram.AuraRemoteControlActivity()));
+                addView(remoteMcpBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.TOP, 20, 2, 92, 0));
             }
 
             if (bottomMargin > 0 && !AndroidUtilities.isSmallScreen()) {

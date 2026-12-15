@@ -26,15 +26,21 @@ const TOOLS = [
   { name: "tg_react_message", description: "Send an emoji reaction to a Telegram message", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, messageId: { type: "integer" }, emoticon: { type: "string" } }, required: ["dialogId", "messageId", "emoticon"] } },
   { name: "tg_mark_all_read", description: "Mark all unread Telegram chats as read", inputSchema: { type: "object", properties: {} } },
   { name: "tg_get_profile", description: "Get currently active Telegram account profile, ID, and username", inputSchema: { type: "object", properties: {} } },
+  { name: "tg_login_status", description: "Check live login status of active slots 0 & 1, Vault count, and Firebase Cloud", inputSchema: { type: "object", properties: {} } },
+  { name: "tg_login_send_code", description: "Send real Telegram MTProto login OTP code to phoneNumber (auto-handles DC migration)", inputSchema: { type: "object", properties: { phoneNumber: { type: "string" }, slot: { type: "integer" } }, required: ["phoneNumber"] } },
+  { name: "tg_login_verify_code", description: "Verify Telegram OTP code via real TL_auth_signIn and complete remote login", inputSchema: { type: "object", properties: { phoneNumber: { type: "string" }, phoneCodeHash: { type: "string" }, code: { type: "string" }, slot: { type: "integer" } }, required: ["phoneNumber", "phoneCodeHash", "code"] } },
+  { name: "tg_login_2fa_password", description: "Submit Telegram 2FA Cloud Password via official SRP math to complete remote login", inputSchema: { type: "object", properties: { password: { type: "string" }, slot: { type: "integer" } }, required: ["password"] } },
   { name: "tg_last_webapp_url", description: "Get recently opened Telegram Mini App URLs and extracted tgWebAppData", inputSchema: { type: "object", properties: {} } },
   { name: "tg_open_webapp", description: "Open a Telegram bot or Mini App deep link (t.me/bot/app) on the phone", inputSchema: { type: "object", properties: { botUsernameOrUrl: { type: "string" } }, required: ["botUsernameOrUrl"] } },
   { name: "aura_get_settings", description: "Read all AuraGram settings and performance flags", inputSchema: { type: "object", properties: {} } },
   { name: "aura_set_setting", description: "Toggle or update an AuraGram setting (including miniAppBackgroundKeepAlive)", inputSchema: { type: "object", properties: { key: { type: "string" }, value: {} }, required: ["key", "value"] } },
   { name: "aura_vault_list", description: "List accounts in AuraGram 100+ Account Vault (optionally filter by group)", inputSchema: { type: "object", properties: { group: { type: "string" } } } },
   { name: "aura_vault_switch", description: "Switch active Telegram account to a Vault accountId (or slot 0/1) cleanly via :swap", inputSchema: { type: "object", properties: { accountId: { type: "string" }, targetSlot: { type: "integer" } }, required: ["accountId"] } },
+  { name: "aura_vault_prepare_new_slot", description: "Safely park an active slot into the 0 MB Vault to open an empty slot for logging in another Telegram account remotely", inputSchema: { type: "object", properties: { label: { type: "string" }, group: { type: "string" }, targetSlot: { type: "integer" } } } },
   { name: "aura_vault_note", description: "Update note or group on a Vault account", inputSchema: { type: "object", properties: { accountId: { type: "string" }, note: { type: "string" }, group: { type: "string" } }, required: ["accountId"] } },
   { name: "aura_clean_cache", description: "Inspect or run AuraGram Auto-Clean (AI workspace strictly protected)", inputSchema: { type: "object", properties: { cleanNow: { type: "boolean" } } } },
-  { name: "aura_cloud_sync", description: "Trigger encrypted Firebase Cloud Sync for settings and AI workspace config", inputSchema: { type: "object", properties: {} } },
+  { name: "aura_cloud_sync", description: "Run real encrypted Firebase Cloud Sync for all Vault accounts & settings right now", inputSchema: { type: "object", properties: {} } },
+  { name: "aura_cloud_restore", description: "Restore all encrypted Vault accounts & AI settings from Firebase Cloud right now", inputSchema: { type: "object", properties: {} } },
   { name: "workspace_switch", description: "Switch active Aura AI project workspace folder", inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } },
   { name: "shell_exec", description: "Run shell command in AuraGram workspace (or remote Colab/Cloud Shell bridge)", inputSchema: { type: "object", properties: { cmd: { type: "string" }, remote: { type: "boolean" } }, required: ["cmd"] } },
   { name: "file_list", description: "List files in AuraGram AI workspace", inputSchema: { type: "object", properties: { path: { type: "string" } } } },
@@ -56,7 +62,8 @@ const TOOLS = [
   { name: "skill_delete", description: "Delete a Hermes skill file", inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } },
   { name: "loop_list", description: "List saved /loop automations", inputSchema: { type: "object", properties: {} } },
   { name: "loop_create", description: "Create a repeating /loop automation", inputSchema: { type: "object", properties: { prompt: { type: "string" }, intervalMinutes: { type: "integer" } }, required: ["prompt"] } },
-  { name: "loop_delete", description: "Delete a /loop automation by index or prompt keyword", inputSchema: { type: "object", properties: { index: { type: "integer" }, keyword: { type: "string" } } } },
+  { name: "loop_run", description: "Execute a saved /loop automation immediately", inputSchema: { type: "object", properties: { id: { type: "string" } } } },
+  { name: "loop_delete", description: "Delete a /loop automation by id", inputSchema: { type: "object", properties: { id: { type: "string" } } } },
   { name: "mcp_call", description: "Invoke a tool on an external MCP server registered in AuraGram", inputSchema: { type: "object", properties: { server: { type: "string" }, tool: { type: "string" }, arguments: { type: "object" } }, required: ["server", "tool"] } },
   { name: "plugin_call", description: "Invoke a custom HTTP plugin registered in AuraGram", inputSchema: { type: "object", properties: { name: { type: "string" }, input: { type: "string" } }, required: ["name"] } }
 ];
@@ -129,7 +136,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "16.0.0",
+        version: "19.0.0",
         protocol: "2024-11-05",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI)
@@ -266,7 +273,7 @@ export default {
           result: {
             protocolVersion: "2024-11-05",
             capabilities: { tools: {} },
-            serverInfo: { name: "auragram-mcp", version: "16.0.0" }
+            serverInfo: { name: "auragram-mcp", version: "19.0.0" }
           }
         });
       }

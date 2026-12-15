@@ -436,15 +436,21 @@ public final class AuraRemoteControl {
                 {"tg_react_message", "React to a message with emoji"},
                 {"tg_mark_all_read", "Mark all unread chats as read"},
                 {"tg_get_profile", "Get active Telegram account profile"},
+                {"tg_login_status", "Inspect active slots 0/1, logged-in users, and Vault status"},
+                {"tg_login_send_code", "Send real Telegram MTProto login OTP code to phoneNumber"},
+                {"tg_login_verify_code", "Verify Telegram OTP code and complete remote login"},
+                {"tg_login_2fa_password", "Submit Telegram 2FA cloud password via SRP"},
                 {"tg_last_webapp_url", "Get recently opened Mini App URLs & tgWebAppData"},
                 {"tg_open_webapp", "Open a Telegram bot or Mini App deep link"},
                 {"aura_get_settings", "Read all AuraGram settings"},
                 {"aura_set_setting", "Toggle or update an AuraGram setting"},
                 {"aura_vault_list", "List accounts in 100+ Account Vault"},
                 {"aura_vault_switch", "Switch active Telegram account to a Vault account"},
+                {"aura_vault_prepare_new_slot", "Park an active slot into Vault (0 MB RAM) to log in another account"},
                 {"aura_vault_note", "Update note or group on a Vault account"},
                 {"aura_clean_cache", "Inspect or run Auto-Clean (AI workspace protected)"},
-                {"aura_cloud_sync", "Check/trigger AuraGram Cloud sync"},
+                {"aura_cloud_sync", "Run real encrypted Firebase Cloud Sync now"},
+                {"aura_cloud_restore", "Restore encrypted accounts & AI settings from Firebase Cloud"},
                 {"workspace_switch", "Switch active Aura AI project workspace"},
                 {"shell_exec", "Run shell command in AuraGram workspace or Colab bridge"},
                 {"file_list", "List files in AuraGram workspace"},
@@ -466,6 +472,7 @@ public final class AuraRemoteControl {
                 {"skill_delete", "Delete a Hermes skill"},
                 {"loop_list", "List saved /loop automations"},
                 {"loop_create", "Create a repeating /loop automation"},
+                {"loop_run", "Execute a saved /loop automation immediately"},
                 {"loop_delete", "Delete a /loop automation"},
                 {"mcp_call", "Call an external MCP server tool"},
                 {"plugin_call", "Call a custom HTTP plugin"}
@@ -503,6 +510,7 @@ public final class AuraRemoteControl {
         while (running) {
             try {
                 if (checkAutoOff(ctx)) break;
+                AuraAiAgent.runDueLoopsIfNeeded(ctx);
                 String baseUrl = getCloudflareUrl(ctx);
                 String tok = getOrCreateToken(ctx);
                 long now = System.currentTimeMillis();

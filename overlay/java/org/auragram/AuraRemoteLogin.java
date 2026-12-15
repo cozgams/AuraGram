@@ -1,0 +1,304 @@
+package org.auragram;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+
+import org.telegram.messenger.BuildVars;
+import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.MessagesStorage;
+import org.telegram.messenger.NotificationCenter;
+import org.telegram.messenger.SRPHelper;
+import org.telegram.messenger.UserConfig;
+import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.tgnet.TLObject;
+import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_account;
+import org.telegram.ui.LaunchActivity;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * 100% Real Native MTProto Remote Telegram Login Engine (v19):
+ * Lets Antigravity, OpenCode, or Claude remotely log in Telegram accounts on AuraGram via:
+ *   1. tg_login_status            (inspect slots 0 & 1 + Vault count)
+ *   2. tg_login_send_code         (real TL_auth_sendCode + automatic PHONE_MIGRATE_X DC switch)
+ *   3. tg_login_verify_code       (real TL_auth_signIn -> saves UserConfig + Vault + opens Home)
+ *   4. tg_login_2fa_password      (real TL_account.getPassword + SRPHelper + TL_auth_checkPassword)
+ *   5. aura_vault_prepare_new_slot (parks active slot to 0 MB Vault to open a fresh login slot)
+ */
+public final class AuraRemoteLogin {
+
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+    private AuraRemoteLogin() {
+    }
+
+    public static String getLoginStatus(Context ctx) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Max Active Slots: ").append(AuraConfig.maxActiveSlots).append("\n");
+        for (int slot = 0; slot < Math.min(2, UserConfig.MAX_ACCOUNT_COUNT); slot++) {
+            UserConfig uc = UserConfig.getInstance(slot);
+            if (uc != null && uc.isClientActivated() && uc.getCurrentUser() != null) {
+                TLRPC.User u = uc.getCurrentUser();
+                String name = ((u.first_name != null ? u.first_name : "") + " " + (u.last_name != null ? u.last_name : "")).trim();
+                sb.append("Slot ").append(slot).append(": LOGGED IN -> ")
+                        .append(name)
+                        .append(TextUtils.isEmpty(u.username) ? "" : (" (@" + u.username + ")"))
+                        .append(" [id=").append(u.id).append("]")
+                        .append(slot == UserConfig.selectedAccount ? " *ACTIVE*" : "")
+                        .append("\n");
+            } else {
+                sb.append("Slot ").append(slot).append(": EMPTY (ready for remote login)\n");
+            }
+        }
+        List<AuraVaultManager.AccountRecord> vault = AuraVaultManager.loadAccounts(ctx);
+        sb.append("Vault Accounts Total: ").append(vault.size()).append("\n");
+        sb.append("Firebase Cloud: ").append(AuraFirebaseCloud.isSignedIn(ctx) ? ("Signed in (" + AuraFirebaseCloud.getSignedInEmail(ctx) + ")") : "Not signed in");
+        return sb.toString().trim();
+    }
+
+    private static int resolveTargetSlot(int requestedSlot, boolean requireEmpty) {
+        if (requestedSlot >= 0 && requestedSlot < Math.min(2, AuraConfig.maxActiveSlots)) {
+            if (!requireEmpty || !UserConfig.getInstance(requestedSlot).isClientActivated()) {
+                return requestedSlot;
+            }
+            return -1;
+        }
+        if (requireEmpty) {
+            for (int s = 0; s < Math.min(2, AuraConfig.maxActiveSlots); s++) {
+                if (!UserConfig.getInstance(s).isClientActivated()) return s;
+            }
+            return -1;
+        }
+        return Math.max(0, Math.min(1, UserConfig.selectedAccount));
+    }
+
+    private static final class RpcResult {
+        TLObject response;
+        TLRPC.TL_error error;
+        boolean timedOut;
+    }
+
+    private static RpcResult sendAuthRpc(int slot, TLObject req, int timeoutSec) {
+        RpcResult out = new RpcResult();
+        CountDownLatch latch = new CountDownLatch(1);
+        int flags = ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin;
+        ConnectionsManager.getInstance(slot).sendRequest(req, (response, error) -> {
+            out.response = response;
+            out.error = error;
+            latch.countDown();
+        }, flags);
+        try {
+            if (!latch.await(timeoutSec, TimeUnit.SECONDS)) {
+                out.timedOut = true;
+            }
+        } catch (InterruptedException ie) {
+            out.timedOut = true;
+        }
+        return out;
+    }
+
+    public static String sendLoginCode(Context ctx, String phoneRaw, int requestedSlot) {
+        if (TextUtils.isEmpty(phoneRaw)) {
+            return "ERROR: phoneNumber is required (international format, e.g. +15551234567).";
+        }
+        int slot = resolveTargetSlot(requestedSlot, true);
+        if (slot < 0) {
+            return "ERROR: All active slots (" + AuraConfig.maxActiveSlots + ") are currently logged in. Call aura_vault_prepare_new_slot first to move an active account safely to the sleeping Vault (0 MB RAM).";
+        }
+        String phone = phoneRaw.trim().replaceAll("[^0-9+]", "");
+        if (!phone.startsWith("+")) phone = "+" + phone;
+
+        TLRPC.TL_auth_sendCode req = new TLRPC.TL_auth_sendCode();
+        req.phone_number = phone;
+        req.api_id = BuildVars.APP_ID;
+        req.api_hash = BuildVars.APP_HASH;
+        req.settings = new TLRPC.TL_codeSettings();
+
+        RpcResult res = sendAuthRpc(slot, req, 15);
+        // Handle automatic Telegram DC migration (PHONE_MIGRATE_X / NETWORK_MIGRATE_X)
+        if (res.error != null && !TextUtils.isEmpty(res.error.text)
+                && (res.error.text.startsWith("PHONE_MIGRATE_") || res.error.text.startsWith("NETWORK_MIGRATE_"))) {
+            try {
+                int dc = Integer.parseInt(res.error.text.replaceAll("[^0-9]", ""));
+                if (dc >= 1 && dc <= 5) {
+                    ConnectionsManager.getInstance(slot).setDefaultDatacenterId(dc);
+                    res = sendAuthRpc(slot, req, 15);
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+
+        if (res.timedOut) {
+            return "ERROR: Timed out contacting Telegram servers (15s). Check phone internet connection.";
+        }
+        if (res.error != null) {
+            return "TELEGRAM_ERROR (" + res.error.code + "): " + res.error.text;
+        }
+        if (res.response instanceof TLRPC.auth_SentCode) {
+            TLRPC.auth_SentCode sc = (TLRPC.auth_SentCode) res.response;
+            String delivery = sc.type != null ? sc.type.getClass().getSimpleName() : "Unknown";
+            return "CODE_SENT\n"
+                    + "slot: " + slot + "\n"
+                    + "phoneNumber: " + phone + "\n"
+                    + "phoneCodeHash: " + sc.phone_code_hash + "\n"
+                    + "deliveryType: " + delivery + "\n"
+                    + "timeoutSec: " + sc.timeout + "\n"
+                    + "Next step: Ask the user for the OTP code and call tg_login_verify_code with phoneNumber, phoneCodeHash, code, and slot=" + slot + ".";
+        }
+        return "Unexpected Telegram response: " + (res.response != null ? res.response.getClass().getSimpleName() : "null");
+    }
+
+    public static String verifyLoginCode(Context ctx, String phoneRaw, String phoneCodeHash, String code, int requestedSlot) {
+        if (TextUtils.isEmpty(phoneRaw) || TextUtils.isEmpty(phoneCodeHash) || TextUtils.isEmpty(code)) {
+            return "ERROR: phoneNumber, phoneCodeHash, and code are all required.";
+        }
+        int slot = resolveTargetSlot(requestedSlot, true);
+        if (slot < 0) slot = Math.max(0, Math.min(1, requestedSlot >= 0 ? requestedSlot : 0));
+
+        String phone = phoneRaw.trim().replaceAll("[^0-9+]", "");
+        if (!phone.startsWith("+")) phone = "+" + phone;
+
+        TLRPC.TL_auth_signIn req = new TLRPC.TL_auth_signIn();
+        req.flags = 1; // FLAG_0 -> phone_code present
+        req.phone_number = phone;
+        req.phone_code_hash = phoneCodeHash.trim();
+        req.phone_code = code.trim();
+
+        RpcResult res = sendAuthRpc(slot, req, 15);
+        if (res.timedOut) {
+            return "ERROR: Timed out verifying login code with Telegram (15s).";
+        }
+        if (res.error != null) {
+            if ("SESSION_PASSWORD_NEEDED".equals(res.error.text)) {
+                String hint = fetch2faHint(slot);
+                return "2FA_PASSWORD_REQUIRED\n"
+                        + "slot: " + slot + "\n"
+                        + "hint: " + hint + "\n"
+                        + "Next step: Call tg_login_2fa_password with password and slot=" + slot + ".";
+            }
+            return "TELEGRAM_ERROR (" + res.error.code + "): " + res.error.text;
+        }
+        if (res.response instanceof TLRPC.TL_auth_authorization) {
+            return finalizeAuthorization(ctx, slot, (TLRPC.TL_auth_authorization) res.response);
+        }
+        if (res.response instanceof TLRPC.TL_auth_authorizationSignUpRequired) {
+            return "ERROR: This phone number is not registered on Telegram yet (sign-up required).";
+        }
+        return "Unexpected Telegram response: " + (res.response != null ? res.response.getClass().getSimpleName() : "null");
+    }
+
+    private static String fetch2faHint(int slot) {
+        RpcResult pwRes = sendAuthRpc(slot, new TL_account.getPassword(), 10);
+        if (pwRes.response instanceof TL_account.Password) {
+            String h = ((TL_account.Password) pwRes.response).hint;
+            return TextUtils.isEmpty(h) ? "(no hint set)" : h;
+        }
+        return "(unavailable)";
+    }
+
+    public static String submit2faPassword(Context ctx, String password, int requestedSlot) {
+        if (TextUtils.isEmpty(password)) {
+            return "ERROR: 2FA cloud password is required.";
+        }
+        int slot = Math.max(0, Math.min(1, requestedSlot >= 0 ? requestedSlot : 0));
+
+        RpcResult pwRes = sendAuthRpc(slot, new TL_account.getPassword(), 15);
+        if (pwRes.timedOut) return "ERROR: Timed out fetching 2FA SRP parameters.";
+        if (pwRes.error != null) return "TELEGRAM_ERROR (" + pwRes.error.code + "): " + pwRes.error.text;
+        if (!(pwRes.response instanceof TL_account.Password)) {
+            return "ERROR: Unexpected getPassword response.";
+        }
+
+        TL_account.Password pwInfo = (TL_account.Password) pwRes.response;
+        if (!(pwInfo.current_algo instanceof TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow)) {
+            return "ERROR: Unsupported 2FA KDF algorithm.";
+        }
+        TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow algo =
+                (TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) pwInfo.current_algo;
+        byte[] pwBytes = password.getBytes(StandardCharsets.UTF_8);
+        byte[] xBytes = SRPHelper.getX(pwBytes, algo);
+        TLRPC.TL_inputCheckPasswordSRP srp = SRPHelper.startCheck(xBytes, pwInfo.srp_id, pwInfo.srp_B, algo);
+        if (srp == null) {
+            return "ERROR: Failed to compute Telegram 2FA SRP proof.";
+        }
+
+        TLRPC.TL_auth_checkPassword checkReq = new TLRPC.TL_auth_checkPassword();
+        checkReq.password = srp;
+        RpcResult authRes = sendAuthRpc(slot, checkReq, 15);
+        if (authRes.timedOut) return "ERROR: Timed out verifying 2FA password.";
+        if (authRes.error != null) return "TELEGRAM_ERROR (" + authRes.error.code + "): " + authRes.error.text;
+        if (authRes.response instanceof TLRPC.TL_auth_authorization) {
+            return finalizeAuthorization(ctx, slot, (TLRPC.TL_auth_authorization) authRes.response);
+        }
+        return "Unexpected 2FA response: " + (authRes.response != null ? authRes.response.getClass().getSimpleName() : "null");
+    }
+
+    private static String finalizeAuthorization(Context ctx, int slot, TLRPC.TL_auth_authorization auth) {
+        if (auth == null || auth.user == null) {
+            return "ERROR: Empty user in Telegram authorization.";
+        }
+        TLRPC.User user = auth.user;
+        AtomicReference<String> errRef = new AtomicReference<>("");
+        CountDownLatch uiLatch = new CountDownLatch(1);
+        MAIN.post(() -> {
+            try {
+                ConnectionsManager.getInstance(slot).setUserId(user.id);
+                UserConfig uc = UserConfig.getInstance(slot);
+                uc.clearConfig();
+                MessagesController.getInstance(slot).cleanup();
+                uc.syncContacts = false;
+                uc.setCurrentUser(user);
+                uc.saveConfig(true);
+                MessagesStorage.getInstance(slot).cleanup(true);
+                ArrayList<TLRPC.User> users = new ArrayList<>();
+                users.add(user);
+                MessagesStorage.getInstance(slot).putUsersAndChats(users, null, true, true);
+                MessagesController.getInstance(slot).putUser(user, false);
+                MessagesController.getInstance(slot).loadAppConfig();
+                UserConfig.selectedAccount = slot;
+                uc.saveConfig(false);
+                AuraVaultManager.syncActiveSlotsFromLive(ctx);
+                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.mainUserInfoChanged);
+                if (LaunchActivity.instance != null) {
+                    LaunchActivity.instance.switchToAccount(slot, true);
+                }
+            } catch (Throwable e) {
+                errRef.set(e.getMessage() != null ? e.getMessage() : "Unknown UI init error");
+            } finally {
+                uiLatch.countDown();
+            }
+        });
+        try {
+            uiLatch.await(8, TimeUnit.SECONDS);
+        } catch (InterruptedException ignore) {
+        }
+        String name = ((user.first_name != null ? user.first_name : "") + " " + (user.last_name != null ? user.last_name : "")).trim();
+        String out = "LOGIN_SUCCESS\n"
+                + "slot: " + slot + "\n"
+                + "name: " + name + "\n"
+                + "username: " + (TextUtils.isEmpty(user.username) ? "(none)" : "@" + user.username) + "\n"
+                + "userId: " + user.id + "\n"
+                + "Vault synced automatically.";
+        if (!TextUtils.isEmpty(errRef.get())) {
+            out += "\nNote: " + errRef.get();
+        }
+        return out;
+    }
+
+    public static String prepareNewSlot(Context ctx, String label, String group, int requestedSlot) {
+        if (LaunchActivity.instance == null) {
+            return "ERROR: Open AuraGram in foreground once before parking an active slot to Vault.";
+        }
+        int targetSlot = (requestedSlot >= 0 && requestedSlot < 2) ? requestedSlot : AuraVaultManager.pickTargetSlot(ctx);
+        MAIN.post(() -> AuraVaultManager.requestAddNewAccount(LaunchActivity.instance, targetSlot, label, group));
+        return "Triggered atomic Vault park on slot " + targetSlot + ". Wait 3 seconds, then call tg_login_status to confirm the slot is empty and ready for tg_login_send_code.";
+    }
+}

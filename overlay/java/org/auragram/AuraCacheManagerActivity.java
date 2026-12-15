@@ -87,6 +87,18 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
         }
         long totalBytes = activeBytes + sleepingBytes;
 
+        items.add(UItem.asCustomShadow(AuraUiHelper.createStatusHeroCard(
+                ctx,
+                R.drawable.msg_clear,
+                0xFF42A5F5,
+                0xFF1569CF,
+                "Storage & Firewall",
+                AuraCacheManager.formatBytes(totalBytes + webViewBytes),
+                AuraUiHelper.softBlueBg(),
+                AuraUiHelper.softBlueText(),
+                "Device Free: " + AuraCacheManager.formatDeviceFreeStorage(ctx) + " · AI Protected"
+        )));
+
         items.add(UItem.asHeader("Isolated Storage"));
         items.add(UItem.asButton(9001, "Total Cache Used", AuraCacheManager.formatBytes(totalBytes + webViewBytes)));
         items.add(UItem.asButton(9002, "Active / Sleeping", AuraCacheManager.formatBytes(activeBytes) + " / " + AuraCacheManager.formatBytes(sleepingBytes)));
@@ -145,6 +157,45 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
             return;
         }
         switch (item.id) {
+            case 9003: {
+                ItemOptions o = ItemOptions.makeOptions(this, view);
+                o.add(R.drawable.msg_clear, "Clean WebView Cache", () -> {
+                    if (cleaning) return;
+                    cleaning = true;
+                    final Context app = ctx.getApplicationContext();
+                    SIZE_EXEC.execute(() -> {
+                        long freed = AuraCacheManager.cleanWebViewCacheDirs(app);
+                        if (freed > 0) AuraConfig.recordCleanup(app, freed);
+                        AndroidUtilities.runOnUIThread(() -> {
+                            cleaning = false;
+                            Context act = getParentActivity();
+                            if (act != null) {
+                                Toast.makeText(act, "Cleaned WebView: " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
+                                refreshSizesAsync(act);
+                            }
+                        });
+                    });
+                });
+                o.add(R.drawable.aura_ic_compress, "Trim Sleeping Chat DBs", () -> {
+                    if (cleaning) return;
+                    cleaning = true;
+                    final Context app = ctx.getApplicationContext();
+                    SIZE_EXEC.execute(() -> {
+                        long freed = AuraCacheManager.trimSleepingChatDatabases(app);
+                        if (freed > 0) AuraConfig.recordCleanup(app, freed);
+                        AndroidUtilities.runOnUIThread(() -> {
+                            cleaning = false;
+                            Context act = getParentActivity();
+                            if (act != null) {
+                                Toast.makeText(act, "Trimmed DBs: " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
+                                refreshSizesAsync(act);
+                            }
+                        });
+                    });
+                });
+                o.setGravity(Gravity.RIGHT).show();
+                break;
+            }
             case ID_CLEAN_SLEEPING: {
                 if (cleaning) return;
                 cleaning = true;

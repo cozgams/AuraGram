@@ -4,8 +4,17 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BuildVars;
 
 public final class AuraConfig {
+
+    public static final int BUILD_NUMBER = 0; // Replaced at CI build time by apply_and_build.sh
+
+    public static String getVersionSummary() {
+        return BUILD_NUMBER > 0
+                ? (BuildVars.BUILD_VERSION_STRING + " · Build #" + BUILD_NUMBER)
+                : (BuildVars.BUILD_VERSION_STRING + " (7421)");
+    }
 
     private static final String PREFS_NAME = "auragram_config";
 

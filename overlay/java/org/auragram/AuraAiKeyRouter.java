@@ -605,6 +605,24 @@ public final class AuraAiKeyRouter {
         saveKeys(ctx, list);
     }
 
+    public static synchronized boolean moveKey(Context ctx, String id, int delta) {
+        if (TextUtils.isEmpty(id) || delta == 0) return false;
+        List<KeyEntry> list = loadKeys(ctx);
+        int idx = -1;
+        for (int i = 0; i < list.size(); i++) {
+            if (id.equals(list.get(i).id)) {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0) return false;
+        int target = idx + delta;
+        if (target < 0 || target >= list.size()) return false;
+        Collections.swap(list, idx, target);
+        saveKeys(ctx, list);
+        return true;
+    }
+
     public static int getRoutingMode(Context ctx) {
         SharedPreferences p = prefs(ctx);
         return p != null ? p.getInt(KEY_ROUTING_MODE, ROUTE_PRIORITY) : ROUTE_PRIORITY;

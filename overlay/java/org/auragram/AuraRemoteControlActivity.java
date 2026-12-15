@@ -50,6 +50,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
         Context ctx = getParentActivity();
         if (ctx == null) return;
         boolean on = AuraRemoteControl.isRunning();
+        int toolCount = AuraRemoteControl.getLocalToolsCount();
         String tok = AuraRemoteControl.getOrCreateToken(ctx);
         String masked = tok.length() > 12 ? (tok.substring(0, 9) + "••••" + tok.substring(tok.length() - 4)) : tok;
 
@@ -60,9 +61,9 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 on ? 0xFF22C55E : 0xFF42A5F5,
                 on ? 0xFF15803D : 0xFF1569CF,
                 on ? "Remote Relay Active" : "Remote Relay Standby",
-                on ? "57 MCP Tools" : "0 MB RAM",
-                on ? 0xFFDCFCE7 : 0xFFF1F5F9,
-                on ? 0xFF15803D : 0xFF475569,
+                on ? (toolCount + " MCP Tools") : "0 MB RAM",
+                on ? AuraUiHelper.softGreenBg() : AuraUiHelper.softGrayBg(),
+                on ? AuraUiHelper.softGreenText() : AuraUiHelper.softGrayText(),
                 on ? "Ready for Antigravity, OpenCode, or Claude." : "Enable anytime to control AuraGram via MCP."
         )));
 
@@ -111,7 +112,8 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
             case ID_PERMISSION: {
                 ItemOptions o = ItemOptions.makeOptions(this, view);
                 boolean full = AuraRemoteControl.isFullControl(ctx);
-                o.addChecked(full, "Full Control (All 57 Tools)", () -> {
+                int toolCount = AuraRemoteControl.getLocalToolsCount();
+                o.addChecked(full, "Full Control (All " + toolCount + " Tools)", () -> {
                     AuraRemoteControl.setFullControl(ctx, true);
                     listView.adapter.update(true);
                 });
@@ -201,6 +203,13 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 AlertDialog.Builder b = new AlertDialog.Builder(ctx);
                 b.setTitle("Remote Activity Log");
                 b.setMessage(body);
+                if (!logs.isEmpty()) {
+                    b.setNeutralButton("Clear Log", (d, w) -> {
+                        AuraRemoteControl.clearActivityLog();
+                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                        Toast.makeText(ctx, "Activity log cleared", Toast.LENGTH_SHORT).show();
+                    });
+                }
                 b.setPositiveButton("OK", null);
                 showDialog(b.create());
                 break;

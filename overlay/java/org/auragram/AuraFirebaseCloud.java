@@ -171,6 +171,46 @@ public final class AuraFirebaseCloud {
         authWithEmail(ctx, "signInWithPassword", email, password, cb);
     }
 
+    public static void sendPasswordResetEmail(Context ctx, String email, CloudCallback cb) {
+        final Context app = ctx.getApplicationContext();
+        EXEC.execute(() -> {
+            try {
+                if (TextUtils.isEmpty(email) || !email.contains("@")) {
+                    post(cb, false, "Enter a valid email address");
+                    return;
+                }
+                String apiKey = getFirebaseApiKey(app);
+                if (TextUtils.isEmpty(apiKey)) {
+                    post(cb, false, "Firebase API key not found in google-services.json");
+                    return;
+                }
+                String url = "https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=" + URLEncoder.encode(apiKey, "UTF-8");
+                JSONObject body = new JSONObject();
+                body.put("requestType", "PASSWORD_RESET");
+                body.put("email", email.trim());
+                HttpResult res = httpJson("POST", url, null, body.toString());
+                if (res.code >= 200 && res.code < 300) {
+                    post(cb, true, "Password reset email sent to " + email.trim());
+                } else {
+                    post(cb, false, parseFirebaseError(res.body, "Could not send reset email (" + res.code + ")"));
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+                post(cb, false, "Reset error: " + e.getMessage());
+            }
+        });
+    }
+
+    public static String getLastBackupSummary(Context ctx) {
+        if (ctx == null) return "0 items";
+        int accts = AuraVaultManager.loadAccounts(ctx).size();
+        int keys = AuraAiKeyRouter.getEnabledCount(ctx);
+        int mcps = AuraMcpClient.countEnabledServers(ctx);
+        int skills = AuraAiWorkspace.listSkillFiles(ctx).size();
+        int bookmarks = AuraWebAppHelper.loadBookmarks(ctx).size();
+        return accts + " acct · " + keys + " key · " + mcps + " MCP · " + skills + " skill · " + bookmarks + " bookmark";
+    }
+
     private static void authWithEmail(Context ctx, String endpoint, String email, String password, CloudCallback cb) {
         final Context app = ctx.getApplicationContext();
         EXEC.execute(() -> {

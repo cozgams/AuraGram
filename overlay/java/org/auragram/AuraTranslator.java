@@ -1,6 +1,7 @@
 package org.auragram;
 
 import android.text.TextUtils;
+import android.util.LruCache;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -54,8 +55,27 @@ public final class AuraTranslator {
     };
 
     private static final ExecutorService EXEC = Executors.newFixedThreadPool(2);
+    private static final LruCache<String, String> TRANSLATION_CACHE = new LruCache<>(256);
     private static volatile String cachedMsToken = null;
     private static volatile long cachedMsTokenExpiry = 0L;
+
+    public static void clearCache() {
+        synchronized (TRANSLATION_CACHE) {
+            TRANSLATION_CACHE.evictAll();
+        }
+    }
+
+    public static int getCacheCount() {
+        synchronized (TRANSLATION_CACHE) {
+            return TRANSLATION_CACHE.size();
+        }
+    }
+
+    private static String makeCacheKey(int provider, String targetLang, String text) {
+        String head = text.length() > 48 ? text.substring(0, 48) : text;
+        return provider + "|" + targetLang + "|" + AuraConfig.translatorWithOriginal + "|"
+                + text.length() + "|" + text.hashCode() + "|" + head;
+    }
 
     private AuraTranslator() {
     }
@@ -110,6 +130,15 @@ public final class AuraTranslator {
             return;
         }
         final int provider = AuraConfig.translatorProvider;
+        final String cacheKey = makeCacheKey(provider, targetLang, text);
+        final String cachedHit;
+        synchronized (TRANSLATION_CACHE) {
+            cachedHit = TRANSLATION_CACHE.get(cacheKey);
+        }
+        if (!TextUtils.isEmpty(cachedHit)) {
+            AndroidUtilities.runOnUIThread(() -> done.run(cachedHit, false));
+            return;
+        }
 
         EXEC.execute(() -> {
             String translated = null;
@@ -150,6 +179,11 @@ public final class AuraTranslator {
             if (!TextUtils.isEmpty(finalText) && AuraConfig.translatorWithOriginal && !finalText.trim().equalsIgnoreCase(text.trim())) {
                 finalText = text + "\n\n" + finalText;
             }
+            if (!TextUtils.isEmpty(finalText)) {
+                synchronized (TRANSLATION_CACHE) {
+                    TRANSLATION_CACHE.put(cacheKey, finalText);
+                }
+            }
             final String deliver = finalText;
             final boolean isRateLimit = rateLimited;
             AndroidUtilities.runOnUIThread(() -> done.run(deliver, isRateLimit));
@@ -161,13 +195,20 @@ public final class AuraTranslator {
         String urlStr = "https://translate.googleapis.com/translate_a/single?client=gtx"
                 + "&sl=" + URLEncoder.encode(sl, "UTF-8")
                 + "&tl=" + URLEncoder.encode(toLng, "UTF-8")
-                + "&dt=t&q=" + URLEncoder.encode(text, "UTF-8");
+                + "&dt=t";
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         String body;
         try {
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
             conn.setConnectTimeout(8000);
             conn.setReadTimeout(10000);
+            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
             conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36");
+            byte[] post = ("q=" + URLEncoder.encode(text, "UTF-8")).getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(post);
+            }
             int code = conn.getResponseCode();
             if (code == 429) throw new RateLimitException();
             if (code != 200) return null;
@@ -222,35 +263,47 @@ public final class AuraTranslator {
     }
 
     private static String translateMicrosoft(String text, String toLng) throws Exception {
-        String token = getMicrosoftToken();
-        if (TextUtils.isEmpty(token)) return null;
-        String urlStr = "https://api-edge.cognitive.microsofttranslator.com/translate?api-version=3.0&to="
-                + URLEncoder.encode(toLng, "UTF-8");
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        JSONArray resp;
-        try {
-            conn.setRequestMethod("POST");
-            conn.setDoOutput(true);
-            conn.setConnectTimeout(8000);
-            conn.setReadTimeout(10000);
-            conn.setRequestProperty("Authorization", "Bearer " + token);
-            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            JSONArray payload = new JSONArray();
-            JSONObject item = new JSONObject();
-            item.put("Text", text);
-            payload.put(item);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+        String msTarget = "zh-CN".equalsIgnoreCase(toLng) ? "zh-Hans" : toLng;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            String token = getMicrosoftToken();
+            if (TextUtils.isEmpty(token)) return null;
+            String urlStr = "https://api-edge.cognitive.microsofttranslator.com/translate?api-version=3.0&to="
+                    + URLEncoder.encode(msTarget, "UTF-8");
+            HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            JSONArray resp = null;
+            int code;
+            try {
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(10000);
+                conn.setRequestProperty("Authorization", "Bearer " + token);
+                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                JSONArray payload = new JSONArray();
+                JSONObject item = new JSONObject();
+                item.put("Text", text);
+                payload.put(item);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                code = conn.getResponseCode();
+                if (code == 200) {
+                    resp = new JSONArray(readAll(conn));
+                }
+            } finally {
+                conn.disconnect();
             }
-            if (conn.getResponseCode() != 200) return null;
-            resp = new JSONArray(readAll(conn));
-        } finally {
-            conn.disconnect();
+            if (code == 401 && attempt == 0) {
+                cachedMsToken = null;
+                cachedMsTokenExpiry = 0L;
+                continue;
+            }
+            if (code != 200 || resp == null || resp.length() == 0) return null;
+            JSONArray translations = resp.getJSONObject(0).optJSONArray("translations");
+            if (translations == null || translations.length() == 0) return null;
+            return translations.getJSONObject(0).optString("text", null);
         }
-        if (resp.length() == 0) return null;
-        JSONArray translations = resp.getJSONObject(0).optJSONArray("translations");
-        if (translations == null || translations.length() == 0) return null;
-        return translations.getJSONObject(0).optString("text", null);
+        return null;
     }
 
     private static synchronized String getMicrosoftToken() throws Exception {

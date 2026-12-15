@@ -124,7 +124,7 @@ public final class AuraRemoteControl {
             if (code == 200) {
                 JSONObject o = new JSONObject(readStream(conn.getInputStream()));
                 boolean online = o.optBoolean("phoneOnline", false);
-                int tools = o.optInt("toolsCount", 57);
+                int tools = o.optInt("toolsCount", getLocalToolsCount());
                 boolean ai = o.optBoolean("workersAiReady", false);
                 return "Cloudflare OK (" + ms + " ms)\n"
                         + "Phone Relay: " + (online ? "Online" : "Turn Master ON to connect") + "\n"
@@ -212,6 +212,10 @@ public final class AuraRemoteControl {
 
     public static synchronized List<String> getActivityLog() {
         return new ArrayList<>(ACTIVITY_LOG);
+    }
+
+    public static synchronized void clearActivityLog() {
+        ACTIVITY_LOG.clear();
     }
 
     private static synchronized void addLog(String src, String msg) {
@@ -432,9 +436,9 @@ public final class AuraRemoteControl {
 
         if ("initialize".equals(method)) {
             JSONObject res = new JSONObject()
-                    .put("protocolVersion", "2024-11-05")
+                    .put("protocolVersion", "2025-03-26")
                     .put("capabilities", new JSONObject().put("tools", new JSONObject()))
-                    .put("serverInfo", new JSONObject().put("name", "auragram-local-mcp").put("version", "25.0.0"));
+                    .put("serverInfo", new JSONObject().put("name", "auragram-local-mcp").put("version", "26.0.0"));
             return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", res).toString();
         }
         if ("notifications/initialized".equals(method)) {
@@ -456,78 +460,83 @@ public final class AuraRemoteControl {
                 .put("error", new JSONObject().put("code", -32601).put("message", "Method not found: " + method)).toString();
     }
 
+    private static final String[][] LOCAL_TOOL_DEFS = new String[][]{
+            {"tg_list_chats", "List recent or unread Telegram chats"},
+            {"tg_read_messages", "Read recent messages from dialogId"},
+            {"tg_search_messages", "Search loaded chats by keyword"},
+            {"tg_send_message", "Send a Telegram text message to dialogId"},
+            {"tg_edit_message", "Edit an existing Telegram message"},
+            {"tg_delete_message", "Delete a Telegram message"},
+            {"tg_forward_message", "Forward a message between chats"},
+            {"tg_pin_message", "Pin or unpin a message"},
+            {"tg_react_message", "React to a message with emoji"},
+            {"tg_mark_all_read", "Mark all unread chats as read"},
+            {"tg_get_profile", "Get active Telegram account profile"},
+            {"tg_login_status", "Inspect active slots 0/1, logged-in users, and Vault status"},
+            {"tg_login_send_code", "Send real Telegram MTProto login OTP code to phoneNumber"},
+            {"tg_login_verify_code", "Verify Telegram OTP code and complete remote login"},
+            {"tg_login_2fa_password", "Submit Telegram 2FA cloud password via SRP"},
+            {"tg_last_webapp_url", "Get recently opened Mini App URLs & tgWebAppData"},
+            {"tg_open_webapp", "Open a Telegram bot or Mini App deep link"},
+            {"tg_webapp_eval_js", "Execute JavaScript inside the active Telegram Mini App WebView"},
+            {"aura_app_context", "Get live snapshot of AuraGram active account, Vault, RAM/storage, Mini Apps, and AI Team"},
+            {"aura_team_run", "Run the Automatic Multi-Model AI Team (Architect + Builder + Reviewer)"},
+            {"aura_get_settings", "Read all AuraGram settings"},
+            {"aura_set_setting", "Toggle or update an AuraGram setting"},
+            {"aura_vault_list", "List accounts in 100+ Account Vault"},
+            {"aura_vault_switch", "Switch active Telegram account to a Vault account"},
+            {"aura_vault_next", "Cycle to the next Telegram account in the 100+ Account Vault"},
+            {"aura_vault_prepare_new_slot", "Park an active slot into Vault (0 MB RAM) to log in another account"},
+            {"aura_vault_note", "Update note or group on a Vault account"},
+            {"aura_vault_health", "Full All-Account Auto Monitor health & idle report"},
+            {"aura_vault_mark_done", "Mark a Vault account daily routine done/undone"},
+            {"aura_vault_next_undone", "Switch to next account not done today"},
+            {"aura_vault_clean_sleeping", "Clean bloated caches on sleeping Vault accounts"},
+            {"aura_vault_batch_group", "Move multiple Vault accounts to a group"},
+            {"aura_clean_cache", "Inspect or run Auto-Clean (AI workspace protected)"},
+            {"aura_cloud_sync", "Run real encrypted Firebase Cloud Sync now"},
+            {"aura_cloud_restore", "Restore encrypted accounts & AI settings from Firebase Cloud"},
+            {"knowledge_search", "Search personal notes and docs inside aura_workspace/knowledge/"},
+            {"image_generate", "Generate a free AI image via Cloudflare Flux 1 Schnell"},
+            {"workspace_switch", "Switch active Aura AI project workspace"},
+            {"shell_exec", "Run shell command in AuraGram workspace or Colab bridge"},
+            {"file_list", "List files in AuraGram workspace"},
+            {"file_read", "Read a file in AuraGram workspace"},
+            {"file_write", "Write a file in AuraGram workspace"},
+            {"file_edit", "Edit text in a workspace file (records 1-tap Undo)"},
+            {"file_delete", "Delete a file in AuraGram workspace"},
+            {"file_undo", "Undo last workspace file edit"},
+            {"preview_open", "Prepare an HTML Mini App for Live Preview Studio"},
+            {"web_search", "Free live web search"},
+            {"web_fetch", "Fetch clean text from URL"},
+            {"youtube_research", "Lookup YouTube video metadata & description"},
+            {"research_papers", "Search scientific papers on arXiv & PubMed"},
+            {"crypto_prices", "Get live USD crypto & TON prices via CoinGecko"},
+            {"weather_forecast", "Get weather & 3-day forecast via Open-Meteo"},
+            {"github_public", "Search public GitHub repos & releases"},
+            {"app_open", "Open YouTube, Chrome, Colab, Cloud Shell, or Drive"},
+            {"memory_read", "Read workspace MEMORY.md & USER.md"},
+            {"memory_save", "Save note to Hermes memory"},
+            {"memory_forget", "Remove note from Hermes memory"},
+            {"skill_list", "List installed Hermes Markdown skills"},
+            {"skill_read", "Read a Hermes skill"},
+            {"skill_save", "Create or update a Hermes skill"},
+            {"skill_delete", "Delete a Hermes skill"},
+            {"loop_list", "List saved /loop automations"},
+            {"loop_create", "Create a repeating /loop automation"},
+            {"loop_run", "Execute a saved /loop automation immediately"},
+            {"loop_delete", "Delete a /loop automation"},
+            {"mcp_call", "Call an external MCP server tool"},
+            {"plugin_call", "Call a custom HTTP plugin"}
+    };
+
+    public static int getLocalToolsCount() {
+        return LOCAL_TOOL_DEFS.length;
+    }
+
     private static JSONArray buildLocalToolsSchema() throws Exception {
-        String[][] defs = new String[][]{
-                {"tg_list_chats", "List recent or unread Telegram chats"},
-                {"tg_read_messages", "Read recent messages from dialogId"},
-                {"tg_search_messages", "Search loaded chats by keyword"},
-                {"tg_send_message", "Send a Telegram text message to dialogId"},
-                {"tg_edit_message", "Edit an existing Telegram message"},
-                {"tg_delete_message", "Delete a Telegram message"},
-                {"tg_forward_message", "Forward a message between chats"},
-                {"tg_pin_message", "Pin or unpin a message"},
-                {"tg_react_message", "React to a message with emoji"},
-                {"tg_mark_all_read", "Mark all unread chats as read"},
-                {"tg_get_profile", "Get active Telegram account profile"},
-                {"tg_login_status", "Inspect active slots 0/1, logged-in users, and Vault status"},
-                {"tg_login_send_code", "Send real Telegram MTProto login OTP code to phoneNumber"},
-                {"tg_login_verify_code", "Verify Telegram OTP code and complete remote login"},
-                {"tg_login_2fa_password", "Submit Telegram 2FA cloud password via SRP"},
-                {"tg_last_webapp_url", "Get recently opened Mini App URLs & tgWebAppData"},
-                {"tg_open_webapp", "Open a Telegram bot or Mini App deep link"},
-                {"tg_webapp_eval_js", "Execute JavaScript inside the active Telegram Mini App WebView"},
-                {"aura_app_context", "Get live snapshot of AuraGram active account, Vault, RAM/storage, Mini Apps, and AI Team"},
-                {"aura_team_run", "Run the Automatic Multi-Model AI Team (Architect + Builder + Reviewer)"},
-                {"aura_get_settings", "Read all AuraGram settings"},
-                {"aura_set_setting", "Toggle or update an AuraGram setting"},
-                {"aura_vault_list", "List accounts in 100+ Account Vault"},
-                {"aura_vault_switch", "Switch active Telegram account to a Vault account"},
-                {"aura_vault_next", "Cycle to the next Telegram account in the 100+ Account Vault"},
-                {"aura_vault_prepare_new_slot", "Park an active slot into Vault (0 MB RAM) to log in another account"},
-                {"aura_vault_note", "Update note or group on a Vault account"},
-                {"aura_vault_health", "Full All-Account Auto Monitor health & idle report"},
-                {"aura_vault_mark_done", "Mark a Vault account daily routine done/undone"},
-                {"aura_vault_next_undone", "Switch to next account not done today"},
-                {"aura_vault_clean_sleeping", "Clean bloated caches on sleeping Vault accounts"},
-                {"aura_vault_batch_group", "Move multiple Vault accounts to a group"},
-                {"aura_clean_cache", "Inspect or run Auto-Clean (AI workspace protected)"},
-                {"aura_cloud_sync", "Run real encrypted Firebase Cloud Sync now"},
-                {"aura_cloud_restore", "Restore encrypted accounts & AI settings from Firebase Cloud"},
-                {"knowledge_search", "Search personal notes and docs inside aura_workspace/knowledge/"},
-                {"image_generate", "Generate a free AI image via Cloudflare Flux 1 Schnell"},
-                {"workspace_switch", "Switch active Aura AI project workspace"},
-                {"shell_exec", "Run shell command in AuraGram workspace or Colab bridge"},
-                {"file_list", "List files in AuraGram workspace"},
-                {"file_read", "Read a file in AuraGram workspace"},
-                {"file_write", "Write a file in AuraGram workspace"},
-                {"file_edit", "Edit text in a workspace file (records 1-tap Undo)"},
-                {"file_delete", "Delete a file in AuraGram workspace"},
-                {"file_undo", "Undo last workspace file edit"},
-                {"preview_open", "Prepare an HTML Mini App for Live Preview Studio"},
-                {"web_search", "Free live web search"},
-                {"web_fetch", "Fetch clean text from URL"},
-                {"youtube_research", "Lookup YouTube video metadata & description"},
-                {"research_papers", "Search scientific papers on arXiv & PubMed"},
-                {"crypto_prices", "Get live USD crypto & TON prices via CoinGecko"},
-                {"weather_forecast", "Get weather & 3-day forecast via Open-Meteo"},
-                {"github_public", "Search public GitHub repos & releases"},
-                {"app_open", "Open YouTube, Chrome, Colab, Cloud Shell, or Drive"},
-                {"memory_read", "Read workspace MEMORY.md & USER.md"},
-                {"memory_save", "Save note to Hermes memory"},
-                {"memory_forget", "Remove note from Hermes memory"},
-                {"skill_list", "List installed Hermes Markdown skills"},
-                {"skill_read", "Read a Hermes skill"},
-                {"skill_save", "Create or update a Hermes skill"},
-                {"skill_delete", "Delete a Hermes skill"},
-                {"loop_list", "List saved /loop automations"},
-                {"loop_create", "Create a repeating /loop automation"},
-                {"loop_run", "Execute a saved /loop automation immediately"},
-                {"loop_delete", "Delete a /loop automation"},
-                {"mcp_call", "Call an external MCP server tool"},
-                {"plugin_call", "Call a custom HTTP plugin"}
-        };
         JSONArray arr = new JSONArray();
-        for (String[] d : defs) {
+        for (String[] d : LOCAL_TOOL_DEFS) {
             arr.put(new JSONObject()
                     .put("name", d[0])
                     .put("description", d[1])

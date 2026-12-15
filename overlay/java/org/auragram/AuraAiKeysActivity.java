@@ -56,9 +56,22 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         Context ctx = getParentActivity();
         if (ctx == null) return;
         cachedKeys = AuraAiKeyRouter.loadKeys(ctx);
+        int enabledCount = AuraAiKeyRouter.getEnabledCount(ctx);
+        int mode = Math.max(0, Math.min(2, AuraAiKeyRouter.getRoutingMode(ctx)));
+
+        items.add(UItem.asCustomShadow(AuraUiHelper.createStatusHeroCard(
+                ctx,
+                R.drawable.aura_ic_key,
+                0xFF42A5F5,
+                0xFF1569CF,
+                "AI Key Router",
+                enabledCount > 0 ? (enabledCount + " Active") : "Built-in Free",
+                AuraUiHelper.softBlueBg(),
+                AuraUiHelper.softBlueText(),
+                AuraAiKeyRouter.ROUTING_LABELS[mode] + " · " + AuraAiKeyRouter.PRESETS.length + " providers"
+        )));
 
         items.add(UItem.asHeader("Router Strategy"));
-        int mode = Math.max(0, Math.min(2, AuraAiKeyRouter.getRoutingMode(ctx)));
         items.add(UItem.asButton(ID_ROUTING_MODE, R.drawable.aura_ic_sync, "Routing mode", AuraAiKeyRouter.ROUTING_LABELS[mode]));
         items.add(UItem.asButton(ID_ADD_KEY, R.drawable.msg_add, "Add API Key", AuraAiKeyRouter.PRESETS.length + " providers").accent());
         items.add(UItem.asButton(ID_TEST_ALL, R.drawable.aura_ic_sparkle, "Test All Keys", cachedKeys.size() + " total"));
@@ -173,14 +186,14 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                     nameTv = new TextView(ctx);
                     nameTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
                     nameTv.setTypeface(AndroidUtilities.bold());
-                    nameTv.setTextColor(0xFF111827);
+                    nameTv.setTextColor(AuraUiHelper.textPrimary());
                     nameTv.setSingleLine(true);
                     nameTv.setEllipsize(TextUtils.TruncateAt.END);
                     row.addView(nameTv);
 
                     hintTv = new TextView(ctx);
                     hintTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
-                    hintTv.setTextColor(0xFF64748B);
+                    hintTv.setTextColor(AuraUiHelper.textSecondary());
                     hintTv.setSingleLine(true);
                     hintTv.setEllipsize(TextUtils.TruncateAt.END);
                     hintTv.setPadding(0, AndroidUtilities.dp(2), 0, 0);
@@ -287,6 +300,18 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             });
         });
         o.add(R.drawable.msg_edit, "Edit Key / Base URL / Tier", () -> showEditKeyDialog(ctx, entry, false));
+        if (cachedKeys.size() > 1) {
+            o.add(R.drawable.aura_ic_cloud_upload, "Move Priority Up", () -> {
+                if (AuraAiKeyRouter.moveKey(ctx, entry.id, -1)) {
+                    listView.adapter.update(true);
+                }
+            });
+            o.add(R.drawable.aura_ic_cloud_download, "Move Priority Down", () -> {
+                if (AuraAiKeyRouter.moveKey(ctx, entry.id, 1)) {
+                    listView.adapter.update(true);
+                }
+            });
+        }
         o.add(R.drawable.aura_ic_general, entry.enabled ? "Disable Key" : "Enable Key", () -> {
             entry.enabled = !entry.enabled;
             AuraAiKeyRouter.upsertKey(ctx, entry);
@@ -330,12 +355,9 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         TextView fetchModelBtn = new TextView(ctx);
         fetchModelBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         fetchModelBtn.setTypeface(AndroidUtilities.bold());
-        fetchModelBtn.setTextColor(0xFF1569CF);
+        fetchModelBtn.setTextColor(AuraUiHelper.softBlueText());
         fetchModelBtn.setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable pillBg = new GradientDrawable();
-        pillBg.setColor(0xFFEAF3FF);
-        pillBg.setCornerRadius(AndroidUtilities.dp(10));
-        fetchModelBtn.setBackground(pillBg);
+        fetchModelBtn.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 10));
         fetchModelBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(9), AndroidUtilities.dp(12), AndroidUtilities.dp(9));
         fetchModelBtn.setText("Fetch Live Models from Provider");
         LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
@@ -349,7 +371,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         TextView tierBtn = new TextView(ctx);
         tierBtn.setText("Tier: " + AuraAiKeyRouter.TIER_LABELS[Math.max(0, Math.min(2, selectedTier[0]))] + " (tap to switch)");
         tierBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
-        tierBtn.setTextColor(0xFF1569CF);
+        tierBtn.setTextColor(AuraUiHelper.accentBlue());
         tierBtn.setPadding(0, AndroidUtilities.dp(10), 0, AndroidUtilities.dp(4));
         tierBtn.setOnClickListener(v -> {
             selectedTier[0] = (selectedTier[0] + 1) % 3;
@@ -370,7 +392,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             advToggle.setText(customUrlEdited ? "Hide Base URL & Advanced \u25B4" : "Base URL & Advanced \u25BE");
             advToggle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
             advToggle.setTypeface(AndroidUtilities.bold());
-            advToggle.setTextColor(0xFF64748B);
+            advToggle.setTextColor(AuraUiHelper.textSecondary());
             advToggle.setPadding(0, AndroidUtilities.dp(10), 0, AndroidUtilities.dp(4));
             advToggle.setOnClickListener(v -> {
                 boolean show = advGroup.getVisibility() != View.VISIBLE;
@@ -552,7 +574,69 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         List<String> filtered = new ArrayList<>(allModels);
-        ArrayAdapter<String> listAdapter = new ArrayAdapter<>(ctx, android.R.layout.simple_list_item_1, filtered);
+        ArrayAdapter<String> listAdapter = new ArrayAdapter<String>(ctx, 0, filtered) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                LinearLayout row;
+                TextView idTv;
+                TextView tagTv;
+                if (convertView instanceof LinearLayout && convertView.getTag() instanceof TextView[]) {
+                    row = (LinearLayout) convertView;
+                    TextView[] refs = (TextView[]) convertView.getTag();
+                    idTv = refs[0];
+                    tagTv = refs[1];
+                } else {
+                    row = new LinearLayout(ctx);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(11), AndroidUtilities.dp(6), AndroidUtilities.dp(11));
+
+                    idTv = new TextView(ctx);
+                    idTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+                    idTv.setTextColor(AuraUiHelper.textPrimary());
+                    idTv.setSingleLine(true);
+                    idTv.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                    row.addView(idTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                    tagTv = new TextView(ctx);
+                    tagTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f);
+                    tagTv.setTypeface(AndroidUtilities.bold());
+                    tagTv.setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(2), AndroidUtilities.dp(7), AndroidUtilities.dp(2));
+                    LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    tLp.leftMargin = AndroidUtilities.dp(8);
+                    row.addView(tagTv, tLp);
+                    row.setTag(new TextView[]{idTv, tagTv});
+                }
+                String m = getItem(position);
+                idTv.setText(m != null ? m : "");
+                String low = m != null ? m.toLowerCase(Locale.US) : "";
+                if (low.contains("free")) {
+                    tagTv.setText("FREE");
+                    tagTv.setTextColor(AuraUiHelper.softGreenText());
+                    tagTv.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softGreenBg(), 0, 8));
+                    tagTv.setVisibility(View.VISIBLE);
+                } else if (low.contains("coder")) {
+                    tagTv.setText("CODE");
+                    tagTv.setTextColor(AuraUiHelper.softBlueText());
+                    tagTv.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 8));
+                    tagTv.setVisibility(View.VISIBLE);
+                } else if (low.contains("r1") || low.contains("reason")) {
+                    tagTv.setText("REASON");
+                    tagTv.setTextColor(AuraUiHelper.softAmberText());
+                    tagTv.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softAmberBg(), 0, 8));
+                    tagTv.setVisibility(View.VISIBLE);
+                } else if (low.contains("flash")) {
+                    tagTv.setText("FAST");
+                    tagTv.setTextColor(AuraUiHelper.softGrayText());
+                    tagTv.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softGrayBg(), 0, 8));
+                    tagTv.setVisibility(View.VISIBLE);
+                } else {
+                    tagTv.setVisibility(View.GONE);
+                }
+                return row;
+            }
+        };
         ListView lv = new ListView(ctx);
         lv.setAdapter(listAdapter);
         lv.setDividerHeight(1);
@@ -596,7 +680,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         tv.setText(text);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
         tv.setTypeface(AndroidUtilities.bold());
-        tv.setTextColor(0xFF475569);
+        tv.setTextColor(AuraUiHelper.textSecondary());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         if (parent.getChildCount() > 0) lp.topMargin = AndroidUtilities.dp(10);

@@ -2,35 +2,69 @@ package org.auragram;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.provider.Settings;
 import android.text.TextUtils;
+import android.util.TypedValue;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.core.content.FileProvider;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.AlertDialog;
 
+import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * 100% Free 1-Tap Update Checker using GitHub Releases API (cozgams/AuraGram).
+ * 100% Free In-App Updater using GitHub Releases API (cozgams/AuraGram).
+ * - Detects CI build number (-ci-XX) vs AuraConfig.BUILD_NUMBER
+ * - Streams signed APK with progress bar + Cancel (handles 301/302/307/308 redirects safely)
+ * - Launches system package installer via FileProvider + guides unknown-sources permission if needed
  */
 public final class AuraUpdateChecker {
 
     private static final String LATEST_RELEASE_API = "https://api.github.com/repos/cozgams/AuraGram/releases/latest";
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
+    private static final Pattern CI_NUM_RE = Pattern.compile("-ci-(\\d+)");
 
     private AuraUpdateChecker() {
+    }
+
+    private static int parseCiBuild(String tag) {
+        if (TextUtils.isEmpty(tag)) return 0;
+        Matcher m = CI_NUM_RE.matcher(tag);
+        if (m.find()) {
+            try {
+                return Integer.parseInt(m.group(1));
+            } catch (Throwable ignore) {
+            }
+        }
+        return 0;
     }
 
     public static void checkForUpdates(Activity activity) {
@@ -57,12 +91,17 @@ public final class AuraUpdateChecker {
                 }
                 conn.disconnect();
                 conn = null;
+
                 JSONObject rel = new JSONObject(sb.toString());
                 String tag = rel.optString("tag_name", "");
                 String title = rel.optString("name", tag);
+                String notes = rel.optString("body", "").trim();
+                if (notes.length() > 600) {
+                    notes = notes.substring(0, 600).trim() + "...";
+                }
                 String htmlUrl = rel.optString("html_url", "https://github.com/cozgams/AuraGram/releases");
-                String apkUrl = htmlUrl;
-                long apkSize = 0;
+                String apkUrl = "";
+                long apkSize = 0L;
 
                 JSONArray assets = rel.optJSONArray("assets");
                 if (assets != null) {
@@ -79,18 +118,45 @@ public final class AuraUpdateChecker {
                     }
                 }
 
-                final String finalTag = tag;
+                final int remoteBuild = parseCiBuild(tag);
+                final boolean isUpToDate = AuraConfig.BUILD_NUMBER > 0 && remoteBuild > 0 && remoteBuild <= AuraConfig.BUILD_NUMBER;
                 final String finalTitle = !TextUtils.isEmpty(title) ? title : "AuraGram Latest";
+                final String finalTag = tag;
+                final String finalNotes = notes;
+                final String finalHtmlUrl = htmlUrl;
                 final String finalApkUrl = apkUrl;
+                final long finalApkSize = apkSize;
                 final String sizeStr = apkSize > 0 ? (" (" + AuraCacheManager.formatBytes(apkSize) + ")") : "";
 
                 AndroidUtilities.runOnUIThread(() -> {
                     if (activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) return;
                     AlertDialog.Builder b = new AlertDialog.Builder(activity);
-                    b.setTitle("AuraGram Update");
-                    b.setMessage(finalTitle + "\nTag: " + finalTag + sizeStr + "\nInstalled: AuraGram " + BuildVars.BUILD_VERSION_STRING + " (7421)\n\nTap Download APK to install the latest build.");
-                    b.setPositiveButton("Download APK", (d, w) -> Browser.openUrl(app, finalApkUrl));
-                    b.setNegativeButton("Close", null);
+                    if (isUpToDate) {
+                        b.setTitle("AuraGram is Up to Date");
+                    } else if (AuraConfig.BUILD_NUMBER > 0 && remoteBuild > AuraConfig.BUILD_NUMBER) {
+                        b.setTitle("Update Available (Build #" + remoteBuild + ")");
+                    } else {
+                        b.setTitle("Latest Release");
+                    }
+
+                    StringBuilder msg = new StringBuilder();
+                    msg.append(finalTitle).append("\n");
+                    msg.append("Latest Tag: ").append(finalTag).append(sizeStr).append("\n");
+                    msg.append("Installed: AuraGram ").append(AuraConfig.getVersionSummary());
+                    if (!TextUtils.isEmpty(finalNotes)) {
+                        msg.append("\n\nRelease Notes:\n").append(finalNotes);
+                    }
+                    b.setMessage(msg.toString());
+
+                    if (!TextUtils.isEmpty(finalApkUrl)) {
+                        b.setPositiveButton(isUpToDate ? "Re-download & Install" : "Download & Install", (d, w) ->
+                                downloadAndInstallApk(activity, finalApkUrl, finalTag, finalApkSize));
+                        b.setNeutralButton("Browser", (d, w) -> Browser.openUrl(app, finalApkUrl));
+                        b.setNegativeButton(isUpToDate ? "Close" : "Later", null);
+                    } else {
+                        b.setPositiveButton("Open Releases", (d, w) -> Browser.openUrl(app, finalHtmlUrl));
+                        b.setNegativeButton("Close", null);
+                    }
                     b.show();
                 });
             } catch (Throwable e) {
@@ -100,6 +166,190 @@ public final class AuraUpdateChecker {
                 if (conn != null) conn.disconnect();
             }
         });
+    }
+
+    public static void downloadAndInstallApk(Activity activity, String apkUrl, String tag, long expectedSize) {
+        if (activity == null || TextUtils.isEmpty(apkUrl)) return;
+        final Context app = activity.getApplicationContext();
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+
+        LinearLayout wrap = new LinearLayout(activity);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(AndroidUtilities.dp(22), AndroidUtilities.dp(12), AndroidUtilities.dp(22), AndroidUtilities.dp(8));
+
+        TextView statusTv = new TextView(activity);
+        statusTv.setText("Connecting to GitHub...");
+        statusTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        statusTv.setTextColor(AuraUiHelper.textPrimary());
+        wrap.addView(statusTv);
+
+        ProgressBar bar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setProgress(0);
+        bar.setIndeterminate(true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = AndroidUtilities.dp(12);
+        wrap.addView(bar, lp);
+
+        AlertDialog.Builder pb = new AlertDialog.Builder(activity);
+        pb.setTitle("Downloading Update");
+        pb.setView(wrap);
+        pb.setNegativeButton("Cancel", (d, w) -> cancelled.set(true));
+        AlertDialog progDlg = pb.create();
+        progDlg.setCanceledOnTouchOutside(false);
+        progDlg.setOnCancelListener(d -> cancelled.set(true));
+        progDlg.show();
+
+        EXEC.execute(() -> {
+            File partFile = null;
+            HttpURLConnection conn = null;
+            try {
+                File dlDir = app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                if (dlDir == null) {
+                    dlDir = new File(app.getFilesDir(), "cache");
+                }
+                if (!dlDir.exists()) dlDir.mkdirs();
+
+                String safeTag = !TextUtils.isEmpty(tag) ? tag.replaceAll("[^a-zA-Z0-9._-]+", "_") : "latest";
+                File outFile = new File(dlDir, "AuraGram-" + safeTag + ".apk");
+                partFile = new File(dlDir, "AuraGram-" + safeTag + ".apk.part");
+                if (partFile.exists()) partFile.delete();
+
+                String currentUrl = apkUrl;
+                for (int hop = 0; hop < 6; hop++) {
+                    if (cancelled.get()) throw new InterruptedException("Cancelled");
+                    conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(12000);
+                    conn.setReadTimeout(25000);
+                    conn.setRequestProperty("User-Agent", "AuraGram-Android/" + BuildVars.BUILD_VERSION_STRING);
+                    int code = conn.getResponseCode();
+                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        conn = null;
+                        if (TextUtils.isEmpty(loc)) {
+                            throw new IllegalStateException("Redirect without Location header");
+                        }
+                        currentUrl = new URL(new URL(currentUrl), loc).toString();
+                        continue;
+                    }
+                    if (code != 200) {
+                        throw new IllegalStateException("HTTP " + code);
+                    }
+                    break;
+                }
+                if (conn == null) {
+                    throw new IllegalStateException("Too many redirects");
+                }
+
+                long totalBytes = conn.getContentLengthLong();
+                if (totalBytes <= 0 && expectedSize > 0) totalBytes = expectedSize;
+                final long totalFinal = totalBytes;
+
+                try (InputStream is = conn.getInputStream();
+                     BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(partFile))) {
+                    byte[] buf = new byte[16384];
+                    long downloaded = 0L;
+                    long lastUiMs = 0L;
+                    int n;
+                    while ((n = is.read(buf)) > 0) {
+                        if (cancelled.get()) {
+                            throw new InterruptedException("Download cancelled");
+                        }
+                        bos.write(buf, 0, n);
+                        downloaded += n;
+                        long now = System.currentTimeMillis();
+                        if (now - lastUiMs >= 180L || (totalFinal > 0 && downloaded >= totalFinal)) {
+                            lastUiMs = now;
+                            final long dFinal = downloaded;
+                            AndroidUtilities.runOnUIThread(() -> {
+                                if (!progDlg.isShowing()) return;
+                                if (totalFinal > 0) {
+                                    int pct = (int) Math.min(100L, (dFinal * 100L) / totalFinal);
+                                    bar.setIndeterminate(false);
+                                    bar.setProgress(pct);
+                                    statusTv.setText("Downloaded " + AuraCacheManager.formatBytes(dFinal)
+                                            + " / " + AuraCacheManager.formatBytes(totalFinal) + " (" + pct + "%)");
+                                } else {
+                                    bar.setIndeterminate(true);
+                                    statusTv.setText("Downloaded " + AuraCacheManager.formatBytes(dFinal));
+                                }
+                            });
+                        }
+                    }
+                }
+
+                if (cancelled.get()) {
+                    throw new InterruptedException("Download cancelled");
+                }
+                if (!partFile.exists() || partFile.length() < 1_000_000L
+                        || (expectedSize > 0 && partFile.length() != expectedSize)) {
+                    throw new IllegalStateException("Downloaded APK verification failed (size " + partFile.length() + ")");
+                }
+                if (outFile.exists()) outFile.delete();
+                if (!partFile.renameTo(outFile)) {
+                    throw new IllegalStateException("Could not finalize downloaded APK file");
+                }
+
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        if (progDlg.isShowing()) progDlg.dismiss();
+                    } catch (Throwable ignore) {
+                    }
+                    launchApkInstaller(activity, outFile);
+                });
+            } catch (Throwable e) {
+                if (partFile != null && partFile.exists()) partFile.delete();
+                final boolean wasCancelled = cancelled.get() || (e instanceof InterruptedException);
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        if (progDlg.isShowing()) progDlg.dismiss();
+                    } catch (Throwable ignore) {
+                    }
+                    if (!wasCancelled) {
+                        showToast(activity, "Download failed: " + e.getMessage());
+                    } else {
+                        showToast(activity, "Update download cancelled");
+                    }
+                });
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
+    }
+
+    public static void launchApkInstaller(Activity activity, File apkFile) {
+        if (activity == null || apkFile == null || !apkFile.exists()) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.getPackageManager().canRequestPackageInstalls()) {
+            AlertDialog.Builder perm = new AlertDialog.Builder(activity);
+            perm.setTitle("Allow App Installs");
+            perm.setMessage("AuraGram needs permission to install the downloaded APK ("
+                    + apkFile.getName() + "). Enable 'Allow from this source' on the next screen, then tap Install again.");
+            perm.setPositiveButton("Open Settings", (d, w) -> {
+                try {
+                    Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + activity.getPackageName()));
+                    activity.startActivity(i);
+                } catch (Throwable e) {
+                    showToast(activity, "Enable Install unknown apps in Android Settings");
+                }
+            });
+            perm.setNegativeButton("Cancel", null);
+            perm.show();
+            return;
+        }
+        try {
+            Uri uri = FileProvider.getUriForFile(activity, ApplicationLoader.getApplicationId() + ".provider", apkFile);
+            Intent install = new Intent(Intent.ACTION_VIEW);
+            install.setDataAndType(uri, "application/vnd.android.package-archive");
+            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity.startActivity(install);
+        } catch (Throwable e) {
+            FileLog.e(e);
+            showToast(activity, "Could not launch APK installer: " + e.getMessage());
+        }
     }
 
     private static void showToast(Activity act, String msg) {

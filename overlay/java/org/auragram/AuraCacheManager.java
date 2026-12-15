@@ -1,6 +1,8 @@
 package org.auragram;
 
+import android.app.ActivityManager;
 import android.content.Context;
+import android.os.StatFs;
 import android.util.SparseArray;
 
 import org.telegram.messenger.FileLoader;
@@ -282,7 +284,7 @@ public final class AuraCacheManager {
             freed += cleanDirectoryContents(getAccountCacheDir(ctx, rec));
         }
         // Also clean any leftover slot dirs & disposable WebView HTTP/GPU caches
-        for (int s = 0; s < 2; s++) {
+        for (int s = 0; s < UserConfig.MAX_ACCOUNT_COUNT; s++) {
             freed += cleanDirectoryContents(getSlotCacheRoot(ctx, s));
         }
         freed += cleanWebViewCacheDirs(ctx);
@@ -443,5 +445,31 @@ public final class AuraCacheManager {
         double mb = kb / 1024.0;
         if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb);
         return String.format(Locale.US, "%.2f GB", mb / 1024.0);
+    }
+
+    public static String formatDeviceFreeStorage(Context ctx) {
+        if (ctx == null) return "--";
+        try {
+            StatFs sf = new StatFs(ctx.getFilesDir().getAbsolutePath());
+            long avail = sf.getAvailableBlocksLong() * sf.getBlockSizeLong();
+            return formatBytes(avail);
+        } catch (Throwable ignore) {
+            return "--";
+        }
+    }
+
+    public static String formatDeviceRam(Context ctx) {
+        if (ctx == null) return "--";
+        try {
+            ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am == null) return "--";
+            ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            long freeMb = mi.availMem / (1024L * 1024L);
+            long totalMb = mi.totalMem / (1024L * 1024L);
+            return freeMb + " / " + totalMb + " MB";
+        } catch (Throwable ignore) {
+            return "--";
+        }
     }
 }

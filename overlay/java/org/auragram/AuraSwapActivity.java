@@ -2,62 +2,121 @@ package org.auragram;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
+import android.util.TypedValue;
 import android.view.Gravity;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import org.telegram.messenger.R;
 import org.telegram.ui.LaunchActivity;
 
 /**
  * Dedicated isolated-process (:swap) trampoline that cleanly stops the main AuraGram process,
  * executes atomic Account Vault sandbox swaps with zero open SQLite/tgnet locks,
  * and immediately relaunches AuraGram onto the chosen account slot.
+ * Theme-adaptive without initializing Telegram's Theme singleton inside :swap.
  */
 public class AuraSwapActivity extends Activity {
 
     public static final String EXTRA_MAIN_PID = "aura_main_pid";
     public static final String EXTRA_STATUS_TEXT = "aura_status_text";
 
+    private boolean isDarkThemeSafe() {
+        try {
+            SharedPreferences p = getApplicationContext().getSharedPreferences("auragram_config", MODE_PRIVATE);
+            if (p.getBoolean("force_light_theme", true)) {
+                return false;
+            }
+        } catch (Throwable ignore) {
+        }
+        int night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return night == Configuration.UI_MODE_NIGHT_YES;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        final boolean dark = isDarkThemeSafe();
+        final float d = getResources().getDisplayMetrics().density;
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);
-        root.setBackgroundColor(Color.WHITE);
-        int pad = (int) (32 * getResources().getDisplayMetrics().density);
+        root.setBackgroundColor(dark ? 0xFF12161D : 0xFFF8FAFC);
+        int pad = (int) (32 * d);
         root.setPadding(pad, pad, pad, pad);
+
+        // Prism icon emblem
+        FrameLayout iconCard = new FrameLayout(this);
+        GradientDrawable iconBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFF65CAFF, 0xFF2991F2, 0xFF1569CF}
+        );
+        iconBg.setCornerRadius(20 * d);
+        iconCard.setBackground(iconBg);
+        iconCard.setElevation(4 * d);
+
+        ImageView fg = new ImageView(this);
+        fg.setImageResource(R.drawable.auragram_icon_foreground);
+        fg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        iconCard.addView(fg, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        int iconSize = (int) (72 * d);
+        root.addView(iconCard, new LinearLayout.LayoutParams(iconSize, iconSize));
 
         TextView brand = new TextView(this);
         brand.setText("AuraGram");
-        brand.setTextSize(22);
+        brand.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 22);
         brand.setTypeface(Typeface.DEFAULT_BOLD);
-        brand.setTextColor(0xFF1E72CE);
+        brand.setTextColor(dark ? 0xFFF1F5F9 : 0xFF0F172A);
         brand.setGravity(Gravity.CENTER);
-        root.addView(brand);
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        bLp.topMargin = (int) (14 * d);
+        root.addView(brand, bLp);
 
-        ProgressBar progress = new ProgressBar(this);
+        TextView badge = new TextView(this);
+        badge.setText("Account Vault");
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        badge.setTypeface(Typeface.DEFAULT_BOLD);
+        badge.setTextColor(dark ? 0xFF7EC2FF : 0xFF1569CF);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setColor(dark ? 0xFF19304B : 0xFFEAF3FF);
+        badgeBg.setCornerRadius(10 * d);
+        badge.setBackground(badgeBg);
+        badge.setPadding((int) (10 * d), (int) (4 * d), (int) (10 * d), (int) (4 * d));
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pLp.topMargin = (int) (6 * d);
+        root.addView(badge, pLp);
+
+        ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setIndeterminate(true);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        lp.topMargin = (int) (20 * getResources().getDisplayMetrics().density);
-        lp.bottomMargin = (int) (16 * getResources().getDisplayMetrics().density);
+                (int) (180 * d), LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = (int) (20 * d);
+        lp.bottomMargin = (int) (12 * d);
         root.addView(progress, lp);
 
         String status = getIntent() != null ? getIntent().getStringExtra(EXTRA_STATUS_TEXT) : null;
         TextView label = new TextView(this);
         label.setText(status != null && !status.isEmpty() ? status : "Switching account workspace...");
-        label.setTextSize(15);
-        label.setTextColor(0xFF475467);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+        label.setTextColor(dark ? 0xFF94A3B8 : 0xFF475467);
         label.setGravity(Gravity.CENTER);
         root.addView(label);
 

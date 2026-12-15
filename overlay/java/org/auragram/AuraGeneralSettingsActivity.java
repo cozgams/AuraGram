@@ -5,6 +5,7 @@ import android.view.Gravity;
 import android.view.View;
 
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.RecyclerListView;
@@ -48,6 +49,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
     private static final int ID_MARK_ALL_READ = 26;
     private static final int ID_MINIAPP_KEEP_ALIVE = 27;
     private static final int ID_MINIAPP_MUTE_AUDIO = 28;
+    private static final int ID_MINIAPP_HUB = 29;
 
     private static final String[] DOUBLE_TAP_LABELS = new String[]{
             "Default Reaction", "Reply", "Copy", "Translate", "Save to Saved Messages", "Forward", "Off", "Ask Aura AI"
@@ -90,6 +92,8 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
 
         // 5. General & Chat
         items.add(UItem.asHeader("General & Mini Apps"));
+        int bmCount = getParentActivity() != null ? AuraWebAppHelper.loadBookmarks(getParentActivity()).size() : 0;
+        items.add(UItem.asButton(ID_MINIAPP_HUB, R.drawable.aura_ic_preview, "Mini App Hub & Bookmarks", bmCount + " pinned").accent());
         items.add(UItem.asButtonCheck(ID_SHOW_AI_TAB, "Aura AI tab in bottom bar", "Replaces Contacts tab.").setChecked(AuraConfig.showAiBottomTab));
         items.add(UItem.asButtonCheck(ID_MINIAPP_KEEP_ALIVE, "Mini App keep-alive", "Ads keep running in other apps.").setChecked(AuraConfig.miniAppBackgroundKeepAlive));
         items.add(UItem.asButtonCheck(ID_MINIAPP_MUTE_AUDIO, "Mute Mini App audio", "Silent ads while keep-alive runs.").setChecked(AuraConfig.miniAppMuteAudio));
@@ -317,6 +321,9 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 o.setGravity(Gravity.RIGHT).show();
                 break;
             }
+            case ID_MINIAPP_HUB:
+                presentFragment(new AuraMiniAppsActivity());
+                break;
             case ID_MARK_ALL_READ: {
                 String res = AuraAiAgent.markAllDialogsRead(org.telegram.messenger.UserConfig.selectedAccount);
                 if (getParentActivity() != null) {
@@ -324,6 +331,14 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 }
                 break;
             }
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (listView != null && listView.adapter != null) {
+            listView.adapter.update(false);
         }
     }
 

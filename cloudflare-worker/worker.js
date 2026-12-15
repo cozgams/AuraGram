@@ -1,5 +1,5 @@
 /**
- * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v25.2.0)
+ * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v26.0.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + Workers AI 10,000 free neurons/day).
  *
  * Endpoints:
@@ -153,7 +153,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "25.2.0",
+        version: "26.0.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -405,9 +405,9 @@ export default {
           jsonrpc: "2.0",
           id,
           result: {
-            protocolVersion: "2024-11-05",
+            protocolVersion: "2025-03-26",
             capabilities: { tools: {} },
-            serverInfo: { name: "auragram-mcp", version: "24.0.0" }
+            serverInfo: { name: "auragram-mcp", version: "26.0.0" }
           }
         });
       }

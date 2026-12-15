@@ -70,8 +70,8 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 0xFF1569CF,
                 "Aura AI",
                 keyCount > 0 ? (keyCount + " Key(s)") : "Free AI",
-                0xFFEAF3FF,
-                0xFF1569CF,
+                AuraUiHelper.softBlueBg(),
+                AuraUiHelper.softBlueText(),
                 AuraAiTeam.getModeLabel(ctx) + " · " + AuraAiKeyRouter.PRESETS.length + " live providers"
         )));
 

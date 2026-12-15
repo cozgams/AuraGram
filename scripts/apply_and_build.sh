@@ -1096,6 +1096,19 @@ fi
 
 mkdir -p "$SRC_DIR/TMessagesProj/src/main/java/org/auragram"
 cp "$ROOT_DIR/overlay/java/org/auragram/"*.java "$SRC_DIR/TMessagesProj/src/main/java/org/auragram/"
+python3 - "$SRC_DIR/TMessagesProj/src/main/java/org/auragram/AuraConfig.java" << 'PY'
+import os, re, sys
+cfg_path = sys.argv[1]
+raw_run = os.environ.get("GITHUB_RUN_NUMBER", "0").strip()
+run_num = int(raw_run) if raw_run.isdigit() else 0
+with open(cfg_path, "r", encoding="utf-8") as f:
+    src = f.read()
+src, n = re.subn(r"public static final int BUILD_NUMBER = \d+;", f"public static final int BUILD_NUMBER = {run_num};", src, count=1)
+assert n == 1, "AuraConfig BUILD_NUMBER hook not found"
+with open(cfg_path, "w", encoding="utf-8") as f:
+    f.write(src)
+print(f"Injected AuraConfig.BUILD_NUMBER = {run_num}")
+PY
 cp "$ROOT_DIR/overlay/res/drawable/"*.xml "$SRC_DIR/TMessagesProj/src/main/res/drawable/"
 cp -r "$ROOT_DIR/overlay/res/standalone/"* "$SRC_DIR/TMessagesProj_AppStandalone/src/main/res/"
 

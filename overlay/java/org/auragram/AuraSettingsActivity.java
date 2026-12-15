@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Environment;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -14,8 +15,10 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.core.content.FileProvider;
+
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.BuildVars;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.R;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.ActionBar;
@@ -52,11 +55,13 @@ public class AuraSettingsActivity extends AuraBaseFragment {
     private static final int ID_CLOUD = 8;
     private static final int ID_EXPORT_ALL = 5;
     private static final int ID_IMPORT_SESSIONS = 6;
+    private static final int ID_DIAGNOSTICS = 12;
     private static final int ID_CHECK_UPDATES = 9;
     private static final int ID_SOURCE_CODE = 7;
     private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor();
 
     private View headerView;
+    private TextView statsPill;
 
     @Override
     public View createView(Context context) {
@@ -117,11 +122,20 @@ public class AuraSettingsActivity extends AuraBaseFragment {
         wrap.addView(title, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
 
         TextView ver = new TextView(ctx);
-        ver.setText(BuildVars.BUILD_VERSION_STRING + " (7421)");
+        ver.setText(AuraConfig.getVersionSummary());
         ver.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
         ver.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
         ver.setGravity(Gravity.CENTER);
         wrap.addView(ver, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
+
+        statsPill = new TextView(ctx);
+        statsPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        statsPill.setTypeface(AndroidUtilities.bold());
+        statsPill.setTextColor(AuraUiHelper.softBlueText());
+        statsPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 11));
+        statsPill.setPadding(AndroidUtilities.dp(11), AndroidUtilities.dp(4), AndroidUtilities.dp(11), AndroidUtilities.dp(4));
+        statsPill.setText("RAM: " + AuraCacheManager.formatDeviceRam(ctx));
+        wrap.addView(statsPill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 8, 0, 0));
 
         return wrap;
     }
@@ -139,6 +153,11 @@ public class AuraSettingsActivity extends AuraBaseFragment {
 
         Context ctx = getParentActivity();
         int totalAccounts = ctx != null ? AuraVaultManager.loadAccounts(ctx).size() : 0;
+        if (ctx != null && statsPill != null) {
+            statsPill.setText((totalAccounts == 1 ? "1 account" : (totalAccounts + " accounts")) + " · RAM " + AuraCacheManager.formatDeviceRam(ctx));
+            statsPill.setTextColor(AuraUiHelper.softBlueText());
+            statsPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 11));
+        }
 
         // Card 1: Core categories with crisp custom 24dp monochrome outline icons
         items.add(UItem.asButton(ID_GENERAL, R.drawable.aura_ic_general, "General"));
@@ -154,6 +173,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asButton(ID_CLOUD, R.drawable.aura_ic_cloud, "AuraGram Cloud", cloudStatus));
         items.add(UItem.asButton(ID_EXPORT_ALL, R.drawable.aura_ic_cloud_upload, "Export All Sessions", "ZIP"));
         items.add(UItem.asButton(ID_IMPORT_SESSIONS, R.drawable.aura_ic_cloud_download, "Import Sessions", "Restore"));
+        items.add(UItem.asButton(ID_DIAGNOSTICS, R.drawable.aura_ic_monitor, "System Health & Diagnostics", ctx != null ? AuraCacheManager.formatDeviceFreeStorage(ctx) + " free" : "Health"));
         items.add(UItem.asButton(ID_CHECK_UPDATES, R.drawable.msg_download, "Check for Updates", "GitHub"));
         items.add(UItem.asButton(ID_SOURCE_CODE, R.drawable.msg_link2, "View source code", "GitHub"));
         items.add(UItem.asShadow(null));
@@ -187,6 +207,9 @@ public class AuraSettingsActivity extends AuraBaseFragment {
                 break;
             case ID_IMPORT_SESSIONS:
                 runImportPicker(ctx);
+                break;
+            case ID_DIAGNOSTICS:
+                presentFragment(new AuraSystemDiagnosticsActivity());
                 break;
             case ID_CHECK_UPDATES:
                 AuraUpdateChecker.checkForUpdates(getParentActivity());
@@ -245,6 +268,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
                     AlertDialog.Builder b = new AlertDialog.Builder(act);
                     b.setTitle("All Sessions Exported");
                     b.setMessage("Saved compact session backup (" + AuraCacheManager.formatBytes(out.length()) + ") to:\n" + out.getAbsolutePath());
+                    b.setNeutralButton("Share ZIP", (d, w) -> shareBackupZip(act, out));
                     b.setPositiveButton("OK", null);
                     showDialog(b.create());
                 } else {
@@ -320,6 +344,41 @@ public class AuraSettingsActivity extends AuraBaseFragment {
                     });
                 }
             });
+        }
+    }
+
+    private void shareBackupZip(Activity act, File out) {
+        try {
+            File target = out;
+            File extDl = act.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (extDl != null && !out.getAbsolutePath().startsWith(extDl.getAbsolutePath())) {
+                if (!extDl.exists()) extDl.mkdirs();
+                File copy = new File(extDl, out.getName());
+                try (java.io.InputStream in = new java.io.FileInputStream(out);
+                     java.io.OutputStream os = new java.io.FileOutputStream(copy)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                }
+                target = copy;
+            }
+            Uri uri = FileProvider.getUriForFile(act, ApplicationLoader.getApplicationId() + ".provider", target);
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType("application/zip");
+            i.putExtra(Intent.EXTRA_STREAM, uri);
+            i.putExtra(Intent.EXTRA_SUBJECT, target.getName());
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            act.startActivity(Intent.createChooser(i, "Share " + target.getName()));
+        } catch (Throwable e) {
+            Toast.makeText(act, "Share failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (listView != null && listView.adapter != null) {
+            listView.adapter.update(false);
         }
     }
 

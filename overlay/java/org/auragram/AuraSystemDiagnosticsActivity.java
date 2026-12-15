@@ -1,0 +1,359 @@
+package org.auragram;
+
+import android.app.ActivityManager;
+import android.content.Context;
+import android.os.Build;
+import android.os.StatFs;
+import android.text.TextUtils;
+import android.view.View;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
+import org.telegram.messenger.R;
+import org.telegram.ui.Components.UItem;
+import org.telegram.ui.Components.UniversalAdapter;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Real-Time System Health & Diagnostics Center (v26):
+ * - Live Device RAM, App Java Heap, Active Account Slots, Free Storage & Protected AI Workspace metrics
+ * - 1-tap Trim RAM & Sleeping Caches (cleans sleeping media/DBs + WebView cache without touching AI workspace)
+ * - Parallel Live Health Check across Cloudflare Worker, Official MCP Registry, Google Translate, and Firebase Cloud
+ * - 1-tap Copy Redacted Diagnostic Report (zero API keys, tokens, or phone numbers)
+ */
+public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
+
+    private static final int ID_TRIM_NOW = 1;
+    private static final int ID_RUN_PROBE = 2;
+    private static final int ID_COPY_REPORT = 3;
+    private static final int ID_OPEN_VAULT = 4;
+    private static final int ID_CLEAR_TR_CACHE = 5;
+
+    private static final ExecutorService EXEC = Executors.newCachedThreadPool();
+
+    private volatile boolean trimming = false;
+    private volatile boolean probing = false;
+
+    private volatile long managedCacheBytes = 0L;
+    private volatile long workspaceBytes = 0L;
+    private volatile String cfStatus = "Not tested";
+    private volatile String registryStatus = "Not tested";
+    private volatile String translateStatus = "Not tested";
+    private volatile String cloudStatus = "Checking...";
+
+    @Override
+    protected CharSequence getTitle() {
+        return "System Diagnostics";
+    }
+
+    @Override
+    public View createView(Context context) {
+        AuraVaultManager.syncActiveSlotsFromLive(context);
+        View v = super.createView(context);
+        refreshLocalMetricsAsync(context);
+        return v;
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (getParentActivity() != null) {
+            refreshLocalMetricsAsync(getParentActivity());
+        }
+    }
+
+    private void refreshLocalMetricsAsync(Context ctx) {
+        if (ctx == null) return;
+        final Context app = ctx.getApplicationContext();
+        cloudStatus = AuraFirebaseCloud.isSignedIn(app) ? "Signed in" : "Signed out";
+        EXEC.execute(() -> {
+            long managed = AuraCacheManager.getTotalManagedCacheBytes(app);
+            long ws = AuraAiWorkspace.computeWorkspaceSize(app);
+            AndroidUtilities.runOnUIThread(() -> {
+                managedCacheBytes = managed;
+                workspaceBytes = ws;
+                if (listView != null && listView.adapter != null && getParentActivity() != null) {
+                    listView.adapter.update(false);
+                }
+            });
+        });
+    }
+
+    @Override
+    protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
+        Context ctx = getParentActivity();
+        if (ctx == null) return;
+
+        ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+        boolean lowMem = false;
+        long freeRamMb = 0L;
+        long totalRamMb = 0L;
+        try {
+            ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                am.getMemoryInfo(mi);
+                freeRamMb = mi.availMem / (1024L * 1024L);
+                totalRamMb = mi.totalMem / (1024L * 1024L);
+                lowMem = mi.lowMemory;
+            }
+        } catch (Throwable ignore) {
+        }
+
+        Runtime rt = Runtime.getRuntime();
+        long heapUsedMb = Math.max(0L, (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L));
+        long heapMaxMb = Math.max(1L, rt.maxMemory() / (1024L * 1024L));
+
+        AuraVaultMonitor.VaultSummary mon = AuraVaultMonitor.scanLightSync(ctx);
+        int attention = mon.attentionCount();
+
+        String heroTitle = lowMem ? "Low Device RAM" : (attention > 0 ? "Vault Attention Needed" : "System Healthy");
+        String heroBadge = lowMem ? "Low RAM" : (attention > 0 ? (attention + " Alert") : "Healthy");
+        int sBg = lowMem ? AuraUiHelper.softRedBg() : (attention > 0 ? AuraUiHelper.softAmberBg() : AuraUiHelper.softGreenBg());
+        int sTxt = lowMem ? AuraUiHelper.softRedText() : (attention > 0 ? AuraUiHelper.softAmberText() : AuraUiHelper.softGreenText());
+        int g1 = lowMem ? 0xFFEF4444 : (attention > 0 ? 0xFFF59E0B : 0xFF22C55E);
+        int g2 = lowMem ? 0xFFB91C1C : (attention > 0 ? 0xFFD97706 : 0xFF15803D);
+
+        items.add(UItem.asCustomShadow(AuraUiHelper.createStatusHeroCard(
+                ctx, R.drawable.aura_ic_monitor, g1, g2,
+                heroTitle, heroBadge, sBg, sTxt,
+                Build.MODEL + " · Android " + Build.VERSION.RELEASE + " · " + AuraConfig.getVersionSummary()
+        )));
+
+        // Memory & Performance
+        items.add(UItem.asHeader("Memory & Performance"));
+        items.add(UItem.asButton(9101, R.drawable.aura_ic_monitor, "Device RAM",
+                totalRamMb > 0 ? (freeRamMb + " / " + totalRamMb + " MB free") : "--"));
+        items.add(UItem.asButton(9102, R.drawable.aura_ic_general, "AuraGram App Heap",
+                heapUsedMb + " / " + heapMaxMb + " MB"));
+        items.add(UItem.asButton(9103, R.drawable.aura_ic_vault, "Active Account Slots",
+                mon.activeCount + " / " + AuraConfig.maxActiveSlots + (AuraConfig.lowRamMode ? " · Turbo" : "")));
+        items.add(UItem.asButton(ID_TRIM_NOW, R.drawable.msg_clear,
+                trimming ? "Trimming RAM & Caches..." : "Trim RAM & Sleeping Caches").accent());
+        items.add(UItem.asShadow("Auto-Clean Firewall guarantees your AI projects, skills, memory, and logins are never deleted."));
+
+        // Storage & Firewall
+        items.add(UItem.asHeader("Storage & Firewall"));
+        items.add(UItem.asButton(9201, R.drawable.settings_data, "Device Free Storage",
+                AuraCacheManager.formatDeviceFreeStorage(ctx)));
+        items.add(UItem.asButton(9202, R.drawable.msg_clear, "Managed Temp Cache",
+                AuraCacheManager.formatBytes(managedCacheBytes)));
+        items.add(UItem.asButton(9203, R.drawable.aura_ic_shield, "Protected AI Workspace",
+                AuraCacheManager.formatBytes(workspaceBytes) + " · Protected"));
+        items.add(UItem.asShadow(null));
+
+        // Account Vault & Services
+        items.add(UItem.asHeader("Vault & Background Services"));
+        items.add(UItem.asButton(ID_OPEN_VAULT, R.drawable.aura_ic_vault, "Account Vault Health",
+                mon.totalCount + " total · " + (attention > 0 ? (attention + " alert") : "All OK")));
+        items.add(UItem.asButton(9301, R.drawable.aura_ic_keepalive, "Background Keep-Alive",
+                AuraBackgroundService.isServiceRunning() ? "Running" : "Idle · 0 MB RAM"));
+        items.add(UItem.asButton(9302, R.drawable.aura_ic_timer, "Vault Auto Monitor",
+                AuraVaultMonitor.isAutoMonitorEnabled(ctx) ? ("Every " + AuraVaultMonitor.getScanIntervalHours(ctx) + "h") : "Off"));
+        items.add(UItem.asButton(ID_CLEAR_TR_CACHE, R.drawable.msg_translate, "Translator LRU Cache",
+                AuraTranslator.getCacheCount() + " cached · Tap clear"));
+        items.add(UItem.asShadow(null));
+
+        // Live Endpoint Health Check
+        items.add(UItem.asHeader("Live Network & Endpoint Self-Test"));
+        items.add(UItem.asButton(ID_RUN_PROBE, R.drawable.aura_ic_sync,
+                probing ? "Probing Live Endpoints..." : "Run Live Health Check").accent());
+        items.add(UItem.asButton(9401, R.drawable.aura_ic_remote, "Cloudflare MCP & Free AI", cfStatus));
+        items.add(UItem.asButton(9402, R.drawable.aura_ic_mcp, "Official MCP Registry", registryStatus));
+        items.add(UItem.asButton(9403, R.drawable.aura_ic_globe, "Google Translate API", translateStatus));
+        items.add(UItem.asButton(9404, R.drawable.aura_ic_cloud, "AuraGram Cloud", cloudStatus));
+        items.add(UItem.asButton(ID_COPY_REPORT, R.drawable.msg_copy, "Copy Redacted Report", "Safe to share"));
+        items.add(UItem.asShadow("Copies only system health & latency metrics. Strictly excludes API keys, tokens, and phone numbers."));
+    }
+
+    @Override
+    protected void onClick(UItem item, View view, int position, float x, float y) {
+        Context ctx = getParentActivity();
+        if (ctx == null) return;
+        switch (item.id) {
+            case ID_TRIM_NOW: {
+                if (trimming) return;
+                trimming = true;
+                listView.adapter.update(true);
+                final Context app = ctx.getApplicationContext();
+                EXEC.execute(() -> {
+                    long freed = AuraCacheManager.cleanAllSleepingCaches(app);
+                    freed += AuraCacheManager.cleanWebViewCacheDirs(app);
+                    if (AuraConfig.trimSleepingDb) {
+                        freed += AuraCacheManager.trimSleepingChatDatabases(app);
+                    }
+                    if (freed > 0) AuraConfig.recordCleanup(app, freed);
+                    System.gc();
+                    final long fFreed = freed;
+                    long managed = AuraCacheManager.getTotalManagedCacheBytes(app);
+                    long ws = AuraAiWorkspace.computeWorkspaceSize(app);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        trimming = false;
+                        managedCacheBytes = managed;
+                        workspaceBytes = ws;
+                        Context act = getParentActivity();
+                        if (act != null) {
+                            Toast.makeText(act, "Freed " + AuraCacheManager.formatBytes(fFreed) + " & compacted memory", Toast.LENGTH_LONG).show();
+                        }
+                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    });
+                });
+                break;
+            }
+            case ID_RUN_PROBE:
+                runLiveProbes(ctx);
+                break;
+            case ID_OPEN_VAULT:
+                presentFragment(new AuraAccountVaultActivity());
+                break;
+            case ID_CLEAR_TR_CACHE:
+                AuraTranslator.clearCache();
+                Toast.makeText(ctx, "Cleared translator cache", Toast.LENGTH_SHORT).show();
+                listView.adapter.update(true);
+                break;
+            case ID_COPY_REPORT:
+                AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Diagnostics", buildRedactedReport(ctx));
+                Toast.makeText(ctx, "Copied redacted diagnostic report", Toast.LENGTH_SHORT).show();
+                break;
+        }
+    }
+
+    private void runLiveProbes(Context ctx) {
+        if (probing) return;
+        probing = true;
+        cfStatus = "Checking...";
+        registryStatus = "Checking...";
+        translateStatus = "Checking...";
+        cloudStatus = AuraFirebaseCloud.isSignedIn(ctx) ? "Signed in" : "Signed out";
+        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+
+        final Context app = ctx.getApplicationContext();
+        EXEC.execute(() -> {
+            CountDownLatch latch = new CountDownLatch(3);
+
+            EXEC.execute(() -> {
+                cfStatus = probeWorkerHealth(AuraRemoteControl.getCloudflareUrl(app) + "/health");
+                latch.countDown();
+            });
+            EXEC.execute(() -> {
+                registryStatus = probeHttpGet("https://registry.modelcontextprotocol.io/v0.1/servers?limit=1", false);
+                latch.countDown();
+            });
+            EXEC.execute(() -> {
+                translateStatus = probeHttpGet("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=hi", false);
+                latch.countDown();
+            });
+
+            try {
+                latch.await(12, TimeUnit.SECONDS);
+            } catch (InterruptedException ignore) {
+            }
+
+            long managed = AuraCacheManager.getTotalManagedCacheBytes(app);
+            long ws = AuraAiWorkspace.computeWorkspaceSize(app);
+            AndroidUtilities.runOnUIThread(() -> {
+                probing = false;
+                managedCacheBytes = managed;
+                workspaceBytes = ws;
+                Context act = getParentActivity();
+                if (act != null && listView != null && listView.adapter != null) {
+                    listView.adapter.update(true);
+                    Toast.makeText(act, "Live endpoint check complete", Toast.LENGTH_SHORT).show();
+                }
+            });
+        });
+    }
+
+    private static String probeWorkerHealth(String urlStr) {
+        long t0 = System.currentTimeMillis();
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setConnectTimeout(7000);
+            conn.setReadTimeout(8000);
+            conn.setRequestProperty("User-Agent", "AuraGram/" + BuildVars.BUILD_VERSION_STRING);
+            int code = conn.getResponseCode();
+            long ms = Math.max(1L, System.currentTimeMillis() - t0);
+            if (code == 200) {
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                }
+                JSONObject o = new JSONObject(sb.toString());
+                String ver = o.optString("version", "");
+                int tools = o.optInt("toolsCount", 0);
+                return "v" + ver + " · " + tools + " tools · " + ms + " ms";
+            }
+            return "HTTP " + code + " (" + ms + " ms)";
+        } catch (Throwable e) {
+            return "Offline";
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String probeHttpGet(String urlStr, boolean showBodyLen) {
+        long t0 = System.currentTimeMillis();
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setConnectTimeout(7000);
+            conn.setReadTimeout(8000);
+            conn.setRequestProperty("User-Agent", "AuraGram/" + BuildVars.BUILD_VERSION_STRING);
+            int code = conn.getResponseCode();
+            long ms = Math.max(1L, System.currentTimeMillis() - t0);
+            return code == 200 ? ("Online · " + ms + " ms") : ("HTTP " + code + " (" + ms + " ms)");
+        } catch (Throwable e) {
+            return "Offline";
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private String buildRedactedReport(Context ctx) {
+        Runtime rt = Runtime.getRuntime();
+        long heapUsedMb = Math.max(0L, (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L));
+        long heapMaxMb = Math.max(1L, rt.maxMemory() / (1024L * 1024L));
+        AuraVaultMonitor.VaultSummary mon = AuraVaultMonitor.scanLightSync(ctx);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("AuraGram Diagnostics (Redacted)\n");
+        sb.append("Version: ").append(AuraConfig.getVersionSummary()).append("\n");
+        sb.append("Device: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
+                .append(" (Android ").append(Build.VERSION.RELEASE).append(", SDK ").append(Build.VERSION.SDK_INT).append(")\n");
+        sb.append("Device RAM: ").append(AuraCacheManager.formatDeviceRam(ctx)).append("\n");
+        sb.append("App Heap: ").append(heapUsedMb).append(" / ").append(heapMaxMb).append(" MB\n");
+        sb.append("Free Storage: ").append(AuraCacheManager.formatDeviceFreeStorage(ctx)).append("\n");
+        sb.append("Temp Cache: ").append(AuraCacheManager.formatBytes(managedCacheBytes)).append("\n");
+        sb.append("AI Workspace: ").append(AuraCacheManager.formatBytes(workspaceBytes)).append("\n");
+        sb.append("Vault Accounts: ").append(mon.totalCount).append(" (active slots ")
+                .append(mon.activeCount).append("/").append(AuraConfig.maxActiveSlots)
+                .append(", alerts ").append(mon.attentionCount()).append(")\n");
+        sb.append("Keep-Alive Service: ").append(AuraBackgroundService.isServiceRunning() ? "Running" : "Idle").append("\n");
+        sb.append("Translator: ").append(AuraTranslator.getProviderName(AuraConfig.translatorProvider))
+                .append(" (cache ").append(AuraTranslator.getCacheCount()).append(")\n");
+        sb.append("Cloudflare MCP: ").append(cfStatus).append("\n");
+        sb.append("MCP Registry: ").append(registryStatus).append("\n");
+        sb.append("Translate API: ").append(translateStatus).append("\n");
+        sb.append("Firebase Cloud: ").append(cloudStatus);
+        return sb.toString();
+    }
+
+    @Override
+    protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
+        return false;
+    }
+}

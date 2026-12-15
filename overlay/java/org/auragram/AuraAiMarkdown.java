@@ -34,11 +34,11 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Lightweight zero-dependency Markdown renderer for Aura AI responses:
- * - Headings (#, ##, ###), bullet & numbered lists, blockquotes (>), horizontal rules (---)
+ * Lightweight zero-dependency Markdown renderer for Aura AI responses (Light & Dark theme adaptive):
+ * - Headings (#, ##, ###), bullet, numbered & task checklist (- [ ], - [x]) items, blockquotes (>), HR (---)
  * - Bold (**text**), italic (*text*), strikethrough (~~text~~), clickable links, and inline code (`code`) pills
  * - Bordered responsive Markdown tables (| col | col |) with inline formatting inside cells
- * - Syntax-framed horizontal-scroll dark slate code blocks (```lang ... ```) with 1-tap Copy
+ * - Syntax-framed horizontal-scroll dark slate code blocks (```lang ... ```) with 1-tap Copy & HTML/SVG Live Preview
  */
 public final class AuraAiMarkdown {
 
@@ -46,10 +46,18 @@ public final class AuraAiMarkdown {
     private static final Pattern HR_RE = Pattern.compile("^([-*_])(?:\\s*\\1){2,}\\s*$");
     private static final Pattern TABLE_SEP_RE = Pattern.compile("^\\|?(?:\\s*:?-{2,}:?\\s*\\|)+\\s*:?-{2,}:?\\s*\\|?\\s*$");
 
+    public interface CodePreviewCallback {
+        void onPreviewCode(String langHeader, String code);
+    }
+
     private AuraAiMarkdown() {
     }
 
     public static void renderInto(Context ctx, LinearLayout container, String rawText) {
+        renderInto(ctx, container, rawText, null);
+    }
+
+    public static void renderInto(Context ctx, LinearLayout container, String rawText, CodePreviewCallback previewCb) {
         if (ctx == null || container == null) return;
         container.removeAllViews();
         if (TextUtils.isEmpty(rawText)) return;
@@ -72,7 +80,7 @@ public final class AuraAiMarkdown {
                 inCode = true;
                 i++;
             } else if (inCode && trimmed.startsWith("```")) {
-                flushCodeCard(ctx, container, codeLang, codeBuf.toString());
+                flushCodeCard(ctx, container, codeLang, codeBuf.toString(), previewCb);
                 codeBuf.setLength(0);
                 codeLang = "";
                 inCode = false;
@@ -94,7 +102,7 @@ public final class AuraAiMarkdown {
             } else if (HR_RE.matcher(trimmed).matches()) {
                 flushProse(ctx, container, proseBuf);
                 View hr = new View(ctx);
-                hr.setBackgroundColor(0xFFE2E8F0);
+                hr.setBackgroundColor(AuraUiHelper.dividerCol());
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, AndroidUtilities.dp(1)));
                 lp.topMargin = AndroidUtilities.dp(8);
@@ -111,7 +119,7 @@ public final class AuraAiMarkdown {
         flushProse(ctx, container, proseBuf);
         if (inCode) {
             // Render unclosed code fence cleanly during live streaming
-            flushCodeCard(ctx, container, codeLang, codeBuf.toString());
+            flushCodeCard(ctx, container, codeLang, codeBuf.toString(), previewCb);
         }
     }
 
@@ -140,11 +148,7 @@ public final class AuraAiMarkdown {
 
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(0xFFFFFFFF);
-        cardBg.setCornerRadius(AndroidUtilities.dp(12));
-        cardBg.setStroke(AndroidUtilities.dp(1), 0xFFDCE3EC);
-        card.setBackground(cardBg);
+        card.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 12));
         card.setClipToOutline(true);
 
         HorizontalScrollView hScroll = new HorizontalScrollView(ctx);
@@ -156,7 +160,7 @@ public final class AuraAiMarkdown {
 
         // Header row
         TableRow hdrRow = new TableRow(ctx);
-        hdrRow.setBackgroundColor(0xFFF1F5F9);
+        hdrRow.setBackgroundColor(AuraUiHelper.surfaceAltBg());
         for (int c = 0; c < colCount; c++) {
             String txt = c < header.size() ? header.get(c) : "";
             hdrRow.addView(buildTableCell(ctx, txt, true));
@@ -165,11 +169,11 @@ public final class AuraAiMarkdown {
 
         for (int r = 0; r < rows.size(); r++) {
             View sep = new View(ctx);
-            sep.setBackgroundColor(0xFFE2E8F0);
+            sep.setBackgroundColor(AuraUiHelper.dividerCol());
             table.addView(sep, new TableLayout.LayoutParams(TableLayout.LayoutParams.MATCH_PARENT, 1));
 
             TableRow tr = new TableRow(ctx);
-            tr.setBackgroundColor((r % 2 == 0) ? 0xFFFFFFFF : 0xFFF8FAFC);
+            tr.setBackgroundColor((r % 2 == 0) ? AuraUiHelper.cardBg() : AuraUiHelper.surfaceAltBg());
             List<String> rowCells = rows.get(r);
             for (int c = 0; c < colCount; c++) {
                 String txt = c < rowCells.size() ? rowCells.get(c) : "";
@@ -199,8 +203,8 @@ public final class AuraAiMarkdown {
         tv.setText(ssb);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
         tv.setTypeface(isHeader ? AndroidUtilities.bold() : Typeface.DEFAULT);
-        tv.setTextColor(isHeader ? 0xFF0F172A : 0xFF334155);
-        tv.setLinkTextColor(0xFF1569CF);
+        tv.setTextColor(AuraUiHelper.textPrimary());
+        tv.setLinkTextColor(AuraUiHelper.accentBlue());
         tv.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
         tv.setMaxWidth(AndroidUtilities.dp(240));
         if (hasLinks[0]) {
@@ -218,8 +222,8 @@ public final class AuraAiMarkdown {
         TextView tv = new TextView(ctx);
         tv.setText(formatProse(block, hasLinks));
         tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-        tv.setTextColor(0xFF1E293B);
-        tv.setLinkTextColor(0xFF1569CF);
+        tv.setTextColor(AuraUiHelper.textPrimary());
+        tv.setLinkTextColor(AuraUiHelper.accentBlue());
         tv.setLineSpacing(AndroidUtilities.dp(3), 1.08f);
         if (hasLinks[0]) {
             tv.setMovementMethod(LinkMovementMethod.getInstance());
@@ -235,7 +239,15 @@ public final class AuraAiMarkdown {
         container.addView(tv, lp);
     }
 
-    private static void flushCodeCard(Context ctx, LinearLayout container, String langHeader, String code) {
+    private static boolean isPreviewableLang(String langHeader) {
+        if (TextUtils.isEmpty(langHeader)) return false;
+        String lower = langHeader.trim().toLowerCase(Locale.US);
+        return lower.equals("html") || lower.equals("htm") || lower.equals("svg")
+                || lower.startsWith("html ") || lower.startsWith("svg ")
+                || lower.endsWith(".html") || lower.endsWith(".htm") || lower.endsWith(".svg");
+    }
+
+    private static void flushCodeCard(Context ctx, LinearLayout container, String langHeader, String code, CodePreviewCallback previewCb) {
         String cleanCode = code != null ? code : "";
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -247,7 +259,7 @@ public final class AuraAiMarkdown {
         card.setBackground(cardBg);
         card.setClipToOutline(true);
 
-        // Header bar with language badge + 1-tap Copy button
+        // Header bar with language badge + optional Preview + Copy button
         LinearLayout header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -263,6 +275,21 @@ public final class AuraAiMarkdown {
         langTv.setSingleLine(true);
         langTv.setEllipsize(TextUtils.TruncateAt.END);
         header.addView(langTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (previewCb != null && isPreviewableLang(langHeader)) {
+            TextView prevBtn = new TextView(ctx);
+            prevBtn.setText("Preview");
+            prevBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+            prevBtn.setTypeface(AndroidUtilities.bold());
+            prevBtn.setTextColor(0xFFFFFFFF);
+            GradientDrawable prevBg = new GradientDrawable();
+            prevBg.setColor(0xFF1E88E5);
+            prevBg.setCornerRadius(AndroidUtilities.dp(7));
+            prevBtn.setBackground(prevBg);
+            prevBtn.setPadding(AndroidUtilities.dp(9), AndroidUtilities.dp(4), AndroidUtilities.dp(9), AndroidUtilities.dp(4));
+            prevBtn.setOnClickListener(v -> previewCb.onPreviewCode(langHeader, cleanCode));
+            header.addView(prevBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
+        }
 
         TextView copyBtn = new TextView(ctx);
         copyBtn.setText("Copy");
@@ -322,6 +349,10 @@ public final class AuraAiMarkdown {
     private static SpannableStringBuilder formatProse(String prose, boolean[] hasLinks) {
         SpannableStringBuilder out = new SpannableStringBuilder();
         String[] lines = prose.split("\n", -1);
+        int textPrimary = AuraUiHelper.textPrimary();
+        int textSecondary = AuraUiHelper.textSecondary();
+        int accent = AuraUiHelper.accentBlue();
+        int greenCol = AuraUiHelper.softGreenText();
 
         for (int i = 0; i < lines.length; i++) {
             if (i > 0) out.append('\n');
@@ -338,7 +369,7 @@ public final class AuraAiMarkdown {
                     int end = out.length();
                     if (end > start) {
                         out.setSpan(new StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                        out.setSpan(new ForegroundColorSpan(0xFF0F172A), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        out.setSpan(new ForegroundColorSpan(textPrimary), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         float scale = lvl == 1 ? 1.20f : (lvl == 2 ? 1.12f : 1.05f);
                         out.setSpan(new RelativeSizeSpan(scale), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     }
@@ -350,13 +381,35 @@ public final class AuraAiMarkdown {
             if (trimmed.startsWith("> ")) {
                 int barStart = out.length();
                 out.append("\u2502 ");
-                out.setSpan(new ForegroundColorSpan(0xFF1E88E5), barStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                out.setSpan(new ForegroundColorSpan(accent), barStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 out.setSpan(new StyleSpan(Typeface.BOLD), barStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 int textStart = out.length();
                 appendInlineFormatted(out, trimmed.substring(2), hasLinks);
                 if (out.length() > textStart) {
-                    out.setSpan(new ForegroundColorSpan(0xFF475569), textStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    out.setSpan(new ForegroundColorSpan(textSecondary), textStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     out.setSpan(new StyleSpan(Typeface.ITALIC), textStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+                continue;
+            }
+
+            // Task checklist (- [ ] or - [x] / - [X])
+            if (trimmed.startsWith("- [ ] ") || trimmed.startsWith("* [ ] ")) {
+                int cStart = out.length();
+                out.append("\u2610  ");
+                out.setSpan(new ForegroundColorSpan(accent), cStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                appendInlineFormatted(out, trimmed.substring(6), hasLinks);
+                continue;
+            }
+            if (trimmed.startsWith("- [x] ") || trimmed.startsWith("- [X] ")
+                    || trimmed.startsWith("* [x] ") || trimmed.startsWith("* [X] ")) {
+                int cStart = out.length();
+                out.append("\u2611  ");
+                out.setSpan(new ForegroundColorSpan(greenCol), cStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                int tStart = out.length();
+                appendInlineFormatted(out, trimmed.substring(6), hasLinks);
+                if (out.length() > tStart) {
+                    out.setSpan(new ForegroundColorSpan(textSecondary), tStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    out.setSpan(new StrikethroughSpan(), tStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
                 continue;
             }
@@ -370,7 +423,7 @@ public final class AuraAiMarkdown {
                 int bulletStart = out.length();
                 out.append("\u2022  ");
                 out.setSpan(new StyleSpan(Typeface.BOLD), bulletStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                out.setSpan(new ForegroundColorSpan(0xFF1E88E5), bulletStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                out.setSpan(new ForegroundColorSpan(accent), bulletStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 appendInlineFormatted(out, trimmed.substring(2), hasLinks);
                 continue;
             }
@@ -381,7 +434,7 @@ public final class AuraAiMarkdown {
                 int numStart = out.length();
                 out.append(nm.group(1)).append("  ");
                 out.setSpan(new StyleSpan(Typeface.BOLD), numStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                out.setSpan(new ForegroundColorSpan(0xFF1E88E5), numStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                out.setSpan(new ForegroundColorSpan(accent), numStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 appendInlineFormatted(out, nm.group(2), hasLinks);
                 continue;
             }
@@ -392,6 +445,10 @@ public final class AuraAiMarkdown {
     }
 
     private static void appendInlineFormatted(SpannableStringBuilder out, String text, boolean[] hasLinks) {
+        int codeBg = AuraUiHelper.softGrayBg();
+        int codeFg = AuraUiHelper.textPrimary();
+        int linkCol = AuraUiHelper.accentBlue();
+
         int n = text.length();
         int i = 0;
         while (i < n) {
@@ -405,8 +462,8 @@ public final class AuraAiMarkdown {
                     out.append(inner);
                     int e = out.length();
                     out.setSpan(new TypefaceSpan("monospace"), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    out.setSpan(new BackgroundColorSpan(0xFFEEF2F7), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    out.setSpan(new ForegroundColorSpan(0xFF0F172A), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    out.setSpan(new BackgroundColorSpan(codeBg), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    out.setSpan(new ForegroundColorSpan(codeFg), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     out.setSpan(new RelativeSizeSpan(0.92f), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     i = close + 1;
                     continue;
@@ -425,7 +482,7 @@ public final class AuraAiMarkdown {
                             int e = out.length();
                             if (e > s) {
                                 out.setSpan(new URLSpan(rawUrl), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                                out.setSpan(new ForegroundColorSpan(0xFF1569CF), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                                out.setSpan(new ForegroundColorSpan(linkCol), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                                 if (hasLinks != null) hasLinks[0] = true;
                             }
                             i = urlClose + 1;
@@ -451,7 +508,7 @@ public final class AuraAiMarkdown {
                     int s = out.length();
                     out.append(url);
                     out.setSpan(new URLSpan(url), s, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    out.setSpan(new ForegroundColorSpan(0xFF1569CF), s, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    out.setSpan(new ForegroundColorSpan(linkCol), s, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     if (hasLinks != null) hasLinks[0] = true;
                     i = end;
                     continue;

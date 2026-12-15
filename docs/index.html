@@ -3,16 +3,35 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AuraGram — Lightweight Multi-Account Telegram Client</title>
+  <title>AuraGram — Personal 100+ Account &amp; AI Telegram Client</title>
   <style>
     :root {
-      --bg: #f4f7fb;
+      --bg: #f3f6fb;
       --card: #ffffff;
-      --text: #101828;
+      --card-alt: #f8fafd;
+      --text: #0f172a;
       --muted: #475467;
-      --accent: #1c7ce0;
-      --accent-hover: #1565c0;
-      --border: #e4e9f2;
+      --accent: #1e88e5;
+      --accent-dark: #1565c0;
+      --soft-blue: #eaf3ff;
+      --soft-blue-text: #1569cf;
+      --border: #e2e8f0;
+      --shadow: 0 10px 28px rgba(15, 23, 42, 0.06);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #10141b;
+        --card: #19202b;
+        --card-alt: #202937;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --accent: #4ca8ff;
+        --accent-dark: #2986e5;
+        --soft-blue: #19304b;
+        --soft-blue-text: #7ec2ff;
+        --border: #2b3544;
+        --shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+      }
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -20,52 +39,67 @@
       background: var(--bg);
       color: var(--text);
       line-height: 1.55;
-      padding: 32px 16px 64px;
+      padding: 28px 16px 64px;
     }
-    .container { max-width: 720px; margin: 0 auto; }
+    .container { max-width: 780px; margin: 0 auto; }
     .hero {
       background: var(--card);
       border: 1px solid var(--border);
-      border-radius: 20px;
-      padding: 40px 28px;
+      border-radius: 22px;
+      padding: 40px 28px 34px;
       text-align: center;
-      box-shadow: 0 8px 24px rgba(16, 24, 40, 0.05);
+      box-shadow: var(--shadow);
     }
     .logo {
       width: 84px;
       height: 84px;
       margin: 0 auto 18px;
       border-radius: 22px;
-      background: linear-gradient(135deg, #67c7ff, #359cf5 55%, #1c7ce0);
+      background: linear-gradient(135deg, #65caff, #2991f2 55%, #1569cf);
       display: flex;
       align-items: center;
       justify-content: center;
-      box-shadow: 0 8px 20px rgba(28, 124, 224, 0.25);
+      box-shadow: 0 10px 24px rgba(21, 105, 207, 0.28);
     }
     .logo svg { width: 46px; height: 46px; fill: none; stroke: #ffffff; stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
-    h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; }
-    .version { color: var(--muted); font-size: 14px; margin-top: 4px; }
-    .subtitle { color: var(--muted); font-size: 16px; max-width: 520px; margin: 14px auto 26px; }
+    h1 { font-size: 32px; font-weight: 750; letter-spacing: -0.02em; }
+    .badges {
+      display: flex;
+      gap: 8px;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+    .pill {
+      display: inline-block;
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      background: var(--soft-blue);
+      color: var(--soft-blue-text);
+    }
+    .subtitle { color: var(--muted); font-size: 15.5px; max-width: 560px; margin: 16px auto 26px; }
     .actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
     .btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       padding: 13px 24px;
-      border-radius: 12px;
+      border-radius: 13px;
       font-weight: 600;
       font-size: 15px;
       text-decoration: none;
       transition: background 0.15s ease, transform 0.15s ease;
     }
     .btn-primary { background: var(--accent); color: #ffffff; }
-    .btn-primary:hover { background: var(--accent-hover); transform: translateY(-1px); }
-    .btn-secondary { background: #eef4fc; color: var(--accent); }
-    .btn-secondary:hover { background: #e1ecfa; }
+    .btn-primary:hover { background: var(--accent-dark); transform: translateY(-1px); }
+    .btn-secondary { background: var(--soft-blue); color: var(--soft-blue-text); }
+    .btn-secondary:hover { opacity: 0.92; transform: translateY(-1px); }
     .meta { margin-top: 14px; font-size: 13px; color: var(--muted); }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
       gap: 14px;
       margin-top: 22px;
     }
@@ -74,9 +108,11 @@
       border: 1px solid var(--border);
       border-radius: 16px;
       padding: 20px;
+      transition: transform 0.15s ease;
     }
-    .card h2 { font-size: 16px; margin-bottom: 6px; color: var(--accent); }
-    .card p { font-size: 14px; color: var(--muted); }
+    .card:hover { transform: translateY(-1px); }
+    .card h2 { font-size: 16px; font-weight: 700; margin-bottom: 6px; color: var(--accent); }
+    .card p { font-size: 13.8px; color: var(--muted); }
     footer { text-align: center; margin-top: 32px; font-size: 13px; color: var(--muted); }
     footer a { color: var(--accent); text-decoration: none; }
   </style>
@@ -90,42 +126,47 @@
         </svg>
       </div>
       <h1>AuraGram</h1>
-      <div class="version" id="verText">Based on Official Telegram 13.4.6 · Package com.auragram.messenger</div>
+      <div class="badges">
+        <span class="pill">Official Telegram 13.4.6 Base</span>
+        <span class="pill">4 GB / 64 GB Tuned</span>
+        <span class="pill">com.auragram.messenger</span>
+      </div>
       <p class="subtitle">
-        Personal lightweight Telegram client built for 100+ accounts on 4 GB RAM / 64 GB Android phones,
-        with isolated per-account caches, Aura AI with 24 free/live providers, encrypted Firebase Cloud restore, and Remote MCP control.
+        Personal lightweight Android client engineered for 100+ Telegram accounts on modest phones,
+        with 0 MB idle Vault isolation, Aura AI + 3-model team collaboration, Unified MCP/Plugin Store,
+        encrypted Firebase Cloud sync, and 67-Tool Remote MCP control.
       </p>
       <div class="actions">
         <a id="apkBtn" class="btn btn-primary" href="https://github.com/cozgams/AuraGram/releases/latest">Download Latest APK</a>
-        <a class="btn btn-secondary" href="https://github.com/cozgams/AuraGram">View Source on GitHub</a>
+        <a class="btn btn-secondary" href="https://github.com/cozgams/AuraGram">Source on GitHub</a>
       </div>
-      <div class="meta" id="releaseMeta">Fetching latest release info from GitHub...</div>
+      <div class="meta" id="releaseMeta">Fetching latest signed release info from GitHub...</div>
     </section>
 
     <section class="grid">
       <div class="card">
-        <h2>100+ Account Vault</h2>
-        <p>Keep only 1–2 accounts active in RAM while 98+ sleep frozen on disk at 0 MB RAM. Search, group, add notes, and switch atomically.</p>
+        <h2>100+ Account Vault &amp; Monitor</h2>
+        <p>Keep 1–2 accounts live in RAM while 98+ sleep on disk at 0 MB. Includes Nagram QR/Bot login tools, Auto Monitor health dashboard, Keep-Alive Queue, and Daily Routine tracking.</p>
       </div>
       <div class="card">
         <h2>Aura AI &amp; 3-Model Team</h2>
-        <p>Zero-key Cloudflare &amp; OpenCode Free AI, 24 live providers, custom Base URLs, rich Markdown + code cards, Live Preview Studio, and 3-model peer review.</p>
+        <p>Zero-key Cloudflare &amp; OpenCode Free AI, 24 live providers, custom Base URLs, priority routing, rich Light/Dark Markdown + checklists, and 1-tap Live Preview Studio.</p>
       </div>
       <div class="card">
-        <h2>Isolated Cache &amp; Auto-Clean</h2>
-        <p>Every account uses its own separate cache folder with 3-stage automatic cleanup that protects AI workspaces, skills, and keys.</p>
+        <h2>Unified Aura Store (MCP)</h2>
+        <p>Live Official MCP Registry search, RFC 9728 OAuth 2.1 + PKCE, 7 built-in zero-key API plugins, full GET/POST/PUT/PATCH/DELETE webhook builder, and 10 curated Hermes Skills.</p>
       </div>
       <div class="card">
-        <h2>Mini App Pro Controls</h2>
-        <p>Keep ads running in the background with optional mute audio, copy WebApp URLs, spoof platform, and pin global Mini App bookmarks.</p>
+        <h2>Mini App Hub &amp; Keep-Alive</h2>
+        <p>Keep Mini App timers active across apps with optional mute audio, manage pinned bookmarks &amp; recent URLs, spoof platform, and extract <code>tgWebAppData</code> in 1 tap.</p>
       </div>
       <div class="card">
-        <h2>Encrypted Cloud Restore</h2>
-        <p>Sign in with Email or Google to store AES-256 encrypted backups of all sessions, settings, and AI configs on Firebase.</p>
+        <h2>System Diagnostics &amp; Firewall</h2>
+        <p>Real-time RAM, heap, and storage meter with 1-tap sleeping cache trim, live Cloudflare/Registry/Translate health probes, and strict AI Workspace Auto-Clean protection.</p>
       </div>
       <div class="card">
-        <h2>57-Tool Remote MCP</h2>
-        <p>Toggle Remote AI Control from the Login card, Settings, or Quick Settings tile to connect Antigravity or OpenCode over Cloudflare relay.</p>
+        <h2>67-Tool Remote MCP &amp; Updater</h2>
+        <p>Connect Antigravity or OpenCode over Cloudflare Global Relay or local Wi-Fi, back up encrypted sessions/AI to Firebase Cloud, and install GitHub updates directly in-app.</p>
       </div>
     </section>
 
@@ -141,12 +182,14 @@
       .then(rel => {
         if (!rel) return;
         const apk = (rel.assets || []).find(a => a.name && a.name.endsWith('.apk'));
+        const metaEl = document.getElementById('releaseMeta');
         if (apk) {
           document.getElementById('apkBtn').href = apk.browser_download_url;
           const mb = (apk.size / (1024 * 1024)).toFixed(1);
-          document.getElementById('releaseMeta').textContent = `Latest: ${rel.tag_name} · ${apk.name} (${mb} MB)`;
+          const date = rel.published_at ? (' · ' + rel.published_at.slice(0, 10)) : '';
+          metaEl.textContent = `Latest: ${rel.tag_name} · ${apk.name} (${mb} MB)${date}`;
         } else {
-          document.getElementById('releaseMeta').textContent = `Latest release: ${rel.tag_name}`;
+          metaEl.textContent = `Latest release: ${rel.tag_name}`;
         }
       })
       .catch(() => {

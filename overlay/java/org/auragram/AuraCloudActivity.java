@@ -48,6 +48,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
     private static final int ID_OPEN_VAULT = 8;
     private static final int ID_AUTO_SYNC = 6;
     private static final int ID_SIGN_OUT = 7;
+    private static final int ID_FORGOT_PW = 9;
 
     private boolean busy = false;
 
@@ -65,13 +66,14 @@ public class AuraCloudActivity extends AuraBaseFragment {
         if (!signedIn) {
             items.add(UItem.asCustomShadow(AuraUiHelper.createStatusHeroCard(
                     ctx, R.drawable.aura_ic_cloud, 0xFF42A5F5, 0xFF1569CF,
-                    "Encrypted Cloud Vault", "AES-256", 0xFFEAF3FF, 0xFF1569CF,
+                    "Encrypted Cloud Vault", "AES-256", AuraUiHelper.softBlueBg(), AuraUiHelper.softBlueText(),
                     "Back up 100+ Telegram sessions, settings & AI keys."
             )));
             items.add(UItem.asHeader("Sign In"));
             items.add(UItem.asButton(ID_EMAIL_SIGNIN, R.drawable.aura_ic_email, "Sign in with Email").accent());
             items.add(UItem.asButton(ID_EMAIL_SIGNUP, R.drawable.msg_add, "Create Account with Email"));
             items.add(UItem.asButton(ID_GOOGLE_SIGNIN, R.drawable.aura_ic_google, "Continue with Google"));
+            items.add(UItem.asButton(ID_FORGOT_PW, R.drawable.msg_retry, "Forgot Password? Reset by Email"));
             items.add(UItem.asShadow("Encrypted backups lock your sessions strictly to your private Firebase account."));
         } else {
             String email = AuraFirebaseCloud.getSignedInEmail(ctx);
@@ -83,7 +85,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
 
             items.add(UItem.asCustomShadow(AuraUiHelper.createStatusHeroCard(
                     ctx, R.drawable.aura_ic_cloud, 0xFF22C55E, 0xFF15803D,
-                    "Cloud Connected", cloudCount >= 0 ? (cloudCount + " saved") : "Active", 0xFFDCFCE7, 0xFF15803D,
+                    "Cloud Connected", cloudCount >= 0 ? (cloudCount + " saved") : "Active", AuraUiHelper.softGreenBg(), AuraUiHelper.softGreenText(),
                     !TextUtils.isEmpty(email) ? email : "Firebase Account"
             )));
 
@@ -93,6 +95,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
             if (cloudCount >= 0) {
                 items.add(UItem.asButton(9003, R.drawable.aura_ic_vault, "Cloud Vault", cloudCount + " saved"));
             }
+            items.add(UItem.asButton(9004, R.drawable.aura_ic_shield, "Local Coverage", AuraFirebaseCloud.getLastBackupSummary(ctx)));
             items.add(UItem.asShadow(null));
 
             items.add(UItem.asHeader("Encrypted Vault Sync"));
@@ -123,6 +126,9 @@ public class AuraCloudActivity extends AuraBaseFragment {
                 break;
             case ID_GOOGLE_SIGNIN:
                 startGoogleSignIn();
+                break;
+            case ID_FORGOT_PW:
+                showForgotPasswordDialog(ctx);
                 break;
             case ID_SYNC_NOW:
                 busy = true;
@@ -161,6 +167,23 @@ public class AuraCloudActivity extends AuraBaseFragment {
                 listView.adapter.update(true);
                 break;
         }
+    }
+
+    private void showForgotPasswordDialog(Context ctx) {
+        EditText emailEdit = AuraUiHelper.createStyledInput(ctx, "Account email address", "", false);
+        emailEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Reset Cloud Password");
+        b.setView(AuraUiHelper.wrapDialogField(ctx, emailEdit));
+        b.setPositiveButton("Send Reset Link", (d, w) -> {
+            String em = emailEdit.getText().toString().trim();
+            AuraFirebaseCloud.sendPasswordResetEmail(ctx, em, (ok, msg) -> {
+                Context act = getParentActivity();
+                if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+            });
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
     }
 
     private void showEmailDialog(boolean isSignUp) {

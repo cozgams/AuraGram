@@ -33,6 +33,7 @@ jobs:
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           AURAGRAM_KEYSTORE_BASE64: ${{ secrets.AURAGRAM_KEYSTORE_BASE64 }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: |
           chmod +x scripts/apply_and_build.sh
           ./scripts/apply_and_build.sh
@@ -53,10 +54,11 @@ jobs:
           tag_name: v13.4.6-auragram-ci-${{ github.run_number }}
           name: AuraGram v13.4.6 (Build #${{ github.run_number }})
           body: |
-            Automated signed build of **AuraGram** based on official Telegram 13.4.6.
+            Automated signed build of **AuraGram v26** based on official Telegram 13.4.6.
             - Package ID: `com.auragram.messenger` (Firebase `aaa-aura`)
-            - 100+ Account Active-Slot Sandbox Vault (max 1-2 active in RAM)
-            - 100% separate per-account cache + Automatic Cleanup Engine
-            - Low-RAM 4/64 optimization + clean light theme + geometric vector icon
-            - Ad-free, free Google Translator fallback, Hide Stories Bar, Disable Attach Camera, User/Chat ID & DC, and privacy tools
+            - **100+ Account Vault & Auto Monitor:** 1–2 active slots in RAM, 98+ sleeping at 0 MB, Keep-Alive Queue, Daily Routine progress, and scheduled health scans
+            - **Aura AI & 3-Model Team:** 24 free/live providers, custom Base URLs, priority key reordering, Light/Dark rich Markdown + checklists + HTML live preview, and automatic 3-model review
+            - **Unified Aura Store:** Live Official MCP Registry, RFC 9728 OAuth 2.1 + PKCE, 7 zero-key built-in API plugins, REST webhook editor, and 10 curated Skills
+            - **Mini App Hub & Nagram Login Menu:** QR/Bot/Custom Backend login, background ad keep-alive + mute audio, global bookmarks, and 1-tap `tgWebAppData` copy
+            - **System Diagnostics & In-App Updater:** Real-time RAM/storage monitor, live network health checks, isolated per-account Auto-Clean Firewall, and 67-Tool Remote MCP
           files: dist/AuraGram-v13.4.6-personal.apk

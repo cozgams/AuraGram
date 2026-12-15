@@ -2,9 +2,11 @@ package org.auragram;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Environment;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -16,10 +18,14 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.core.content.FileProvider;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
@@ -35,29 +41,40 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Full-screen Mini App & Website Preview Studio inside AuraGram:
- * - Renders AI-built HTML/CSS/JS projects in a sandboxed WebView (0 MB APK bloat)
- * - Pre-injects a Telegram Mini App SDK shim (window.Telegram.WebApp) for live testing
- * - Captures console.log / warn / error & uncaught JS errors with 1-tap "Send Error to AI to Fix"
- * - Reload, View Source, and Export HTML controls
+ * Full-screen Mini App & Website Preview Studio inside AuraGram (Light & Dark adaptive):
+ * - Renders AI-built HTML/CSS/JS/SVG projects in a sandboxed WebView
+ * - Injects theme-synced Telegram Mini App SDK shim (window.Telegram.WebApp)
+ * - 2dp live load progress bar + Full / Mobile 390dp / Tablet 600dp Viewport Switcher
+ * - Captures console.log / warn / error & uncaught JS errors with Clear + "Send Error to AI to Fix"
+ * - Monospace Source Viewer, Export HTML to Downloads, and Share HTML via FileProvider
  */
 public class AuraPreviewActivity extends BaseFragment {
 
     private static final int MENU_RELOAD = 1;
     private static final int MENU_CONSOLE = 2;
-    private static final int MENU_SOURCE = 3;
-    private static final int MENU_EXPORT = 4;
+    private static final int MENU_VIEWPORT = 3;
+    private static final int MENU_SOURCE = 4;
+    private static final int MENU_EXPORT = 5;
+    private static final int MENU_SHARE = 6;
+
+    private static final int VIEWPORT_FULL = 0;
+    private static final int VIEWPORT_MOBILE = 1;
+    private static final int VIEWPORT_TABLET = 2;
 
     private final String relPath;
     private final FixErrorCallback fixCallback;
 
+    private FrameLayout webWrap;
+    private FrameLayout webFrame;
     private WebView webView;
+    private ProgressBar loadProgress;
     private LinearLayout consolePanel;
     private TextView consoleText;
     private TextView consoleBadge;
     private final List<String> logs = new ArrayList<>();
     private final List<String> errors = new ArrayList<>();
     private boolean consoleVisible = false;
+    private int viewportMode = VIEWPORT_FULL;
 
     public interface FixErrorCallback {
         void onSendErrorToAi(String prompt);
@@ -88,7 +105,9 @@ public class AuraPreviewActivity extends BaseFragment {
         menu.addItem(MENU_RELOAD, R.drawable.msg_retry);
         menu.addItem(MENU_CONSOLE, R.drawable.aura_ic_terminal);
         org.telegram.ui.ActionBar.ActionBarMenuItem more = menu.addItem(0, R.drawable.ic_ab_other);
+        more.addSubItem(MENU_VIEWPORT, R.drawable.aura_ic_density, "Switch Viewport (Full / Mobile / Tablet)");
         more.addSubItem(MENU_SOURCE, R.drawable.msg_edit, "View Source Code");
+        more.addSubItem(MENU_SHARE, R.drawable.msg_openin, "Share HTML File");
         more.addSubItem(MENU_EXPORT, R.drawable.msg_download, "Export HTML to Downloads");
 
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
@@ -100,19 +119,33 @@ public class AuraPreviewActivity extends BaseFragment {
                     loadProject();
                 } else if (id == MENU_CONSOLE) {
                     toggleConsole();
+                } else if (id == MENU_VIEWPORT) {
+                    cycleViewport(context);
                 } else if (id == MENU_SOURCE) {
                     showSourceDialog(context);
                 } else if (id == MENU_EXPORT) {
                     exportHtml(context);
+                } else if (id == MENU_SHARE) {
+                    shareHtml(context);
                 }
             }
         });
 
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xFFFFFFFF);
+        root.setBackgroundColor(AuraUiHelper.pageBg());
 
-        FrameLayout webWrap = new FrameLayout(context);
+        loadProgress = new ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal);
+        loadProgress.setMax(100);
+        loadProgress.setVisibility(View.GONE);
+        root.addView(loadProgress, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 3));
+
+        webWrap = new FrameLayout(context);
+        webWrap.setBackgroundColor(AuraUiHelper.pageBg());
+
+        webFrame = new FrameLayout(context);
+        webFrame.setBackgroundColor(AuraUiHelper.cardBg());
+
         webView = new WebView(context) {
             @Override
             public void onPause() {
@@ -172,6 +205,17 @@ public class AuraPreviewActivity extends BaseFragment {
 
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                if (loadProgress == null) return;
+                if (newProgress >= 100) {
+                    loadProgress.setVisibility(View.GONE);
+                } else {
+                    loadProgress.setVisibility(View.VISIBLE);
+                    loadProgress.setProgress(newProgress);
+                }
+            }
+
+            @Override
             public boolean onConsoleMessage(ConsoleMessage cm) {
                 String tag = cm.messageLevel() != null ? cm.messageLevel().name() : "LOG";
                 String line = "[" + tag + ":" + cm.lineNumber() + "] " + cm.message();
@@ -183,7 +227,8 @@ public class AuraPreviewActivity extends BaseFragment {
                 return true;
             }
         });
-        webWrap.addView(webView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        webFrame.addView(webView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        webWrap.addView(webFrame, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER_HORIZONTAL));
 
         // Floating error badge when JS errors occur
         consoleBadge = new TextView(context);
@@ -204,30 +249,50 @@ public class AuraPreviewActivity extends BaseFragment {
         // Collapsible JS Console & Self-Healing Error Drawer
         consolePanel = new LinearLayout(context);
         consolePanel.setOrientation(LinearLayout.VERTICAL);
-        consolePanel.setBackgroundColor(0xFFF6F8FA);
+        consolePanel.setBackgroundColor(AuraUiHelper.surfaceAltBg());
         consolePanel.setVisibility(View.GONE);
+
+        View topDiv = new View(context);
+        topDiv.setBackgroundColor(AuraUiHelper.dividerCol());
+        consolePanel.addView(topDiv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1));
 
         LinearLayout consoleHeader = new LinearLayout(context);
         consoleHeader.setOrientation(LinearLayout.HORIZONTAL);
         consoleHeader.setGravity(Gravity.CENTER_VERTICAL);
         consoleHeader.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
-        consoleHeader.setBackgroundColor(0xFFE9EEF5);
+        consoleHeader.setBackgroundColor(AuraUiHelper.cardBg());
 
         TextView cTitle = new TextView(context);
         cTitle.setText("Console & Error Inspector");
         cTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         cTitle.setTypeface(AndroidUtilities.bold());
-        cTitle.setTextColor(0xFF1A1D21);
+        cTitle.setTextColor(AuraUiHelper.textPrimary());
+        cTitle.setSingleLine(true);
+        cTitle.setEllipsize(TextUtils.TruncateAt.END);
         consoleHeader.addView(cTitle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
+        TextView clearBtn = new TextView(context);
+        clearBtn.setText("Clear");
+        clearBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        clearBtn.setTypeface(AndroidUtilities.bold());
+        clearBtn.setTextColor(AuraUiHelper.softGrayText());
+        clearBtn.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softGrayBg(), 0, 10));
+        clearBtn.setPadding(AndroidUtilities.dp(9), AndroidUtilities.dp(5), AndroidUtilities.dp(9), AndroidUtilities.dp(5));
+        clearBtn.setOnClickListener(v -> {
+            logs.clear();
+            errors.clear();
+            refreshConsoleUi();
+        });
+        consoleHeader.addView(clearBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
+
         TextView fixBtn = new TextView(context);
-        fixBtn.setText("Send Error to AI to Fix");
-        fixBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        fixBtn.setText("Send Error to AI");
+        fixBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
         fixBtn.setTypeface(AndroidUtilities.bold());
         fixBtn.setTextColor(0xFFFFFFFF);
         GradientDrawable fixBg = new GradientDrawable();
-        fixBg.setColor(0xFF1E88E5);
-        fixBg.setCornerRadius(AndroidUtilities.dp(12));
+        fixBg.setColor(AuraUiHelper.accentBlue());
+        fixBg.setCornerRadius(AndroidUtilities.dp(10));
         fixBtn.setBackground(fixBg);
         fixBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(5), AndroidUtilities.dp(10), AndroidUtilities.dp(5));
         fixBtn.setOnClickListener(v -> sendErrorsToAi(context));
@@ -235,11 +300,15 @@ public class AuraPreviewActivity extends BaseFragment {
 
         consolePanel.addView(consoleHeader, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
+        View hdrDiv = new View(context);
+        hdrDiv.setBackgroundColor(AuraUiHelper.dividerCol());
+        consolePanel.addView(hdrDiv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1));
+
         ScrollView scroll = new ScrollView(context);
         consoleText = new TextView(context);
         consoleText.setTypeface(Typeface.MONOSPACE);
         consoleText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
-        consoleText.setTextColor(0xFF22262A);
+        consoleText.setTextColor(AuraUiHelper.textPrimary());
         consoleText.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(12));
         consoleText.setText("Console ready. No errors.");
         scroll.addView(consoleText);
@@ -250,6 +319,28 @@ public class AuraPreviewActivity extends BaseFragment {
         fragmentView = root;
         loadProject();
         return fragmentView;
+    }
+
+    private void cycleViewport(Context ctx) {
+        viewportMode = (viewportMode + 1) % 3;
+        if (webFrame == null || webWrap == null) return;
+        int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+        if (viewportMode == VIEWPORT_FULL) {
+            webFrame.setBackgroundColor(AuraUiHelper.cardBg());
+            webFrame.setPadding(0, 0, 0, 0);
+            webFrame.setLayoutParams(LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER_HORIZONTAL));
+            Toast.makeText(ctx, "Viewport: Full Screen", Toast.LENGTH_SHORT).show();
+        } else {
+            int targetDp = viewportMode == VIEWPORT_MOBILE ? 390 : 600;
+            int targetPx = Math.min(screenW - AndroidUtilities.dp(16), AndroidUtilities.dp(targetDp));
+            webFrame.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 12));
+            webFrame.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2));
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(targetPx, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER_HORIZONTAL);
+            lp.topMargin = AndroidUtilities.dp(8);
+            lp.bottomMargin = AndroidUtilities.dp(8);
+            webFrame.setLayoutParams(lp);
+            Toast.makeText(ctx, viewportMode == VIEWPORT_MOBILE ? "Viewport: Mobile (390dp)" : "Viewport: Tablet (600dp)", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void loadProject() {
@@ -266,6 +357,11 @@ public class AuraPreviewActivity extends BaseFragment {
                 return;
             }
             String html = AuraAiWorkspace.readTextRaw(f, 524_288);
+            if (f.getName().toLowerCase().endsWith(".svg") && !html.toLowerCase().contains("<html")) {
+                html = "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>"
+                        + "<body style='margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;'>"
+                        + html + "</body></html>";
+            }
             String shimHead = "<script>" + getTelegramShimJs() + "</script>";
             if (html.contains("<head>")) {
                 html = html.replace("<head>", "<head>" + shimHead);
@@ -280,11 +376,15 @@ public class AuraPreviewActivity extends BaseFragment {
     }
 
     private static String getTelegramShimJs() {
+        boolean dark = AuraUiHelper.isDarkSurface();
+        String themeParams = dark
+                ? "{ bg_color:'#18202c', secondary_bg_color:'#12161d', text_color:'#f1f5f9', hint_color:'#94a3b8', link_color:'#4ca8ff', button_color:'#229af0', button_text_color:'#ffffff' }"
+                : "{ bg_color:'#ffffff', secondary_bg_color:'#f1f1f3', text_color:'#1a1d21', hint_color:'#82868a', link_color:'#1c93e3', button_color:'#229af0', button_text_color:'#ffffff' }";
         return "window.Telegram = window.Telegram || {};"
                 + "window.Telegram.WebApp = window.Telegram.WebApp || {"
                 + "  initData: '', initDataUnsafe: { user: { id: 1, first_name: 'AuraGram', username: 'auragram_preview' } },"
-                + "  version: '9.6', platform: 'android', colorScheme: 'light', isExpanded: true,"
-                + "  themeParams: { bg_color:'#ffffff', secondary_bg_color:'#f1f1f3', text_color:'#1a1d21', hint_color:'#82868a', link_color:'#1c93e3', button_color:'#229af0', button_text_color:'#ffffff' },"
+                + "  version: '9.6', platform: 'android', colorScheme: '" + (dark ? "dark" : "light") + "', isExpanded: true,"
+                + "  themeParams: " + themeParams + ","
                 + "  MainButton: { text:'CONTINUE', isVisible:false, setText:function(t){this.text=t;}, show:function(){this.isVisible=true;}, hide:function(){this.isVisible=false;}, onClick:function(fn){this._cb=fn;} },"
                 + "  BackButton: { isVisible:false, show:function(){this.isVisible=true;}, hide:function(){this.isVisible=false;}, onClick:function(fn){this._cb=fn;} },"
                 + "  HapticFeedback: { impactOccurred:function(){}, notificationOccurred:function(){}, selectionChanged:function(){} },"
@@ -348,31 +448,68 @@ public class AuraPreviewActivity extends BaseFragment {
     }
 
     private void showSourceDialog(Context ctx) {
-        String src = AuraAiWorkspace.readFile(ctx, relPath);
-        if (src.length() > 12000) src = src.substring(0, 12000) + "\n... [truncated]";
+        final String fullSrc = AuraAiWorkspace.readFile(ctx, relPath);
+        String display = fullSrc.length() > 16000 ? (fullSrc.substring(0, 16000) + "\n... [truncated]") : fullSrc;
+
+        ScrollView sv = new ScrollView(ctx);
+        HorizontalScrollView hsv = new HorizontalScrollView(ctx);
+        TextView tv = new TextView(ctx);
+        tv.setText(display);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        tv.setTextColor(AuraUiHelper.textPrimary());
+        tv.setTextIsSelectable(true);
+        tv.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(10), AndroidUtilities.dp(16), AndroidUtilities.dp(10));
+        hsv.addView(tv);
+        sv.addView(hsv);
+
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(relPath);
-        b.setMessage(src);
+        b.setView(sv);
         b.setPositiveButton("Copy", (d, w) -> {
-            AuraWebAppHelper.copyToClipboard(ctx, relPath, AuraAiWorkspace.readFile(ctx, relPath));
+            AuraWebAppHelper.copyToClipboard(ctx, relPath, fullSrc);
             Toast.makeText(ctx, "Source copied", Toast.LENGTH_SHORT).show();
         });
+        b.setNeutralButton("Workspace", (d, w) -> presentFragment(new AuraWorkspaceBrowserActivity()));
         b.setNegativeButton("Close", null);
         showDialog(b.create());
     }
 
+    private File writeExportFile(Context ctx) throws Exception {
+        String src = AuraAiWorkspace.readFile(ctx, relPath);
+        File dl = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+        if (dl == null) dl = new File(ctx.getFilesDir(), "cache");
+        if (!dl.exists()) dl.mkdirs();
+        String safeName = relPath.replace('/', '_');
+        if (!safeName.endsWith(".html") && !safeName.endsWith(".htm") && !safeName.endsWith(".svg")) {
+            safeName += ".html";
+        }
+        File out = new File(dl, safeName);
+        AuraAiWorkspace.writeTextRaw(out, src);
+        return out;
+    }
+
     private void exportHtml(Context ctx) {
         try {
-            String src = AuraAiWorkspace.readFile(ctx, relPath);
-            File dl = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-            if (dl == null) dl = ctx.getFilesDir();
-            String safeName = relPath.replace('/', '_');
-            if (!safeName.endsWith(".html")) safeName += ".html";
-            File out = new File(dl, safeName);
-            AuraAiWorkspace.writeTextRaw(out, src);
+            File out = writeExportFile(ctx);
             Toast.makeText(ctx, "Exported to " + out.getAbsolutePath(), Toast.LENGTH_LONG).show();
         } catch (Throwable e) {
             Toast.makeText(ctx, "Export failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void shareHtml(Context ctx) {
+        try {
+            File out = writeExportFile(ctx);
+            Uri uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", out);
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType(out.getName().endsWith(".svg") ? "image/svg+xml" : "text/html");
+            i.putExtra(Intent.EXTRA_STREAM, uri);
+            i.putExtra(Intent.EXTRA_SUBJECT, out.getName());
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            ctx.startActivity(Intent.createChooser(i, "Share " + out.getName()));
+        } catch (Throwable e) {
+            Toast.makeText(ctx, "Share failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 

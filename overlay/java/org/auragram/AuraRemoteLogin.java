@@ -106,6 +106,7 @@ public final class AuraRemoteLogin {
     }
 
     public static String sendLoginCode(Context ctx, String phoneRaw, int requestedSlot) {
+        AuraConfig.ensureLoaded();
         if (TextUtils.isEmpty(phoneRaw)) {
             return "ERROR: phoneNumber is required (international format, e.g. +15551234567).";
         }
@@ -173,6 +174,17 @@ public final class AuraRemoteLogin {
         req.phone_code = code.trim();
 
         RpcResult res = sendAuthRpc(slot, req, 15);
+        if (res.error != null && !TextUtils.isEmpty(res.error.text)
+                && (res.error.text.startsWith("PHONE_MIGRATE_") || res.error.text.startsWith("NETWORK_MIGRATE_"))) {
+            try {
+                int dc = Integer.parseInt(res.error.text.replaceAll("[^0-9]", ""));
+                if (dc >= 1 && dc <= 5) {
+                    ConnectionsManager.getInstance(slot).setDefaultDatacenterId(dc);
+                    res = sendAuthRpc(slot, req, 15);
+                }
+            } catch (Throwable ignore) {
+            }
+        }
         if (res.timedOut) {
             return "ERROR: Timed out verifying login code with Telegram (15s).";
         }
@@ -204,22 +216,30 @@ public final class AuraRemoteLogin {
         return "(unavailable)";
     }
 
-    public static String submit2faPassword(Context ctx, String password, int requestedSlot) {
+    public static TLRPC.TL_auth_authorization check2faPasswordSync(int slot, String password, AtomicReference<String> errorOut) {
         if (TextUtils.isEmpty(password)) {
-            return "ERROR: 2FA cloud password is required.";
+            if (errorOut != null) errorOut.set("ERROR: 2FA cloud password is required.");
+            return null;
         }
-        int slot = Math.max(0, Math.min(1, requestedSlot >= 0 ? requestedSlot : 0));
-
-        RpcResult pwRes = sendAuthRpc(slot, new TL_account.getPassword(), 15);
-        if (pwRes.timedOut) return "ERROR: Timed out fetching 2FA SRP parameters.";
-        if (pwRes.error != null) return "TELEGRAM_ERROR (" + pwRes.error.code + "): " + pwRes.error.text;
+        int safeSlot = Math.max(0, Math.min(1, slot >= 0 ? slot : 0));
+        RpcResult pwRes = sendAuthRpc(safeSlot, new TL_account.getPassword(), 15);
+        if (pwRes.timedOut) {
+            if (errorOut != null) errorOut.set("ERROR: Timed out fetching 2FA SRP parameters.");
+            return null;
+        }
+        if (pwRes.error != null) {
+            if (errorOut != null) errorOut.set("TELEGRAM_ERROR (" + pwRes.error.code + "): " + pwRes.error.text);
+            return null;
+        }
         if (!(pwRes.response instanceof TL_account.Password)) {
-            return "ERROR: Unexpected getPassword response.";
+            if (errorOut != null) errorOut.set("ERROR: Unexpected getPassword response.");
+            return null;
         }
 
         TL_account.Password pwInfo = (TL_account.Password) pwRes.response;
         if (!(pwInfo.current_algo instanceof TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow)) {
-            return "ERROR: Unsupported 2FA KDF algorithm.";
+            if (errorOut != null) errorOut.set("ERROR: Unsupported 2FA KDF algorithm.");
+            return null;
         }
         TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow algo =
                 (TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) pwInfo.current_algo;
@@ -227,21 +247,42 @@ public final class AuraRemoteLogin {
         byte[] xBytes = SRPHelper.getX(pwBytes, algo);
         TLRPC.TL_inputCheckPasswordSRP srp = SRPHelper.startCheck(xBytes, pwInfo.srp_id, pwInfo.srp_B, algo);
         if (srp == null) {
-            return "ERROR: Failed to compute Telegram 2FA SRP proof.";
+            if (errorOut != null) errorOut.set("ERROR: Failed to compute Telegram 2FA SRP proof.");
+            return null;
         }
 
         TLRPC.TL_auth_checkPassword checkReq = new TLRPC.TL_auth_checkPassword();
         checkReq.password = srp;
-        RpcResult authRes = sendAuthRpc(slot, checkReq, 15);
-        if (authRes.timedOut) return "ERROR: Timed out verifying 2FA password.";
-        if (authRes.error != null) return "TELEGRAM_ERROR (" + authRes.error.code + "): " + authRes.error.text;
-        if (authRes.response instanceof TLRPC.TL_auth_authorization) {
-            return finalizeAuthorization(ctx, slot, (TLRPC.TL_auth_authorization) authRes.response);
+        RpcResult authRes = sendAuthRpc(safeSlot, checkReq, 15);
+        if (authRes.timedOut) {
+            if (errorOut != null) errorOut.set("ERROR: Timed out verifying 2FA password.");
+            return null;
         }
-        return "Unexpected 2FA response: " + (authRes.response != null ? authRes.response.getClass().getSimpleName() : "null");
+        if (authRes.error != null) {
+            if (errorOut != null) errorOut.set("TELEGRAM_ERROR (" + authRes.error.code + "): " + authRes.error.text);
+            return null;
+        }
+        if (authRes.response instanceof TLRPC.TL_auth_authorization) {
+            return (TLRPC.TL_auth_authorization) authRes.response;
+        }
+        if (errorOut != null) {
+            errorOut.set("Unexpected 2FA response: " + (authRes.response != null ? authRes.response.getClass().getSimpleName() : "null"));
+        }
+        return null;
     }
 
-    private static String finalizeAuthorization(Context ctx, int slot, TLRPC.TL_auth_authorization auth) {
+    public static String submit2faPassword(Context ctx, String password, int requestedSlot) {
+        int slot = Math.max(0, Math.min(1, requestedSlot >= 0 ? requestedSlot : 0));
+        AtomicReference<String> errRef = new AtomicReference<>("");
+        TLRPC.TL_auth_authorization auth = check2faPasswordSync(slot, password, errRef);
+        if (auth != null) {
+            return finalizeAuthorization(ctx, slot, auth);
+        }
+        String err = errRef.get();
+        return !TextUtils.isEmpty(err) ? err : "ERROR: 2FA verification failed.";
+    }
+
+    static String finalizeAuthorization(Context ctx, int slot, TLRPC.TL_auth_authorization auth) {
         if (auth == null || auth.user == null) {
             return "ERROR: Empty user in Telegram authorization.";
         }
@@ -298,7 +339,7 @@ public final class AuraRemoteLogin {
             return "ERROR: Open AuraGram in foreground once before parking an active slot to Vault.";
         }
         int targetSlot = (requestedSlot >= 0 && requestedSlot < 2) ? requestedSlot : AuraVaultManager.pickTargetSlot(ctx);
-        MAIN.post(() -> AuraVaultManager.requestAddNewAccount(LaunchActivity.instance, targetSlot, label, group));
+        MAIN.postDelayed(() -> AuraVaultManager.requestAddNewAccount(LaunchActivity.instance, targetSlot, label, group), 450L);
         return "Triggered atomic Vault park on slot " + targetSlot + ". Wait 3 seconds, then call tg_login_status to confirm the slot is empty and ready for tg_login_send_code.";
     }
 }

@@ -412,7 +412,7 @@ public final class AuraBuiltInPlugins {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "AuraGram/25.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
             if (!TextUtils.isEmpty(bearerPat)) {
                 conn.setRequestProperty("Authorization", "Bearer " + bearerPat.trim());
             }

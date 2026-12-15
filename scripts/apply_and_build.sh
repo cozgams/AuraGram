@@ -379,7 +379,23 @@ new_ms = '''                    cursor = database.queryFinalized(String.format(L
                                 TLRPC.Message auraOldMsg = TLRPC.Message.TLdeserialize(auraOldData, auraOldData.readInt32(false), false);
                                 if (auraOldMsg != null && auraOldMsg.message != null && !auraOldMsg.message.isEmpty()
                                         && !auraOldMsg.message.equals(message.message) && !message.message.contains("[Previous]")) {
-                                    message.message = message.message + "\\n\\n[Previous]\\n" + auraOldMsg.message;
+                                    String auraHist = auraOldMsg.message;
+                                    int auraCut = -1, auraCount = 0, auraSearch = 0;
+                                    while ((auraSearch = auraHist.indexOf("\\n\\n[Previous]\\n", auraSearch)) >= 0) {
+                                        auraCount++;
+                                        if (auraCount >= 3) {
+                                            auraCut = auraSearch;
+                                            break;
+                                        }
+                                        auraSearch += 13;
+                                    }
+                                    if (auraCut > 0) {
+                                        auraHist = auraHist.substring(0, auraCut);
+                                    }
+                                    if (auraHist.length() > 3500) {
+                                        auraHist = auraHist.substring(0, 3500) + "...";
+                                    }
+                                    message.message = message.message + "\\n\\n[Previous]\\n" + auraHist;
                                 }
                             }
                         } catch (Throwable ignore) {
@@ -652,12 +668,12 @@ old_bwc = """    public void loadUrl(int currentAccount, String url, boolean sam
 new_bwc = """    public void loadUrl(int currentAccount, String url, boolean sameOrigin) {
         this.currentAccount = currentAccount;
         url = org.auragram.AuraWebAppHelper.applyPlatformOverride(url);
-        org.auragram.AuraWebAppHelper.recordWebAppUrl(botUser != null ? botUser.first_name : "Mini App", url);
+        org.auragram.AuraWebAppHelper.recordWebAppUrl(webView, botUser != null ? botUser.first_name : "Mini App", url);
         final String auraFinalUrl = url;"""
 assert old_bwc in s, "BotWebViewContainer loadUrl hook not found"
 s = s.replace(old_bwc, new_bwc, 1)
 s = s.replace("mUrl = url;\n            checkCreateWebView();\n            if (webView != null) {\n                webView.onResume();\n                webView.loadUrl(url);",
-              "mUrl = auraFinalUrl;\n            checkCreateWebView();\n            if (webView != null) {\n                webView.onResume();\n                webView.loadUrl(auraFinalUrl);", 1)
+              "mUrl = auraFinalUrl;\n            checkCreateWebView();\n            if (webView != null) {\n                org.auragram.AuraWebAppHelper.recordWebAppUrl(webView, botUser != null ? botUser.first_name : \"Mini App\", auraFinalUrl);\n                webView.onResume();\n                webView.loadUrl(auraFinalUrl);", 1)
 # 20a. Register AuraBackgroundService on Mini App attach/detach
 old_bwc_att = """    @Override
     protected void onAttachedToWindow() {
@@ -887,28 +903,31 @@ new_bws_menu = """                webViewContainer.reload();
                 android.widget.Toast.makeText(getContext(), next ? "Mini App Audio Muted (ads keep running silently)" : "Mini App Audio Unmuted", android.widget.Toast.LENGTH_SHORT).show();
             })
             .add(R.drawable.msg_pin, "Pin to Mini App Bookmarks", () -> {
-                String u = org.auragram.AuraWebAppHelper.getLastCapturedUrl();
-                if (android.text.TextUtils.isEmpty(u) && webViewContainer != null && webViewContainer.getWebView() != null) {
-                    u = webViewContainer.getWebView().getUrl();
+                android.webkit.WebView auraWv = webViewContainer != null ? webViewContainer.getWebView() : null;
+                String u = org.auragram.AuraWebAppHelper.getCapturedUrlForWebView(auraWv);
+                if (android.text.TextUtils.isEmpty(u) && auraWv != null) {
+                    u = auraWv.getUrl();
                 }
-                String title = (webViewContainer != null && webViewContainer.getWebView() != null && !android.text.TextUtils.isEmpty(webViewContainer.getWebView().getTitle()))
-                        ? webViewContainer.getWebView().getTitle() : "Mini App";
+                String title = (auraWv != null && !android.text.TextUtils.isEmpty(auraWv.getTitle()))
+                        ? auraWv.getTitle() : "Mini App";
                 if (org.auragram.AuraWebAppHelper.addBookmark(getContext(), title, u)) {
                     android.widget.Toast.makeText(getContext(), "Pinned to Global Mini App Bookmarks", android.widget.Toast.LENGTH_SHORT).show();
                 }
             })
             .add(R.drawable.msg_link2, "Copy WebApp URL", () -> {
-                String u = org.auragram.AuraWebAppHelper.getLastCapturedUrl();
-                if (android.text.TextUtils.isEmpty(u) && webViewContainer != null && webViewContainer.getWebView() != null) {
-                    u = webViewContainer.getWebView().getUrl();
+                android.webkit.WebView auraWv = webViewContainer != null ? webViewContainer.getWebView() : null;
+                String u = org.auragram.AuraWebAppHelper.getCapturedUrlForWebView(auraWv);
+                if (android.text.TextUtils.isEmpty(u) && auraWv != null) {
+                    u = auraWv.getUrl();
                 }
                 org.auragram.AuraWebAppHelper.copyToClipboard(getContext(), "WebApp URL", u);
                 android.widget.Toast.makeText(getContext(), !android.text.TextUtils.isEmpty(u) ? "Copied full WebApp URL" : "No URL captured yet", android.widget.Toast.LENGTH_SHORT).show();
             })
             .add(R.drawable.msg_copy, "Copy tgWebAppData", () -> {
-                String u = org.auragram.AuraWebAppHelper.getLastCapturedUrl();
-                if (android.text.TextUtils.isEmpty(u) && webViewContainer != null && webViewContainer.getWebView() != null) {
-                    u = webViewContainer.getWebView().getUrl();
+                android.webkit.WebView auraWv = webViewContainer != null ? webViewContainer.getWebView() : null;
+                String u = org.auragram.AuraWebAppHelper.getCapturedUrlForWebView(auraWv);
+                if (android.text.TextUtils.isEmpty(u) && auraWv != null) {
+                    u = auraWv.getUrl();
                 }
                 String data = org.auragram.AuraWebAppHelper.extractTgWebAppData(u);
                 if (!android.text.TextUtils.isEmpty(data)) {
@@ -919,9 +938,10 @@ new_bws_menu = """                webViewContainer.reload();
                 }
             })
             .add(R.drawable.msg_openin, "Open in Browser", () -> {
-                String u = org.auragram.AuraWebAppHelper.getLastCapturedUrl();
-                if (android.text.TextUtils.isEmpty(u) && webViewContainer != null && webViewContainer.getWebView() != null) {
-                    u = webViewContainer.getWebView().getUrl();
+                android.webkit.WebView auraWv = webViewContainer != null ? webViewContainer.getWebView() : null;
+                String u = org.auragram.AuraWebAppHelper.getCapturedUrlForWebView(auraWv);
+                if (android.text.TextUtils.isEmpty(u) && auraWv != null) {
+                    u = auraWv.getUrl();
                 }
                 if (!android.text.TextUtils.isEmpty(u)) {
                     Browser.openUrl(getContext(), u);
@@ -932,9 +952,10 @@ new_bws_menu = """                webViewContainer.reload();
                 android.widget.Toast.makeText(getContext(), "Cleared Mini App cache (" + org.auragram.AuraCacheManager.formatBytes(freed) + ")", android.widget.Toast.LENGTH_SHORT).show();
             })
             .add(R.drawable.aura_ic_ai, "Send to Aura AI", () -> {
-                String u = org.auragram.AuraWebAppHelper.getLastCapturedUrl();
-                if (android.text.TextUtils.isEmpty(u) && webViewContainer != null && webViewContainer.getWebView() != null) {
-                    u = webViewContainer.getWebView().getUrl();
+                android.webkit.WebView auraWv = webViewContainer != null ? webViewContainer.getWebView() : null;
+                String u = org.auragram.AuraWebAppHelper.getCapturedUrlForWebView(auraWv);
+                if (android.text.TextUtils.isEmpty(u) && auraWv != null) {
+                    u = auraWv.getUrl();
                 }
                 if (parentActivity instanceof LaunchActivity && !android.text.TextUtils.isEmpty(u)) {
                     android.os.Bundle aiArgs = new android.os.Bundle();

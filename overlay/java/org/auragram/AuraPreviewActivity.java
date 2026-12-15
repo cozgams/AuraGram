@@ -358,13 +358,15 @@ public class AuraPreviewActivity extends BaseFragment {
             }
             String html = AuraAiWorkspace.readTextRaw(f, 524_288);
             if (f.getName().toLowerCase().endsWith(".svg") && !html.toLowerCase().contains("<html")) {
+                String bgHex = AuraUiHelper.isDarkSurface() ? "#12161d" : "#f8fafc";
                 html = "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>"
-                        + "<body style='margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;'>"
+                        + "<body style='margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:" + bgHex + ";'>"
                         + html + "</body></html>";
             }
             String shimHead = "<script>" + getTelegramShimJs() + "</script>";
-            if (html.contains("<head>")) {
-                html = html.replace("<head>", "<head>" + shimHead);
+            java.util.regex.Matcher hm = java.util.regex.Pattern.compile("(?i)<head[^>]*>").matcher(html);
+            if (hm.find()) {
+                html = hm.replaceFirst(java.util.regex.Matcher.quoteReplacement(hm.group(0) + shimHead));
             } else {
                 html = shimHead + html;
             }

@@ -39,9 +39,11 @@ import org.telegram.ui.Components.LayoutHelper;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -77,6 +79,7 @@ public class AuraAiStoreActivity extends BaseFragment {
     private StoreAdapter adapter;
 
     private final List<StoreRow> rows = new ArrayList<>();
+    private final Map<String, AuraMcpClient.McpServer> mcpByUrl = new HashMap<>();
     private final List<AuraMcpClient.RegistryItem> registryResults = new ArrayList<>();
     private boolean registryLoading = false;
     private String registryError = "";
@@ -287,6 +290,15 @@ public class AuraAiStoreActivity extends BaseFragment {
         rebuildTabs(ctx);
 
         List<AuraMcpClient.McpServer> installedMcps = AuraMcpClient.loadServers(ctx);
+        mcpByUrl.clear();
+        for (AuraMcpClient.McpServer s : installedMcps) {
+            if (s.url != null) {
+                String norm = s.url.trim().toLowerCase(Locale.US);
+                if (!norm.isEmpty() && !mcpByUrl.containsKey(norm)) {
+                    mcpByUrl.put(norm, s);
+                }
+            }
+        }
         List<AuraAiWorkspace.CustomPlugin> customPlugins = AuraAiWorkspace.loadCustomPlugins(ctx);
         List<File> installedSkills = AuraAiWorkspace.listSkillFiles(ctx);
         List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
@@ -425,6 +437,11 @@ public class AuraAiStoreActivity extends BaseFragment {
         }
 
         if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    private AuraMcpClient.McpServer findInstalledMcpByUrl(String url) {
+        if (TextUtils.isEmpty(url)) return null;
+        return mcpByUrl.get(url.trim().toLowerCase(Locale.US));
     }
 
     private void appendRegistrySection() {
@@ -690,7 +707,7 @@ public class AuraAiStoreActivity extends BaseFragment {
                 actionBtn.setOnClickListener(v -> triggerRegistrySearch(ctx));
             } else if (row.type == StoreRow.TYPE_REGISTRY_ITEM) {
                 final AuraMcpClient.RegistryItem ri = row.regItem;
-                final AuraMcpClient.McpServer existing = AuraMcpClient.findByUrl(ctx, ri.remoteUrl);
+                final AuraMcpClient.McpServer existing = findInstalledMcpByUrl(ri.remoteUrl);
                 setIconBadge(R.drawable.aura_ic_mcp, 0xFF6366F1);
                 titleTv.setSingleLine(false);
                 titleTv.setMaxLines(2);
@@ -721,7 +738,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             descTv.setText(ci.description);
 
             if (ci.kind == AuraStoreCatalog.KIND_MCP) {
-                final AuraMcpClient.McpServer existing = AuraMcpClient.findByUrl(ctx, ci.endpointOrFile);
+                final AuraMcpClient.McpServer existing = findInstalledMcpByUrl(ci.endpointOrFile);
                 boolean installed = existing != null;
                 tagPill.setVisibility(View.VISIBLE);
                 if (installed) {

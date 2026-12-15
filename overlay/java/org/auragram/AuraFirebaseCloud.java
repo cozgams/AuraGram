@@ -440,37 +440,42 @@ public final class AuraFirebaseCloud {
                             String encB64 = readFsString(fields, "encryptedSession");
                             String saltB64 = readFsString(fields, "salt");
                             String ivB64 = readFsString(fields, "iv");
-                            if (TextUtils.isEmpty(id) || TextUtils.isEmpty(encB64)) continue;
+                            if (TextUtils.isEmpty(id) || !id.matches("^[a-zA-Z0-9_-]{1,64}$") || TextUtils.isEmpty(encB64)) continue;
+                            long cloudUid = readFsLong(fields, "userId");
 
                             boolean exists = false;
                             for (AuraVaultManager.AccountRecord existing : local) {
-                                if (id.equals(existing.id)) {
+                                if (id.equals(existing.id) || (cloudUid > 0 && cloudUid == existing.userId)) {
                                     exists = true;
                                     break;
                                 }
                             }
                             if (exists) continue;
 
-                            byte[] rawZip = decryptAesGcm(encB64, saltB64, ivB64, uid);
-                            String restoredNote = unpackCompactSessionBytes(app, id, rawZip);
+                            try {
+                                byte[] rawZip = decryptAesGcm(encB64, saltB64, ivB64, uid);
+                                String restoredNote = unpackCompactSessionBytes(app, id, rawZip);
 
-                            AuraVaultManager.AccountRecord rec = new AuraVaultManager.AccountRecord();
-                            rec.id = id;
-                            rec.label = readFsString(fields, "label");
-                            rec.group = readFsString(fields, "group");
-                            rec.note = restoredNote != null ? restoredNote : "";
-                            rec.displayName = readFsString(fields, "displayName");
-                            rec.username = readFsString(fields, "username");
-                            rec.phone = readFsString(fields, "phone");
-                            rec.userId = readFsLong(fields, "userId");
-                            rec.pinned = readFsBool(fields, "pinned");
-                            rec.colorIndex = (int) readFsLong(fields, "colorIndex");
-                            rec.activeSlot = -1; // Restore safely as sleeping (0 MB RAM)
-                            rec.lastUsedMs = System.currentTimeMillis();
-                            rec.createdMs = System.currentTimeMillis();
-                            rec.cloudSyncedMs = System.currentTimeMillis();
-                            local.add(rec);
-                            restored++;
+                                AuraVaultManager.AccountRecord rec = new AuraVaultManager.AccountRecord();
+                                rec.id = id;
+                                rec.label = readFsString(fields, "label");
+                                rec.group = readFsString(fields, "group");
+                                rec.note = restoredNote != null ? restoredNote : "";
+                                rec.displayName = readFsString(fields, "displayName");
+                                rec.username = readFsString(fields, "username");
+                                rec.phone = readFsString(fields, "phone");
+                                rec.userId = cloudUid;
+                                rec.pinned = readFsBool(fields, "pinned");
+                                rec.colorIndex = (int) readFsLong(fields, "colorIndex");
+                                rec.activeSlot = -1; // Restore safely as sleeping (0 MB RAM)
+                                rec.lastUsedMs = System.currentTimeMillis();
+                                rec.createdMs = System.currentTimeMillis();
+                                rec.cloudSyncedMs = System.currentTimeMillis();
+                                local.add(rec);
+                                restored++;
+                            } catch (Throwable docErr) {
+                                FileLog.e(docErr);
+                            }
                         }
                     }
                 } while (!TextUtils.isEmpty(pageToken));
@@ -768,6 +773,20 @@ public final class AuraFirebaseCloud {
         payload.put("miniAppBackgroundKeepAlive", AuraConfig.miniAppBackgroundKeepAlive);
         payload.put("miniAppMuteAudio", AuraConfig.miniAppMuteAudio);
         payload.put("skipMiniAppCloseConfirm", AuraConfig.skipMiniAppCloseConfirm);
+        payload.put("ghostReadMode", AuraConfig.ghostReadMode);
+        payload.put("hideTypingStatus", AuraConfig.hideTypingStatus);
+        payload.put("anonymousStories", AuraConfig.anonymousStories);
+        payload.put("downloadSpeedBoost", AuraConfig.downloadSpeedBoost);
+        payload.put("confirmBeforeCalls", AuraConfig.confirmBeforeCalls);
+        payload.put("hidePhoneNumber", AuraConfig.hidePhoneNumber);
+        payload.put("disableNextChannelSwipe", AuraConfig.disableNextChannelSwipe);
+        payload.put("exactTimestampsSeconds", AuraConfig.exactTimestampsSeconds);
+        payload.put("disableTrendingStickers", AuraConfig.disableTrendingStickers);
+        payload.put("skipUndoDelay", AuraConfig.skipUndoDelay);
+        payload.put("translatorType", AuraConfig.translatorType);
+        payload.put("translatorDoNotTranslate", AuraConfig.translatorDoNotTranslate != null ? AuraConfig.translatorDoNotTranslate : "en");
+        payload.put("preferIpv6", AuraConfig.preferIpv6);
+        payload.put("nameOrder", AuraConfig.nameOrder);
 
         JSONObject fields = new JSONObject();
         fields.put("payload", fsString(payload.toString()));
@@ -828,6 +847,20 @@ public final class AuraFirebaseCloud {
                         if (p.has("miniAppBackgroundKeepAlive")) AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, p.optBoolean("miniAppBackgroundKeepAlive", true));
                         if (p.has("miniAppMuteAudio")) AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_MUTE_AUDIO, p.optBoolean("miniAppMuteAudio", false));
                         if (p.has("skipMiniAppCloseConfirm")) AuraConfig.setBoolean(AuraConfig.KEY_SKIP_MINIAPP_CLOSE_CONFIRM, p.optBoolean("skipMiniAppCloseConfirm", false));
+                        if (p.has("ghostReadMode")) AuraConfig.setBoolean(AuraConfig.KEY_GHOST_READ_MODE, p.optBoolean("ghostReadMode", false));
+                        if (p.has("hideTypingStatus")) AuraConfig.setBoolean(AuraConfig.KEY_HIDE_TYPING_STATUS, p.optBoolean("hideTypingStatus", false));
+                        if (p.has("anonymousStories")) AuraConfig.setBoolean(AuraConfig.KEY_ANONYMOUS_STORIES, p.optBoolean("anonymousStories", false));
+                        if (p.has("downloadSpeedBoost")) AuraConfig.setBoolean(AuraConfig.KEY_DOWNLOAD_SPEED_BOOST, p.optBoolean("downloadSpeedBoost", true));
+                        if (p.has("confirmBeforeCalls")) AuraConfig.setBoolean(AuraConfig.KEY_CONFIRM_BEFORE_CALLS, p.optBoolean("confirmBeforeCalls", true));
+                        if (p.has("hidePhoneNumber")) AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PHONE_NUMBER, p.optBoolean("hidePhoneNumber", false));
+                        if (p.has("disableNextChannelSwipe")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_NEXT_CHANNEL, p.optBoolean("disableNextChannelSwipe", true));
+                        if (p.has("exactTimestampsSeconds")) AuraConfig.setBoolean(AuraConfig.KEY_EXACT_TIMESTAMPS, p.optBoolean("exactTimestampsSeconds", false));
+                        if (p.has("disableTrendingStickers")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_TRENDING_STICKERS, p.optBoolean("disableTrendingStickers", true));
+                        if (p.has("skipUndoDelay")) AuraConfig.setBoolean(AuraConfig.KEY_SKIP_UNDO_DELAY, p.optBoolean("skipUndoDelay", false));
+                        if (p.has("translatorType")) AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_TYPE, p.optInt("translatorType", 0));
+                        if (p.has("translatorDoNotTranslate")) AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_DO_NOT_TRANSLATE, p.optString("translatorDoNotTranslate", "en"));
+                        if (p.has("preferIpv6")) AuraConfig.setBoolean(AuraConfig.KEY_PREFER_IPV6, p.optBoolean("preferIpv6", false));
+                        if (p.has("nameOrder")) AuraConfig.setInt(AuraConfig.KEY_NAME_ORDER, p.optInt("nameOrder", 1));
                     }
                 }
             }
@@ -1016,7 +1049,16 @@ public final class AuraFirebaseCloud {
     private static HttpResult httpJson(String method, String urlStr, String bearerToken, String jsonBody) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         try {
-            conn.setRequestMethod(method);
+            try {
+                conn.setRequestMethod(method);
+            } catch (java.net.ProtocolException pe) {
+                if ("PATCH".equalsIgnoreCase(method)) {
+                    conn.setRequestMethod("POST");
+                    conn.setRequestProperty("X-HTTP-Method-Override", "PATCH");
+                } else {
+                    throw pe;
+                }
+            }
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");

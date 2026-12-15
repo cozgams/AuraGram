@@ -7,6 +7,7 @@ import android.text.TextUtils;
 import org.telegram.messenger.ApplicationLoader;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Callable;
@@ -160,6 +161,7 @@ public final class AuraAiTeam {
                 active.add(k);
             }
         }
+        Collections.sort(active, (a, b) -> Integer.compare(a.priority, b.priority));
         // Prefer user's strongest non-avoided matching key first
         for (AuraAiKeyRouter.KeyEntry k : active) {
             if (isAvoided(k, avoidPipe)) continue;
@@ -260,7 +262,7 @@ public final class AuraAiTeam {
             Future<AuraAiKeyRouter.CompletionResult> archFut = TEAM_POOL.submit(archCall);
             Future<String> resFut = TEAM_POOL.submit(researchCall);
 
-            AuraAiKeyRouter.CompletionResult archRes = awaitFuture(archFut, 18_000L, cancelled);
+            AuraAiKeyRouter.CompletionResult archRes = awaitFuture(archFut, 30_000L, cancelled);
             String plan = "";
             String research = awaitFuture(resFut, 10_000L, cancelled);
             if (research == null) research = "";
@@ -292,7 +294,7 @@ public final class AuraAiTeam {
                     "You are the Specialist Builder on AuraGram's AI Team. Follow the Architect's plan and produce the complete, working result.\n"
                             + appContext
                             + (isBuildTask
-                            ? "CRITICAL: Output complete self-contained HTML/CSS/JS inside a fenced block formatted EXACTLY as:\n```html file=projects/" + activeWs + "/index.html\n<!doctype html>...\n```\nUse clean pure-light Telegram styling (white cards, #1E88E5 accent, zero emojis) and include window.Telegram?.WebApp?.ready()."
+                            ? "CRITICAL: Output complete self-contained HTML/CSS/JS inside a fenced block formatted EXACTLY as:\n```html file=projects/" + activeWs + "/index.html\n<!doctype html>...\n```\nAdapt cleanly to window.Telegram?.WebApp?.themeParams (clean light default: white cards, #1E88E5 accent, zero emojis) and include window.Telegram?.WebApp?.ready()."
                             : "Give a clear, thorough, plain-language final response.")));
             buildMsgs.add(new AuraAiKeyRouter.ChatMsg("user",
                     "User Goal: " + userTask
@@ -385,7 +387,7 @@ public final class AuraAiTeam {
                     recMsgs.add(new AuraAiKeyRouter.ChatMsg("system",
                             "Output ONLY a complete, mobile-friendly self-contained HTML5 Mini App formatted EXACTLY as:\n"
                                     + "```html file=" + targetRel + "\n<!doctype html>...\n```\n"
-                                    + "Use crisp light Telegram styling (#FFFFFF cards, #F5F7FA background, #1E88E5 accent, zero emojis) "
+                                    + "Adapt cleanly to window.Telegram?.WebApp?.themeParams (crisp light default: #FFFFFF cards, #F5F7FA background, #1E88E5 accent, zero emojis) "
                                     + "and include window.Telegram?.WebApp?.ready(). No prose outside the code block."));
                     recMsgs.add(new AuraAiKeyRouter.ChatMsg("user",
                             "User Goal: " + userTask + (TextUtils.isEmpty(plan) ? "" : ("\n\nArchitect Plan:\n" + plan))));

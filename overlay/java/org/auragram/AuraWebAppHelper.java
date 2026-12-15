@@ -21,6 +21,7 @@ import java.lang.ref.WeakReference;
 import java.net.URLDecoder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.WeakHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -116,7 +117,7 @@ public final class AuraWebAppHelper {
             + "      for(var i=0;i<vids.length;i++){"
             + "        var v=vids[i];"
             + "        if(v.__auraShouldPlay&&v.paused&&!v.ended&&v.readyState>=2){"
-            + "          try{origPlay.call(v).catch(function(){});}catch(e){}"
+            + "          try{var pr=origPlay.call(v);if(pr&&pr.catch)pr.catch(function(){});}catch(e){}"
             + "        }"
             + "      }"
             + "      if(window.Telegram&&window.Telegram.WebApp){window.Telegram.WebApp.isActive=true;}"
@@ -178,6 +179,8 @@ public final class AuraWebAppHelper {
             + "for(var i=0;i<els.length;i++){try{els[i].muted=false;els[i].volume=1;}catch(e){}}}catch(e){}})();";
 
     private static final List<WebAppEntry> RECENT = new ArrayList<>();
+    private static final WeakHashMap<WebView, String> URL_BY_WEBVIEW = new WeakHashMap<>();
+    private static final WeakHashMap<WebView, Boolean> OPEN_WEBVIEWS = new WeakHashMap<>();
     private static volatile String lastCapturedUrl = "";
     private static volatile WeakReference<WebView> activeWebViewRef = null;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -185,14 +188,24 @@ public final class AuraWebAppHelper {
     private AuraWebAppHelper() {
     }
 
-    public static void setActiveWebView(WebView wv) {
+    public static synchronized void setActiveWebView(WebView wv) {
         activeWebViewRef = wv != null ? new WeakReference<>(wv) : null;
+        if (wv != null) {
+            OPEN_WEBVIEWS.put(wv, Boolean.TRUE);
+        }
     }
 
-    public static void clearActiveWebView(WebView wv) {
+    public static synchronized void clearActiveWebView(WebView wv) {
         WeakReference<WebView> ref = activeWebViewRef;
         if (ref != null && (wv == null || ref.get() == wv)) {
             activeWebViewRef = null;
+        }
+        if (wv != null) {
+            OPEN_WEBVIEWS.remove(wv);
+            URL_BY_WEBVIEW.remove(wv);
+        } else {
+            OPEN_WEBVIEWS.clear();
+            URL_BY_WEBVIEW.clear();
         }
     }
 
@@ -202,13 +215,25 @@ public final class AuraWebAppHelper {
     }
 
     public static void applyMuteToActiveWebView(boolean mute) {
-        WeakReference<WebView> ref = activeWebViewRef;
-        WebView wv = ref != null ? ref.get() : null;
-        if (wv == null) return;
+        final String js = mute ? MUTE_AUDIO_JS : UNMUTE_AUDIO_JS;
+        final List<WebView> targets = new ArrayList<>();
+        synchronized (AuraWebAppHelper.class) {
+            for (WebView wv : OPEN_WEBVIEWS.keySet()) {
+                if (wv != null) targets.add(wv);
+            }
+            WeakReference<WebView> ref = activeWebViewRef;
+            WebView active = ref != null ? ref.get() : null;
+            if (active != null && !targets.contains(active)) {
+                targets.add(active);
+            }
+        }
+        if (targets.isEmpty()) return;
         MAIN.post(() -> {
-            try {
-                wv.evaluateJavascript(mute ? MUTE_AUDIO_JS : UNMUTE_AUDIO_JS, null);
-            } catch (Throwable ignore) {
+            for (WebView wv : targets) {
+                try {
+                    wv.evaluateJavascript(js, null);
+                } catch (Throwable ignore) {
+                }
             }
         });
     }
@@ -305,12 +330,35 @@ public final class AuraWebAppHelper {
     }
 
     public static synchronized void recordWebAppUrl(String botTitle, String url) {
+        recordWebAppUrl(null, botTitle, url);
+    }
+
+    public static synchronized void recordWebAppUrl(WebView wv, String botTitle, String url) {
         if (TextUtils.isEmpty(url)) return;
+        if (wv != null) {
+            URL_BY_WEBVIEW.put(wv, url);
+            OPEN_WEBVIEWS.put(wv, Boolean.TRUE);
+        }
         lastCapturedUrl = url;
         RECENT.add(0, new WebAppEntry(botTitle, url, System.currentTimeMillis()));
         while (RECENT.size() > 10) {
             RECENT.remove(RECENT.size() - 1);
         }
+    }
+
+    public static synchronized String getCapturedUrlForWebView(WebView wv) {
+        if (wv != null) {
+            String mapped = URL_BY_WEBVIEW.get(wv);
+            if (!TextUtils.isEmpty(mapped)) return mapped;
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                try {
+                    String live = wv.getUrl();
+                    if (!TextUtils.isEmpty(live)) return live;
+                } catch (Throwable ignore) {
+                }
+            }
+        }
+        return lastCapturedUrl != null ? lastCapturedUrl : "";
     }
 
     public static String getLastCapturedUrl() {
@@ -323,6 +371,7 @@ public final class AuraWebAppHelper {
 
     public static synchronized void clearRecentUrls() {
         RECENT.clear();
+        URL_BY_WEBVIEW.clear();
         lastCapturedUrl = "";
     }
 

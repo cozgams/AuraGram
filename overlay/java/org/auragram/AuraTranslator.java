@@ -329,6 +329,7 @@ public final class AuraTranslator {
     }
 
     private static String translateLingva(String text, String fromLng, String toLng) {
+        if (TextUtils.isEmpty(text) || text.length() > 1500) return null;
         String[] hosts = new String[]{"https://lingva.ml", "https://lingva.lunar.icu"};
         String sl = TextUtils.isEmpty(fromLng) ? "auto" : fromLng;
         for (String host : hosts) {
@@ -354,6 +355,7 @@ public final class AuraTranslator {
     }
 
     private static String translateSimply(String text, String fromLng, String toLng) {
+        if (TextUtils.isEmpty(text) || text.length() > 1500) return null;
         HttpURLConnection conn = null;
         try {
             String sl = TextUtils.isEmpty(fromLng) ? "auto" : fromLng;

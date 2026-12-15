@@ -209,33 +209,47 @@ public final class AuraVaultManager {
         return dir;
     }
 
-    public static synchronized List<AccountRecord> loadAccounts(Context ctx) {
-        List<AccountRecord> result = new ArrayList<>();
-        File indexFile = new File(getVaultRoot(ctx), INDEX_FILE_NAME);
-        if (!indexFile.exists()) {
-            return result;
+    private static List<AccountRecord> parseAccountsFile(File file) {
+        if (file == null || !file.exists() || file.length() <= 0) {
+            return null;
         }
         try {
-            String raw = readTextFile(indexFile);
-            if (!TextUtils.isEmpty(raw)) {
-                JSONObject root = new JSONObject(raw);
-                JSONArray arr = root.optJSONArray("accounts");
-                if (arr != null) {
-                    for (int i = 0; i < arr.length(); i++) {
-                        JSONObject item = arr.optJSONObject(i);
-                        if (item != null) {
-                            AccountRecord rec = AccountRecord.fromJson(item);
-                            if (!TextUtils.isEmpty(rec.id)) {
-                                result.add(rec);
-                            }
-                        }
+            String raw = readTextFile(file);
+            if (TextUtils.isEmpty(raw)) {
+                return null;
+            }
+            JSONObject root = new JSONObject(raw);
+            JSONArray arr = root.optJSONArray("accounts");
+            if (arr == null) {
+                return null;
+            }
+            List<AccountRecord> result = new ArrayList<>();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = arr.optJSONObject(i);
+                if (item != null) {
+                    AccountRecord rec = AccountRecord.fromJson(item);
+                    if (!TextUtils.isEmpty(rec.id)) {
+                        result.add(rec);
                     }
                 }
             }
+            return result;
         } catch (Exception e) {
             FileLog.e(e);
+            return null;
         }
-        return result;
+    }
+
+    public static synchronized List<AccountRecord> loadAccounts(Context ctx) {
+        File root = getVaultRoot(ctx);
+        File indexFile = new File(root, INDEX_FILE_NAME);
+        List<AccountRecord> parsed = parseAccountsFile(indexFile);
+        if (parsed != null) {
+            return parsed;
+        }
+        File bakFile = new File(root, INDEX_FILE_NAME + ".bak");
+        List<AccountRecord> recovered = parseAccountsFile(bakFile);
+        return recovered != null ? recovered : new ArrayList<>();
     }
 
     public static synchronized void saveAccounts(Context ctx, List<AccountRecord> accounts) {
@@ -247,13 +261,22 @@ public final class AuraVaultManager {
                 arr.put(r.toJson());
             }
             root.put("accounts", arr);
-            File indexFile = new File(getVaultRoot(ctx), INDEX_FILE_NAME);
-            File tmp = new File(getVaultRoot(ctx), INDEX_FILE_NAME + ".tmp");
+            File vRoot = getVaultRoot(ctx);
+            File indexFile = new File(vRoot, INDEX_FILE_NAME);
+            File bakFile = new File(vRoot, INDEX_FILE_NAME + ".bak");
+            File tmp = new File(vRoot, INDEX_FILE_NAME + ".tmp");
             writeTextFile(tmp, root.toString(2));
-            if (indexFile.exists()) {
-                indexFile.delete();
+            if (indexFile.exists() && indexFile.length() > 0) {
+                try {
+                    copyRecursive(indexFile, bakFile);
+                } catch (Throwable ignore) {
+                }
             }
-            tmp.renameTo(indexFile);
+            if (!tmp.renameTo(indexFile)) {
+                if (copyRecursive(tmp, indexFile)) {
+                    tmp.delete();
+                }
+            }
         } catch (Exception e) {
             FileLog.e(e);
         }
@@ -320,14 +343,15 @@ public final class AuraVaultManager {
                         existing.phone = phone;
                         changed = true;
                     }
-                    if (slot == UserConfig.selectedAccount) {
-                        existing.lastUsedMs = System.currentTimeMillis();
+                    long now = System.currentTimeMillis();
+                    if (slot == UserConfig.selectedAccount && (now - existing.lastUsedMs > 60_000L || existing.lastUsedMs <= 0)) {
+                        existing.lastUsedMs = now;
                         changed = true;
                     }
                     int liveUnread = getActiveSlotUnreadCount(slot);
                     if (existing.lastUnreadCount != liveUnread || existing.lastUnreadMs <= 0) {
                         existing.lastUnreadCount = liveUnread;
-                        existing.lastUnreadMs = System.currentTimeMillis();
+                        existing.lastUnreadMs = now;
                         changed = true;
                     }
                     if (!"OK".equals(existing.lastHealthNote)) {
@@ -364,7 +388,7 @@ public final class AuraVaultManager {
         }
     }
 
-    private static AccountRecord findByUserIdOrSlot(List<AccountRecord> accounts, long uid, int slot) {
+    private static AccountRecord findByUserId(List<AccountRecord> accounts, long uid) {
         if (uid > 0) {
             for (AccountRecord r : accounts) {
                 if (r.userId == uid) {
@@ -372,9 +396,19 @@ public final class AuraVaultManager {
                 }
             }
         }
-        for (AccountRecord r : accounts) {
-            if (r.activeSlot == slot) {
-                return r;
+        return null;
+    }
+
+    private static AccountRecord findByUserIdOrSlot(List<AccountRecord> accounts, long uid, int slot) {
+        AccountRecord byUid = findByUserId(accounts, uid);
+        if (byUid != null) {
+            return byUid;
+        }
+        if (slot >= 0) {
+            for (AccountRecord r : accounts) {
+                if (r.activeSlot == slot) {
+                    return r;
+                }
             }
         }
         return null;
@@ -607,6 +641,9 @@ public final class AuraVaultManager {
         }
         if (candidate == null) {
             for (AccountRecord r : accounts) {
+                if (!TextUtils.isEmpty(groupFilter) && !"All".equalsIgnoreCase(groupFilter)) {
+                    if (!groupFilter.equalsIgnoreCase(r.group)) continue;
+                }
                 if (!dayKey.equals(r.dailyDoneKey)) return r;
             }
         }
@@ -616,13 +653,17 @@ public final class AuraVaultManager {
     public static synchronized void moveAccountOrder(Context ctx, String vaultId, boolean moveUp) {
         if (ctx == null || TextUtils.isEmpty(vaultId)) return;
         List<AccountRecord> accounts = loadAccounts(ctx);
-        int idx = -1;
         for (int i = 0; i < accounts.size(); i++) {
-            if (accounts.get(i).sortOrder == 0) {
+            if (accounts.get(i).sortOrder <= 0) {
                 accounts.get(i).sortOrder = i + 1;
             }
+        }
+        Collections.sort(accounts, (a, b) -> Integer.compare(a.sortOrder, b.sortOrder));
+        int idx = -1;
+        for (int i = 0; i < accounts.size(); i++) {
             if (vaultId.equals(accounts.get(i).id)) {
                 idx = i;
+                break;
             }
         }
         if (idx < 0) return;
@@ -672,19 +713,50 @@ public final class AuraVaultManager {
         }
         for (List<AccountRecord> dupList : byUid.values()) {
             if (dupList.size() > 1) {
+                AccountRecord keeper = pickBestDuplicateToKeep(ctx, dupList);
                 for (AccountRecord r : dupList) {
-                    if (r.activeSlot < 0) flagged.add(r.id);
+                    if (r != keeper && r.activeSlot < 0) flagged.add(r.id);
                 }
             }
         }
         for (List<AccountRecord> dupList : byPhone.values()) {
             if (dupList.size() > 1) {
+                AccountRecord keeper = pickBestDuplicateToKeep(ctx, dupList);
                 for (AccountRecord r : dupList) {
-                    if (r.activeSlot < 0) flagged.add(r.id);
+                    if (r != keeper && r.activeSlot < 0) flagged.add(r.id);
                 }
             }
         }
         return flagged;
+    }
+
+    private static AccountRecord pickBestDuplicateToKeep(Context ctx, List<AccountRecord> dupList) {
+        AccountRecord best = dupList.get(0);
+        for (int i = 1; i < dupList.size(); i++) {
+            AccountRecord cand = dupList.get(i);
+            if (isBetterDuplicateCandidate(ctx, cand, best)) {
+                best = cand;
+            }
+        }
+        return best;
+    }
+
+    private static boolean isBetterDuplicateCandidate(Context ctx, AccountRecord cand, AccountRecord cur) {
+        boolean candActive = cand.activeSlot >= 0;
+        boolean curActive = cur.activeSlot >= 0;
+        if (candActive != curActive) return candActive;
+
+        File cf = new File(getProfileDir(ctx, cand.id), "files");
+        String[] cfl = cf.list();
+        boolean candHasFiles = candActive || (cfl != null && cfl.length > 0);
+        File kf = new File(getProfileDir(ctx, cur.id), "files");
+        String[] kfl = kf.list();
+        boolean curHasFiles = curActive || (kfl != null && kfl.length > 0);
+        if (candHasFiles != curHasFiles) return candHasFiles;
+
+        if (cand.lastUsedMs != cur.lastUsedMs) return cand.lastUsedMs > cur.lastUsedMs;
+        if (cand.switchCount != cur.switchCount) return cand.switchCount > cur.switchCount;
+        return false;
     }
 
     public static synchronized int cleanGhostAccounts(Context ctx) {
@@ -898,8 +970,11 @@ public final class AuraVaultManager {
         File f = new File(getVaultRoot(ctx), PENDING_SWAP_FILE_NAME);
         File tmp = new File(getVaultRoot(ctx), PENDING_SWAP_FILE_NAME + ".tmp");
         writeTextFile(tmp, req.toString());
-        if (f.exists()) f.delete();
-        tmp.renameTo(f);
+        if (!tmp.renameTo(f)) {
+            if (copyRecursive(tmp, f)) {
+                tmp.delete();
+            }
+        }
     }
 
     /**
@@ -1559,9 +1634,9 @@ public final class AuraVaultManager {
                         JSONObject item = arr.optJSONObject(i);
                         if (item == null) continue;
                         AccountRecord rec = AccountRecord.fromJson(item);
-                        if (TextUtils.isEmpty(rec.id)) continue;
+                        if (TextUtils.isEmpty(rec.id) || !rec.id.matches("^[a-zA-Z0-9_-]{1,64}$")) continue;
                         if (findById(current, rec.id) != null) continue;
-                        if (rec.userId > 0 && findByUserIdOrSlot(current, rec.userId, -1) != null) continue;
+                        if (rec.userId > 0 && findByUserId(current, rec.userId) != null) continue;
                         File srcProfile = new File(new File(tmpDir, PROFILES_DIR_NAME), rec.id);
                         if (!srcProfile.exists()) continue;
                         rec.activeSlot = -1; // Always import safely as sleeping (0 MB RAM)

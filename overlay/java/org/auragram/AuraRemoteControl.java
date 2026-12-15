@@ -399,8 +399,11 @@ public final class AuraRemoteControl {
                 return;
             }
 
-            String expected = "Bearer " + getOrCreateToken(ctx);
-            if (!expected.equals(authHeader)) {
+            String expectedTok = getOrCreateToken(ctx);
+            boolean authOk = authHeader.length() > 7
+                    && authHeader.substring(0, 7).equalsIgnoreCase("Bearer ")
+                    && expectedTok.equals(authHeader.substring(7).trim());
+            if (!authOk) {
                 writeHttp(out, 401, "{\"error\":\"Unauthorized\"}");
                 return;
             }
@@ -418,8 +421,17 @@ public final class AuraRemoteControl {
             }
 
             if (path.startsWith("/mcp") && "POST".equalsIgnoreCase(method)) {
-                String respJson = handleLocalMcpRpc(ctx, bodyStr);
-                writeHttp(out, 200, respJson);
+                try {
+                    String respJson = handleLocalMcpRpc(ctx, bodyStr);
+                    writeHttp(out, 200, respJson);
+                } catch (Throwable rpcErr) {
+                    String errJson = new JSONObject()
+                            .put("jsonrpc", "2.0")
+                            .put("id", JSONObject.NULL)
+                            .put("error", new JSONObject().put("code", -32700).put("message", "Invalid JSON-RPC request"))
+                            .toString();
+                    writeHttp(out, 400, errJson);
+                }
             } else {
                 writeHttp(out, 404, "{\"error\":\"Not found\"}");
             }
@@ -438,11 +450,14 @@ public final class AuraRemoteControl {
             JSONObject res = new JSONObject()
                     .put("protocolVersion", "2025-03-26")
                     .put("capabilities", new JSONObject().put("tools", new JSONObject()))
-                    .put("serverInfo", new JSONObject().put("name", "auragram-local-mcp").put("version", "26.0.0"));
+                    .put("serverInfo", new JSONObject().put("name", "auragram-local-mcp").put("version", "27.0.0"));
             return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", res).toString();
         }
         if ("notifications/initialized".equals(method)) {
             return "{\"jsonrpc\":\"2.0\",\"result\":{}}";
+        }
+        if ("ping".equals(method)) {
+            return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", new JSONObject()).toString();
         }
         if ("tools/list".equals(method)) {
             return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", new JSONObject().put("tools", buildLocalToolsSchema())).toString();
@@ -547,7 +562,7 @@ public final class AuraRemoteControl {
 
     private static void writeHttp(OutputStream out, int code, String body) throws Exception {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        String statusText = code == 200 ? "OK" : (code == 204 ? "No Content" : (code == 401 ? "Unauthorized" : "Error"));
+        String statusText = code == 200 ? "OK" : (code == 204 ? "No Content" : (code == 400 ? "Bad Request" : (code == 401 ? "Unauthorized" : "Error")));
         String hdr = "HTTP/1.1 " + code + " " + statusText + "\r\n"
                 + "Content-Type: application/json; charset=utf-8\r\n"
                 + "Access-Control-Allow-Origin: *\r\n"

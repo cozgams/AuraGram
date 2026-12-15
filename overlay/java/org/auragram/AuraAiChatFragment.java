@@ -174,12 +174,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 } else if (id == MENU_SESSIONS) {
                     showSessionsDialog(context);
                 } else if (id == MENU_NEW_CHAT) {
-                    if (isRunning && activeCancelToken != null) activeCancelToken.set(true);
-                    isRunning = false;
-                    if (statusStrip != null) statusStrip.setVisibility(View.GONE);
+                    cancelActiveTurnIfAny(context);
                     sessionId = AuraAiAgent.createNewSession(context);
                     reloadSession(context);
-                    updateSendButtonState();
                     Toast.makeText(context, "New chat started", Toast.LENGTH_SHORT).show();
                 } else if (id == MENU_STORE) {
                     openSubFragment(new AuraAiStoreActivity());
@@ -515,13 +512,20 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         sendBtn.setBackground(bg);
     }
 
+    private void cancelActiveTurnIfAny(Context ctx) {
+        activeTurnId++;
+        if (activeCancelToken != null) {
+            activeCancelToken.set(true);
+            activeCancelToken = null;
+        }
+        isRunning = false;
+        if (statusStrip != null) statusStrip.setVisibility(View.GONE);
+        updateSendButtonState();
+    }
+
     private void onSendOrStopClicked(Context ctx) {
         if (isRunning) {
-            activeTurnId++;
-            if (activeCancelToken != null) activeCancelToken.set(true);
-            activeCancelToken = null;
-            isRunning = false;
-            if (statusStrip != null) statusStrip.setVisibility(View.GONE);
+            cancelActiveTurnIfAny(ctx);
             if (!messages.isEmpty()) {
                 AuraAiAgent.UiMessage last = messages.get(messages.size() - 1);
                 if ("assistant".equals(last.role)) {
@@ -533,7 +537,6 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     if (adapter != null) adapter.notifyDataSetChanged();
                 }
             }
-            updateSendButtonState();
             return;
         }
         String text = inputBox != null ? inputBox.getText().toString().trim() : "";
@@ -552,6 +555,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     }
 
     private void sendUserPrompt(Context ctx, String text, String imgB64, String imgMime) {
+        if (isRunning) {
+            cancelActiveTurnIfAny(ctx);
+        }
         AuraAiAgent.UiMessage userMsg = new AuraAiAgent.UiMessage();
         userMsg.role = "user";
         userMsg.text = text;
@@ -576,6 +582,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         statusStrip.setVisibility(View.VISIBLE);
 
         final String turnSessionId = sessionId;
+        final String turnWorkspace = AuraAiWorkspace.getActiveWorkspace(ctx);
         final long thisTurnId = ++activeTurnId;
         lastStreamUiMs = 0L;
         activeCancelToken = AuraAiAgent.runTurnAsync(ctx, UserConfig.selectedAccount, turnSessionId, text, imgB64, imgMime, new AuraAiAgent.RunCallback() {
@@ -604,16 +611,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
             @Override
             public void onFinished(AuraAiAgent.UiMessage reply) {
-                if (thisTurnId != activeTurnId) {
-                    if (!turnSessionId.equals(sessionId) && reply != null && !"Stopped.".equals(reply.text)) {
-                        List<AuraAiAgent.UiMessage> bgList = AuraAiAgent.loadMessages(ctx, turnSessionId);
-                        if (!bgList.isEmpty() && "assistant".equals(bgList.get(bgList.size() - 1).role) && "...".equals(bgList.get(bgList.size() - 1).text)) {
-                            bgList.set(bgList.size() - 1, reply);
-                        } else {
-                            bgList.add(reply);
-                        }
-                        AuraAiAgent.saveMessages(ctx, turnSessionId, bgList);
-                    }
+                if (thisTurnId != activeTurnId || !turnSessionId.equals(sessionId)
+                        || !turnWorkspace.equals(AuraAiWorkspace.getActiveWorkspace(ctx))) {
                     return;
                 }
                 isRunning = false;
@@ -679,6 +678,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             if (which == workspaces.size()) {
                 promptCreateWorkspace(ctx);
             } else {
+                cancelActiveTurnIfAny(ctx);
                 AuraAiWorkspace.setActiveWorkspace(ctx, workspaces.get(which));
                 sessionId = AuraAiAgent.getActiveSessionId(ctx);
                 refreshTopBarState(ctx);
@@ -696,6 +696,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         b.setPositiveButton("Create", (d, w) -> {
             String name = et.getText().toString().trim();
             if (!name.isEmpty()) {
+                cancelActiveTurnIfAny(ctx);
                 AuraAiWorkspace.setActiveWorkspace(ctx, name);
                 sessionId = AuraAiAgent.getActiveSessionId(ctx);
                 refreshTopBarState(ctx);
@@ -741,18 +742,21 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         b.setTitle("Sessions (" + AuraAiWorkspace.getActiveWorkspace(ctx) + " · ~" + estTok + " tok)");
         b.setItems(items, (d, which) -> {
             if (which < sessions.size()) {
+                cancelActiveTurnIfAny(ctx);
                 sessionId = sessions.get(which).id;
                 AuraAiAgent.switchSession(ctx, sessionId);
                 reloadSession(ctx);
             } else if (which == sessions.size()) {
                 sendUserPrompt(ctx, "/compact", null, null);
             } else if (which == sessions.size() + 1) {
+                cancelActiveTurnIfAny(ctx);
                 sessionId = AuraAiAgent.forkSession(ctx, sessionId);
                 reloadSession(ctx);
                 Toast.makeText(ctx, "Forked chat into a new session branch", Toast.LENGTH_SHORT).show();
             } else if (which == sessions.size() + 2) {
                 exportChatMarkdown(ctx);
             } else {
+                cancelActiveTurnIfAny(ctx);
                 AuraAiAgent.clearSession(ctx, sessionId);
                 reloadSession(ctx);
             }
@@ -887,14 +891,34 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             String mime = ctx.getContentResolver().getType(uri);
             final Context appCtx = ctx.getApplicationContext();
             ATTACH_EXEC.execute(() -> {
-                try (InputStream is = appCtx.getContentResolver().openInputStream(uri)) {
-                    if (is == null) return;
+                try {
                     if (mime != null && mime.startsWith("image/")) {
-                        Bitmap bmp = BitmapFactory.decodeStream(is);
+                        BitmapFactory.Options bounds = new BitmapFactory.Options();
+                        bounds.inJustDecodeBounds = true;
+                        try (InputStream isBounds = appCtx.getContentResolver().openInputStream(uri)) {
+                            if (isBounds == null) return;
+                            BitmapFactory.decodeStream(isBounds, null, bounds);
+                        }
+                        int origW = bounds.outWidth;
+                        int origH = bounds.outHeight;
+                        int max = 1024;
+                        int sample = 1;
+                        if (origW > 0 && origH > 0) {
+                            while ((origW / sample) > max || (origH / sample) > max) {
+                                sample *= 2;
+                            }
+                        }
+                        Bitmap bmp;
+                        try (InputStream isDecode = appCtx.getContentResolver().openInputStream(uri)) {
+                            if (isDecode == null) return;
+                            BitmapFactory.Options opts = new BitmapFactory.Options();
+                            opts.inSampleSize = sample;
+                            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+                            bmp = BitmapFactory.decodeStream(isDecode, null, opts);
+                        }
                         if (bmp != null) {
-                            final int origW = bmp.getWidth();
-                            final int origH = bmp.getHeight();
-                            int max = 1024;
+                            final int reportW = origW > 0 ? origW : bmp.getWidth();
+                            final int reportH = origH > 0 ? origH : bmp.getHeight();
                             Bitmap scaled = bmp;
                             if (bmp.getWidth() > max || bmp.getHeight() > max) {
                                 float scale = Math.min((float) max / bmp.getWidth(), (float) max / bmp.getHeight());
@@ -910,31 +934,34 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                                 pendingImageBase64 = b64;
                                 pendingImageMime = "image/jpeg";
                                 pendingFileText = null;
-                                pendingAttachLabel = "Image (" + origW + "x" + origH + ")";
+                                pendingAttachLabel = "Image (" + reportW + "x" + reportH + ")";
                                 attachChip.setText(pendingAttachLabel + " · Tap to remove");
                                 attachChip.setVisibility(View.VISIBLE);
                                 updateSendButtonState();
                             });
                         }
                     } else {
-                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                        byte[] buf = new byte[4096];
-                        int n, total = 0;
-                        while ((n = is.read(buf)) > 0 && total < 32768) {
-                            bos.write(buf, 0, n);
-                            total += n;
+                        try (InputStream is = appCtx.getContentResolver().openInputStream(uri)) {
+                            if (is == null) return;
+                            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                            byte[] buf = new byte[4096];
+                            int n, total = 0;
+                            while ((n = is.read(buf)) > 0 && total < 32768) {
+                                bos.write(buf, 0, n);
+                                total += n;
+                            }
+                            String content = bos.toString("UTF-8");
+                            String name = uri.getLastPathSegment() != null ? uri.getLastPathSegment() : "file.txt";
+                            AndroidUtilities.runOnUIThread(() -> {
+                                if (getParentActivity() == null || attachChip == null) return;
+                                pendingFileText = content;
+                                pendingImageBase64 = null;
+                                pendingAttachLabel = name;
+                                attachChip.setText("File attached: " + name + " · Tap to remove");
+                                attachChip.setVisibility(View.VISIBLE);
+                                updateSendButtonState();
+                            });
                         }
-                        String content = bos.toString("UTF-8");
-                        String name = uri.getLastPathSegment() != null ? uri.getLastPathSegment() : "file.txt";
-                        AndroidUtilities.runOnUIThread(() -> {
-                            if (getParentActivity() == null || attachChip == null) return;
-                            pendingFileText = content;
-                            pendingImageBase64 = null;
-                            pendingAttachLabel = name;
-                            attachChip.setText("File attached: " + name + " · Tap to remove");
-                            attachChip.setVisibility(View.VISIBLE);
-                            updateSendButtonState();
-                        });
                     }
                 } catch (Throwable e) {
                     AndroidUtilities.runOnUIThread(() -> {
@@ -1276,14 +1303,20 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     }
                     String actJson = msg.pendingActionJson;
                     msg.pendingActionJson = "";
-                    AuraAiAgent.saveMessages(ctx, sessionId, messages);
+                    final String confirmedSessionId = sessionId;
+                    final String confirmedWorkspace = AuraAiWorkspace.getActiveWorkspace(ctx);
+                    AuraAiAgent.saveMessages(ctx, confirmedSessionId, messages);
                     notifyItemChanged(pos);
                     AuraAiAgent.executeConfirmedActionAsync(ctx, UserConfig.selectedAccount, actJson, new AuraAiAgent.RunCallback() {
                         @Override public void onStatus(String status) {}
                         @Override public void onStreamText(String partialText) {}
                         @Override public void onFinished(AuraAiAgent.UiMessage res) {
+                            if (!confirmedSessionId.equals(sessionId)
+                                    || !confirmedWorkspace.equals(AuraAiWorkspace.getActiveWorkspace(ctx))) {
+                                return;
+                            }
                             messages.add(res);
-                            AuraAiAgent.saveMessages(ctx, sessionId, messages);
+                            AuraAiAgent.saveMessages(ctx, confirmedSessionId, messages);
                             if (getParentActivity() == null) return;
                             notifyDataSetChanged();
                             scrollToBottom();

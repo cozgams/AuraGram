@@ -379,6 +379,13 @@ public final class AuraAiKeyRouter {
                 if (!TextUtils.isEmpty(apiKey)) {
                     conn2.setRequestProperty("Authorization", "Bearer " + apiKey);
                 }
+                if ("github".equals(providerId) || altUrl.contains("models.github.ai")) {
+                    conn2.setRequestProperty("Accept", "application/vnd.github+json");
+                    conn2.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+                } else if ("openrouter".equals(providerId)) {
+                    conn2.setRequestProperty("HTTP-Referer", "https://github.com/cozgams/AuraGram");
+                    conn2.setRequestProperty("X-Title", "AuraGram AI");
+                }
                 int altCode = conn2.getResponseCode();
                 String altRaw = readAllLimited(altCode >= 200 && altCode < 300 ? conn2.getInputStream() : conn2.getErrorStream(), 3_500_000);
                 if (altCode >= 200 && altCode < 300) {
@@ -602,6 +609,9 @@ public final class AuraAiKeyRouter {
                 list.remove(i);
             }
         }
+        for (int i = 0; i < list.size(); i++) {
+            list.get(i).priority = i + 1;
+        }
         saveKeys(ctx, list);
     }
 
@@ -619,6 +629,9 @@ public final class AuraAiKeyRouter {
         int target = idx + delta;
         if (target < 0 || target >= list.size()) return false;
         Collections.swap(list, idx, target);
+        for (int i = 0; i < list.size(); i++) {
+            list.get(i).priority = i + 1;
+        }
         saveKeys(ctx, list);
         return true;
     }
@@ -693,7 +706,7 @@ public final class AuraAiKeyRouter {
         KeyEntry first = null;
         for (KeyEntry e : keys) {
             if (e.enabled && (!TextUtils.isEmpty(e.apiKey) || isKeylessAllowed(e.providerId, e.baseUrl))) {
-                if (first == null) first = e;
+                if (first == null || e.priority < first.priority) first = e;
                 enabled++;
             }
         }
@@ -1132,6 +1145,7 @@ public final class AuraAiKeyRouter {
 
             if (stream && streamListener != null) {
                 StringBuilder full = new StringBuilder();
+                StringBuilder thoughtFallback = new StringBuilder();
                 try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = br.readLine()) != null) {
@@ -1141,12 +1155,17 @@ public final class AuraAiKeyRouter {
                         if (jsonStr.isEmpty() || "[DONE]".equals(jsonStr)) continue;
                         try {
                             JSONObject chunkObj = new JSONObject(jsonStr);
-                            String delta = extractGeminiText(chunkObj, false);
-                            if (!TextUtils.isEmpty(delta)) {
+                            StringBuilder chunkVis = new StringBuilder();
+                            StringBuilder chunkThought = new StringBuilder();
+                            extractGeminiParts(chunkObj, chunkVis, chunkThought);
+                            if (chunkVis.length() > 0) {
+                                String delta = chunkVis.toString();
                                 full.append(delta);
                                 final String d = delta;
                                 final String acc = full.toString();
                                 MAIN.post(() -> streamListener.onDelta(d, acc));
+                            } else if (chunkThought.length() > 0) {
+                                thoughtFallback.append(chunkThought);
                             }
                         } catch (Throwable ignore) {
                         }
@@ -1156,6 +1175,9 @@ public final class AuraAiKeyRouter {
                     return new CallOutcome(false, 0, full.toString().trim(), "Cancelled by user.");
                 }
                 String res = full.toString().trim();
+                if (res.isEmpty() && thoughtFallback.length() > 0) {
+                    res = thoughtFallback.toString().trim();
+                }
                 if (res.isEmpty()) {
                     return new CallOutcome(false, code, "", "Empty response from Gemini");
                 }
@@ -1173,9 +1195,7 @@ public final class AuraAiKeyRouter {
         }
     }
 
-    private static String extractGeminiText(JSONObject root, boolean allowThoughtFallback) {
-        StringBuilder sb = new StringBuilder();
-        StringBuilder thoughtBuf = new StringBuilder();
+    private static void extractGeminiParts(JSONObject root, StringBuilder visibleOut, StringBuilder thoughtOut) {
         JSONArray cands = root.optJSONArray("candidates");
         if (cands != null && cands.length() > 0) {
             JSONObject first = cands.optJSONObject(0);
@@ -1189,14 +1209,20 @@ public final class AuraAiKeyRouter {
                         String t = part.optString("text", "");
                         if (t.isEmpty()) continue;
                         if (part.optBoolean("thought", false)) {
-                            thoughtBuf.append(t);
+                            thoughtOut.append(t);
                         } else {
-                            sb.append(t);
+                            visibleOut.append(t);
                         }
                     }
                 }
             }
         }
+    }
+
+    private static String extractGeminiText(JSONObject root, boolean allowThoughtFallback) {
+        StringBuilder sb = new StringBuilder();
+        StringBuilder thoughtBuf = new StringBuilder();
+        extractGeminiParts(root, sb, thoughtBuf);
         if (sb.length() > 0) return sb.toString();
         return allowThoughtFallback ? thoughtBuf.toString() : "";
     }
@@ -1286,6 +1312,11 @@ public final class AuraAiKeyRouter {
                                             if (!rc.isEmpty()) {
                                                 reasoningFallback.append(rc);
                                             }
+                                        } else if (!delta.isNull("reasoning")) {
+                                            String rc = delta.optString("reasoning", "");
+                                            if (!rc.isEmpty()) {
+                                                reasoningFallback.append(rc);
+                                            }
                                         }
                                     }
                                 }
@@ -1343,6 +1374,9 @@ public final class AuraAiKeyRouter {
                     }
                     if (!msg.isNull("reasoning_content")) {
                         String r = msg.optString("reasoning_content", "");
+                        if (!TextUtils.isEmpty(r)) return r;
+                    } else if (!msg.isNull("reasoning")) {
+                        String r = msg.optString("reasoning", "");
                         if (!TextUtils.isEmpty(r)) return r;
                     }
                 }

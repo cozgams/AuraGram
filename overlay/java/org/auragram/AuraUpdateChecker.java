@@ -321,7 +321,11 @@ public final class AuraUpdateChecker {
     }
 
     public static void launchApkInstaller(Activity activity, File apkFile) {
-        if (activity == null || apkFile == null || !apkFile.exists()) return;
+        if (activity == null || activity.isFinishing()
+                || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())
+                || apkFile == null || !apkFile.exists()) {
+            return;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.getPackageManager().canRequestPackageInstalls()) {
             AlertDialog.Builder perm = new AlertDialog.Builder(activity);
             perm.setTitle("Allow App Installs");

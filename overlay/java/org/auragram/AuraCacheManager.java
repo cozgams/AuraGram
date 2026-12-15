@@ -170,9 +170,14 @@ public final class AuraCacheManager {
      */
     private static boolean isProtectedPath(File f) {
         if (f == null) return false;
-        String p = f.getAbsolutePath();
-        return p.contains("aura_workspace") || p.contains("auragram_ai")
-                || p.contains("auragram_mcp") || p.contains("auragram_vault");
+        String p = f.getAbsolutePath().replace('\\', '/');
+        if (p.contains("aura_workspace") || p.contains("auragram_ai") || p.contains("auragram_mcp")) {
+            return true;
+        }
+        if (p.contains("auragram_vault")) {
+            return !(p.contains("/auragram_vault/profiles/") && (p.endsWith("/cache") || p.contains("/cache/")));
+        }
+        return false;
     }
 
     public static long getWebViewCacheBytes(Context ctx) {
@@ -249,8 +254,26 @@ public final class AuraCacheManager {
 
     public static long getTotalManagedCacheBytes(Context ctx) {
         long total = getWebViewCacheBytes(ctx);
+        java.util.Set<String> seen = new java.util.HashSet<>();
         for (AuraVaultManager.AccountRecord rec : AuraVaultManager.loadAccounts(ctx)) {
-            total += getAccountCacheBytes(ctx, rec);
+            File d = getAccountCacheDir(ctx, rec);
+            if (d != null) {
+                try {
+                    if (seen.add(d.getCanonicalPath())) total += getDirectorySize(d);
+                } catch (Throwable ignore) {
+                    if (seen.add(d.getAbsolutePath())) total += getDirectorySize(d);
+                }
+            }
+        }
+        for (int s = 0; s < UserConfig.MAX_ACCOUNT_COUNT; s++) {
+            File d = getSlotCacheRoot(ctx, s);
+            if (d != null && d.exists()) {
+                try {
+                    if (seen.add(d.getCanonicalPath())) total += getDirectorySize(d);
+                } catch (Throwable ignore) {
+                    if (seen.add(d.getAbsolutePath())) total += getDirectorySize(d);
+                }
+            }
         }
         return total;
     }

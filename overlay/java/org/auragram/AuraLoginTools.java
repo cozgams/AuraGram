@@ -457,13 +457,20 @@ public final class AuraLoginTools {
             final String pw = pwEt.getText().toString();
             Toast.makeText(act, "Verifying 2FA password...", Toast.LENGTH_SHORT).show();
             EXEC.execute(() -> {
-                String res = AuraRemoteLogin.submit2faPassword(act.getApplicationContext(), pw, currentAccount);
+                java.util.concurrent.atomic.AtomicReference<String> errRef = new java.util.concurrent.atomic.AtomicReference<>("");
+                TLRPC.TL_auth_authorization auth = AuraRemoteLogin.check2faPasswordSync(currentAccount, pw, errRef);
+                if (auth != null && authCallback == null) {
+                    AuraRemoteLogin.finalizeAuthorization(act.getApplicationContext(), currentAccount, auth);
+                }
                 MAIN.post(() -> {
                     if (act.isFinishing()) return;
-                    if (res.startsWith("ERROR:") || res.startsWith("TELEGRAM_ERROR")) {
-                        showErrorDialog(fragment, act, "2FA Failed", res);
+                    if (auth != null) {
+                        if (authCallback != null) {
+                            authCallback.onAuthSuccess(auth);
+                        }
                     } else {
-                        Toast.makeText(act, res, Toast.LENGTH_LONG).show();
+                        String err = errRef.get();
+                        showErrorDialog(fragment, act, "2FA Failed", !TextUtils.isEmpty(err) ? err : "2FA verification failed");
                     }
                 });
             });

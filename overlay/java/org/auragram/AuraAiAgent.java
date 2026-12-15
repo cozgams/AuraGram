@@ -150,7 +150,7 @@ public final class AuraAiAgent {
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
     private static final ExecutorService LOOP_EXEC = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final Pattern TOOL_PATTERN = Pattern.compile("<tool_call>\\s*(\\{.*?\\})\\s*</tool_call>", Pattern.DOTALL);
+    private static final Pattern TOOL_PATTERN = Pattern.compile("<tool_call>\\s*(?:```(?:json)?\\s*)?(\\{.*?\\})(?:\\s*```)?\\s*</tool_call>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
     private static final Pattern FILE_MENTION_PATTERN = Pattern.compile("@([a-zA-Z0-9_./-]+\\.[a-zA-Z0-9]{1,8})");
     public static final int AUTO_COMPRESS_TOKEN_THRESHOLD = 9000;
 
@@ -1028,7 +1028,7 @@ public final class AuraAiAgent {
                 case "aura_vault_prepare_new_slot":
                     return new ToolOutcome(AuraRemoteLogin.prepareNewSlot(ctx, args.optString("label", ""), args.optString("group", AuraVaultManager.DEFAULT_GROUP), args.optInt("targetSlot", -1)), "", "");
                 case "aura_vault_note":
-                    return new ToolOutcome(toolVaultNote(ctx, args.optString("accountId", ""), args.optString("note", ""), args.optString("group", args.optString("tag", ""))), "", "");
+                    return new ToolOutcome(toolVaultNote(ctx, args.optString("accountId", ""), args.has("note") ? args.optString("note", "") : null, args.optString("group", args.optString("tag", ""))), "", "");
                 case "aura_vault_health":
                     return new ToolOutcome(AuraVaultMonitor.buildHealthReport(ctx), "", "");
                 case "aura_vault_mark_done":
@@ -1133,7 +1133,7 @@ public final class AuraAiAgent {
                 case "loop_create": {
                     List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
                     AuraAiWorkspace.LoopTask t = new AuraAiWorkspace.LoopTask();
-                    t.id = "loop_" + (loops.size() + 1);
+                    t.id = "loop_" + System.currentTimeMillis();
                     t.prompt = args.optString("prompt", "");
                     t.intervalMinutes = Math.max(5, args.optInt("intervalMinutes", 60));
                     loops.add(t);
@@ -1339,15 +1339,31 @@ public final class AuraAiAgent {
     private static String toolSendMessage(Context ctx, int account, long dialogId, String text) {
         if (dialogId == 0 || TextUtils.isEmpty(text)) return "Missing dialogId or message text.";
         if (isProtectedDialog(ctx, dialogId)) return "Blocked by Secret/Login-Code protection in AI Settings.";
+        UserConfig uc = UserConfig.getInstance(account);
+        if (uc == null || !uc.isClientActivated()) {
+            return "ERROR: Active account slot " + account + " is not logged in.";
+        }
+        AtomicReference<String> errRef = new AtomicReference<>("");
         CountDownLatch latch = new CountDownLatch(1);
         MAIN.post(() -> {
             try {
                 SendMessagesHelper.getInstance(account).sendMessage(SendMessagesHelper.SendMessageParams.of(text, dialogId));
+            } catch (Throwable e) {
+                errRef.set(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
             } finally {
                 latch.countDown();
             }
         });
-        try { latch.await(4, TimeUnit.SECONDS); } catch (InterruptedException ignore) {}
+        try {
+            if (!latch.await(4, TimeUnit.SECONDS)) {
+                return "Timed out waiting to send message.";
+            }
+        } catch (InterruptedException ie) {
+            return "Interrupted while sending message.";
+        }
+        if (!TextUtils.isEmpty(errRef.get())) {
+            return "ERROR sending message: " + errRef.get();
+        }
         return "Sent message to dialog " + dialogId + ".";
     }
 
@@ -1532,9 +1548,20 @@ public final class AuraAiAgent {
     private static String toolVaultSwitch(Context ctx, String accountId, int targetSlot) {
         if (TextUtils.isEmpty(accountId)) return "Provide Vault accountId (call aura_vault_list first).";
         if (LaunchActivity.instance == null) return "Open AuraGram in foreground once before triggering a Vault process swap.";
+        String cleanId = accountId.trim();
+        AuraVaultManager.AccountRecord found = null;
+        for (AuraVaultManager.AccountRecord r : AuraVaultManager.loadAccounts(ctx)) {
+            if (cleanId.equals(r.id)) {
+                found = r;
+                break;
+            }
+        }
+        if (found == null) {
+            return "Account not found in Vault: " + cleanId;
+        }
         int slot = Math.max(0, Math.min(1, targetSlot));
-        MAIN.post(() -> AuraVaultManager.requestActivateAccount(LaunchActivity.instance, accountId.trim(), slot));
-        return "Triggered atomic Vault switch to account " + accountId + " on slot " + slot + ".";
+        MAIN.postDelayed(() -> AuraVaultManager.requestActivateAccount(LaunchActivity.instance, cleanId, slot), 450L);
+        return "Triggered atomic Vault switch to account " + found.getEffectiveTitle() + " (" + cleanId + ") on slot " + slot + ".";
     }
 
     private static String toolVaultNext(Context ctx, String filterGroup) {
@@ -1682,7 +1709,7 @@ public final class AuraAiAgent {
                         a.id,
                         a.label,
                         !TextUtils.isEmpty(group) ? group : a.group,
-                        !TextUtils.isEmpty(note) ? note : a.note,
+                        note != null ? note : a.note,
                         a.pinned
                 );
                 return "Updated Account Vault metadata for " + a.getEffectiveTitle() + ".";

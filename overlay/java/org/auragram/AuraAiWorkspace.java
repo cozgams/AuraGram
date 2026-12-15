@@ -255,7 +255,10 @@ public final class AuraAiWorkspace {
             if (!f.exists() || !f.isFile()) {
                 return new EditResult(false, "File not found: " + relPath, "", relPath);
             }
-            String oldText = readTextRaw(f, 262_144);
+            if (f.length() > 524_288) {
+                return new EditResult(false, "File too large for in-place edit (>512 KB): " + relPath, "", relPath);
+            }
+            String oldText = readTextRaw(f, 524_288);
             if (TextUtils.isEmpty(target) || !oldText.contains(target)) {
                 return new EditResult(false, "Target snippet not found in " + relPath, "", relPath);
             }
@@ -271,7 +274,11 @@ public final class AuraAiWorkspace {
 
     public static String deleteFile(Context ctx, String relPath) {
         try {
+            File root = getRoot(ctx).getCanonicalFile();
             File f = resolveSafe(ctx, relPath);
+            if (f.equals(root) || (f.getParentFile() != null && f.getParentFile().equals(root) && f.isDirectory())) {
+                return "Refused: cannot delete protected workspace root directory.";
+            }
             if (!f.exists()) return "Not found: " + relPath;
             if (f.isFile()) {
                 saveUndoSnapshot(ctx, relPath, readTextRaw(f, 262_144));
@@ -456,7 +463,8 @@ public final class AuraAiWorkspace {
             pb.environment().put("HOME", root.getAbsolutePath());
             pb.environment().put("WORKSPACE", root.getAbsolutePath());
             proc = pb.start();
-            StringBuilder out = new StringBuilder();
+            try { proc.getOutputStream().close(); } catch (Throwable ignore) {}
+            final StringBuilder out = new StringBuilder();
             final Process pRef = proc;
             Thread reader = new Thread(() -> {
                 try (BufferedReader br = new BufferedReader(new InputStreamReader(pRef.getInputStream(), StandardCharsets.UTF_8))) {
@@ -476,11 +484,20 @@ public final class AuraAiWorkspace {
             boolean finished = proc.waitFor(15, TimeUnit.SECONDS);
             if (!finished) {
                 proc.destroyForcibly();
-                return "[Local Shell timed out after 15s]\n" + out;
+                reader.interrupt();
+                try { reader.join(500); } catch (InterruptedException ignore) {}
+                String partial;
+                synchronized (out) {
+                    partial = out.toString();
+                }
+                return "[Local Shell timed out after 15s]\n" + partial;
             }
             reader.join(1500);
             int code = proc.exitValue();
-            String txt = out.toString().trim();
+            String txt;
+            synchronized (out) {
+                txt = out.toString().trim();
+            }
             return "[exit=" + code + "]" + (txt.isEmpty() ? " (no output)" : ("\n" + txt));
         } catch (Throwable e) {
             return "Shell error: " + e.getMessage();
@@ -632,7 +649,7 @@ public final class AuraAiWorkspace {
                 conn = (HttpURLConnection) new URL(wUrl).openConnection();
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(10000);
-                conn.setRequestProperty("User-Agent", "AuraGram/24.0");
+                conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
                 JSONArray arr = new JSONArray(readStream(conn.getInputStream(), 32_768));
                 JSONArray titles = arr.optJSONArray(1);
                 JSONArray urls = arr.optJSONArray(3);
@@ -790,7 +807,12 @@ public final class AuraAiWorkspace {
                     String method = TextUtils.isEmpty(cp.method) ? "GET" : cp.method.trim().toUpperCase(java.util.Locale.US);
                     if ("POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method)
                             || ("DELETE".equals(method) && !TextUtils.isEmpty(cp.bodyTemplate))) {
-                        conn.setRequestMethod(method);
+                        try {
+                            conn.setRequestMethod(method);
+                        } catch (java.net.ProtocolException pe) {
+                            conn.setRequestMethod("POST");
+                            conn.setRequestProperty("X-HTTP-Method-Override", method);
+                        }
                         conn.setDoOutput(true);
                         if (!hasContentType) {
                             conn.setRequestProperty("Content-Type", "application/json");

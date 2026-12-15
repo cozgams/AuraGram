@@ -362,6 +362,17 @@ public final class AuraVaultMonitor {
         return s;
     }
 
+    public static void maybePostIdleAlertWithSummaryAsync(Context ctx, VaultSummary summary) {
+        if (ctx == null || summary == null || !isAutoMonitorEnabled(ctx)) return;
+        final Context app = ctx.getApplicationContext();
+        MONITOR_EXEC.execute(() -> {
+            try {
+                maybePostGroupedAlertSync(app, summary);
+            } catch (Throwable ignore) {
+            }
+        });
+    }
+
     public static void maybePostIdleAlertAsync(Context ctx) {
         if (ctx == null || !isAutoMonitorEnabled(ctx)) return;
         final Context app = ctx.getApplicationContext();

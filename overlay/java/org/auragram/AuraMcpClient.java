@@ -290,7 +290,7 @@ public final class AuraMcpClient {
             JSONObject initParams = new JSONObject();
             initParams.put("protocolVersion", "2025-03-26");
             initParams.put("capabilities", new JSONObject());
-            initParams.put("clientInfo", new JSONObject().put("name", "AuraGram").put("version", "25.0"));
+            initParams.put("clientInfo", new JSONObject().put("name", "AuraGram").put("version", "13.4.6"));
             String sessionId = sendRpcGetSession(server, "initialize", initParams);
             sendNotificationQuiet(server, "notifications/initialized", sessionId);
 
@@ -380,7 +380,7 @@ public final class AuraMcpClient {
                 JSONObject initParams = new JSONObject();
                 initParams.put("protocolVersion", "2025-03-26");
                 initParams.put("capabilities", new JSONObject());
-                initParams.put("clientInfo", new JSONObject().put("name", "AuraGram").put("version", "25.0"));
+                initParams.put("clientInfo", new JSONObject().put("name", "AuraGram").put("version", "13.4.6"));
                 sessionId = sendRpcGetSession(target, "initialize", initParams);
                 sendNotificationQuiet(target, "notifications/initialized", sessionId);
             } catch (Throwable initErr) {
@@ -437,7 +437,7 @@ public final class AuraMcpClient {
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(12000);
-                conn.setRequestProperty("User-Agent", "AuraGram/25.0");
+                conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
                 int code = conn.getResponseCode();
                 String body = readBody(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
                 if (code < 200 || code >= 300) {
@@ -867,7 +867,7 @@ public final class AuraMcpClient {
 
     private static HttpURLConnection openPostFollowingRedirect(McpServer server, String sessionId, String jsonPayload) throws Exception {
         String targetUrl = server.url.trim();
-        for (int attempt = 0; attempt < 2; attempt++) {
+        for (int attempt = 0; attempt < 3; attempt++) {
             HttpURLConnection conn = openPostUrl(server, targetUrl);
             if (!TextUtils.isEmpty(sessionId)) {
                 conn.setRequestProperty("Mcp-Session-Id", sessionId);
@@ -877,17 +877,18 @@ public final class AuraMcpClient {
                 os.write(jsonPayload.getBytes(StandardCharsets.UTF_8));
             }
             int code = conn.getResponseCode();
-            if (attempt == 0 && (code == 301 || code == 302 || code == 307 || code == 308)) {
+            if (attempt < 2 && (code == 301 || code == 302 || code == 307 || code == 308)) {
                 String loc = conn.getHeaderField("Location");
                 conn.disconnect();
                 if (!TextUtils.isEmpty(loc)) {
                     targetUrl = new URL(new URL(targetUrl), loc).toString();
                     continue;
                 }
+                throw new Exception("Redirect without Location header");
             }
             return conn;
         }
-        return openPostUrl(server, targetUrl);
+        throw new Exception("Too many HTTP redirects");
     }
 
     private static HttpURLConnection openPostUrl(McpServer server, String urlStr) throws Exception {

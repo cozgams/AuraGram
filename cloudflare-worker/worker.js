@@ -1,5 +1,5 @@
 /**
- * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v26.0.0)
+ * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v27.0.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + Workers AI 10,000 free neurons/day).
  *
  * Endpoints:
@@ -153,7 +153,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "26.0.0",
+        version: "27.0.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -252,16 +252,24 @@ export default {
               }
               try {
                 const chunk = JSON.parse(payload);
-                const delta = (chunk.choices && chunk.choices[0] && chunk.choices[0].delta && typeof chunk.choices[0].delta.content === "string")
-                  ? chunk.choices[0].delta.content
+                const c0 = chunk.choices && chunk.choices[0];
+                const d0 = c0 && c0.delta;
+                const delta = (d0 && typeof d0.content === "string")
+                  ? d0.content
                   : (typeof chunk.response === "string" ? chunk.response : "");
-                if (delta) {
+                const reasoningDelta = (d0 && typeof d0.reasoning_content === "string")
+                  ? d0.reasoning_content
+                  : (d0 && typeof d0.reasoning === "string" ? d0.reasoning : "");
+                if (delta || reasoningDelta) {
+                  const outDelta = {};
+                  if (delta) outDelta.content = delta;
+                  if (reasoningDelta) outDelta.reasoning_content = reasoningDelta;
                   const sseObj = {
                     id: streamId,
                     object: "chat.completion.chunk",
                     created,
                     model,
-                    choices: [{ index: 0, delta: { content: delta }, finish_reason: null }]
+                    choices: [{ index: 0, delta: outDelta, finish_reason: null }]
                   };
                   controller.enqueue(encoder.encode("data: " + JSON.stringify(sseObj) + "\n\n"));
                 }
@@ -293,9 +301,12 @@ export default {
           }
           // Non-stream fallback below if Workers AI returns an eager object
           const res = cfStream;
+          const m0 = res && res.choices && res.choices[0] && res.choices[0].message;
           const text = typeof res === "string"
             ? res
-            : (res && res.response != null ? String(res.response) : (res && res.choices && res.choices[0] && res.choices[0].message ? res.choices[0].message.content : ""));
+            : (res && res.response != null
+              ? String(res.response)
+              : (m0 ? (m0.content || m0.reasoning_content || m0.reasoning || "") : ""));
           return jsonResp({
             id: "cf-" + crypto.randomUUID().slice(0, 12),
             object: "chat.completion",
@@ -305,9 +316,12 @@ export default {
           });
         }
         const res = await env.AI.run(model, aiReq);
+        const m0 = res && res.choices && res.choices[0] && res.choices[0].message;
         const text = typeof res === "string"
           ? res
-          : (res.response != null ? String(res.response) : (res.choices && res.choices[0] && res.choices[0].message ? res.choices[0].message.content : ""));
+          : (res && res.response != null
+            ? String(res.response)
+            : (m0 ? (m0.content || m0.reasoning_content || m0.reasoning || "") : ""));
         const msg = { role: "assistant", content: text || "" };
         if (res && Array.isArray(res.tool_calls) && res.tool_calls.length > 0) {
           msg.tool_calls = res.tool_calls.map((tc, idx) => ({
@@ -407,13 +421,17 @@ export default {
           result: {
             protocolVersion: "2025-03-26",
             capabilities: { tools: {} },
-            serverInfo: { name: "auragram-mcp", version: "26.0.0" }
+            serverInfo: { name: "auragram-mcp", version: "27.0.0" }
           }
         });
       }
 
       if (method === "notifications/initialized") {
         return new Response(null, { status: 202, headers: CORS });
+      }
+
+      if (method === "ping") {
+        return jsonResp({ jsonrpc: "2.0", id, result: {} });
       }
 
       if (method === "tools/list") {

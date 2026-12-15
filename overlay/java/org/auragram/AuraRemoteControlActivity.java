@@ -16,6 +16,8 @@ import org.telegram.ui.Components.UniversalAdapter;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Remote AI Control Hub (extends AuraBaseFragment):
@@ -38,6 +40,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
     private static final int ID_VIEW_LOG = 11;
     private static final int ID_TEST_CF = 12;
 
+    private static final ExecutorService TEST_EXEC = Executors.newSingleThreadExecutor();
     private boolean testingCf = false;
 
     @Override
@@ -166,7 +169,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 if (testingCf) return;
                 testingCf = true;
                 Toast.makeText(ctx, "Testing Cloudflare Worker...", Toast.LENGTH_SHORT).show();
-                new Thread(() -> {
+                TEST_EXEC.execute(() -> {
                     String res = AuraRemoteControl.testCloudflareConnection(ctx);
                     AndroidUtilities.runOnUIThread(() -> {
                         testingCf = false;
@@ -177,7 +180,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                         b.setPositiveButton("OK", null);
                         showDialog(b.create());
                     });
-                }).start();
+                });
                 break;
             case ID_ENABLE_LOCAL:
                 AuraRemoteControl.setLocalEnabled(ctx, !AuraRemoteControl.isLocalEnabled(ctx));

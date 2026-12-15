@@ -41,6 +41,8 @@ public class AuraBackgroundService extends Service {
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
 
+    private boolean foregroundStarted = false;
+
     public static boolean isServiceRunning() {
         return serviceRunning;
     }
@@ -104,6 +106,15 @@ public class AuraBackgroundService extends Service {
         acquireLocks();
     }
 
+    private void promoteToForegroundSafe(Notification notif) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        } else {
+            startForeground(NOTIF_ID, notif);
+        }
+        foregroundStarted = true;
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP_ALL.equals(intent.getAction())) {
@@ -112,25 +123,36 @@ public class AuraBackgroundService extends Service {
             if (AuraRemoteControl.isRunning()) {
                 AuraRemoteControl.stop();
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !foregroundStarted) {
+                try {
+                    promoteToForegroundSafe(buildNotification(false));
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                } catch (Throwable ignore) {
+                }
+            }
             stopSelf();
             return START_NOT_STICKY;
         }
         boolean miniOn = isMiniAppActive() && AuraConfig.miniAppBackgroundKeepAlive;
         if (!miniOn && !remoteControlActive) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !foregroundStarted) {
+                try {
+                    promoteToForegroundSafe(buildNotification(false));
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                } catch (Throwable ignore) {
+                }
+            }
             stopSelf();
             return START_NOT_STICKY;
         }
         refreshWakeLock();
         Notification notif = buildNotification(miniOn);
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-            } else {
-                startForeground(NOTIF_ID, notif);
-            }
+            promoteToForegroundSafe(notif);
         } catch (Throwable ignore) {
             try {
                 startForeground(NOTIF_ID, notif);
+                foregroundStarted = true;
             } catch (Throwable ignore2) {
                 stopSelf();
                 return START_NOT_STICKY;
@@ -157,6 +179,7 @@ public class AuraBackgroundService extends Service {
 
     @Override
     public void onDestroy() {
+        foregroundStarted = false;
         serviceRunning = false;
         releaseLocks();
         super.onDestroy();

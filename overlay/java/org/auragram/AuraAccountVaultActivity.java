@@ -26,10 +26,12 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.FileProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.ui.ActionBar.ActionBar;
@@ -643,7 +645,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
             AuraVaultManager.syncActiveSlotsFromLive(app);
             List<AuraVaultManager.AccountRecord> loaded = AuraVaultManager.loadAccounts(app);
             AuraVaultMonitor.VaultSummary sum = AuraVaultMonitor.scanAllSync(app);
-            AuraVaultMonitor.maybePostIdleAlertAsync(app);
+            AuraVaultMonitor.maybePostIdleAlertWithSummaryAsync(app, sum);
             AndroidUtilities.runOnUIThread(() -> {
                 Activity act = getParentActivity();
                 if (act == null || act.isFinishing()) return;
@@ -1766,10 +1768,19 @@ public class AuraAccountVaultActivity extends BaseFragment {
         b.setTitle("Duplicates & Ghosts (" + flagged.size() + ")");
         b.setMessage("Found " + flagged.size() + " sleeping duplicate or empty pending-login ghost account(s). Safely clean up sleeping ghosts without touching active accounts?");
         b.setPositiveButton("Clean Now", (d, w) -> {
-            int n = AuraVaultManager.cleanGhostAccounts(ctx);
-            AuraVaultMonitor.appendLog(ctx, "Cleaned " + n + " duplicate/ghost entries");
-            Toast.makeText(ctx, "Cleaned " + n + " account(s)", Toast.LENGTH_SHORT).show();
-            refreshVaultAsync(ctx);
+            final Context app = ctx.getApplicationContext();
+            Toast.makeText(ctx, "Cleaning duplicates & ghosts...", Toast.LENGTH_SHORT).show();
+            IO_EXEC.execute(() -> {
+                int n = AuraVaultManager.cleanGhostAccounts(app);
+                AuraVaultMonitor.appendLog(app, "Cleaned " + n + " duplicate/ghost entries");
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity act = getParentActivity();
+                    if (act != null && !act.isFinishing()) {
+                        Toast.makeText(act, "Cleaned " + n + " account(s)", Toast.LENGTH_SHORT).show();
+                        refreshVaultAsync(act);
+                    }
+                });
+            });
         });
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
@@ -1868,6 +1879,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                         AlertDialog.Builder ok = new AlertDialog.Builder(act);
                         ok.setTitle("Session Exported");
                         ok.setMessage("Saved " + rec.getEffectiveTitle() + " (" + AuraCacheManager.formatBytes(out.length()) + ") to:\n" + out.getAbsolutePath());
+                        ok.setNeutralButton("Share ZIP", (d2, w2) -> shareZipFile(act, out));
                         ok.setPositiveButton("OK", null);
                         showDialog(ok.create());
                     } else {
@@ -1973,8 +1985,16 @@ public class AuraAccountVaultActivity extends BaseFragment {
         b.setTitle("Remove Account");
         b.setMessage("Remove " + rec.getEffectiveTitle() + " from this device? Cloud chats remain safe on Telegram." + extra);
         b.setPositiveButton("Remove", (d, w) -> {
-            AuraVaultManager.deleteSleepingAccount(ctx, rec.id);
-            refreshVaultAsync(ctx);
+            final Context app = ctx.getApplicationContext();
+            IO_EXEC.execute(() -> {
+                AuraVaultManager.deleteSleepingAccount(app, rec.id);
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity act = getParentActivity();
+                    if (act != null && !act.isFinishing()) {
+                        refreshVaultAsync(act);
+                    }
+                });
+            });
         });
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
@@ -2066,6 +2086,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                     AlertDialog.Builder ok = new AlertDialog.Builder(act);
                     ok.setTitle("Selected Sessions Exported");
                     ok.setMessage("Saved " + copy.size() + " account(s) (" + AuraCacheManager.formatBytes(out.length()) + ") to:\n" + out.getAbsolutePath());
+                    ok.setNeutralButton("Share ZIP", (d2, w2) -> shareZipFile(act, out));
                     ok.setPositiveButton("OK", null);
                     showDialog(ok.create());
                 } else {
@@ -2078,14 +2099,24 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
     private void batchDeleteDialog(final Context ctx) {
         if (selectedIds.isEmpty()) return;
+        final Set<String> copy = new HashSet<>(selectedIds);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Remove Sleeping Accounts");
         b.setMessage("Remove selected sleeping accounts from this device? Active RAM slots stay untouched.");
         b.setPositiveButton("Remove", (d, w) -> {
-            int n = AuraVaultManager.batchDeleteSleeping(ctx, selectedIds);
-            Toast.makeText(ctx, "Removed " + n + " sleeping account(s)", Toast.LENGTH_SHORT).show();
+            final Context app = ctx.getApplicationContext();
             exitBatchMode();
-            refreshVaultAsync(ctx);
+            Toast.makeText(ctx, "Removing sleeping accounts...", Toast.LENGTH_SHORT).show();
+            IO_EXEC.execute(() -> {
+                int n = AuraVaultManager.batchDeleteSleeping(app, copy);
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity act = getParentActivity();
+                    if (act != null && !act.isFinishing()) {
+                        Toast.makeText(act, "Removed " + n + " sleeping account(s)", Toast.LENGTH_SHORT).show();
+                        refreshVaultAsync(act);
+                    }
+                });
+            });
         });
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
@@ -2150,6 +2181,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                     AlertDialog.Builder b = new AlertDialog.Builder(act);
                     b.setTitle("All Sessions Exported");
                     b.setMessage("Saved backup (" + AuraCacheManager.formatBytes(out.length()) + ") to:\n" + out.getAbsolutePath());
+                    b.setNeutralButton("Share ZIP", (d2, w2) -> shareZipFile(act, out));
                     b.setPositiveButton("OK", null);
                     showDialog(b.create());
                 } else {
@@ -2157,6 +2189,21 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 }
             });
         });
+    }
+
+    private void shareZipFile(Context ctx, File zipFile) {
+        if (ctx == null || zipFile == null || !zipFile.exists()) return;
+        try {
+            Uri uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", zipFile);
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType("application/zip");
+            i.putExtra(Intent.EXTRA_STREAM, uri);
+            i.putExtra(Intent.EXTRA_SUBJECT, zipFile.getName());
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            ctx.startActivity(Intent.createChooser(i, "Share " + zipFile.getName()));
+        } catch (Throwable e) {
+            Toast.makeText(ctx, "Share failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private void showImportOptions(final Context ctx) {

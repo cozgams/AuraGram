@@ -872,7 +872,7 @@ public final class AuraAiKeyRouter {
     }
 
     private static boolean isRetryableOpenCodeFailure(int code) {
-        return code == 0 || code == 400 || code == 403 || code == 404 || code == 429
+        return code == 400 || code == 403 || code == 404 || code == 429
                 || code == 500 || code == 502 || code == 503 || code == 504;
     }
 
@@ -912,22 +912,21 @@ public final class AuraAiKeyRouter {
             // The free allowance is per model. Try the selected model first,
             // then fall back across the live catalog if it is rate-limited.
             AuraOpenCodeClient.Result last = null;
-            int attempts = 0;
             for (int i = 0; i < candidates.size(); i++) {
                 String model = candidates.get(i);
                 if (cancelled != null && cancelled.get()) {
                     return new CallOutcome(false, 0, "", "Cancelled");
                 }
                 if (TextUtils.isEmpty(model)) continue;
-                attempts++;
                 last = AuraOpenCodeClient.complete(model, msgs, sessionKey, relay, cancelled);
                 if (last.ok) {
                     key.model = model;
                     return new CallOutcome(true, last.httpCode, last.text, "");
                 }
                 // If a model already streamed text, retrying would duplicate
-                // the answer.
-                if (gotDelta.get() || attempts >= 5) break;
+                // the answer. A transport failure means the next model will
+                // fail the same way.
+                if (gotDelta.get() || last.httpCode == 0) break;
                 if (i == 0 && !auto && isRetryableOpenCodeFailure(last.httpCode)) {
                     try {
                         for (String m : fetchOpenAiCompatModelsSync("opencode", key.baseUrl, "")) {

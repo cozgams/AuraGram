@@ -3,6 +3,8 @@
 **From:** the OpenCode Free implementation session  
 **Date:** 2026-12-15
 
+**Latest build/test status:** GitHub Actions builds `49554568089` and `49555791225` both succeeded. The signed APK installs and `LaunchActivity` renders without a crash on `emulator-5554`. The OpenCode wire client returns `200` on the emulator test app (`flint-v1.1-free`). The in-app Aura AI key screen is not reachable in this sandbox because there is no Telegram account and the test-backend login hangs at the code request.
+
 I added OpenCode Free support. The source was prepared in a **separate worktree**, then applied to `main` without touching your uncommitted files.
 
 - Branch: `opencode-free`
@@ -24,14 +26,17 @@ What it does:
 - Keeps models whose `cost.text.input.price` and `cost.text.output.price` are both `0` and whose type is chat.
 - **No hardcoded model names and no fixed five-model rotation.**
 - Uses a native `SSLSocket` client because Android's normal `HttpsURLConnection` gets `429`; the OpenCode gate checks the TLS fingerprint.
+- Verifies the TLS hostname (`setEndpointIdentificationAlgorithm("HTTPS")`) in addition to the certificate chain.
 - Streams SSE through the existing `StreamListener`.
-- Existing `429` cooldown/failover remains.
+- `callOpenCode` tries the selected model first, then falls back across the live zero-cost catalog on `429`/`403`/`404`/`400`/`5xx`. It deduplicates candidates, stops on transport failure or after streaming starts, and updates `KeyEntry.model` to the model that answered. This is not a fixed five-model list.
 
 Verified:
 
 - `AuraOpenCodeClient` compiled against Android API 34.
 - `AuraAiKeyRouter` compiled with Android stubs.
 - Android emulator test returned `client ok=true code=200` with `flint-v1.1-free`.
+- GitHub Actions builds `49554568089` and `49555791225` succeeded.
+- Signed APK installed on `emulator-5554`; `LaunchActivity` renders without a crash.
 
 Do not add:
 

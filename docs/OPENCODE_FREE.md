@@ -1,6 +1,6 @@
 # OpenCode Free in AuraGram — Implementation & Handoff
 
-**Status:** implemented, compiled, tested on the Android emulator, and applied to the `main` working tree on 2026-12-15. Full APK build is still pending (GitHub Actions builds the overlay).
+**Status:** implemented, compiled, built by GitHub Actions, installed, and launched on the Android emulator on 2026-12-15. The OpenCode wire client returned `200` on the emulator; the in-app Aura AI settings screen is not reachable in this sandbox because the Telegram test-backend login hangs at the code request.
 
 **Important:** Do **not** add Antigravity. The owner explicitly forbade it because using it could put their Antigravity Pro account at risk. Do not add Kiro or MiniMax Code OAuth either unless the owner asks.
 
@@ -52,7 +52,7 @@ The main repo has uncommitted Antigravity changes. Do not reset, checkout, or ov
 
 There is no hardcoded model list. **Switch Live Model** refetches the catalog. The searchable picker can filter by any text (`free`, `flint`, `deepseek`, context size, etc.).
 
-If a model returns `429 FreeUsageLimitError`, the existing router cooldown marks that key/model and the user can pick another live free model. There is no fixed five-model rotation.
+If a model returns `429 FreeUsageLimitError`, `403`, `404`, `400`, or a provider `5xx`, `callOpenCode` falls back across the live catalog: it tries the selected model first, then the other zero-cost models discovered from `/zen/v1/models`. The list is fetched at runtime and deduplicated; there is no hardcoded model table and no fixed five-model rotation. On success the router updates `KeyEntry.model` to the model that actually answered. It stops on a transport failure or after a model has already streamed text, so a partial answer is never duplicated.
 
 ---
 
@@ -97,7 +97,7 @@ TLS_RSA_WITH_AES_128_CBC_SHA
 TLS_RSA_WITH_AES_256_CBC_SHA
 ```
 
-It enables TLS 1.3 and TLS 1.2, requests ALPN `http/1.1` through reflection, and connects with `createSocket("opencode.ai", 443)` so SNI is set.
+It enables TLS 1.3 and TLS 1.2, requests ALPN `http/1.1` through reflection, and connects with `createSocket("opencode.ai", 443)` so SNI is set. `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` is also set so the Cloudflare certificate's hostname is verified, not just its chain.
 
 ### 4.2 Session ID
 
@@ -231,8 +231,11 @@ Those names are **test output only**, not a hardcoded list. If OpenCode adds or 
 - `executeSingleKey()` routes `providerId == "opencode"` to `callOpenCode()`.
 - `callOpenCode()`:
   - fetches a live model if the key has none,
+  - tries the selected model, then falls back across the live zero-cost catalog on `429`/`403`/`404`/`400`/`5xx`,
+  - deduplicates candidates and stops on a transport error or after streaming starts,
   - maps `ChatMsg` to `AuraOpenCodeClient.Msg`,
   - relays deltas to the existing `StreamListener` on `MAIN`,
+  - stores the model that actually answered in `KeyEntry.model`,
   - returns the existing `CallOutcome`.
 
 ### `AuraAiKeysActivity.java`
@@ -258,9 +261,16 @@ Those names are **test output only**, not a hardcoded list. If OpenCode adds or 
 - Result: `client ok=true code=200` with streamed content.
 - The earlier raw-socket test also returned `HTTP/1.1 200 OK`; default `HttpsURLConnection` returned `429`.
 
+### Full APK
+
+- GitHub Actions run `49554568089` succeeded: `OpenCode: fall back across live free models and verify TLS hostname`.
+- GitHub Actions run `49555791225` succeeded: `OpenCode: retry other free models when the chosen model is limited`.
+- The signed APK was downloaded with `gh run download` and installed with `adb -s emulator-5554 install -r`.
+- `LaunchActivity` starts and renders the AuraGram intro/login screen with no crash in logcat.
+
 ### Not yet verified
 
-- Full AuraGram APK build. The repo is an overlay; GitHub Actions applies the patch to the official Telegram source and builds. There is no full Telegram source in this sandbox.
+- The in-app **Aura AI → API Keys & Router** screen. The sandbox emulator has no Telegram account; the test-backend login gets to the "Is this the correct number?" confirmation and then hangs on the code request. The OpenCode client itself is verified independently by the emulator test app.
 - Real-device behavior on the owner's phone.
 - Behavior after an OpenCode gate change.
 

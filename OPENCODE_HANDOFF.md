@@ -3,7 +3,7 @@
 **From:** the OpenCode Free implementation session  
 **Date:** 2026-12-15
 
-**Latest build/test status:** GitHub Actions builds `49554568089` and `49555791225` both succeeded. The signed APK installs and `LaunchActivity` renders without a crash on `emulator-5554`. The OpenCode wire client returns `200` on the emulator test app (`flint-v1.1-free`). The in-app Aura AI key screen is not reachable in this sandbox because there is no Telegram account and the test-backend login hangs at the code request.
+**Latest build/test status:** GitHub Actions builds `49554568089`, `49555791225`, and `49563101374` succeeded. The signed APK installs and `LaunchActivity` renders without a crash on `emulator-5554`. The OpenCode wire client returns `200` on the emulator test app (`flint-v1.1-free`). The in-app flow was tested with a temporary test-only login bypass on a separate branch (deleted; no bypass in `main`): OpenCode Free appeared, the live picker showed 10 models, **Save & Test** returned `OK · 1513 ms`, and a chat returned `APP_OK received. Ready.` with `muse-ember-1.1-free · 1.7s`. The router now persists the model that actually answered.
 
 I added OpenCode Free support. The source was prepared in a **separate worktree**, then applied to `main` without touching your uncommitted files.
 

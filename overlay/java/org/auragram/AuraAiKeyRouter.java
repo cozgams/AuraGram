@@ -689,6 +689,7 @@ public final class AuraAiKeyRouter {
 
             if (out.ok) {
                 updateKeyHealth(ctx, key.id, elapsed, "OK · " + elapsed + " ms", 0L, true);
+                updateKeyModel(ctx, key.id, key.model);
                 int estTokens = Math.max(1, out.text.length() / 4);
                 return new CompletionResult(true, out.text, "", key.displayName(), key.model, elapsed, estTokens);
             } else {
@@ -727,6 +728,7 @@ public final class AuraAiKeyRouter {
         if (out.ok) {
             if (!key.id.startsWith("builtin_cloudflare_")) {
                 updateKeyHealth(ctx, key.id, elapsed, "OK · " + elapsed + " ms", 0L, true);
+                updateKeyModel(ctx, key.id, key.model);
             }
             return new CompletionResult(true, out.text, "", key.displayName(), key.model, elapsed, Math.max(1, out.text.length() / 4));
         }
@@ -801,6 +803,7 @@ public final class AuraAiKeyRouter {
             if (out.ok) {
                 String msg = "OK · " + ms + " ms";
                 updateKeyHealth(ctx, entry.id, ms, msg, 0L, false);
+                updateKeyModel(ctx, entry.id, entry.model);
                 if (cb != null) MAIN.post(() -> cb.onResult(true, ms, msg));
             } else {
                 updateKeyHealth(ctx, entry.id, ms, out.shortError, 0L, false);
@@ -835,6 +838,18 @@ public final class AuraAiKeyRouter {
                 e.lastStatus = status;
                 e.cooldownUntilMs = cooldownUntil;
                 if (incReq) e.requestCount++;
+                saveKeys(ctx, list);
+                return;
+            }
+        }
+    }
+
+    private static synchronized void updateKeyModel(Context ctx, String id, String model) {
+        if (TextUtils.isEmpty(id) || TextUtils.isEmpty(model)) return;
+        List<KeyEntry> list = loadKeys(ctx);
+        for (KeyEntry e : list) {
+            if (id.equals(e.id) && !model.equals(e.model)) {
+                e.model = model;
                 saveKeys(ctx, list);
                 return;
             }

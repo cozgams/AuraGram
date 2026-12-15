@@ -269,9 +269,22 @@ Those names are **test output only**, not a hardcoded list. If OpenCode adds or 
 - The signed APK was downloaded with `gh run download` and installed with `adb -s emulator-5554 install -r`.
 - `LaunchActivity` starts and renders the AuraGram intro/login screen with no crash in logcat.
 
+### In-app UI test (temporary bypass, removed from main)
+
+The sandbox emulator has no Telegram account, so a **separate test-only branch** was built with an in-memory fake `UserConfig` triggered by a private intent extra. That branch was deleted after testing; `main` has no login bypass.
+
+Results from that build:
+
+- Bottom tabs render: Chats, Aura AI, Settings, Profile.
+- **Aura AI → gear → API Keys & Router → Add API Key → OpenCode Free**.
+- The label is auto-filled `OpenCode Free #1`, the key field is `public`, and the model field is auto-filled from the live catalog.
+- The picker showed **10 free models**; the first auto-selected model was `deepseek-v4.1-flash-free` (already limited).
+- **Save & Test** returned `OK · 1513 ms`, proving the live-catalog fallback moved to a working model.
+- Chat test: sent `APP_OK`; reply was `APP_OK received. Ready.` with the badge **`muse-ember-1.1-free · 1.7s`**.
+- On success the router now persists the model that actually answered (`updateKeyModel`), so the top bar and key editor can refresh away from the originally selected limited model.
+
 ### Not yet verified
 
-- The in-app **Aura AI → API Keys & Router** screen. The sandbox emulator has no Telegram account; the test-backend login gets to the "Is this the correct number?" confirmation and then hangs on the code request. The OpenCode client itself is verified independently by the emulator test app.
 - Real-device behavior on the owner's phone.
 - Behavior after an OpenCode gate change.
 

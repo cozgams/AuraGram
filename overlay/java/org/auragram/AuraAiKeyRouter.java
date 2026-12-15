@@ -871,6 +871,11 @@ public final class AuraAiKeyRouter {
         }
     }
 
+    private static boolean isRetryableOpenCodeFailure(int code) {
+        return code == 0 || code == 400 || code == 403 || code == 404 || code == 429
+                || code == 500 || code == 502 || code == 503 || code == 504;
+    }
+
     /**
      * OpenCode Free uses its own TLS/HTTP wire, so it cannot go through
      * HttpURLConnection. The native client discovers the live model catalog and
@@ -880,8 +885,9 @@ public final class AuraAiKeyRouter {
                                             StreamListener streamListener, AtomicBoolean cancelled) {
         try {
             String requested = key.model != null ? key.model.trim() : "";
+            boolean auto = TextUtils.isEmpty(requested);
             List<String> candidates = new ArrayList<>();
-            if (!TextUtils.isEmpty(requested)) {
+            if (!auto) {
                 candidates.add(requested);
             } else {
                 candidates.addAll(fetchOpenAiCompatModelsSync("opencode", key.baseUrl, ""));
@@ -903,12 +909,12 @@ public final class AuraAiKeyRouter {
                     };
             String sessionKey = !TextUtils.isEmpty(key.id) ? key.id : "opencode-default";
 
-            // The free allowance is per model. In auto mode try the newest
-            // models until one answers, so one exhausted model doesn't fail
-            // the whole chat.
+            // The free allowance is per model. Try the selected model first,
+            // then fall back across the live catalog if it is rate-limited.
             AuraOpenCodeClient.Result last = null;
             int attempts = 0;
-            for (String model : candidates) {
+            for (int i = 0; i < candidates.size(); i++) {
+                String model = candidates.get(i);
                 if (cancelled != null && cancelled.get()) {
                     return new CallOutcome(false, 0, "", "Cancelled");
                 }
@@ -916,12 +922,20 @@ public final class AuraAiKeyRouter {
                 attempts++;
                 last = AuraOpenCodeClient.complete(model, msgs, sessionKey, relay, cancelled);
                 if (last.ok) {
-                    if (TextUtils.isEmpty(requested)) key.model = model;
+                    key.model = model;
                     return new CallOutcome(true, last.httpCode, last.text, "");
                 }
-                // If the user picked a model, respect it. If a model already
-                // streamed text, retrying would duplicate the answer.
-                if (!TextUtils.isEmpty(requested) || gotDelta.get() || attempts >= 5) break;
+                // If a model already streamed text, retrying would duplicate
+                // the answer.
+                if (gotDelta.get() || attempts >= 5) break;
+                if (i == 0 && !auto && isRetryableOpenCodeFailure(last.httpCode)) {
+                    try {
+                        for (String m : fetchOpenAiCompatModelsSync("opencode", key.baseUrl, "")) {
+                            if (!candidates.contains(m)) candidates.add(m);
+                        }
+                    } catch (Throwable ignore) {
+                    }
+                }
             }
             if (last == null) {
                 return new CallOutcome(false, 0, "", "No OpenCode free model available");

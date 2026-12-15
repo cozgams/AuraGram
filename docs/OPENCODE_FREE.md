@@ -259,6 +259,7 @@ Those names are **test output only**, not a hardcoded list. If OpenCode adds or 
 - Test mode: `client`.
 - Model: `flint-v1.1-free`.
 - Result: `client ok=true code=200` with streamed content.
+- The final client, with TLS hostname verification enabled, returned `200` and clean text (`... CLIENT_OK`). It ignores JSON `null` delta values, which `org.json.optString` would otherwise turn into literal `"null"` suffixes.
 - The earlier raw-socket test also returned `HTTP/1.1 200 OK`; default `HttpsURLConnection` returned `429`.
 
 ### Full APK

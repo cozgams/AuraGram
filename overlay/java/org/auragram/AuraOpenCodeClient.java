@@ -161,15 +161,21 @@ final class AuraOpenCodeClient {
                     if (choices == null || choices.length() == 0) continue;
                     JSONObject delta = choices.getJSONObject(0).optJSONObject("delta");
                     if (delta == null) continue;
-                    String content = delta.optString("content", "");
-                    if (!content.isEmpty()) {
-                        full.append(content);
-                        if (listener != null) {
-                            listener.onDelta(content, full.toString());
+                    // org.json turns a JSON null into the literal string
+                    // "null" with optString, which would pollute the answer.
+                    if (!delta.isNull("content")) {
+                        String content = delta.optString("content", "");
+                        if (!content.isEmpty()) {
+                            full.append(content);
+                            if (listener != null) {
+                                listener.onDelta(content, full.toString());
+                            }
                         }
                     }
-                    String think = delta.optString("reasoning_content", "");
-                    if (!think.isEmpty()) reasoning.append(think);
+                    if (!delta.isNull("reasoning_content")) {
+                        String think = delta.optString("reasoning_content", "");
+                        if (!think.isEmpty()) reasoning.append(think);
+                    }
                 } catch (Throwable ignore) {
                 }
             }

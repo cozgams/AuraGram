@@ -34,8 +34,8 @@ Verified:
 
 - `AuraOpenCodeClient` compiled against Android API 34.
 - `AuraAiKeyRouter` compiled with Android stubs.
-- Android emulator test returned `client ok=true code=200` with `flint-v1.1-free`.
-- GitHub Actions builds `49554568089` and `49555791225` succeeded.
+- Android emulator test returned `client ok=true code=200` with `flint-v1.1-free`, including the final hostname-verification build. JSON `null` deltas are ignored, so the answer has no literal `"null"` suffixes.
+- GitHub Actions builds `49554568089` and `49555791225` succeeded; the final build is retriggered for the null-delta fix.
 - Signed APK installed on `emulator-5554`; `LaunchActivity` renders without a crash.
 
 Do not add:

@@ -1004,7 +1004,7 @@ public final class AuraAiAgent {
                 case "aura_get_settings":
                     return new ToolOutcome(toolGetSettings(), "", "");
                 case "aura_set_setting":
-                    return new ToolOutcome(toolSetSetting(args.optString("key", ""), args.opt("value")), "", "");
+                    return new ToolOutcome(toolSetSetting(ctx, optStr(args, "key", ""), args.opt("value")), "", "");
                 case "aura_vault_list":
                     return new ToolOutcome(toolVaultList(ctx, args.optString("group", args.optString("tag", ""))), "", "");
                 case "aura_vault_switch":
@@ -1562,7 +1562,7 @@ public final class AuraAiAgent {
                 + ", globalCacheLimitMb=" + AuraConfig.globalCacheLimitMb;
     }
 
-    private static String toolSetSetting(String key, Object val) {
+    private static String toolSetSetting(Context ctx, String key, Object val) {
         if (TextUtils.isEmpty(key) || val == null) return "Provide key and value.";
         boolean b = Boolean.parseBoolean(String.valueOf(val));
         switch (key) {
@@ -1575,7 +1575,10 @@ public final class AuraAiAgent {
             case "unlockLocalStt": AuraConfig.setBoolean(AuraConfig.KEY_UNLOCK_LOCAL_STT, b); return "unlockLocalStt set to " + b;
             case "disableAutoPlayMedia": AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTOPLAY_MEDIA, b); return "disableAutoPlayMedia set to " + b;
             case "silenceNonContacts": AuraConfig.setBoolean(AuraConfig.KEY_SILENCE_NON_CONTACTS, b); return "silenceNonContacts set to " + b;
-            case "miniAppBackgroundKeepAlive": AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, b); return "miniAppBackgroundKeepAlive set to " + b;
+            case "miniAppBackgroundKeepAlive":
+                AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, b);
+                AuraBackgroundService.syncServiceState(ctx);
+                return "miniAppBackgroundKeepAlive set to " + b;
             case "miniAppMuteAudio":
                 AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_MUTE_AUDIO, b);
                 AuraWebAppHelper.applyMuteToActiveWebView(b);

@@ -48,6 +48,8 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     private static final int ID_WORKSPACE_BROWSER = 20;
     private static final int ID_TEAM_MODE = 21;
 
+    private boolean cloudBusy = false;
+
     @Override
     protected CharSequence getTitle() {
         return "Aura AI Settings";
@@ -115,8 +117,8 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
 
         // 5. Encrypted AI Cloud Backup
         items.add(UItem.asHeader("Encrypted AI Cloud Backup"));
-        items.add(UItem.asButton(ID_CLOUD_BACKUP, R.drawable.aura_ic_cloud_upload, "Backup AI to Cloud", "AES-256"));
-        items.add(UItem.asButton(ID_CLOUD_RESTORE, R.drawable.aura_ic_cloud_download, "Restore AI from Cloud", "Decrypt"));
+        items.add(UItem.asButton(ID_CLOUD_BACKUP, R.drawable.aura_ic_cloud_upload, "Backup AI to Cloud", cloudBusy ? "Syncing..." : "AES-256"));
+        items.add(UItem.asButton(ID_CLOUD_RESTORE, R.drawable.aura_ic_cloud_download, "Restore AI from Cloud", cloudBusy ? "Restoring..." : "Decrypt"));
         items.add(UItem.asShadow("Encrypts API keys, MCP servers, skills, plugins, loops, and memory locally before uploading to Firebase."));
     }
 
@@ -233,13 +235,22 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 break;
             }
             case ID_CLOUD_BACKUP:
+                if (cloudBusy) return;
+                cloudBusy = true;
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 AuraFirebaseCloud.syncAiBackupToCloud(ctx, (ok, msg) -> {
+                    cloudBusy = false;
                     Context act = getParentActivity();
                     if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 });
                 break;
             case ID_CLOUD_RESTORE:
+                if (cloudBusy) return;
+                cloudBusy = true;
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 AuraFirebaseCloud.restoreAiBackupFromCloud(ctx, (ok, msg) -> {
+                    cloudBusy = false;
                     Context act = getParentActivity();
                     if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
                     if (listView != null && listView.adapter != null) listView.adapter.update(true);

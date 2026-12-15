@@ -5,6 +5,7 @@ import android.view.Gravity;
 import android.view.View;
 
 import org.telegram.messenger.LocaleController;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
@@ -152,27 +153,39 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 break;
             }
             case ID_TR_TARGET: {
-                ItemOptions o = ItemOptions.makeOptions(this, view);
-                for (int i = 0; i < Math.min(10, AuraTranslator.LANG_NAMES.length); i++) {
-                    final int idx = i;
-                    o.addChecked(AuraTranslator.LANG_CODES[idx].equalsIgnoreCase(AuraConfig.translatorTargetLang), AuraTranslator.LANG_NAMES[idx], () -> {
-                        AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_TARGET_LANG, AuraTranslator.LANG_CODES[idx]);
-                        listView.adapter.update(true);
-                    });
+                Context ctx = getParentActivity();
+                if (ctx == null) break;
+                String[] names = new String[AuraTranslator.LANG_NAMES.length];
+                for (int i = 0; i < names.length; i++) {
+                    names[i] = (AuraTranslator.LANG_CODES[i].equalsIgnoreCase(AuraConfig.translatorTargetLang) ? "\u25CF " : "   ") + AuraTranslator.LANG_NAMES[i];
                 }
-                o.setGravity(Gravity.RIGHT).show();
+                AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+                b.setTitle("Target language");
+                b.setItems(names, (d, idx) -> {
+                    AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_TARGET_LANG, AuraTranslator.LANG_CODES[idx]);
+                    listView.adapter.update(true);
+                });
+                b.setNegativeButton("Cancel", null);
+                showDialog(b.create());
                 break;
             }
             case ID_TR_DNT: {
-                ItemOptions o = ItemOptions.makeOptions(this, view);
-                for (int i = 1; i < Math.min(11, AuraTranslator.LANG_NAMES.length); i++) {
-                    final int idx = i;
-                    o.addChecked(AuraTranslator.LANG_CODES[idx].equalsIgnoreCase(AuraConfig.translatorDoNotTranslate), AuraTranslator.LANG_NAMES[idx], () -> {
-                        AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_DO_NOT_TRANSLATE, AuraTranslator.LANG_CODES[idx]);
-                        listView.adapter.update(true);
-                    });
+                Context ctx = getParentActivity();
+                if (ctx == null) break;
+                int count = AuraTranslator.LANG_NAMES.length - 1;
+                String[] names = new String[count];
+                for (int i = 0; i < count; i++) {
+                    int codeIdx = i + 1;
+                    names[i] = (AuraTranslator.LANG_CODES[codeIdx].equalsIgnoreCase(AuraConfig.translatorDoNotTranslate) ? "\u25CF " : "   ") + AuraTranslator.LANG_NAMES[codeIdx];
                 }
-                o.setGravity(Gravity.RIGHT).show();
+                AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+                b.setTitle("Do Not Translate");
+                b.setItems(names, (d, which) -> {
+                    AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_DO_NOT_TRANSLATE, AuraTranslator.LANG_CODES[which + 1]);
+                    listView.adapter.update(true);
+                });
+                b.setNegativeButton("Cancel", null);
+                showDialog(b.create());
                 break;
             }
             case ID_TR_AUTO:
@@ -284,6 +297,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 break;
             case ID_MINIAPP_KEEP_ALIVE:
                 AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, !AuraConfig.miniAppBackgroundKeepAlive);
+                AuraBackgroundService.syncServiceState(getParentActivity());
                 listView.adapter.update(true);
                 break;
             case ID_MINIAPP_MUTE_AUDIO:

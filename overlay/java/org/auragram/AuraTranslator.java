@@ -44,11 +44,11 @@ public final class AuraTranslator {
     };
 
     public static final String[] LANG_CODES = new String[]{
-            "app", "en", "ar", "hi", "id", "ru", "es", "pt", "fr", "de", "tr", "zh-CN", "ur", "fa", "vi", "ja", "ko"
+            "app", "en", "bn", "ar", "hi", "id", "ru", "es", "pt", "fr", "de", "tr", "zh-CN", "ur", "fa", "vi", "ja", "ko"
     };
 
     public static final String[] LANG_NAMES = new String[]{
-            "Follow app", "English", "Arabic", "Hindi", "Indonesian", "Russian", "Spanish",
+            "Follow app", "English", "Bengali", "Arabic", "Hindi", "Indonesian", "Russian", "Spanish",
             "Portuguese", "French", "German", "Turkish", "Chinese (Simplified)", "Urdu",
             "Persian", "Vietnamese", "Japanese", "Korean"
     };
@@ -139,7 +139,7 @@ public final class AuraTranslator {
                         }
                     }
                 }
-                if (TextUtils.isEmpty(translated)) {
+                if (TextUtils.isEmpty(translated) && provider != PROVIDER_LINGVA) {
                     translated = translateLingva(text, fromLng, targetLang);
                 }
             } catch (Throwable e) {

@@ -1,11 +1,14 @@
 package org.auragram;
 
 import android.content.Context;
+import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -81,7 +84,7 @@ public class AuraAiSkillsPluginsActivity extends AuraBaseFragment {
         for (int i = 0; i < loops.size(); i++) {
             AuraAiWorkspace.LoopTask t = loops.get(i);
             String title = t.prompt.length() > 30 ? t.prompt.substring(0, 30) + "..." : t.prompt;
-            items.add(UItem.asButton(ID_LOOP_BASE + i, R.drawable.aura_ic_timer, title, "Every " + t.intervalMinutes + "m"));
+            items.add(UItem.asButton(ID_LOOP_BASE + i, R.drawable.aura_ic_timer, title, t.enabled ? ("Every " + t.intervalMinutes + "m") : "Paused"));
         }
         items.add(UItem.asShadow(null));
     }
@@ -99,7 +102,7 @@ public class AuraAiSkillsPluginsActivity extends AuraBaseFragment {
         } else if (item.id == ID_ADD_SKILL) {
             showSkillEditor(ctx, "", "");
         } else if (item.id == ID_ADD_PLUGIN) {
-            showAddPluginDialog(ctx);
+            showPluginDialog(ctx, null);
         } else if (item.id == ID_ADD_LOOP) {
             showAddLoopDialog(ctx);
         } else if (item.id >= ID_SKILL_BASE && item.id < ID_SKILL_BASE + skills.size()) {
@@ -120,6 +123,7 @@ public class AuraAiSkillsPluginsActivity extends AuraBaseFragment {
             int idx = item.id - ID_PLUGIN_BASE;
             AuraAiWorkspace.CustomPlugin p = plugins.get(idx);
             ItemOptions o = ItemOptions.makeOptions(this, view);
+            o.add(R.drawable.msg_edit, "Edit Plugin", () -> showPluginDialog(ctx, p));
             o.add(R.drawable.aura_ic_general, p.enabled ? "Disable" : "Enable", () -> {
                 p.enabled = !p.enabled;
                 AuraAiWorkspace.saveCustomPlugins(ctx, plugins);
@@ -136,6 +140,11 @@ public class AuraAiSkillsPluginsActivity extends AuraBaseFragment {
             AuraAiWorkspace.LoopTask t = loops.get(idx);
             ItemOptions o = ItemOptions.makeOptions(this, view);
             o.add(R.drawable.aura_ic_ai, "Run Now in Aura AI", () -> AuraAiChatFragment.openWithContext(this, t.prompt));
+            o.add(R.drawable.aura_ic_timer, t.enabled ? "Pause Automation" : "Resume Automation", () -> {
+                t.enabled = !t.enabled;
+                AuraAiWorkspace.saveLoops(ctx, loops);
+                listView.adapter.update(true);
+            });
             o.add(R.drawable.msg_delete, "Delete Automation", true, () -> {
                 loops.remove(idx);
                 AuraAiWorkspace.saveLoops(ctx, loops);
@@ -157,31 +166,56 @@ public class AuraAiSkillsPluginsActivity extends AuraBaseFragment {
             if (n.isEmpty()) return;
             if (!n.endsWith(".md")) n += ".md";
             AuraAiWorkspace.writeFile(ctx, "skills/" + n, bodyEt.getText().toString());
+            if (!TextUtils.isEmpty(existingName) && !existingName.equals(n)) {
+                AuraAiWorkspace.deleteFile(ctx, "skills/" + existingName);
+            }
             listView.adapter.update(true);
         });
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
     }
 
-    private void showAddPluginDialog(Context ctx) {
-        EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Plugin name (e.g. weather_api)", "", false);
-        EditText descEt = AuraUiHelper.createStyledInput(ctx, "Description for AI", "", false);
-        EditText urlEt = AuraUiHelper.createStyledInput(ctx, "URL (use {{query}} for input)", "", false);
+    private void showPluginDialog(Context ctx, AuraAiWorkspace.CustomPlugin existing) {
+        EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Plugin name (e.g. weather_api)", existing != null ? existing.name : "", false);
+        EditText descEt = AuraUiHelper.createStyledInput(ctx, "Description for AI", existing != null ? existing.description : "", false);
+        EditText urlEt = AuraUiHelper.createStyledInput(ctx, "URL (use {{query}} for input)", existing != null ? existing.url : "", false);
+
+        final String[] method = new String[]{existing != null && "POST".equalsIgnoreCase(existing.method) ? "POST" : "GET"};
+        TextView methodPill = new TextView(ctx);
+        methodPill.setText("HTTP Method: " + method[0] + " (tap to switch)");
+        methodPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        methodPill.setTypeface(AndroidUtilities.bold());
+        methodPill.setTextColor(0xFF1569CF);
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setColor(0xFFEAF3FF);
+        pillBg.setCornerRadius(AndroidUtilities.dp(10));
+        methodPill.setBackground(pillBg);
+        methodPill.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(9), AndroidUtilities.dp(12), AndroidUtilities.dp(9));
+        methodPill.setOnClickListener(v -> {
+            method[0] = "GET".equals(method[0]) ? "POST" : "GET";
+            methodPill.setText("HTTP Method: " + method[0] + " (tap to switch)");
+        });
+
+        LinearLayout box = AuraUiHelper.wrapDialogField(ctx, nameEt, descEt, urlEt);
+        LinearLayout.LayoutParams mpLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        mpLp.topMargin = AndroidUtilities.dp(10);
+        box.addView(methodPill, mpLp);
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-        b.setTitle("Add HTTP Webhook Plugin");
-        b.setView(AuraUiHelper.wrapDialogField(ctx, nameEt, descEt, urlEt));
-        b.setPositiveButton("Add", (d, w) -> {
+        b.setTitle(existing == null ? "Add HTTP Webhook Plugin" : "Edit HTTP Plugin");
+        b.setView(box);
+        b.setPositiveButton(existing == null ? "Add" : "Save", (d, w) -> {
             String n = nameEt.getText().toString().trim();
             String u = urlEt.getText().toString().trim();
             if (n.isEmpty() || u.isEmpty()) return;
-            AuraAiWorkspace.CustomPlugin cp = new AuraAiWorkspace.CustomPlugin();
-            cp.id = java.util.UUID.randomUUID().toString();
+            AuraAiWorkspace.CustomPlugin cp = existing != null ? existing : new AuraAiWorkspace.CustomPlugin();
+            if (TextUtils.isEmpty(cp.id)) cp.id = java.util.UUID.randomUUID().toString();
             cp.name = n;
             cp.description = descEt.getText().toString().trim();
             cp.url = u;
-            cp.method = "GET";
-            plugins.add(cp);
+            cp.method = method[0];
+            if (existing == null) plugins.add(cp);
             AuraAiWorkspace.saveCustomPlugins(ctx, plugins);
             listView.adapter.update(true);
         });

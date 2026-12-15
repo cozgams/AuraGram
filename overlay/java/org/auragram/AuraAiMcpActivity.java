@@ -117,7 +117,16 @@ public class AuraAiMcpActivity extends AuraBaseFragment {
         b.setTitle("1-Tap Free MCP Servers");
         b.setItems(labels, (d, which) -> {
             String[] p = AuraMcpClient.FREE_PRESETS[which];
-            AuraMcpClient.McpServer s = new AuraMcpClient.McpServer();
+            AuraMcpClient.McpServer s = null;
+            for (AuraMcpClient.McpServer existing : servers) {
+                if (existing.url != null && existing.url.trim().equalsIgnoreCase(p[1])) {
+                    s = existing;
+                    break;
+                }
+            }
+            if (s == null) {
+                s = new AuraMcpClient.McpServer();
+            }
             s.name = p[0];
             s.url = p[1];
             s.enabled = true;

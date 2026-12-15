@@ -6,31 +6,45 @@ import android.graphics.drawable.GradientDrawable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.method.LinkMovementMethod;
 import android.text.style.BackgroundColorSpan;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
+import android.text.style.StrikethroughSpan;
 import android.text.style.StyleSpan;
 import android.text.style.TypefaceSpan;
+import android.text.style.URLSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.TableLayout;
+import android.widget.TableRow;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.ui.Components.LayoutHelper;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Lightweight zero-dependency Markdown renderer for Aura AI responses:
- * - Headings (#, ##, ###), bullet lists (- / *), blockquotes (>)
- * - Bold (**text**), italic (*text*), and inline code (`code`) pills
+ * - Headings (#, ##, ###), bullet & numbered lists, blockquotes (>), horizontal rules (---)
+ * - Bold (**text**), italic (*text*), strikethrough (~~text~~), clickable links, and inline code (`code`) pills
+ * - Bordered responsive Markdown tables (| col | col |) with inline formatting inside cells
  * - Syntax-framed horizontal-scroll dark slate code blocks (```lang ... ```) with 1-tap Copy
  */
 public final class AuraAiMarkdown {
+
+    private static final Pattern NUMBERED_RE = Pattern.compile("^(\\d+\\.)\\s+(.*)$");
+    private static final Pattern HR_RE = Pattern.compile("^([-*_])(?:\\s*\\1){2,}\\s*$");
+    private static final Pattern TABLE_SEP_RE = Pattern.compile("^\\|?(?:\\s*:?-{2,}:?\\s*\\|)+\\s*:?-{2,}:?\\s*\\|?\\s*$");
 
     private AuraAiMarkdown() {
     }
@@ -48,23 +62,49 @@ public final class AuraAiMarkdown {
         String codeLang = "";
         boolean inCode = false;
 
-        for (String line : lines) {
+        int i = 0;
+        while (i < lines.length) {
+            String line = lines[i];
             String trimmed = line.trim();
             if (!inCode && trimmed.startsWith("```")) {
                 flushProse(ctx, container, proseBuf);
                 codeLang = trimmed.substring(3).trim();
                 inCode = true;
+                i++;
             } else if (inCode && trimmed.startsWith("```")) {
                 flushCodeCard(ctx, container, codeLang, codeBuf.toString());
                 codeBuf.setLength(0);
                 codeLang = "";
                 inCode = false;
+                i++;
             } else if (inCode) {
                 if (codeBuf.length() > 0) codeBuf.append('\n');
                 codeBuf.append(line);
+                i++;
+            } else if (looksLikeTableRow(trimmed) && i + 1 < lines.length && TABLE_SEP_RE.matcher(lines[i + 1].trim()).matches()) {
+                flushProse(ctx, container, proseBuf);
+                List<String> header = splitTableCells(trimmed);
+                List<List<String>> rows = new ArrayList<>();
+                i += 2;
+                while (i < lines.length && looksLikeTableRow(lines[i].trim())) {
+                    rows.add(splitTableCells(lines[i].trim()));
+                    i++;
+                }
+                flushTableCard(ctx, container, header, rows);
+            } else if (HR_RE.matcher(trimmed).matches()) {
+                flushProse(ctx, container, proseBuf);
+                View hr = new View(ctx);
+                hr.setBackgroundColor(0xFFE2E8F0);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, AndroidUtilities.dp(1)));
+                lp.topMargin = AndroidUtilities.dp(8);
+                lp.bottomMargin = AndroidUtilities.dp(6);
+                container.addView(hr, lp);
+                i++;
             } else {
                 if (proseBuf.length() > 0) proseBuf.append('\n');
                 proseBuf.append(line);
+                i++;
             }
         }
 
@@ -75,17 +115,117 @@ public final class AuraAiMarkdown {
         }
     }
 
+    private static boolean looksLikeTableRow(String trimmed) {
+        return !TextUtils.isEmpty(trimmed) && trimmed.contains("|") && trimmed.length() >= 3;
+    }
+
+    private static List<String> splitTableCells(String trimmed) {
+        String s = trimmed;
+        if (s.startsWith("|")) s = s.substring(1);
+        if (s.endsWith("|")) s = s.substring(0, s.length() - 1);
+        String[] parts = s.split("\\|", -1);
+        List<String> out = new ArrayList<>(parts.length);
+        for (String p : parts) {
+            out.add(p.trim());
+        }
+        return out;
+    }
+
+    private static void flushTableCard(Context ctx, LinearLayout container, List<String> header, List<List<String>> rows) {
+        if (header.isEmpty()) return;
+        int colCount = header.size();
+        for (List<String> r : rows) {
+            if (r.size() > colCount) colCount = r.size();
+        }
+
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(0xFFFFFFFF);
+        cardBg.setCornerRadius(AndroidUtilities.dp(12));
+        cardBg.setStroke(AndroidUtilities.dp(1), 0xFFDCE3EC);
+        card.setBackground(cardBg);
+        card.setClipToOutline(true);
+
+        HorizontalScrollView hScroll = new HorizontalScrollView(ctx);
+        hScroll.setFillViewport(true);
+        hScroll.setHorizontalScrollBarEnabled(true);
+
+        TableLayout table = new TableLayout(ctx);
+        table.setStretchAllColumns(true);
+
+        // Header row
+        TableRow hdrRow = new TableRow(ctx);
+        hdrRow.setBackgroundColor(0xFFF1F5F9);
+        for (int c = 0; c < colCount; c++) {
+            String txt = c < header.size() ? header.get(c) : "";
+            hdrRow.addView(buildTableCell(ctx, txt, true));
+        }
+        table.addView(hdrRow);
+
+        for (int r = 0; r < rows.size(); r++) {
+            View sep = new View(ctx);
+            sep.setBackgroundColor(0xFFE2E8F0);
+            table.addView(sep, new TableLayout.LayoutParams(TableLayout.LayoutParams.MATCH_PARENT, 1));
+
+            TableRow tr = new TableRow(ctx);
+            tr.setBackgroundColor((r % 2 == 0) ? 0xFFFFFFFF : 0xFFF8FAFC);
+            List<String> rowCells = rows.get(r);
+            for (int c = 0; c < colCount; c++) {
+                String txt = c < rowCells.size() ? rowCells.get(c) : "";
+                tr.addView(buildTableCell(ctx, txt, false));
+            }
+            table.addView(tr);
+        }
+
+        hScroll.addView(table, new HorizontalScrollView.LayoutParams(
+                HorizontalScrollView.LayoutParams.WRAP_CONTENT, HorizontalScrollView.LayoutParams.WRAP_CONTENT));
+        card.addView(hScroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        if (container.getChildCount() > 0) {
+            lp.topMargin = AndroidUtilities.dp(8);
+        }
+        lp.bottomMargin = AndroidUtilities.dp(2);
+        container.addView(card, lp);
+    }
+
+    private static TextView buildTableCell(Context ctx, String raw, boolean isHeader) {
+        TextView tv = new TextView(ctx);
+        SpannableStringBuilder ssb = new SpannableStringBuilder();
+        boolean[] hasLinks = new boolean[]{false};
+        appendInlineFormatted(ssb, raw != null ? raw : "", hasLinks);
+        tv.setText(ssb);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        tv.setTypeface(isHeader ? AndroidUtilities.bold() : Typeface.DEFAULT);
+        tv.setTextColor(isHeader ? 0xFF0F172A : 0xFF334155);
+        tv.setLinkTextColor(0xFF1569CF);
+        tv.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
+        tv.setMaxWidth(AndroidUtilities.dp(240));
+        if (hasLinks[0]) {
+            tv.setMovementMethod(LinkMovementMethod.getInstance());
+        }
+        return tv;
+    }
+
     private static void flushProse(Context ctx, LinearLayout container, StringBuilder buf) {
         String block = buf.toString().trim();
         buf.setLength(0);
         if (block.isEmpty()) return;
 
+        boolean[] hasLinks = new boolean[]{false};
         TextView tv = new TextView(ctx);
-        tv.setText(formatProse(block));
+        tv.setText(formatProse(block, hasLinks));
         tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
         tv.setTextColor(0xFF1E293B);
+        tv.setLinkTextColor(0xFF1569CF);
         tv.setLineSpacing(AndroidUtilities.dp(3), 1.08f);
-        tv.setTextIsSelectable(true);
+        if (hasLinks[0]) {
+            tv.setMovementMethod(LinkMovementMethod.getInstance());
+        } else {
+            tv.setTextIsSelectable(true);
+        }
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -179,7 +319,7 @@ public final class AuraAiMarkdown {
         return raw.toUpperCase(Locale.US);
     }
 
-    private static SpannableStringBuilder formatProse(String prose) {
+    private static SpannableStringBuilder formatProse(String prose, boolean[] hasLinks) {
         SpannableStringBuilder out = new SpannableStringBuilder();
         String[] lines = prose.split("\n", -1);
 
@@ -194,7 +334,7 @@ public final class AuraAiMarkdown {
                 while (lvl < trimmed.length() && lvl < 4 && trimmed.charAt(lvl) == '#') lvl++;
                 if (lvl > 0 && lvl < trimmed.length() && trimmed.charAt(lvl) == ' ') {
                     int start = out.length();
-                    appendInlineFormatted(out, trimmed.substring(lvl + 1).trim());
+                    appendInlineFormatted(out, trimmed.substring(lvl + 1).trim(), hasLinks);
                     int end = out.length();
                     if (end > start) {
                         out.setSpan(new StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -213,7 +353,7 @@ public final class AuraAiMarkdown {
                 out.setSpan(new ForegroundColorSpan(0xFF1E88E5), barStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 out.setSpan(new StyleSpan(Typeface.BOLD), barStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 int textStart = out.length();
-                appendInlineFormatted(out, trimmed.substring(2));
+                appendInlineFormatted(out, trimmed.substring(2), hasLinks);
                 if (out.length() > textStart) {
                     out.setSpan(new ForegroundColorSpan(0xFF475569), textStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     out.setSpan(new StyleSpan(Typeface.ITALIC), textStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -231,16 +371,27 @@ public final class AuraAiMarkdown {
                 out.append("\u2022  ");
                 out.setSpan(new StyleSpan(Typeface.BOLD), bulletStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 out.setSpan(new ForegroundColorSpan(0xFF1E88E5), bulletStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                appendInlineFormatted(out, trimmed.substring(2));
+                appendInlineFormatted(out, trimmed.substring(2), hasLinks);
                 continue;
             }
 
-            appendInlineFormatted(out, line);
+            // Numbered list item (1. text, 2. text, ...)
+            Matcher nm = NUMBERED_RE.matcher(trimmed);
+            if (nm.matches()) {
+                int numStart = out.length();
+                out.append(nm.group(1)).append("  ");
+                out.setSpan(new StyleSpan(Typeface.BOLD), numStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                out.setSpan(new ForegroundColorSpan(0xFF1E88E5), numStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                appendInlineFormatted(out, nm.group(2), hasLinks);
+                continue;
+            }
+
+            appendInlineFormatted(out, line, hasLinks);
         }
         return out;
     }
 
-    private static void appendInlineFormatted(SpannableStringBuilder out, String text) {
+    private static void appendInlineFormatted(SpannableStringBuilder out, String text, boolean[] hasLinks) {
         int n = text.length();
         int i = 0;
         while (i < n) {
@@ -261,12 +412,71 @@ public final class AuraAiMarkdown {
                     continue;
                 }
             }
+            // Markdown link [label](https://...)
+            if (c == '[') {
+                int labelClose = text.indexOf(']', i + 1);
+                if (labelClose > i + 1 && labelClose + 1 < n && text.charAt(labelClose + 1) == '(') {
+                    int urlClose = text.indexOf(')', labelClose + 2);
+                    if (urlClose > labelClose + 2) {
+                        String rawUrl = text.substring(labelClose + 2, urlClose).trim();
+                        if ((rawUrl.startsWith("https://") || rawUrl.startsWith("http://")) && !rawUrl.contains(" ")) {
+                            int s = out.length();
+                            appendInlineFormatted(out, text.substring(i + 1, labelClose), hasLinks);
+                            int e = out.length();
+                            if (e > s) {
+                                out.setSpan(new URLSpan(rawUrl), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                                out.setSpan(new ForegroundColorSpan(0xFF1569CF), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                                if (hasLinks != null) hasLinks[0] = true;
+                            }
+                            i = urlClose + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+            // Bare http(s):// link
+            if (c == 'h' && (text.startsWith("https://", i) || text.startsWith("http://", i))
+                    && (i == 0 || !Character.isLetterOrDigit(text.charAt(i - 1)))) {
+                int end = i;
+                while (end < n && !Character.isWhitespace(text.charAt(end))) {
+                    char ch = text.charAt(end);
+                    if (ch == ')' || ch == ']' || ch == '>' || ch == '"' || ch == '\'') break;
+                    end++;
+                }
+                while (end > i + 8 && (text.charAt(end - 1) == '.' || text.charAt(end - 1) == ',' || text.charAt(end - 1) == ';')) {
+                    end--;
+                }
+                String url = text.substring(i, end);
+                if (url.length() > 10) {
+                    int s = out.length();
+                    out.append(url);
+                    out.setSpan(new URLSpan(url), s, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    out.setSpan(new ForegroundColorSpan(0xFF1569CF), s, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    if (hasLinks != null) hasLinks[0] = true;
+                    i = end;
+                    continue;
+                }
+            }
+            // Strikethrough ~~text~~
+            if (c == '~' && i + 1 < n && text.charAt(i + 1) == '~') {
+                int close = text.indexOf("~~", i + 2);
+                if (close > i + 2) {
+                    int s = out.length();
+                    appendInlineFormatted(out, text.substring(i + 2, close), hasLinks);
+                    int e = out.length();
+                    if (e > s) {
+                        out.setSpan(new StrikethroughSpan(), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                    i = close + 2;
+                    continue;
+                }
+            }
             // Bold **text**
             if (c == '*' && i + 1 < n && text.charAt(i + 1) == '*') {
                 int close = text.indexOf("**", i + 2);
                 if (close > i + 2) {
                     int s = out.length();
-                    appendInlineFormatted(out, text.substring(i + 2, close));
+                    appendInlineFormatted(out, text.substring(i + 2, close), hasLinks);
                     int e = out.length();
                     if (e > s) {
                         out.setSpan(new StyleSpan(Typeface.BOLD), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);

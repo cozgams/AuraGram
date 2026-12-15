@@ -306,14 +306,17 @@ public final class AuraAiWorkspace {
             boolean wasNew = m.startsWith("NEW:");
             String rel = m.substring(4);
             File target = resolveSafe(ctx, rel);
+            SharedPreferences p = prefs(ctx);
             if (wasNew) {
                 if (target.exists()) target.delete();
                 meta.delete();
+                if (p != null) p.edit().remove(KEY_LAST_UNDO_PATH).apply();
                 return "Reverted (removed newly created file): " + rel;
             } else {
                 String prev = readTextRaw(snap, 262_144);
                 writeTextRaw(target, prev);
                 meta.delete();
+                if (p != null) p.edit().remove(KEY_LAST_UNDO_PATH).apply();
                 return "Restored previous version of: " + rel;
             }
         } catch (Throwable e) {

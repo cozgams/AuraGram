@@ -53,6 +53,7 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
     private static final int ID_ACCOUNT_BASE = 2000;
 
     private static final ExecutorService SIZE_EXEC = Executors.newSingleThreadExecutor();
+    private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor();
     private final ConcurrentHashMap<String, Long> cacheSizeMap = new ConcurrentHashMap<>();
     private String selectedGroup = "All";
     private String searchQuery = "";
@@ -118,7 +119,8 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
         items.add(UItem.asButton(ID_EXPORT_IMPORT, R.drawable.aura_ic_cloud_upload, "Session Export & Import"));
         items.add(UItem.asButton(ID_FILTER_GROUP, "Group Filter", selectedGroup));
         items.add(UItem.asButton(ID_SEARCH_PROMPT, "Search Accounts", TextUtils.isEmpty(searchQuery) ? "All" : searchQuery));
-        items.add(UItem.asShadow(String.format(Locale.US, "%d accounts total · %d / %d active in RAM · %d sleeping (0 MB RAM).", all.size(), activeCount, AuraConfig.maxActiveSlots, sleepingCount)));
+        String countLabel = all.size() == 1 ? "1 account total" : (all.size() + " accounts total");
+        items.add(UItem.asShadow(String.format(Locale.US, "%s · %d / %d active in RAM · %d sleeping (0 MB RAM).", countLabel, activeCount, AuraConfig.maxActiveSlots, sleepingCount)));
 
         // 2. Filtered Accounts card
         displayedAccounts = new ArrayList<>();
@@ -292,16 +294,24 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
             listView.adapter.update(true);
         });
         o.add(R.drawable.msg_archive, "Export Session (.zip)", () -> {
-            File out = AuraVaultManager.exportSingleAccountSession(ctx, rec);
-            if (out != null) {
-                AlertDialog.Builder ok = new AlertDialog.Builder(ctx);
-                ok.setTitle("Session Exported");
-                ok.setMessage("Saved " + rec.getEffectiveTitle() + " (" + AuraCacheManager.formatBytes(out.length()) + ") to:\n" + out.getAbsolutePath());
-                ok.setPositiveButton("OK", null);
-                showDialog(ok.create());
-            } else {
-                Toast.makeText(ctx, "Export failed", Toast.LENGTH_SHORT).show();
-            }
+            final Context app = ctx.getApplicationContext();
+            Toast.makeText(ctx, "Exporting session...", Toast.LENGTH_SHORT).show();
+            IO_EXEC.execute(() -> {
+                File out = AuraVaultManager.exportSingleAccountSession(app, rec);
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity act = getParentActivity();
+                    if (act == null || act.isFinishing()) return;
+                    if (out != null) {
+                        AlertDialog.Builder ok = new AlertDialog.Builder(act);
+                        ok.setTitle("Session Exported");
+                        ok.setMessage("Saved " + rec.getEffectiveTitle() + " (" + AuraCacheManager.formatBytes(out.length()) + ") to:\n" + out.getAbsolutePath());
+                        ok.setPositiveButton("OK", null);
+                        showDialog(ok.create());
+                    } else {
+                        Toast.makeText(act, "Export failed", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            });
         });
         o.add(R.drawable.msg_copy, "Copy Account Info (ID / Phone)", () -> {
             StringBuilder info = new StringBuilder();
@@ -331,16 +341,24 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
         List<File> backups = AuraVaultManager.listSessionBackups(ctx);
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.msg_archive, "Export All Sessions (.zip)", () -> {
-            File out = AuraVaultManager.exportVaultBackup(ctx);
-            if (out != null) {
-                AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-                b.setTitle("All Sessions Exported");
-                b.setMessage("Saved backup (" + AuraCacheManager.formatBytes(out.length()) + ") to:\n" + out.getAbsolutePath());
-                b.setPositiveButton("OK", null);
-                showDialog(b.create());
-            } else {
-                Toast.makeText(ctx, "Export failed", Toast.LENGTH_SHORT).show();
-            }
+            final Context app = ctx.getApplicationContext();
+            Toast.makeText(ctx, "Exporting all sessions...", Toast.LENGTH_SHORT).show();
+            IO_EXEC.execute(() -> {
+                File out = AuraVaultManager.exportVaultBackup(app);
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity act = getParentActivity();
+                    if (act == null || act.isFinishing()) return;
+                    if (out != null) {
+                        AlertDialog.Builder b = new AlertDialog.Builder(act);
+                        b.setTitle("All Sessions Exported");
+                        b.setMessage("Saved backup (" + AuraCacheManager.formatBytes(out.length()) + ") to:\n" + out.getAbsolutePath());
+                        b.setPositiveButton("OK", null);
+                        showDialog(b.create());
+                    } else {
+                        Toast.makeText(act, "Export failed", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            });
         });
         o.add(R.drawable.msg_openin, "Import Saved Backups (" + backups.size() + ")", () -> {
             if (backups.isEmpty()) {
@@ -355,9 +373,17 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
             AlertDialog.Builder pick = new AlertDialog.Builder(ctx);
             pick.setTitle("Import Session Backup");
             pick.setItems(names, (d2, idx) -> {
-                int count = AuraVaultManager.importVaultBackup(ctx, backups.get(idx));
-                Toast.makeText(ctx, "Imported " + count + " account session(s)", Toast.LENGTH_LONG).show();
-                listView.adapter.update(true);
+                final File targetZip = backups.get(idx);
+                final Context app = ctx.getApplicationContext();
+                Toast.makeText(ctx, "Importing backup...", Toast.LENGTH_SHORT).show();
+                IO_EXEC.execute(() -> {
+                    int count = AuraVaultManager.importVaultBackup(app, targetZip);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        Activity act = getParentActivity();
+                        if (act != null) Toast.makeText(act, "Imported " + count + " account session(s)", Toast.LENGTH_LONG).show();
+                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    });
+                });
             });
             showDialog(pick.create());
         });
@@ -383,9 +409,16 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
                     Toast.makeText(ctx, "File not found", Toast.LENGTH_LONG).show();
                     return;
                 }
-                int count = AuraVaultManager.importVaultBackup(ctx, f);
-                Toast.makeText(ctx, "Imported " + count + " account session(s)", Toast.LENGTH_LONG).show();
-                listView.adapter.update(true);
+                final Context app = ctx.getApplicationContext();
+                Toast.makeText(ctx, "Importing backup...", Toast.LENGTH_SHORT).show();
+                IO_EXEC.execute(() -> {
+                    int count = AuraVaultManager.importVaultBackup(app, f);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        Activity act = getParentActivity();
+                        if (act != null) Toast.makeText(act, "Imported " + count + " account session(s)", Toast.LENGTH_LONG).show();
+                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    });
+                });
             });
             inp.setNegativeButton("Cancel", null);
             showDialog(inp.create());
@@ -467,14 +500,24 @@ public class AuraAccountVaultActivity extends AuraBaseFragment {
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
         if (requestCode == RC_IMPORT_ZIP && resultCode == Activity.RESULT_OK && data != null && data.getData() != null && getParentActivity() != null) {
             Context ctx = getParentActivity();
-            Uri uri = data.getData();
-            try (InputStream in = ctx.getContentResolver().openInputStream(uri)) {
-                int count = AuraVaultManager.importVaultBackupStream(ctx, in);
-                Toast.makeText(ctx, count > 0 ? ("Imported " + count + " account session(s)") : "No valid AuraGram sessions found in ZIP", Toast.LENGTH_LONG).show();
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
-            } catch (Throwable e) {
-                Toast.makeText(ctx, "Import failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
-            }
+            final Context app = ctx.getApplicationContext();
+            final Uri uri = data.getData();
+            Toast.makeText(ctx, "Importing session backup...", Toast.LENGTH_SHORT).show();
+            IO_EXEC.execute(() -> {
+                try (InputStream in = app.getContentResolver().openInputStream(uri)) {
+                    int count = AuraVaultManager.importVaultBackupStream(app, in);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        Activity act = getParentActivity();
+                        if (act != null) Toast.makeText(act, count > 0 ? ("Imported " + count + " account session(s)") : "No valid AuraGram sessions found in ZIP", Toast.LENGTH_LONG).show();
+                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    });
+                } catch (Throwable e) {
+                    AndroidUtilities.runOnUIThread(() -> {
+                        Activity act = getParentActivity();
+                        if (act != null) Toast.makeText(act, "Import failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    });
+                }
+            });
         }
     }
 }

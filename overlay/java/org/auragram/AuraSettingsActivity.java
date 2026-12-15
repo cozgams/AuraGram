@@ -30,6 +30,8 @@ import java.io.File;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * AuraGram Settings Hub — flagship Telegram 13.4.6 / Nekogram-grade design:
@@ -52,6 +54,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
     private static final int ID_IMPORT_SESSIONS = 6;
     private static final int ID_CHECK_UPDATES = 9;
     private static final int ID_SOURCE_CODE = 7;
+    private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor();
 
     private View headerView;
 
@@ -201,10 +204,14 @@ public class AuraSettingsActivity extends AuraBaseFragment {
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
         if (signedIn) {
             o.add(R.drawable.aura_ic_cloud_upload, "Sync to Cloud", "Upload encrypted vault & settings", () ->
-                    AuraFirebaseCloud.syncAllToCloud(ctx, (ok, msg) -> Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()));
+                    AuraFirebaseCloud.syncAllToCloud(ctx, (ok, msg) -> {
+                        Context act = getParentActivity();
+                        if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+                    }));
             o.add(R.drawable.aura_ic_cloud_download, "Restore from Cloud", "Restore accounts & settings", () ->
                     AuraFirebaseCloud.restoreAllFromCloud(ctx, (ok, msg) -> {
-                        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
+                        Context act = getParentActivity();
+                        if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
                         if (listView != null && listView.adapter != null) listView.adapter.update(true);
                     }));
             o.addGap();
@@ -227,16 +234,24 @@ public class AuraSettingsActivity extends AuraBaseFragment {
     }
 
     private void runExportAll(Context ctx) {
-        File out = AuraVaultManager.exportVaultBackup(ctx);
-        if (out != null) {
-            AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-            b.setTitle("All Sessions Exported");
-            b.setMessage("Saved compact session backup (" + AuraCacheManager.formatBytes(out.length()) + ") to:\n" + out.getAbsolutePath());
-            b.setPositiveButton("OK", null);
-            showDialog(b.create());
-        } else {
-            Toast.makeText(ctx, "Export failed", Toast.LENGTH_SHORT).show();
-        }
+        final Context app = ctx.getApplicationContext();
+        Toast.makeText(ctx, "Exporting all sessions...", Toast.LENGTH_SHORT).show();
+        IO_EXEC.execute(() -> {
+            File out = AuraVaultManager.exportVaultBackup(app);
+            AndroidUtilities.runOnUIThread(() -> {
+                Activity act = getParentActivity();
+                if (act == null || act.isFinishing()) return;
+                if (out != null) {
+                    AlertDialog.Builder b = new AlertDialog.Builder(act);
+                    b.setTitle("All Sessions Exported");
+                    b.setMessage("Saved compact session backup (" + AuraCacheManager.formatBytes(out.length()) + ") to:\n" + out.getAbsolutePath());
+                    b.setPositiveButton("OK", null);
+                    showDialog(b.create());
+                } else {
+                    Toast.makeText(act, "Export failed", Toast.LENGTH_SHORT).show();
+                }
+            });
+        });
     }
 
     private void runImportPicker(Context ctx) {
@@ -253,9 +268,17 @@ public class AuraSettingsActivity extends AuraBaseFragment {
             if (idx == 0) {
                 openSystemZipPicker();
             } else {
-                int count = AuraVaultManager.importVaultBackup(ctx, backups.get(idx - 1));
-                Toast.makeText(ctx, "Imported " + count + " account session(s)", Toast.LENGTH_LONG).show();
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                final File targetZip = backups.get(idx - 1);
+                final Context app = ctx.getApplicationContext();
+                Toast.makeText(ctx, "Importing backup...", Toast.LENGTH_SHORT).show();
+                IO_EXEC.execute(() -> {
+                    int count = AuraVaultManager.importVaultBackup(app, targetZip);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        Activity act = getParentActivity();
+                        if (act != null) Toast.makeText(act, "Imported " + count + " account session(s)", Toast.LENGTH_LONG).show();
+                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    });
+                });
             }
         });
         showDialog(pick.create());
@@ -279,14 +302,24 @@ public class AuraSettingsActivity extends AuraBaseFragment {
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
         if (requestCode == RC_IMPORT_ZIP && resultCode == Activity.RESULT_OK && data != null && data.getData() != null && getParentActivity() != null) {
             Context ctx = getParentActivity();
-            Uri uri = data.getData();
-            try (InputStream in = ctx.getContentResolver().openInputStream(uri)) {
-                int count = AuraVaultManager.importVaultBackupStream(ctx, in);
-                Toast.makeText(ctx, count > 0 ? ("Imported " + count + " account session(s)") : "No valid AuraGram sessions found in ZIP", Toast.LENGTH_LONG).show();
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
-            } catch (Throwable e) {
-                Toast.makeText(ctx, "Import failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
-            }
+            final Context app = ctx.getApplicationContext();
+            final Uri uri = data.getData();
+            Toast.makeText(ctx, "Importing session backup...", Toast.LENGTH_SHORT).show();
+            IO_EXEC.execute(() -> {
+                try (InputStream in = app.getContentResolver().openInputStream(uri)) {
+                    int count = AuraVaultManager.importVaultBackupStream(app, in);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        Activity act = getParentActivity();
+                        if (act != null) Toast.makeText(act, count > 0 ? ("Imported " + count + " account session(s)") : "No valid AuraGram sessions found in ZIP", Toast.LENGTH_LONG).show();
+                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    });
+                } catch (Throwable e) {
+                    AndroidUtilities.runOnUIThread(() -> {
+                        Activity act = getParentActivity();
+                        if (act != null) Toast.makeText(act, "Import failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    });
+                }
+            });
         }
     }
 

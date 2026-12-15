@@ -27,6 +27,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
 
     private static final int ID_UP = 1;
     private static final int ID_UNDO = 2;
+    private static final int ID_NEW_FILE = 3;
     private static final int ID_FILE_BASE = 100;
 
     private String currentRelDir;
@@ -52,6 +53,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         entries.clear();
 
         items.add(UItem.asHeader("aura_workspace/" + currentRelDir));
+        items.add(UItem.asButton(ID_NEW_FILE, R.drawable.msg_add, "New File").accent());
         if (!TextUtils.isEmpty(currentRelDir)) {
             items.add(UItem.asButton(ID_UP, R.drawable.ic_ab_back, "Up one folder"));
         }
@@ -101,6 +103,8 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         } else if (item.id == ID_UNDO) {
             Toast.makeText(ctx, AuraAiWorkspace.undoLastEdit(ctx), Toast.LENGTH_LONG).show();
             listView.adapter.update(true);
+        } else if (item.id == ID_NEW_FILE) {
+            promptNewFile(ctx);
         } else if (item.id >= ID_FILE_BASE && item.id < ID_FILE_BASE + entries.size()) {
             File f = entries.get(item.id - ID_FILE_BASE);
             String childRel = TextUtils.isEmpty(currentRelDir) ? f.getName() : (currentRelDir + "/" + f.getName());
@@ -125,6 +129,25 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                 o.setGravity(Gravity.RIGHT).show();
             }
         }
+    }
+
+    private void promptNewFile(Context ctx) {
+        EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Filename (e.g. notes.md or index.html)", "", false);
+        EditText contentEt = AuraUiHelper.createStyledInput(ctx, "Initial file content (optional)...", "", true);
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("New Workspace File");
+        b.setView(AuraUiHelper.wrapDialogField(ctx, nameEt, contentEt));
+        b.setPositiveButton("Create", (d, w) -> {
+            String rawName = nameEt.getText().toString().trim().replace('\\', '/');
+            while (rawName.startsWith("/")) rawName = rawName.substring(1);
+            if (rawName.isEmpty()) return;
+            String rel = TextUtils.isEmpty(currentRelDir) ? rawName : (currentRelDir + "/" + rawName);
+            AuraAiWorkspace.EditResult er = AuraAiWorkspace.writeFile(ctx, rel, contentEt.getText().toString());
+            Toast.makeText(ctx, er.message, Toast.LENGTH_SHORT).show();
+            listView.adapter.update(true);
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
     }
 
     private void openEditor(Context ctx, String relPath) {

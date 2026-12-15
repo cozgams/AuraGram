@@ -44,6 +44,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
     private static final int ID_KEY_BASE = 100;
 
     private List<AuraAiKeyRouter.KeyEntry> cachedKeys = new ArrayList<>();
+    private boolean testingAll = false;
 
     @Override
     protected CharSequence getTitle() {
@@ -105,10 +106,12 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         } else if (item.id == ID_ADD_KEY) {
             showProviderPicker(ctx);
         } else if (item.id == ID_TEST_ALL) {
+            if (testingAll) return;
             if (cachedKeys.isEmpty()) {
                 Toast.makeText(ctx, "Add at least one API key first", Toast.LENGTH_SHORT).show();
                 return;
             }
+            testingAll = true;
             Toast.makeText(ctx, "Testing " + cachedKeys.size() + " key(s)...", Toast.LENGTH_SHORT).show();
             AuraAiKeyRouter.testAllKeysAsync(ctx,
                     () -> {
@@ -117,6 +120,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                         }
                     },
                     () -> {
+                        testingAll = false;
                         if (getParentActivity() != null) {
                             Toast.makeText(getParentActivity(), "All key tests completed", Toast.LENGTH_SHORT).show();
                         }
@@ -520,7 +524,11 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         b.setNegativeButton("Cancel", (d, w) -> {
             if (triggerFetchRef[0] != null) debounceHandler.removeCallbacks(triggerFetchRef[0]);
         });
-        showDialog(b.create());
+        AlertDialog dlg = b.create();
+        dlg.setOnDismissListener(d -> {
+            if (triggerFetchRef[0] != null) debounceHandler.removeCallbacks(triggerFetchRef[0]);
+        });
+        showDialog(dlg);
     }
 
     private void saveAndTestKey(Context ctx, AuraAiKeyRouter.KeyEntry entry) {

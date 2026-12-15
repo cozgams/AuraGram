@@ -187,7 +187,8 @@ public class AuraCloudActivity extends AuraBaseFragment {
             listView.adapter.update(true);
             AuraFirebaseCloud.CloudCallback cb = (ok, msg) -> {
                 busy = false;
-                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
+                Context act = getParentActivity();
+                if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
                 if (listView != null && listView.adapter != null) listView.adapter.update(true);
             };
             if (isSignUp) AuraFirebaseCloud.signUpWithEmail(ctx, em, pw, cb);
@@ -229,7 +230,8 @@ public class AuraCloudActivity extends AuraBaseFragment {
                     listView.adapter.update(true);
                     AuraFirebaseCloud.signInWithGoogleIdToken(getParentActivity(), account.getIdToken(), (ok, msg) -> {
                         busy = false;
-                        Toast.makeText(getParentActivity(), msg, Toast.LENGTH_LONG).show();
+                        Context act = getParentActivity();
+                        if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
                         if (listView != null && listView.adapter != null) listView.adapter.update(true);
                     });
                 }

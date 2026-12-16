@@ -450,7 +450,7 @@ public final class AuraRemoteControl {
             JSONObject res = new JSONObject()
                     .put("protocolVersion", "2025-03-26")
                     .put("capabilities", new JSONObject().put("tools", new JSONObject()))
-                    .put("serverInfo", new JSONObject().put("name", "auragram-local-mcp").put("version", "27.0.0"));
+                    .put("serverInfo", new JSONObject().put("name", "auragram-local-mcp").put("version", "28.0.0"));
             return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", res).toString();
         }
         if ("notifications/initialized".equals(method)) {
@@ -542,7 +542,11 @@ public final class AuraRemoteControl {
             {"loop_run", "Execute a saved /loop automation immediately"},
             {"loop_delete", "Delete a /loop automation"},
             {"mcp_call", "Call an external MCP server tool"},
-            {"plugin_call", "Call a custom HTTP plugin"}
+            {"plugin_call", "Call a custom HTTP plugin"},
+            {"aura_routine_list", "List Daily Bot Routine Mini Apps and today's completion"},
+            {"aura_routine_manage", "Add, remove, mark_done, or reset Daily Bot Routine"},
+            {"aura_vault_export_csv", "Export multi-account Fleet Summary CSV (zero secrets)"},
+            {"aura_workspace_backup", "Export AI Workspace ZIP or sync Workspace Cloud backup"}
     };
 
     public static int getLocalToolsCount() {

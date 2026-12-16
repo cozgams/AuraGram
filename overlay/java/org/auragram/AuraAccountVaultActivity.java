@@ -34,6 +34,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
@@ -86,6 +87,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
     private static final int MENU_IMPORT_ZIP = 10;
     private static final int MENU_CLEAN_SLEEPING = 11;
     private static final int MENU_CACHE_SETTINGS = 12;
+    private static final int MENU_EXPORT_CSV = 13;
 
     private static final int SORT_DEFAULT = 0;
     private static final int SORT_IDLE = 1;
@@ -186,6 +188,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
         more.addSubItem(MENU_SYNC_CLOUD, R.drawable.aura_ic_cloud_upload, "Sync All to Firebase Cloud");
         more.addSubItem(MENU_RESTORE_CLOUD, R.drawable.aura_ic_cloud_download, "Restore from Firebase Cloud");
         more.addSubItem(MENU_EXPORT_ALL, R.drawable.msg_archive, "Export All Sessions (.zip)");
+        more.addSubItem(MENU_EXPORT_CSV, R.drawable.msg_info, "Export Fleet Summary (.csv)");
         more.addSubItem(MENU_IMPORT_ZIP, R.drawable.msg_folders, "Import Sessions (.zip)");
         more.addSubItem(MENU_CLEAN_SLEEPING, R.drawable.msg_clear, "Clean Sleeping Caches");
         more.addSubItem(MENU_CACHE_SETTINGS, R.drawable.settings_data, "Cache & Auto-Clean Settings");
@@ -233,6 +236,9 @@ public class AuraAccountVaultActivity extends BaseFragment {
                         break;
                     case MENU_EXPORT_ALL:
                         runExportAllAsync(act);
+                        break;
+                    case MENU_EXPORT_CSV:
+                        runExportCsvAsync(act);
                         break;
                     case MENU_IMPORT_ZIP:
                         showImportOptions(act);
@@ -394,6 +400,23 @@ public class AuraAccountVaultActivity extends BaseFragment {
         dailyProgressTv.setTypeface(AndroidUtilities.bold());
         dailyProgressTv.setTextColor(AuraUiHelper.textSecondary());
         dailyStrip.addView(dailyProgressTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView routineBtn = new TextView(ctx);
+        routineBtn.setText("Routine");
+        routineBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        routineBtn.setTypeface(AndroidUtilities.bold());
+        routineBtn.setTextColor(AuraUiHelper.softGreenText());
+        routineBtn.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softGreenBg(), 0, 10));
+        routineBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(3), AndroidUtilities.dp(10), AndroidUtilities.dp(3));
+        routineBtn.setOnClickListener(v -> {
+            AuraVaultManager.AccountRecord cur = findRecordInSlot(UserConfig.selectedAccount);
+            if (cur == null && !allAccounts.isEmpty()) cur = allAccounts.get(0);
+            showDailyBotRoutineDialog(ctx, cur);
+        });
+        LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rbLp.rightMargin = AndroidUtilities.dp(6);
+        dailyStrip.addView(routineBtn, rbLp);
 
         TextView sortBtn = new TextView(ctx);
         sortBtn.setText("Sort \u25BE");
@@ -600,6 +623,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
             updateBatchUi();
         }));
         actions.addView(makeActionChip(ctx, "Group", AuraUiHelper.cardBg(), AuraUiHelper.softBlueText(), v -> batchMoveGroupDialog(ctx)));
+        actions.addView(makeActionChip(ctx, "Note", AuraUiHelper.cardBg(), AuraUiHelper.softBlueText(), v -> batchSetNoteDialog(ctx)));
         actions.addView(makeActionChip(ctx, "Pin", AuraUiHelper.cardBg(), AuraUiHelper.softBlueText(), v -> {
             int n = AuraVaultManager.batchSetPinned(ctx, selectedIds, true);
             Toast.makeText(ctx, "Pinned " + n + " account(s)", Toast.LENGTH_SHORT).show();
@@ -609,6 +633,12 @@ public class AuraAccountVaultActivity extends BaseFragment {
         actions.addView(makeActionChip(ctx, "Done \u2713", AuraUiHelper.softGreenBg(), AuraUiHelper.softGreenText(), v -> {
             int n = AuraVaultManager.batchSetDoneToday(ctx, selectedIds, true);
             Toast.makeText(ctx, "Marked " + n + " done today", Toast.LENGTH_SHORT).show();
+            exitBatchMode();
+            refreshVaultAsync(ctx);
+        }));
+        actions.addView(makeActionChip(ctx, "Reset \u2713", AuraUiHelper.cardBg(), AuraUiHelper.softAmberText(), v -> {
+            int n = AuraVaultManager.batchSetDoneToday(ctx, selectedIds, false);
+            Toast.makeText(ctx, "Reset daily status for " + n + " account(s)", Toast.LENGTH_SHORT).show();
             exitBatchMode();
             refreshVaultAsync(ctx);
         }));
@@ -1833,6 +1863,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
             AuraVaultManager.setDoneToday(ctx, rec.id, !doneToday);
             refreshVaultAsync(ctx);
         });
+        o.add(R.drawable.aura_ic_preview, "Run Daily Bot Routine", () -> showDailyBotRoutineDialog(ctx, rec));
         o.add(R.drawable.msg_edit, "Edit Label, Group, Note & Color", () -> showEditMetadataDialog(rec));
         o.add(R.drawable.msg_pin, rec.pinned ? "Unpin Account" : "Pin to Top", () -> {
             AuraVaultManager.updateAccountMetadata(ctx, rec.id, rec.label, rec.group, !rec.pinned);
@@ -2169,6 +2200,96 @@ public class AuraAccountVaultActivity extends BaseFragment {
         });
     }
 
+    private void batchSetNoteDialog(final Context ctx) {
+        if (selectedIds.isEmpty()) return;
+        EditText noteEdit = AuraUiHelper.createStyledInput(ctx, "Note for selected accounts (leave empty to clear)", "", false);
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Batch Edit Note (" + selectedIds.size() + ")");
+        b.setView(AuraUiHelper.wrapDialogField(ctx, noteEdit));
+        b.setPositiveButton("Apply", (d, w) -> {
+            int n = AuraVaultManager.batchSetNote(ctx, selectedIds, noteEdit.getText().toString());
+            Toast.makeText(ctx, "Updated notes for " + n + " account(s)", Toast.LENGTH_SHORT).show();
+            exitBatchMode();
+            refreshVaultAsync(ctx);
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
+    }
+
+    private void showDailyBotRoutineDialog(final Context ctx, final AuraVaultManager.AccountRecord rec) {
+        final List<AuraWebAppHelper.RoutineBot> bots = AuraWebAppHelper.loadRoutineBots(ctx);
+        if (bots.isEmpty()) {
+            AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+            b.setTitle("Daily Bot Routine");
+            b.setMessage("No routine bots configured yet. Add daily Mini App bots in Mini App Hub, then check them off across all 100+ accounts here.");
+            b.setPositiveButton("Open Mini App Hub", (d, w) -> presentFragment(new AuraMiniAppsActivity()));
+            b.setNegativeButton("Close", null);
+            showDialog(b.create());
+            return;
+        }
+        String accName = rec != null ? rec.getEffectiveTitle() : "Active Account";
+        String accId = rec != null ? rec.id : "";
+        String[] items = new String[bots.size() + 2];
+        for (int i = 0; i < bots.size(); i++) {
+            AuraWebAppHelper.RoutineBot rb = bots.get(i);
+            boolean done = !TextUtils.isEmpty(accId) && AuraWebAppHelper.isRoutineBotDoneToday(ctx, accId, rb.url);
+            items[i] = (done ? "\u2713 " : "\u25CB ") + rb.title;
+        }
+        items[bots.size()] = "Mark Account Done & Jump Next Undone \u203A";
+        items[bots.size() + 1] = "Manage Routine Bots (Mini App Hub)";
+
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Routine · " + accName);
+        b.setItems(items, (d, which) -> {
+            if (which == bots.size()) {
+                if (!TextUtils.isEmpty(accId)) {
+                    AuraVaultManager.setDoneToday(ctx, accId, true);
+                }
+                jumpNextUndone(ctx);
+            } else if (which == bots.size() + 1) {
+                presentFragment(new AuraMiniAppsActivity());
+            } else if (which >= 0 && which < bots.size()) {
+                AuraWebAppHelper.RoutineBot rb = bots.get(which);
+                if (!TextUtils.isEmpty(accId)) {
+                    AuraWebAppHelper.setRoutineBotDoneToday(ctx, accId, rb.url, true);
+                    if (AuraWebAppHelper.countRoutineDoneToday(ctx, accId) >= bots.size()) {
+                        AuraVaultManager.setDoneToday(ctx, accId, true);
+                    }
+                    refreshVaultAsync(ctx);
+                }
+                if (rec != null && rec.activeSlot != UserConfig.selectedAccount && rec.activeSlot >= 0 && LaunchActivity.instance != null) {
+                    LaunchActivity.instance.switchToAccount(rec.activeSlot, true);
+                }
+                Context host = LaunchActivity.instance != null ? LaunchActivity.instance : ctx;
+                Browser.openUrl(host, rb.url);
+            }
+        });
+        b.setNegativeButton("Close", null);
+        showDialog(b.create());
+    }
+
+    private void runExportCsvAsync(final Context ctx) {
+        final Context app = ctx.getApplicationContext();
+        Toast.makeText(ctx, "Generating Fleet CSV...", Toast.LENGTH_SHORT).show();
+        IO_EXEC.execute(() -> {
+            File out = AuraVaultManager.exportFleetCsv(app);
+            AndroidUtilities.runOnUIThread(() -> {
+                Activity act = getParentActivity();
+                if (act == null || act.isFinishing()) return;
+                if (out != null) {
+                    AlertDialog.Builder b = new AlertDialog.Builder(act);
+                    b.setTitle("Fleet CSV Exported");
+                    b.setMessage("Saved account summary (" + AuraCacheManager.formatBytes(out.length()) + ") to:\n" + out.getAbsolutePath());
+                    b.setNeutralButton("Share CSV", (d2, w2) -> shareFile(act, out, "text/csv"));
+                    b.setPositiveButton("OK", null);
+                    showDialog(b.create());
+                } else {
+                    Toast.makeText(act, "CSV export failed", Toast.LENGTH_SHORT).show();
+                }
+            });
+        });
+    }
+
     private void runExportAllAsync(final Context ctx) {
         final Context app = ctx.getApplicationContext();
         Toast.makeText(ctx, "Exporting all sessions...", Toast.LENGTH_SHORT).show();
@@ -2192,15 +2313,19 @@ public class AuraAccountVaultActivity extends BaseFragment {
     }
 
     private void shareZipFile(Context ctx, File zipFile) {
-        if (ctx == null || zipFile == null || !zipFile.exists()) return;
+        shareFile(ctx, zipFile, "application/zip");
+    }
+
+    private void shareFile(Context ctx, File file, String mimeType) {
+        if (ctx == null || file == null || !file.exists()) return;
         try {
-            Uri uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", zipFile);
+            Uri uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", file);
             Intent i = new Intent(Intent.ACTION_SEND);
-            i.setType("application/zip");
+            i.setType(mimeType);
             i.putExtra(Intent.EXTRA_STREAM, uri);
-            i.putExtra(Intent.EXTRA_SUBJECT, zipFile.getName());
+            i.putExtra(Intent.EXTRA_SUBJECT, file.getName());
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            ctx.startActivity(Intent.createChooser(i, "Share " + zipFile.getName()));
+            ctx.startActivity(Intent.createChooser(i, "Share " + file.getName()));
         } catch (Throwable e) {
             Toast.makeText(ctx, "Share failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }

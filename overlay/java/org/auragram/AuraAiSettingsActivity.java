@@ -1,8 +1,10 @@
 package org.auragram;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -10,7 +12,10 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
+import androidx.core.content.FileProvider;
+
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.Components.ItemOptions;
@@ -18,6 +23,7 @@ import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 
 import java.io.File;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -47,6 +53,11 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     private static final int ID_REMOTE_CONTROL = 19;
     private static final int ID_WORKSPACE_BROWSER = 20;
     private static final int ID_TEAM_MODE = 21;
+    private static final int ID_WS_CLOUD_BACKUP = 22;
+    private static final int ID_WS_CLOUD_RESTORE = 23;
+    private static final int ID_WS_EXPORT_ZIP = 24;
+    private static final int ID_WS_IMPORT_ZIP = 25;
+    private static final int RC_WS_IMPORT_ZIP = 9442;
 
     private boolean cloudBusy = false;
 
@@ -121,13 +132,17 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asButton(ID_WORKSPACE_BROWSER, R.drawable.msg_folders, "Workspace Files", "Explore"));
         items.add(UItem.asButton(ID_MEMORY, R.drawable.msg_edit, "Workspace MEMORY.md", AuraAiWorkspace.getActiveWorkspace(ctx)));
         items.add(UItem.asButton(ID_USER_MD, R.drawable.aura_ic_sparkle, "Global USER.md", "Preferences"));
+        items.add(UItem.asButton(ID_WS_EXPORT_ZIP, R.drawable.msg_share, "Export Workspace (.zip)", AuraCacheManager.formatBytes(AuraAiWorkspace.computeWorkspaceSize(ctx))));
+        items.add(UItem.asButton(ID_WS_IMPORT_ZIP, R.drawable.msg_add, "Import Workspace (.zip)", "Restore"));
         items.add(UItem.asShadow("Auto-Clean never deletes AI projects, sessions, skills, memory, or API keys."));
 
         // 5. Encrypted AI Cloud Backup
         items.add(UItem.asHeader("Encrypted AI Cloud Backup"));
         items.add(UItem.asButton(ID_CLOUD_BACKUP, R.drawable.aura_ic_cloud_upload, "Backup AI to Cloud", cloudBusy ? "Syncing..." : "AES-256"));
         items.add(UItem.asButton(ID_CLOUD_RESTORE, R.drawable.aura_ic_cloud_download, "Restore AI from Cloud", cloudBusy ? "Restoring..." : "Decrypt"));
-        items.add(UItem.asShadow("Encrypts API keys, MCP servers, skills, plugins, loops, and memory locally before uploading to Firebase."));
+        items.add(UItem.asButton(ID_WS_CLOUD_BACKUP, R.drawable.aura_ic_cloud_upload, "Backup Workspace Files to Cloud", cloudBusy ? "Syncing..." : "GZIP+AES"));
+        items.add(UItem.asButton(ID_WS_CLOUD_RESTORE, R.drawable.aura_ic_cloud_download, "Restore Workspace Files from Cloud", cloudBusy ? "Restoring..." : "Decrypt"));
+        items.add(UItem.asShadow("Encrypts API keys, MCP servers, skills, plugins, loops, memory, and workspace files locally before uploading to Firebase."));
     }
 
     @Override
@@ -205,7 +220,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 presentFragment(new AuraAiStoreActivity(AuraAiStoreActivity.TAB_DISCOVER));
                 break;
             case ID_LOOPS:
-                presentFragment(new AuraAiStoreActivity(AuraAiStoreActivity.TAB_SKILLS));
+                showLoopsManagerDialog(ctx);
                 break;
             case ID_BRIDGE_URL:
                 showBridgeDialog(ctx);
@@ -264,6 +279,211 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 });
                 break;
+            case ID_WS_CLOUD_BACKUP:
+                if (cloudBusy) return;
+                cloudBusy = true;
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                AuraFirebaseCloud.syncWorkspaceFilesToCloud(ctx, (ok, msg) -> {
+                    cloudBusy = false;
+                    Context act = getParentActivity();
+                    if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                });
+                break;
+            case ID_WS_CLOUD_RESTORE:
+                if (cloudBusy) return;
+                cloudBusy = true;
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                AuraFirebaseCloud.restoreWorkspaceFilesFromCloud(ctx, (ok, msg) -> {
+                    cloudBusy = false;
+                    Context act = getParentActivity();
+                    if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                });
+                break;
+            case ID_WS_EXPORT_ZIP:
+                exportWorkspaceZipAsync(ctx);
+                break;
+            case ID_WS_IMPORT_ZIP:
+                try {
+                    Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    picker.addCategory(Intent.CATEGORY_OPENABLE);
+                    picker.setType("*/*");
+                    picker.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
+                    startActivityForResult(picker, RC_WS_IMPORT_ZIP);
+                } catch (Throwable e) {
+                    Toast.makeText(ctx, "File picker unavailable on this device", Toast.LENGTH_SHORT).show();
+                }
+                break;
+        }
+    }
+
+    private void showLoopsManagerDialog(Context ctx) {
+        List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Saved Automations (/loop)");
+        if (loops.isEmpty()) {
+            b.setMessage("No scheduled /loop automations yet.\nBackground jobs run via Android JobScheduler every 15+ min at 0 MB idle RAM.");
+        } else {
+            CharSequence[] rows = new CharSequence[loops.size()];
+            for (int i = 0; i < loops.size(); i++) {
+                AuraAiWorkspace.LoopTask t = loops.get(i);
+                String state = t.enabled ? "[ON] " : "[OFF] ";
+                String prompt = t.prompt != null ? t.prompt.replace('\n', ' ').trim() : "";
+                if (prompt.length() > 48) prompt = prompt.substring(0, 48) + "...";
+                String last = t.lastRunMs > 0 ? (" · last " + AuraVaultMonitor.formatRelativeTime(t.lastRunMs)) : "";
+                rows[i] = state + "every " + t.intervalMinutes + "m · " + prompt + last;
+            }
+            b.setItems(rows, (d, which) -> showLoopItemActionsDialog(ctx, loops.get(which).id));
+        }
+        b.setPositiveButton("+ New Automation", (d, w) -> promptCreateLoopDialog(ctx));
+        b.setNegativeButton("Close", null);
+        showDialog(b.create());
+    }
+
+    private void showLoopItemActionsDialog(Context ctx, String loopId) {
+        List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
+        AuraAiWorkspace.LoopTask found = null;
+        int foundIdx = -1;
+        for (int i = 0; i < loops.size(); i++) {
+            if (loopId.equals(loops.get(i).id)) {
+                found = loops.get(i);
+                foundIdx = i;
+                break;
+            }
+        }
+        if (found == null) return;
+        final int idx = foundIdx;
+        final AuraAiWorkspace.LoopTask task = found;
+        CharSequence[] opts = new CharSequence[]{
+                task.enabled ? "Pause (Turn OFF)" : "Resume (Turn ON)",
+                "Run Now",
+                "Delete Automation"
+        };
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("every " + task.intervalMinutes + "m · " + task.id);
+        b.setItems(opts, (d, which) -> {
+            if (which == 0) {
+                task.enabled = !task.enabled;
+                AuraAiWorkspace.saveLoops(ctx, loops);
+                Toast.makeText(ctx, task.enabled ? "Automation resumed (JobScheduler active)" : "Automation paused", Toast.LENGTH_SHORT).show();
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                showLoopsManagerDialog(ctx);
+            } else if (which == 1) {
+                Toast.makeText(ctx, "Running automation in background...", Toast.LENGTH_SHORT).show();
+                new Thread(() -> {
+                    task.lastRunMs = 0L; // ensure runDueLoopsSync executes this task if enabled
+                    if (!task.enabled) task.enabled = true;
+                    AuraAiWorkspace.saveLoops(ctx, loops);
+                    int ran = AuraAiAgent.runDueLoopsSync(ctx.getApplicationContext());
+                    AndroidUtilities.runOnUIThread(() -> {
+                        Context act = getParentActivity();
+                        if (act != null) {
+                            Toast.makeText(act, ran > 0 ? "Automation completed & logged to MEMORY.md" : "Queued automation execution", Toast.LENGTH_LONG).show();
+                        }
+                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    });
+                }).start();
+            } else if (which == 2) {
+                loops.remove(idx);
+                AuraAiWorkspace.saveLoops(ctx, loops);
+                Toast.makeText(ctx, "Deleted automation", Toast.LENGTH_SHORT).show();
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                showLoopsManagerDialog(ctx);
+            }
+        });
+        b.setNegativeButton("Back", (d, w) -> showLoopsManagerDialog(ctx));
+        showDialog(b.create());
+    }
+
+    private void promptCreateLoopDialog(Context ctx) {
+        EditText promptEt = AuraUiHelper.createStyledInput(ctx, "Task prompt (e.g. Summarize unread chats)", "", true);
+        EditText intervalEt = AuraUiHelper.createStyledInput(ctx, "Interval minutes (min 15)", "60", false);
+        intervalEt.setInputType(InputType.TYPE_CLASS_NUMBER);
+
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("New Scheduled Automation (/loop)");
+        b.setView(AuraUiHelper.wrapDialogField(ctx, promptEt, intervalEt));
+        b.setPositiveButton("Create", (d, w) -> {
+            String p = promptEt.getText().toString().trim();
+            if (TextUtils.isEmpty(p)) {
+                Toast.makeText(ctx, "Enter an automation prompt", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            int mins = 60;
+            try {
+                mins = Math.max(15, Integer.parseInt(intervalEt.getText().toString().trim()));
+            } catch (Throwable ignore) {
+            }
+            List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
+            AuraAiWorkspace.LoopTask t = new AuraAiWorkspace.LoopTask();
+            t.id = "loop_" + System.currentTimeMillis();
+            t.prompt = p;
+            t.intervalMinutes = mins;
+            t.enabled = true;
+            loops.add(t);
+            AuraAiWorkspace.saveLoops(ctx, loops);
+            Toast.makeText(ctx, "Scheduled every " + mins + "m (background JobScheduler active)", Toast.LENGTH_LONG).show();
+            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
+    }
+
+    private void exportWorkspaceZipAsync(Context ctx) {
+        Toast.makeText(ctx, "Exporting AI workspace ZIP...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                File zip = AuraAiWorkspace.exportWorkspaceZip(ctx);
+                AndroidUtilities.runOnUIThread(() -> {
+                    Context act = getParentActivity();
+                    if (act == null) return;
+                    try {
+                        Uri uri = FileProvider.getUriForFile(act, ApplicationLoader.getApplicationId() + ".provider", zip);
+                        Intent send = new Intent(Intent.ACTION_SEND);
+                        send.setType("application/zip");
+                        send.putExtra(Intent.EXTRA_STREAM, uri);
+                        send.putExtra(Intent.EXTRA_SUBJECT, zip.getName());
+                        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        act.startActivity(Intent.createChooser(send, "Share AI Workspace ZIP"));
+                    } catch (Throwable e) {
+                        Toast.makeText(act, "ZIP saved: " + zip.getAbsolutePath(), Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (Throwable e) {
+                AndroidUtilities.runOnUIThread(() -> {
+                    Context act = getParentActivity();
+                    if (act != null) Toast.makeText(act, "Export failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        }).start();
+    }
+
+    @Override
+    public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        super.onActivityResultFragment(requestCode, resultCode, data);
+        if (requestCode == RC_WS_IMPORT_ZIP && resultCode == Activity.RESULT_OK && data != null && data.getData() != null && getParentActivity() != null) {
+            Context ctx = getParentActivity();
+            final Context app = ctx.getApplicationContext();
+            final Uri uri = data.getData();
+            Toast.makeText(ctx, "Importing workspace ZIP...", Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                try (InputStream in = app.getContentResolver().openInputStream(uri)) {
+                    int count = AuraAiWorkspace.importWorkspaceZip(app, in);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        Context act = getParentActivity();
+                        if (act != null) {
+                            Toast.makeText(act, count > 0 ? ("Imported " + count + " workspace file(s)") : "No valid workspace files found in ZIP", Toast.LENGTH_LONG).show();
+                        }
+                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    });
+                } catch (Throwable e) {
+                    AndroidUtilities.runOnUIThread(() -> {
+                        Context act = getParentActivity();
+                        if (act != null) Toast.makeText(act, "Import failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    });
+                }
+            }).start();
         }
     }
 

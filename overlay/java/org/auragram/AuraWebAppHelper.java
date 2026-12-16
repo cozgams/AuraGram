@@ -143,6 +143,8 @@ public final class AuraWebAppHelper {
 
     private static final String PREFS_BOOKMARKS = "auragram_webapp_bookmarks";
     private static final String KEY_BOOKMARKS_JSON = "bookmarks_v1";
+    private static final String KEY_ROUTINE_BOTS_JSON = "routine_bots_v1";
+    private static final String PREFS_ROUTINE_DAILY = "auragram_routine_daily";
 
     public static final class BookmarkEntry {
         public final String title;
@@ -150,6 +152,16 @@ public final class AuraWebAppHelper {
 
         public BookmarkEntry(String title, String url) {
             this.title = !TextUtils.isEmpty(title) ? title : "Mini App";
+            this.url = url != null ? url : "";
+        }
+    }
+
+    public static final class RoutineBot {
+        public final String title;
+        public final String url;
+
+        public RoutineBot(String title, String url) {
+            this.title = !TextUtils.isEmpty(title) ? title : "Mini App Bot";
             this.url = url != null ? url : "";
         }
     }
@@ -327,6 +339,126 @@ public final class AuraWebAppHelper {
                     .edit().putString(KEY_BOOKMARKS_JSON, arr.toString()).apply();
         } catch (Throwable ignore) {
         }
+    }
+
+    // ---- Daily Multi-Account Bot Routine Runner ----
+    public static synchronized List<RoutineBot> loadRoutineBots(Context ctx) {
+        List<RoutineBot> list = new ArrayList<>();
+        Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        if (app == null) return list;
+        SharedPreferences p = app.getSharedPreferences(PREFS_BOOKMARKS, Context.MODE_PRIVATE);
+        try {
+            JSONArray arr = new JSONArray(p.getString(KEY_ROUTINE_BOTS_JSON, "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null && !TextUtils.isEmpty(o.optString("url", ""))) {
+                    list.add(new RoutineBot(o.optString("title", "Mini App Bot"), o.optString("url", "")));
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+        return list;
+    }
+
+    public static synchronized void saveRoutineBots(Context ctx, List<RoutineBot> list) {
+        Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        if (app == null) return;
+        try {
+            JSONArray arr = new JSONArray();
+            if (list != null) {
+                for (RoutineBot b : list) {
+                    arr.put(new JSONObject().put("title", b.title).put("url", b.url));
+                }
+            }
+            app.getSharedPreferences(PREFS_BOOKMARKS, Context.MODE_PRIVATE)
+                    .edit().putString(KEY_ROUTINE_BOTS_JSON, arr.toString()).apply();
+        } catch (Throwable ignore) {
+        }
+    }
+
+    public static synchronized boolean addRoutineBot(Context ctx, String title, String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        if (app == null) return false;
+        String cleanUrl = url.trim();
+        List<RoutineBot> list = loadRoutineBots(app);
+        for (int i = list.size() - 1; i >= 0; i--) {
+            if (cleanUrl.equals(list.get(i).url)) list.remove(i);
+        }
+        list.add(new RoutineBot(title, cleanUrl));
+        while (list.size() > 25) list.remove(list.size() - 1);
+        saveRoutineBots(app, list);
+        return true;
+    }
+
+    public static synchronized boolean removeRoutineBot(Context ctx, String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        if (app == null) return false;
+        List<RoutineBot> list = loadRoutineBots(app);
+        boolean removed = false;
+        for (int i = list.size() - 1; i >= 0; i--) {
+            if (url.trim().equals(list.get(i).url)) {
+                list.remove(i);
+                removed = true;
+            }
+        }
+        if (removed) saveRoutineBots(app, list);
+        return removed;
+    }
+
+    private static List<String> loadDoneUrlsForDay(Context app, String accountId, String dayKey) {
+        List<String> urls = new ArrayList<>();
+        SharedPreferences p = app.getSharedPreferences(PREFS_ROUTINE_DAILY, Context.MODE_PRIVATE);
+        try {
+            JSONArray arr = new JSONArray(p.getString("r_" + accountId + "_" + dayKey, "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                String u = arr.optString(i, "");
+                if (!TextUtils.isEmpty(u)) urls.add(u);
+            }
+        } catch (Throwable ignore) {
+        }
+        return urls;
+    }
+
+    public static synchronized boolean isRoutineBotDoneToday(Context ctx, String accountId, String url) {
+        if (ctx == null || TextUtils.isEmpty(accountId) || TextUtils.isEmpty(url)) return false;
+        Context app = ctx.getApplicationContext();
+        String day = AuraVaultManager.getCurrentDayKey(app);
+        return loadDoneUrlsForDay(app, accountId, day).contains(url);
+    }
+
+    public static synchronized void setRoutineBotDoneToday(Context ctx, String accountId, String url, boolean done) {
+        if (ctx == null || TextUtils.isEmpty(accountId) || TextUtils.isEmpty(url)) return;
+        Context app = ctx.getApplicationContext();
+        String day = AuraVaultManager.getCurrentDayKey(app);
+        List<String> urls = loadDoneUrlsForDay(app, accountId, day);
+        urls.remove(url);
+        if (done) urls.add(url);
+        JSONArray arr = new JSONArray();
+        for (String u : urls) arr.put(u);
+        app.getSharedPreferences(PREFS_ROUTINE_DAILY, Context.MODE_PRIVATE)
+                .edit().putString("r_" + accountId + "_" + day, arr.toString()).apply();
+    }
+
+    public static synchronized int countRoutineDoneToday(Context ctx, String accountId) {
+        if (ctx == null || TextUtils.isEmpty(accountId)) return 0;
+        Context app = ctx.getApplicationContext();
+        String day = AuraVaultManager.getCurrentDayKey(app);
+        List<String> done = loadDoneUrlsForDay(app, accountId, day);
+        int cnt = 0;
+        for (RoutineBot rb : loadRoutineBots(app)) {
+            if (done.contains(rb.url)) cnt++;
+        }
+        return cnt;
+    }
+
+    public static synchronized void resetRoutineTodayForAccount(Context ctx, String accountId) {
+        if (ctx == null || TextUtils.isEmpty(accountId)) return;
+        Context app = ctx.getApplicationContext();
+        String day = AuraVaultManager.getCurrentDayKey(app);
+        app.getSharedPreferences(PREFS_ROUTINE_DAILY, Context.MODE_PRIVATE)
+                .edit().remove("r_" + accountId + "_" + day).apply();
     }
 
     public static synchronized void recordWebAppUrl(String botTitle, String url) {

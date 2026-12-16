@@ -35,10 +35,12 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.FileProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.ui.ActionBar.ActionBar;
@@ -770,11 +772,19 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             for (AuraAiAgent.UiMessage m : messages) {
                 md.append("## ").append("user".equals(m.role) ? "You" : "Aura AI").append("\n").append(m.text).append("\n\n");
             }
-            File dl = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-            if (dl == null) dl = ctx.getFilesDir();
-            File out = new File(dl, "auragram_ai_" + System.currentTimeMillis() + ".md");
+            File out = new File(ctx.getCacheDir(), "auragram_ai_" + System.currentTimeMillis() + ".md");
             AuraAiWorkspace.writeTextRaw(out, md.toString());
-            Toast.makeText(ctx, "Exported to " + out.getAbsolutePath(), Toast.LENGTH_LONG).show();
+            try {
+                Uri uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", out);
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/markdown");
+                send.putExtra(Intent.EXTRA_STREAM, uri);
+                send.putExtra(Intent.EXTRA_SUBJECT, "Aura AI Chat Export");
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                ctx.startActivity(Intent.createChooser(send, "Share Chat Markdown"));
+            } catch (Throwable shareErr) {
+                Toast.makeText(ctx, "Exported to " + out.getAbsolutePath(), Toast.LENGTH_LONG).show();
+            }
         } catch (Throwable e) {
             Toast.makeText(ctx, "Export failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
         }
@@ -809,6 +819,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         o.add(R.drawable.msg_folders, "Mention Workspace File (@file)", () -> showMentionFilePicker(ctx));
         o.add(R.drawable.aura_ic_sync, "Compress Context (/compact)", () -> sendUserPrompt(ctx, "/compact", null, null));
         o.add(R.drawable.msg_folders, "Browse Workspace Files", () -> openSubFragment(new AuraWorkspaceBrowserActivity()));
+        o.add(R.drawable.msg_share, "Export Chat (.md)", () -> exportChatMarkdown(ctx));
         o.add(R.drawable.aura_ic_key, "Providers & API Keys", () -> openSubFragment(new AuraAiKeysActivity()));
         o.add(R.drawable.aura_ic_remote, "Remote AI Control (MCP)", () -> openSubFragment(new AuraRemoteControlActivity()));
         o.setGravity(Gravity.LEFT).show();

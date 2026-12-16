@@ -75,6 +75,8 @@ public final class AuraConfig {
     public static final String KEY_CUSTOM_DC_ID = "custom_dc_id";
     public static final String KEY_CUSTOM_DC_IP = "custom_dc_ip";
     public static final String KEY_CUSTOM_DC_PORT = "custom_dc_port";
+    public static final String KEY_DISABLE_HEAVY_ANIMATIONS = "disable_heavy_animations";
+    public static final String KEY_CHAT_SPAM_KEYWORDS = "chat_spam_keywords";
 
     private static volatile SharedPreferences prefs;
 
@@ -134,6 +136,12 @@ public final class AuraConfig {
     public static volatile int customDcId = 0;
     public static volatile String customDcIp = "";
     public static volatile int customDcPort = 443;
+    public static volatile boolean disableHeavyAnimations = false;
+    public static volatile String chatSpamKeywords = "";
+
+    private static volatile String cachedSpamSource = null;
+    private static volatile java.util.List<String> cachedSpamLiterals = java.util.Collections.emptyList();
+    private static volatile java.util.List<java.util.regex.Pattern> cachedSpamPatterns = java.util.Collections.emptyList();
 
     private static volatile boolean loaded = false;
 
@@ -215,6 +223,9 @@ public final class AuraConfig {
         customDcId = p.getInt(KEY_CUSTOM_DC_ID, 0);
         customDcIp = p.getString(KEY_CUSTOM_DC_IP, "");
         customDcPort = p.getInt(KEY_CUSTOM_DC_PORT, 443);
+        disableHeavyAnimations = p.getBoolean(KEY_DISABLE_HEAVY_ANIMATIONS, false);
+        chatSpamKeywords = p.getString(KEY_CHAT_SPAM_KEYWORDS, "");
+        rebuildSpamFilterCache();
         applyCustomApiToBuildVars();
         loaded = true;
     }
@@ -326,6 +337,9 @@ public final class AuraConfig {
             translatorTargetLang = value;
         } else if (KEY_TRANSLATOR_DO_NOT_TRANSLATE.equals(key)) {
             translatorDoNotTranslate = value;
+        } else if (KEY_CHAT_SPAM_KEYWORDS.equals(key)) {
+            chatSpamKeywords = value != null ? value : "";
+            rebuildSpamFilterCache();
         }
         AuraFirebaseCloud.scheduleAutoSyncSettings(ApplicationLoader.applicationContext);
     }
@@ -401,7 +415,6 @@ public final class AuraConfig {
                 break;
             case KEY_TRANSLATOR_AUTO:
                 translatorAutoTranslate = value;
-                freeTranslation = value;
                 break;
             case KEY_PREFER_IPV6:
                 preferIpv6 = value;
@@ -454,6 +467,9 @@ public final class AuraConfig {
             case KEY_MINIAPP_MUTE_AUDIO:
                 miniAppMuteAudio = value;
                 break;
+            case KEY_DISABLE_HEAVY_ANIMATIONS:
+                disableHeavyAnimations = value;
+                break;
         }
         AuraFirebaseCloud.scheduleAutoSyncSettings(ApplicationLoader.applicationContext);
     }
@@ -477,5 +493,68 @@ public final class AuraConfig {
     public static long getTotalCleanedBytes(Context ctx) {
         SharedPreferences p = getPrefs(ctx);
         return p != null ? p.getLong(KEY_TOTAL_CLEANED_BYTES, 0L) : 0L;
+    }
+
+    private static synchronized void rebuildSpamFilterCache() {
+        String raw = chatSpamKeywords != null ? chatSpamKeywords : "";
+        if (raw.equals(cachedSpamSource)) return;
+        java.util.List<String> lits = new java.util.ArrayList<>();
+        java.util.List<java.util.regex.Pattern> pats = new java.util.ArrayList<>();
+        for (String token : raw.split("[\\r\\n,]+")) {
+            String t = token != null ? token.trim() : "";
+            if (t.isEmpty()) continue;
+            if (t.length() >= 3 && t.startsWith("/") && t.endsWith("/")) {
+                String body = t.substring(1, t.length() - 1);
+                try {
+                    pats.add(java.util.regex.Pattern.compile(body, java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE));
+                } catch (Throwable ignore) {
+                    lits.add(t.toLowerCase(java.util.Locale.US));
+                }
+            } else {
+                lits.add(t.toLowerCase(java.util.Locale.US));
+            }
+        }
+        cachedSpamLiterals = lits;
+        cachedSpamPatterns = pats;
+        cachedSpamSource = raw;
+    }
+
+    public static int getSpamFilterRuleCount() {
+        ensureLoaded();
+        if (cachedSpamSource == null || !cachedSpamSource.equals(chatSpamKeywords)) {
+            rebuildSpamFilterCache();
+        }
+        return cachedSpamLiterals.size() + cachedSpamPatterns.size();
+    }
+
+    public static boolean shouldFilterMessage(org.telegram.messenger.MessageObject obj) {
+        if (obj == null || obj.isOut()) return false;
+        String raw = chatSpamKeywords;
+        if (raw == null || raw.trim().isEmpty()) return false;
+        if (cachedSpamSource == null || !cachedSpamSource.equals(raw)) {
+            rebuildSpamFilterCache();
+        }
+        if (cachedSpamLiterals.isEmpty() && cachedSpamPatterns.isEmpty()) return false;
+        StringBuilder haystack = new StringBuilder();
+        if (obj.messageOwner != null && obj.messageOwner.message != null) {
+            haystack.append(obj.messageOwner.message);
+        }
+        if (obj.caption != null) {
+            if (haystack.length() > 0) haystack.append('\n');
+            haystack.append(obj.caption);
+        }
+        if (haystack.length() == 0) return false;
+        String text = haystack.toString();
+        String lower = text.toLowerCase(java.util.Locale.US);
+        for (String lit : cachedSpamLiterals) {
+            if (lower.contains(lit)) return true;
+        }
+        for (java.util.regex.Pattern pat : cachedSpamPatterns) {
+            try {
+                if (pat.matcher(text).find()) return true;
+            } catch (Throwable ignore) {
+            }
+        }
+        return false;
     }
 }

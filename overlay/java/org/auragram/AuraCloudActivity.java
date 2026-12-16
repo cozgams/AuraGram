@@ -49,6 +49,8 @@ public class AuraCloudActivity extends AuraBaseFragment {
     private static final int ID_AUTO_SYNC = 6;
     private static final int ID_SIGN_OUT = 7;
     private static final int ID_FORGOT_PW = 9;
+    private static final int ID_AUTO_VAULT_BACKUP = 10;
+    private static final int ID_AUTO_BACKUP_CHARGING = 11;
 
     private boolean busy = false;
 
@@ -106,7 +108,9 @@ public class AuraCloudActivity extends AuraBaseFragment {
 
             items.add(UItem.asHeader("Sync Preferences"));
             items.add(UItem.asButtonCheck(ID_AUTO_SYNC, "Auto Sync", "Sync settings automatically.").setChecked(AuraFirebaseCloud.isAutoSyncEnabled(ctx)));
-            items.add(UItem.asShadow(null));
+            items.add(UItem.asButtonCheck(ID_AUTO_VAULT_BACKUP, "Auto-Backup Vault (24h Wi-Fi)", "Daily encrypted backup of accounts, settings & AI.").setChecked(AuraFirebaseCloud.isAutoVaultBackupEnabled(ctx)));
+            items.add(UItem.asButtonCheck(ID_AUTO_BACKUP_CHARGING, "Only While Charging", "Wait for charger before running daily cloud backup.").setChecked(AuraFirebaseCloud.isAutoBackupChargingOnly(ctx)));
+            items.add(UItem.asShadow("Daily vault backups run on unmetered Wi-Fi via Android JobScheduler at 0 MB idle RAM."));
 
             items.add(UItem.asButton(ID_SIGN_OUT, R.drawable.msg_leave, "Sign Out of AuraGram Cloud").red());
             items.add(UItem.asShadow(null));
@@ -155,6 +159,17 @@ public class AuraCloudActivity extends AuraBaseFragment {
                 break;
             case ID_AUTO_SYNC:
                 AuraFirebaseCloud.setAutoSyncEnabled(ctx, !AuraFirebaseCloud.isAutoSyncEnabled(ctx));
+                listView.adapter.update(true);
+                break;
+            case ID_AUTO_VAULT_BACKUP: {
+                boolean next = !AuraFirebaseCloud.isAutoVaultBackupEnabled(ctx);
+                AuraFirebaseCloud.setAutoVaultBackupEnabled(ctx, next);
+                Toast.makeText(ctx, next ? "24h Wi-Fi Auto-Backup scheduled" : "Auto-Backup disabled", Toast.LENGTH_SHORT).show();
+                listView.adapter.update(true);
+                break;
+            }
+            case ID_AUTO_BACKUP_CHARGING:
+                AuraFirebaseCloud.setAutoBackupChargingOnly(ctx, !AuraFirebaseCloud.isAutoBackupChargingOnly(ctx));
                 listView.adapter.update(true);
                 break;
             case ID_SIGN_OUT:

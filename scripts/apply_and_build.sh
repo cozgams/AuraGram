@@ -73,25 +73,73 @@ old_theme = """        frameContainerView.addView(themeFrameLayout, LayoutHelper
 new_theme = """        frameContainerView.addView(themeFrameLayout, LayoutHelper.createFrame(64, 64, Gravity.TOP | Gravity.RIGHT, 0, themeMargin, themeMargin, 0));
         if (org.auragram.AuraConfig.forceLightTheme) {
             themeFrameLayout.setVisibility(View.GONE);
-        }
-        startMessagingButton.setOnLongClickListener(v -> {
-            org.telegram.ui.ActionBar.AlertDialog.Builder b = new org.telegram.ui.ActionBar.AlertDialog.Builder(v.getContext());
-            b.setTitle("Telegram Test Server");
-            b.setMessage("Switch to Telegram Test Backend for demo account login (+999662XXXX)?");
-            b.setPositiveButton("Switch", (d, w) -> {
-                ConnectionsManager.getInstance(currentAccount).switchBackend(true);
-            });
-            b.setNegativeButton("Cancel", null);
-            showDialog(b.create());
-            return true;
-        });"""
+        }"""
 assert old_theme in s, "IntroActivity theme hook not found"
 s = s.replace(old_theme, new_theme, 1)
 
 with open(ia, "w", encoding="utf-8") as f:
     f.write(s)
 
-# 3. Wire AuraTranslator (Google / Yandex / Microsoft / With Original Text) into TranslateAlert2
+# 3. Wire AuraTranslator + independent Auto/Context translation flags + Inline translation + Heavy Animations toggle
+tc = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/messenger/TranslateController.java")
+with open(tc, "r", encoding="utf-8") as f:
+    s = f.read()
+old_tc_chat = """    public boolean isChatTranslateEnabled() {
+        if (!getMessagesController().isTranslationsAutoEnabled()) {"""
+new_tc_chat = """    public boolean isChatTranslateEnabled() {
+        if (!org.auragram.AuraConfig.translatorAutoTranslate) {
+            return false;
+        }
+        if (!getMessagesController().isTranslationsAutoEnabled()) {"""
+assert old_tc_chat in s, "TranslateController isChatTranslateEnabled hook not found"
+s = s.replace(old_tc_chat, new_tc_chat, 1)
+
+old_tc_ctx = """    public boolean isContextTranslateEnabled() {
+        if (!getMessagesController().isTranslationsManualEnabled()) {"""
+new_tc_ctx = """    public boolean isContextTranslateEnabled() {
+        if (org.auragram.AuraConfig.freeTranslation) {
+            return true;
+        }
+        if (!getMessagesController().isTranslationsManualEnabled()) {"""
+assert old_tc_ctx in s, "TranslateController isContextTranslateEnabled hook not found"
+s = s.replace(old_tc_ctx, new_tc_ctx, 1)
+with open(tc, "w", encoding="utf-8") as f:
+    f.write(s)
+
+mo = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java")
+with open(mo, "r", encoding="utf-8") as f:
+    s = f.read()
+old_mo = """            messageOwner != null &&
+            TranslateController.isTranslatable(this) &&
+            translateController.isTranslatingDialog(getDialogId()) &&
+            !translateController.isTranslateDialogHidden(getDialogId()) &&
+            (translatedText != null || messageOwner.translatedPoll != null || messageOwner.translatedRichMessage != null) &&
+            TextUtils.equals(translateController.getDialogTranslateTo(getDialogId()), messageOwner.translatedToLanguage)"""
+new_mo = """            messageOwner != null && (
+            (org.auragram.AuraChatTools.isInlineTranslated(this) && translatedText != null) || (
+            TranslateController.isTranslatable(this) &&
+            translateController.isTranslatingDialog(getDialogId()) &&
+            !translateController.isTranslateDialogHidden(getDialogId()) &&
+            (translatedText != null || messageOwner.translatedPoll != null || messageOwner.translatedRichMessage != null) &&
+            TextUtils.equals(translateController.getDialogTranslateTo(getDialogId()), messageOwner.translatedToLanguage)))"""
+assert old_mo in s, "MessageObject updateTranslation hook not found"
+with open(mo, "w", encoding="utf-8") as f:
+    f.write(s.replace(old_mo, new_mo, 1))
+
+lm = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/messenger/LiteMode.java")
+with open(lm, "r", encoding="utf-8") as f:
+    s = f.read()
+old_lm = """    public static boolean isEnabled(int flag) {
+        if (flag == FLAG_CHAT_FORUM_TWOCOLUMN && AndroidUtilities.isTablet()) {"""
+new_lm = """    public static boolean isEnabled(int flag) {
+        if (org.auragram.AuraConfig.disableHeavyAnimations && (flag & (FLAGS_ANIMATED_STICKERS | FLAGS_ANIMATED_EMOJI | FLAG_PARTICLES | FLAG_CHAT_THANOS | FLAG_CHAT_BACKGROUND)) != 0) {
+            return false;
+        }
+        if (flag == FLAG_CHAT_FORUM_TWOCOLUMN && AndroidUtilities.isTablet()) {"""
+assert old_lm in s, "LiteMode isEnabled hook not found"
+with open(lm, "w", encoding="utf-8") as f:
+    f.write(s.replace(old_lm, new_lm, 1))
+
 ta = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/Components/TranslateAlert2.java")
 with open(ta, "r", encoding="utf-8") as f:
     s = f.read()
@@ -467,6 +515,24 @@ new_dt_run = '''            int auraDt = org.auragram.AuraConfig.doubleTapAction
 assert old_dt_run in s, "ChatActivity onDoubleTap hook not found"
 s = s.replace(old_dt_run, new_dt_run, 1)
 
+old_filter_load = '''            if (obj.messageOwner.action instanceof TLRPC.TL_messageActionChannelMigrateFrom) {
+                continue;
+            }'''
+new_filter_load = '''            if (obj.messageOwner.action instanceof TLRPC.TL_messageActionChannelMigrateFrom) {
+                continue;
+            }
+            if (org.auragram.AuraConfig.hideJoinLeaveMessages && (action instanceof TLRPC.TL_messageActionChatAddUser || action instanceof TLRPC.TL_messageActionChatDeleteUser || action instanceof TLRPC.TL_messageActionChatJoinedByLink || action instanceof TLRPC.TL_messageActionChatJoinedByRequest)) {
+                continue;
+            }
+            if (org.auragram.AuraConfig.hideBlockedMessages && currentChat != null && obj.messageOwner.from_id instanceof TLRPC.TL_peerUser && getMessagesController().blockePeers.indexOfKey(obj.messageOwner.from_id.user_id) >= 0) {
+                continue;
+            }
+            if (org.auragram.AuraConfig.shouldFilterMessage(obj)) {
+                continue;
+            }'''
+assert old_filter_load in s, "ChatActivity messagesDidLoad filter hook not found"
+s = s.replace(old_filter_load, new_filter_load, 1)
+
 old_filter = '''                if (action instanceof TLRPC.TL_messageActionChannelMigrateFrom) {
                     continue;
                 }'''
@@ -478,9 +544,43 @@ new_filter = '''                if (action instanceof TLRPC.TL_messageActionChan
                 }
                 if (org.auragram.AuraConfig.hideBlockedMessages && currentChat != null && obj.messageOwner.from_id instanceof TLRPC.TL_peerUser && getMessagesController().blockePeers.indexOfKey(obj.messageOwner.from_id.user_id) >= 0) {
                     continue;
+                }
+                if (org.auragram.AuraConfig.shouldFilterMessage(obj)) {
+                    continue;
                 }'''
-assert old_filter in s, "ChatActivity message filter hook not found"
-s = s.replace(old_filter, new_filter, 1)
+assert s.count(old_filter) >= 2, "ChatActivity didReceivedNewMessages filter hook not found"
+s = s.replace(old_filter, new_filter)
+
+# Wire ChatActivity Translate click handlers (In-message vs Popup)
+old_tr1 = '''                                String toLangValue = fromLang != null && fromLang.equals(toLang) ? toLangDefault : toLang;
+                                ArrayList<TLRPC.MessageEntity> entities = selectedObject != null && selectedObject.messageOwner != null ? selectedObject.messageOwner.entities : null;
+                                TranslateAlert2 alert = TranslateAlert2.showAlert(getParentActivity(), this, currentAccount, inputPeer, messageIdToTranslate[0], selectedObject.summarized, fromLang, toLangValue, finalMessageText, entities, noforwardsOrPaidMedia, onLinkPress, () -> dimBehindView(false));
+                                alert.setDimBehind(false);
+                                closeMenu(false);'''
+new_tr1 = '''                                String toLangValue = fromLang != null && fromLang.equals(toLang) ? toLangDefault : toLang;
+                                boolean auraPopup = org.auragram.AuraChatTools.translateMessage(this, currentAccount, selectedObject, groupedMessages, fromLang, toLangValue, noforwardsOrPaidMedia, onLinkPress, () -> dimBehindView(false));
+                                closeMenu(!auraPopup);'''
+assert old_tr1 in s, "ChatActivity translate hook 1 not found"
+s = s.replace(old_tr1, new_tr1, 1)
+
+old_tr2 = '''                                String toLangValue = fromLang[0] != null && fromLang[0].equals(toLang) ? toLangDefault : toLang;
+                                ArrayList<TLRPC.MessageEntity> entities = selectedObject != null && selectedObject.messageOwner != null ? selectedObject.messageOwner.entities : null;
+                                TranslateAlert2 alert = TranslateAlert2.showAlert(getParentActivity(), this, currentAccount, inputPeer, messageIdToTranslate[0], selectedObject.summarized, fromLang[0], toLangValue, finalMessageText, entities, noforwardsOrPaidMedia, onLinkPress, () -> dimBehindView(false));
+                                alert.setDimBehind(false);
+                                closeMenu(false);'''
+new_tr2 = '''                                String toLangValue = fromLang[0] != null && fromLang[0].equals(toLang) ? toLangDefault : toLang;
+                                boolean auraPopup = org.auragram.AuraChatTools.translateMessage(this, currentAccount, selectedObject, groupedMessages, fromLang[0], toLangValue, noforwardsOrPaidMedia, onLinkPress, () -> dimBehindView(false));
+                                closeMenu(!auraPopup);'''
+assert old_tr2 in s, "ChatActivity translate hook 2 not found"
+s = s.replace(old_tr2, new_tr2, 1)
+
+old_tr3 = '''                                TranslateAlert2 alert = TranslateAlert2.showAlert(getParentActivity(), this, currentAccount, inputPeer, messageIdToTranslate[0], selectedObject.summarized, "und", toLang, finalMessageText, null, noforwardsOrPaidMedia, onLinkPress, () -> dimBehindView(false));
+                                alert.setDimBehind(false);
+                                closeMenu(false);'''
+new_tr3 = '''                                boolean auraPopup = org.auragram.AuraChatTools.translateMessage(this, currentAccount, selectedObject, groupedMessages, "und", toLang, noforwardsOrPaidMedia, onLinkPress, () -> dimBehindView(false));
+                                closeMenu(!auraPopup);'''
+assert old_tr3 in s, "ChatActivity translate hook 3 not found"
+s = s.replace(old_tr3, new_tr3, 1)
 
 with open(ca, "w", encoding="utf-8") as f:
     f.write(s)
@@ -976,7 +1076,7 @@ s = s.replace(old_bws_close, new_bws_close, 1)
 with open(bws, "w", encoding="utf-8") as f:
     f.write(s)
 
-# 21. Add In-Chat "Ask Aura AI" message popup menu item & handler in ChatActivity.java
+# 21. Add In-Chat "Ask Aura AI", "Message Details", "Repeat (+1)" & "Export Chat" + Double-Tap Translate in ChatActivity.java
 with open(ca, "r", encoding="utf-8") as f:
     s = f.read()
 old_ca_menu = """                    items.add(LocaleController.getString(R.string.TranslateMessage));
@@ -993,9 +1093,45 @@ new_ca_menu = """                    items.add(LocaleController.getString(R.stri
 assert old_ca_menu in s, "ChatActivity Ask AI menu hook not found"
 s = s.replace(old_ca_menu, new_ca_menu)
 
+old_ca_edit_group = """                if (message.canEditMessage(currentChat) && message.type != MessageObject.TYPE_POLL || chatMode == MODE_WELCOME_MESSAGES) {"""
+new_ca_edit_group = """                items.add("Message Details");
+                options.add(910);
+                icons.add(R.drawable.msg_info);
+                if (allowChatActions && !isInsideContainer && chatMode == MODE_DEFAULT && !selectedObject.isSending()) {
+                    items.add("Repeat (+1)");
+                    options.add(911);
+                    icons.add(R.drawable.msg_forward);
+                }
+                items.add("Export Chat");
+                options.add(912);
+                icons.add(R.drawable.msg_share);
+                if (message.canEditMessage(currentChat) && message.type != MessageObject.TYPE_POLL || chatMode == MODE_WELCOME_MESSAGES) {"""
+assert old_ca_edit_group in s, "ChatActivity group extra tools menu hook not found"
+s = s.replace(old_ca_edit_group, new_ca_edit_group, 1)
+
+old_ca_edit_dm = """                if (allowEdit || chatMode == MODE_WELCOME_MESSAGES) {"""
+new_ca_edit_dm = """                items.add("Message Details");
+                options.add(910);
+                icons.add(R.drawable.msg_info);
+                if ((allowChatActions || isEphemeralFromBot) && !isInsideContainer && chatMode == MODE_DEFAULT && !selectedObject.isSending()) {
+                    items.add("Repeat (+1)");
+                    options.add(911);
+                    icons.add(R.drawable.msg_forward);
+                }
+                items.add("Export Chat");
+                options.add(912);
+                icons.add(R.drawable.msg_share);
+                if (allowEdit || chatMode == MODE_WELCOME_MESSAGES) {"""
+assert old_ca_edit_dm in s, "ChatActivity dm extra tools menu hook not found"
+s = s.replace(old_ca_edit_dm, new_ca_edit_dm, 1)
+
 old_ca_proc = """        switch (option) {
             case OPTION_RETRY: {"""
 new_ca_proc = """        switch (option) {
+            case OPTION_TRANSLATE: {
+                org.auragram.AuraChatTools.translateMessage(ChatActivity.this, currentAccount, selectedObject, selectedObjectGroup, null, TranslateAlert2.getToLanguage(), currentChat != null && currentChat.noforwards, null, () -> dimBehindView(false));
+                break;
+            }
             case 909: {
                 CharSequence auraTxt = selectedObject != null ? selectedObject.getMessageTextToTranslate(selectedObjectGroup, null) : null;
                 if (auraTxt == null && selectedObject != null) auraTxt = selectedObject.messageText;
@@ -1005,13 +1141,25 @@ new_ca_proc = """        switch (option) {
                 org.auragram.AuraAiChatFragment.openWithContext(ChatActivity.this, prompt);
                 break;
             }
+            case 910: {
+                org.auragram.AuraChatTools.showMessageDetailsDialog(ChatActivity.this, currentAccount, selectedObject);
+                break;
+            }
+            case 911: {
+                org.auragram.AuraChatTools.repeatMessage(ChatActivity.this, currentAccount, selectedObject);
+                break;
+            }
+            case 912: {
+                org.auragram.AuraChatTools.exportVisibleChat(ChatActivity.this, currentAccount);
+                break;
+            }
             case OPTION_RETRY: {"""
 assert old_ca_proc in s, "ChatActivity processSelectedOption Ask AI hook not found"
 s = s.replace(old_ca_proc, new_ca_proc, 1)
 with open(ca, "w", encoding="utf-8") as f:
     f.write(s)
 
-# 22. Register AuraBackgroundService, AuraRemoteTileService, AuraVaultMonitorJobService & AuraMcpOAuthActivity
+# 22. Register AuraBackgroundService, AuraRemoteTileService, AuraVaultMonitorJobService, AuraAutoBackupJobService, AuraLoopJobService & AuraMcpOAuthActivity
 mf = os.path.join(src, "TMessagesProj/src/main/AndroidManifest.xml")
 with open(mf, "r", encoding="utf-8") as f:
     s = f.read()
@@ -1026,6 +1174,18 @@ if "org.auragram.AuraBackgroundService" not in s:
         />
         <service
             android:name="org.auragram.AuraVaultMonitorJobService"
+            android:enabled="true"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+        />
+        <service
+            android:name="org.auragram.AuraAutoBackupJobService"
+            android:enabled="true"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+        />
+        <service
+            android:name="org.auragram.AuraLoopJobService"
             android:enabled="true"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE"

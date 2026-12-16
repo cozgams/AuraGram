@@ -1163,6 +1163,18 @@ public final class AuraAiAgent {
                     }
                     return new ToolOutcome(AuraAiWorkspace.runCustomPlugin(ctx, args.optString("name", ""), pa), "", "");
                 }
+                case "aura_routine_list":
+                    return new ToolOutcome(toolRoutineList(ctx, optStr(args, "accountId", "")), "", "");
+                case "aura_routine_manage":
+                    return new ToolOutcome(toolRoutineManage(ctx,
+                            optStr(args, "action", "add"),
+                            optStr(args, "title", "Mini App Bot"),
+                            optStr(args, "url", ""),
+                            optStr(args, "accountId", "")), "", "");
+                case "aura_vault_export_csv":
+                    return new ToolOutcome(toolExportVaultCsv(ctx), "", "");
+                case "aura_workspace_backup":
+                    return new ToolOutcome(toolWorkspaceBackup(ctx, optStr(args, "action", "export_zip")), "", "");
                 default:
                     return new ToolOutcome("Unknown tool: " + name, "", "");
             }
@@ -1495,6 +1507,134 @@ public final class AuraAiAgent {
         }
     }
 
+    /**
+     * Synchronous entry point called by AuraLoopJobService (Job ID 9430).
+     * Runs at most 1 due enabled /loop task and records its output in MEMORY.md.
+     */
+    public static int runDueLoopsSync(Context ctx) {
+        if (ctx == null) return 0;
+        Context app = ctx.getApplicationContext();
+        long now = System.currentTimeMillis();
+        List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(app);
+        if (loops.isEmpty()) return 0;
+        for (AuraAiWorkspace.LoopTask t : loops) {
+            if (!t.enabled || TextUtils.isEmpty(t.prompt)) continue;
+            long dueMs = Math.max(5, t.intervalMinutes) * 60_000L;
+            if (now - t.lastRunMs >= dueMs) {
+                t.lastRunMs = now;
+                AuraAiWorkspace.saveLoops(app, loops);
+                CountDownLatch latch = new CountDownLatch(1);
+                runTurnOnExecutor(LOOP_EXEC, app, UserConfig.selectedAccount, "loop_" + t.id, t.prompt, null, null, new RunCallback() {
+                    @Override public void onStatus(String status) {}
+                    @Override public void onStreamText(String partialText) {}
+                    @Override public void onFinished(UiMessage assistantReply) {
+                        try {
+                            String log = "[" + t.id + "] " + t.prompt + " => " + (assistantReply != null ? assistantReply.text : "");
+                            AuraAiWorkspace.appendWorkspaceMemory(app, AuraAiWorkspace.getActiveWorkspace(app), "MEMORY.md", log);
+                        } catch (Throwable ignore) {
+                        } finally {
+                            latch.countDown();
+                        }
+                    }
+                });
+                try {
+                    latch.await(25, TimeUnit.SECONDS);
+                } catch (InterruptedException ignore) {
+                }
+                return 1;
+            }
+        }
+        return 0;
+    }
+
+    public static File exportSessionMarkdown(Context ctx, String sessionId) throws Exception {
+        Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        String sid = TextUtils.isEmpty(sessionId) ? getActiveSessionId(app) : sessionId;
+        List<UiMessage> msgs = loadMessages(app, sid);
+        StringBuilder md = new StringBuilder("# Aura AI Chat (" + AuraAiWorkspace.getActiveWorkspace(app) + ")\n\n");
+        for (UiMessage m : msgs) {
+            md.append("## ").append("user".equals(m.role) ? "You" : "Aura AI").append("\n")
+                    .append(m.text != null ? m.text : "").append("\n\n");
+        }
+        File out = new File(app.getCacheDir(), "auragram_ai_" + System.currentTimeMillis() + ".md");
+        AuraAiWorkspace.writeTextRaw(out, md.toString());
+        return out;
+    }
+
+    private static String resolveActiveAccountId(Context app) {
+        for (AuraVaultManager.AccountRecord r : AuraVaultManager.loadAccounts(app)) {
+            if (r.activeSlot == UserConfig.selectedAccount) return r.id;
+        }
+        return "";
+    }
+
+    private static String toolRoutineList(Context ctx, String accountId) {
+        Context app = ctx.getApplicationContext();
+        String accId = !TextUtils.isEmpty(accountId) ? accountId : resolveActiveAccountId(app);
+        List<AuraWebAppHelper.RoutineBot> bots = AuraWebAppHelper.loadRoutineBots(app);
+        if (bots.isEmpty()) {
+            return "Daily Bot Routine is empty. Add Mini App bots in Mini App Hub or via aura_routine_manage.";
+        }
+        int done = !TextUtils.isEmpty(accId) ? AuraWebAppHelper.countRoutineDoneToday(app, accId) : 0;
+        StringBuilder sb = new StringBuilder();
+        sb.append("Daily Bot Routine (").append(done).append("/").append(bots.size()).append(" done today");
+        if (!TextUtils.isEmpty(accId)) sb.append(" for account ").append(accId);
+        sb.append("):\n");
+        for (int i = 0; i < bots.size(); i++) {
+            AuraWebAppHelper.RoutineBot b = bots.get(i);
+            boolean ok = !TextUtils.isEmpty(accId) && AuraWebAppHelper.isRoutineBotDoneToday(app, accId, b.url);
+            sb.append(i + 1).append(". ").append(ok ? "[DONE] " : "[TODO] ").append(b.title).append(" -> ").append(b.url).append("\n");
+        }
+        return sb.toString().trim();
+    }
+
+    private static String toolRoutineManage(Context ctx, String action, String title, String url, String accountId) {
+        Context app = ctx.getApplicationContext();
+        String act = action != null ? action.trim().toLowerCase(Locale.US) : "add";
+        String accId = !TextUtils.isEmpty(accountId) ? accountId : resolveActiveAccountId(app);
+        if ("add".equals(act)) {
+            if (TextUtils.isEmpty(url)) return "Provide Mini App url to add to Daily Routine.";
+            boolean added = AuraWebAppHelper.addRoutineBot(app, title, url);
+            return added ? ("Added '" + title + "' (" + url + ") to Daily Bot Routine.") : "Invalid or empty URL.";
+        } else if ("remove".equals(act) || "delete".equals(act)) {
+            if (TextUtils.isEmpty(url)) return "Provide Mini App url to remove from Daily Routine.";
+            boolean rm = AuraWebAppHelper.removeRoutineBot(app, url);
+            return rm ? ("Removed " + url + " from Daily Bot Routine.") : ("Routine bot not found: " + url);
+        } else if ("reset_today".equals(act)) {
+            if (TextUtils.isEmpty(accId)) return "No active or matching Vault account found for reset_today.";
+            AuraWebAppHelper.resetRoutineTodayForAccount(app, accId);
+            return "Reset today's Daily Routine checkmarks for account " + accId + ".";
+        } else if ("mark_done".equals(act)) {
+            if (TextUtils.isEmpty(accId) || TextUtils.isEmpty(url)) return "Provide both accountId and url for mark_done.";
+            AuraWebAppHelper.setRoutineBotDoneToday(app, accId, url, true);
+            return "Marked " + url + " done today for " + accId + ".";
+        }
+        return "Unsupported action '" + act + "'. Use add, remove, mark_done, or reset_today.";
+    }
+
+    private static String toolExportVaultCsv(Context ctx) {
+        File csv = AuraVaultManager.exportFleetCsv(ctx);
+        if (csv == null || !csv.exists()) return "Failed to export Fleet Summary CSV.";
+        int count = AuraVaultManager.loadAccounts(ctx).size();
+        return "Exported Fleet Summary CSV (" + count + " account(s), " + AuraCacheManager.formatBytes(csv.length()) + "): " + csv.getAbsolutePath();
+    }
+
+    private static String toolWorkspaceBackup(Context ctx, String action) {
+        String act = action != null ? action.trim().toLowerCase(Locale.US) : "export_zip";
+        try {
+            if ("cloud_backup".equals(act)) {
+                return AuraFirebaseCloud.syncWorkspaceFilesToCloudSync(ctx);
+            } else if ("cloud_restore".equals(act)) {
+                return AuraFirebaseCloud.restoreWorkspaceFilesFromCloudSync(ctx);
+            } else {
+                File zip = AuraAiWorkspace.exportWorkspaceZip(ctx);
+                return "Exported AI Workspace ZIP (" + AuraCacheManager.formatBytes(zip.length()) + "): " + zip.getAbsolutePath();
+            }
+        } catch (Throwable e) {
+            return "Workspace backup failed: " + e.getMessage();
+        }
+    }
+
     private static String toolRunLoopNow(Context ctx, String id) {
         List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
         if (loops.isEmpty()) return "No /loop automations configured.";
@@ -1814,6 +1954,7 @@ public final class AuraAiAgent {
                     + "/compact — smart-compress AI context (saves ~75% tokens)\n"
                     + "/context — show live token usage & budget\n"
                     + "/fork — branch current chat into a new session\n"
+                    + "/export — export current chat to Markdown\n"
                     + "/diff — show latest workspace file undo status\n"
                     + "/shell <cmd> — run local shell command\n"
                     + "/undo — undo last AI file edit\n"
@@ -1824,6 +1965,14 @@ public final class AuraAiAgent {
         if (lower.equals("/fork")) {
             String forked = forkSession(ctx, sessionId);
             return "Forked current session into new branch: " + forked + ". Reopen Sessions to switch back anytime.";
+        }
+        if (lower.equals("/export")) {
+            try {
+                File f = exportSessionMarkdown(ctx, sessionId);
+                return "Exported Markdown (" + AuraCacheManager.formatBytes(f.length()) + "): " + f.getName() + " in cache/. Tap '+' -> Export Chat (.md) to share.";
+            } catch (Throwable e) {
+                return "Export failed: " + e.getMessage();
+            }
         }
         if (lower.equals("/diff")) {
             String last = AuraAiWorkspace.getLastUndoRelPath(ctx);

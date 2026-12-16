@@ -36,14 +36,18 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
     private static final int ID_CLEAR_WEBVIEW = 5;
     private static final int ID_ADD_BOOKMARK = 6;
     private static final int ID_CLEAR_RECENT = 7;
+    private static final int ID_ADD_ROUTINE = 8;
+    private static final int ID_RUN_ROUTINE = 9;
 
     private static final int ID_BOOKMARK_BASE = 200;
     private static final int ID_RECENT_BASE = 600;
+    private static final int ID_ROUTINE_BASE = 900;
 
     private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor();
 
     private List<AuraWebAppHelper.BookmarkEntry> bookmarks = new ArrayList<>();
     private List<AuraWebAppHelper.WebAppEntry> recents = new ArrayList<>();
+    private List<AuraWebAppHelper.RoutineBot> routineBots = new ArrayList<>();
     private volatile long webViewBytes = 0L;
 
     @Override
@@ -87,6 +91,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
 
         bookmarks = AuraWebAppHelper.loadBookmarks(ctx);
         recents = AuraWebAppHelper.getRecentUrls();
+        routineBots = AuraWebAppHelper.loadRoutineBots(ctx);
         boolean ka = AuraConfig.miniAppBackgroundKeepAlive;
         int pIdx = Math.max(0, Math.min(AuraWebAppHelper.PLATFORM_LABELS.length - 1, AuraConfig.miniAppPlatformMode));
 
@@ -109,6 +114,22 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
         items.add(UItem.asButton(ID_PLATFORM, R.drawable.aura_ic_globe, "Platform spoof", AuraWebAppHelper.PLATFORM_LABELS[pIdx]));
         items.add(UItem.asButton(ID_CLEAR_WEBVIEW, R.drawable.msg_clear, "Clear WebView Cache", AuraCacheManager.formatBytes(webViewBytes)));
         items.add(UItem.asShadow("Bookmarks stay synced across all accounts in your Vault and can be opened anytime."));
+
+        items.add(UItem.asHeader("Daily Bot Routine (" + routineBots.size() + ")"));
+        items.add(UItem.asButton(ID_ADD_ROUTINE, R.drawable.msg_add, "Add Routine Bot", "Daily checklist").accent());
+        if (!routineBots.isEmpty()) {
+            String activeAccId = getActiveAccountRecordId(ctx);
+            int doneCnt = !TextUtils.isEmpty(activeAccId) ? AuraWebAppHelper.countRoutineDoneToday(ctx, activeAccId) : 0;
+            items.add(UItem.asButton(ID_RUN_ROUTINE, R.drawable.aura_ic_skill, "Run Routine for Active Account", doneCnt + "/" + routineBots.size() + " done"));
+            for (int i = 0; i < routineBots.size(); i++) {
+                AuraWebAppHelper.RoutineBot rb = routineBots.get(i);
+                boolean d = !TextUtils.isEmpty(activeAccId) && AuraWebAppHelper.isRoutineBotDoneToday(ctx, activeAccId, rb.url);
+                items.add(UItem.asButton(ID_ROUTINE_BASE + i, R.drawable.aura_ic_preview, (d ? "\u2713 " : "\u25CB ") + rb.title, compactUrl(rb.url)));
+            }
+            items.add(UItem.asShadow("Daily Bot Routine syncs cleanly with Account Vault so every account checks off Bot 1 -> Bot 2 -> Bot 3."));
+        } else {
+            items.add(UItem.asShadow("Pin daily Mini App bots here, or tap any Bookmark/Recent item -> Add to Daily Routine."));
+        }
 
         items.add(UItem.asHeader("Pinned Bookmarks (" + bookmarks.size() + ")"));
         items.add(UItem.asButton(ID_ADD_BOOKMARK, R.drawable.msg_add, "Add Bookmark", "Title & URL").accent());
@@ -148,6 +169,11 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
         Context ctx = getParentActivity();
         if (ctx == null) return;
 
+        if (item.id >= ID_ROUTINE_BASE && item.id < ID_ROUTINE_BASE + routineBots.size()) {
+            int idx = item.id - ID_ROUTINE_BASE;
+            showRoutineBotActions(ctx, view, idx);
+            return;
+        }
         if (item.id >= ID_BOOKMARK_BASE && item.id < ID_BOOKMARK_BASE + bookmarks.size()) {
             AuraWebAppHelper.BookmarkEntry bm = bookmarks.get(item.id - ID_BOOKMARK_BASE);
             showUrlActions(ctx, view, bm.title, bm.url, true);
@@ -196,6 +222,12 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
             case ID_ADD_BOOKMARK:
                 promptAddBookmark(ctx);
                 break;
+            case ID_ADD_ROUTINE:
+                promptAddRoutineBot(ctx);
+                break;
+            case ID_RUN_ROUTINE:
+                runNextRoutineBotForActive(ctx);
+                break;
             case ID_CLEAR_RECENT:
                 AuraWebAppHelper.clearRecentUrls();
                 listView.adapter.update(true);
@@ -230,6 +262,12 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
         }
         o.add(R.drawable.aura_ic_ai, "Send to Aura AI", () ->
                 AuraAiChatFragment.openWithContext(this, "Inspect this Telegram Mini App launch URL:\n" + url));
+        o.add(R.drawable.aura_ic_skill, "Add to Daily Routine", () -> {
+            if (AuraWebAppHelper.addRoutineBot(ctx, title, url)) {
+                listView.adapter.update(true);
+                Toast.makeText(ctx, "Added " + title + " to Daily Bot Routine", Toast.LENGTH_SHORT).show();
+            }
+        });
         if (isBookmark) {
             o.add(R.drawable.msg_delete, "Remove Bookmark", true, () -> {
                 AuraWebAppHelper.removeBookmark(ctx, url);
@@ -254,6 +292,102 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
             }
             if (TextUtils.isEmpty(t)) t = "Mini App";
             AuraWebAppHelper.addBookmark(ctx, t, u);
+            listView.adapter.update(true);
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
+    }
+
+    private String getActiveAccountRecordId(Context ctx) {
+        int slot = org.telegram.messenger.UserConfig.selectedAccount;
+        AuraVaultManager.AccountRecord rec = AuraVaultManager.findByUserIdOrSlot(AuraVaultManager.loadAccounts(ctx), 0L, slot);
+        if (rec == null) {
+            List<AuraVaultManager.AccountRecord> all = AuraVaultManager.loadAccounts(ctx);
+            for (AuraVaultManager.AccountRecord r : all) {
+                if (r.activeSlot == slot) return r.id;
+            }
+        }
+        return rec != null ? rec.id : "";
+    }
+
+    private void runNextRoutineBotForActive(Context ctx) {
+        if (routineBots.isEmpty()) {
+            Toast.makeText(ctx, "Add at least one Routine Bot first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String accId = getActiveAccountRecordId(ctx);
+        AuraWebAppHelper.RoutineBot next = routineBots.get(0);
+        for (AuraWebAppHelper.RoutineBot rb : routineBots) {
+            if (TextUtils.isEmpty(accId) || !AuraWebAppHelper.isRoutineBotDoneToday(ctx, accId, rb.url)) {
+                next = rb;
+                break;
+            }
+        }
+        if (!TextUtils.isEmpty(accId)) {
+            AuraWebAppHelper.setRoutineBotDoneToday(ctx, accId, next.url, true);
+            if (AuraWebAppHelper.countRoutineDoneToday(ctx, accId) >= routineBots.size()) {
+                AuraVaultManager.setDoneToday(ctx, accId, true);
+            }
+        }
+        listView.adapter.update(true);
+        Context host = LaunchActivity.instance != null ? LaunchActivity.instance : ctx;
+        Browser.openUrl(host, next.url);
+    }
+
+    private void showRoutineBotActions(Context ctx, View anchor, final int idx) {
+        if (idx < 0 || idx >= routineBots.size()) return;
+        final AuraWebAppHelper.RoutineBot rb = routineBots.get(idx);
+        final String accId = getActiveAccountRecordId(ctx);
+        final boolean done = !TextUtils.isEmpty(accId) && AuraWebAppHelper.isRoutineBotDoneToday(ctx, accId, rb.url);
+        ItemOptions o = ItemOptions.makeOptions(this, anchor);
+        o.add(R.drawable.msg_openin, "Run & Mark Done", () -> {
+            if (!TextUtils.isEmpty(accId)) {
+                AuraWebAppHelper.setRoutineBotDoneToday(ctx, accId, rb.url, true);
+                if (AuraWebAppHelper.countRoutineDoneToday(ctx, accId) >= routineBots.size()) {
+                    AuraVaultManager.setDoneToday(ctx, accId, true);
+                }
+                listView.adapter.update(true);
+            }
+            Context host = LaunchActivity.instance != null ? LaunchActivity.instance : ctx;
+            Browser.openUrl(host, rb.url);
+        });
+        if (!TextUtils.isEmpty(accId)) {
+            o.add(R.drawable.aura_ic_skill, done ? "Mark Undone Today" : "Mark Done Today \u2713", () -> {
+                AuraWebAppHelper.setRoutineBotDoneToday(ctx, accId, rb.url, !done);
+                listView.adapter.update(true);
+            });
+        }
+        if (idx > 0) {
+            o.add(R.drawable.aura_ic_general, "Move Up", () -> {
+                List<AuraWebAppHelper.RoutineBot> copy = new ArrayList<>(routineBots);
+                AuraWebAppHelper.RoutineBot moved = copy.remove(idx);
+                copy.add(idx - 1, moved);
+                AuraWebAppHelper.saveRoutineBots(ctx, copy);
+                listView.adapter.update(true);
+            });
+        }
+        o.add(R.drawable.msg_delete, "Remove from Routine", true, () -> {
+            AuraWebAppHelper.removeRoutineBot(ctx, rb.url);
+            listView.adapter.update(true);
+        });
+        o.setGravity(Gravity.RIGHT).show();
+    }
+
+    private void promptAddRoutineBot(Context ctx) {
+        EditText titleEt = AuraUiHelper.createStyledInput(ctx, "Bot Name (e.g. Blum / Notcoin)", "", false);
+        EditText urlEt = AuraUiHelper.createStyledInput(ctx, "https://t.me/bot/app", "", false);
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Add Daily Routine Bot");
+        b.setView(AuraUiHelper.wrapDialogField(ctx, titleEt, urlEt));
+        b.setPositiveButton("Add", (d, w) -> {
+            String t = titleEt.getText().toString().trim();
+            String u = urlEt.getText().toString().trim();
+            if (TextUtils.isEmpty(u)) {
+                Toast.makeText(ctx, "Bot URL is required", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (TextUtils.isEmpty(t)) t = "Routine Bot";
+            AuraWebAppHelper.addRoutineBot(ctx, t, u);
             listView.adapter.update(true);
         });
         b.setNegativeButton("Cancel", null);

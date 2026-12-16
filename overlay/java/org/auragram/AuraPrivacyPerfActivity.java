@@ -34,6 +34,7 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
     private static final int ID_ANON_STORIES = 11;
     private static final int ID_UNLOCK_LOCAL_STT = 14;
     private static final int ID_ALLOW_RESTRICTED_MEDIA = 15;
+    private static final int ID_DISABLE_HEAVY_ANIMATIONS = 16;
 
     @Override
     protected CharSequence getTitle() {
@@ -48,6 +49,7 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
         items.add(UItem.asButtonCheck(ID_DOWNLOAD_BOOST, "Download Speed Boost", "Faster multi-stream downloads.").setChecked(AuraConfig.downloadSpeedBoost));
         items.add(UItem.asCheck(ID_DISABLE_AUTOPLAY, "Disable GIF & video autoplay").setChecked(AuraConfig.disableAutoPlayMedia));
         items.add(UItem.asCheck(ID_DISABLE_TRENDING, "Disable trending stickers").setChecked(AuraConfig.disableTrendingStickers));
+        items.add(UItem.asButtonCheck(ID_DISABLE_HEAVY_ANIMATIONS, "Disable heavy animations", "Stop sticker & emoji animations.").setChecked(AuraConfig.disableHeavyAnimations));
         items.add(UItem.asShadow("All remaining accounts in your Vault stay frozen on disk using 0 MB RAM."));
 
         items.add(UItem.asHeader("Clean Experience & Free Unlocks"));
@@ -144,6 +146,10 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
                 break;
             case ID_ALLOW_RESTRICTED_MEDIA:
                 AuraConfig.setBoolean(AuraConfig.KEY_ALLOW_SAVE_RESTRICTED, !AuraConfig.allowSaveRestrictedMedia);
+                listView.adapter.update(true);
+                break;
+            case ID_DISABLE_HEAVY_ANIMATIONS:
+                AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_HEAVY_ANIMATIONS, !AuraConfig.disableHeavyAnimations);
                 listView.adapter.update(true);
                 break;
         }

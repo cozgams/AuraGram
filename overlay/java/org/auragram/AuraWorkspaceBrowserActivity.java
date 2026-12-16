@@ -14,6 +14,7 @@ import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
 
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.ActionBar;
@@ -37,6 +38,7 @@ import java.util.Locale;
 public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
 
     private static final int MENU_SEARCH = 20;
+    private static final int MENU_EXPORT_ZIP = 21;
     private static final int ID_UP = 1;
     private static final int ID_UNDO = 2;
     private static final int ID_NEW_FILE = 3;
@@ -60,6 +62,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     public View createView(Context context) {
         View v = super.createView(context);
         if (simpleActionBar != null) {
+            simpleActionBar.createMenu().addItem(MENU_EXPORT_ZIP, R.drawable.msg_share);
             simpleActionBar.createMenu().addItem(MENU_SEARCH, R.drawable.msg_search);
             simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
                 @Override
@@ -72,6 +75,8 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                         }
                     } else if (id == MENU_SEARCH) {
                         promptFilter(context);
+                    } else if (id == MENU_EXPORT_ZIP) {
+                        exportAndShareWorkspaceZip(context);
                     }
                 }
             });
@@ -91,6 +96,35 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
             return false;
         }
         return super.onBackPressed(invoked);
+    }
+
+    private void exportAndShareWorkspaceZip(Context ctx) {
+        Toast.makeText(ctx, "Exporting AI workspace ZIP...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                File zip = AuraAiWorkspace.exportWorkspaceZip(ctx);
+                AndroidUtilities.runOnUIThread(() -> {
+                    Context act = getParentActivity();
+                    if (act == null) return;
+                    try {
+                        Uri uri = FileProvider.getUriForFile(act, ApplicationLoader.getApplicationId() + ".provider", zip);
+                        Intent send = new Intent(Intent.ACTION_SEND);
+                        send.setType("application/zip");
+                        send.putExtra(Intent.EXTRA_STREAM, uri);
+                        send.putExtra(Intent.EXTRA_SUBJECT, zip.getName());
+                        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        act.startActivity(Intent.createChooser(send, "Share AI Workspace ZIP"));
+                    } catch (Throwable e) {
+                        Toast.makeText(act, "ZIP ready: " + zip.getAbsolutePath(), Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (Throwable e) {
+                AndroidUtilities.runOnUIThread(() -> {
+                    Context act = getParentActivity();
+                    if (act != null) Toast.makeText(act, "Export failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        }).start();
     }
 
     private void navigateUp() {

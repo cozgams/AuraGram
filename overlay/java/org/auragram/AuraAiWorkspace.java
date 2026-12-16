@@ -1,14 +1,21 @@
 package org.auragram;
 
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.text.TextUtils;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.ApplicationLoader;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -19,14 +26,20 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 /**
  * Sandboxed Aura AI Workspace (filesDir/aura_workspace/):
@@ -52,6 +65,12 @@ public final class AuraAiWorkspace {
     private static final String KEY_ACTIVE_WORKSPACE = "active_workspace_v1";
     private static final String KEY_SEEDED = "skills_seeded_v1";
     public static final String DEFAULT_WORKSPACE = "general";
+    public static final int JOB_ID_LOOPS = 9430;
+    private static final long MAX_WORKSPACE_EXPORT_BYTES = 15L * 1024L * 1024L;
+    private static final long MAX_WORKSPACE_ZIP_ENTRY_BYTES = 2L * 1024L * 1024L;
+    private static final int MAX_CLOUD_BUNDLE_FILE_BYTES = 128 * 1024;
+    private static final int MAX_CLOUD_BUNDLE_RAW_BYTES = 1_200_000;
+    private static final String[] EXPORTABLE_DIRS = new String[]{"projects", "skills", "memory", "sessions"};
 
     public static final class CustomPlugin {
         public String id;
@@ -983,6 +1002,216 @@ public final class AuraAiWorkspace {
             p.edit().putString(KEY_LOOPS, arr.toString()).apply();
         } catch (Throwable ignore) {
         }
+        syncLoopSchedule(ctx);
+    }
+
+    /**
+     * Schedules or cancels background periodic /loop execution via Android JobScheduler (0 idle RAM).
+     */
+    public static void syncLoopSchedule(Context ctx) {
+        if (ctx == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return;
+        Context app = app(ctx);
+        if (app == null) return;
+        try {
+            JobScheduler js = (JobScheduler) app.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (js == null) return;
+            int enabledCount = 0;
+            for (LoopTask t : loadLoops(app)) {
+                if (t.enabled && !TextUtils.isEmpty(t.prompt)) enabledCount++;
+            }
+            if (enabledCount <= 0) {
+                js.cancel(JOB_ID_LOOPS);
+                return;
+            }
+            ComponentName cn = new ComponentName(app, AuraLoopJobService.class);
+            long intervalMs = 15L * 60_000L;
+            JobInfo.Builder b = new JobInfo.Builder(JOB_ID_LOOPS, cn)
+                    .setPeriodic(intervalMs)
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY);
+            try {
+                b.setPersisted(true);
+                js.schedule(b.build());
+            } catch (Throwable permFallback) {
+                JobInfo.Builder fb = new JobInfo.Builder(JOB_ID_LOOPS, cn)
+                        .setPeriodic(intervalMs)
+                        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY);
+                js.schedule(fb.build());
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
+    // ---- Full Workspace ZIP Export / Import & Encrypted Cloud Text Bundle ----
+    private static boolean isAllowedWorkspaceSubpath(String relPath) {
+        if (TextUtils.isEmpty(relPath)) return false;
+        String clean = relPath.replace('\\', '/').trim();
+        while (clean.startsWith("/")) clean = clean.substring(1);
+        if (clean.isEmpty() || clean.startsWith(".") || clean.contains("/.") || clean.contains("..")) {
+            return false;
+        }
+        for (String dir : EXPORTABLE_DIRS) {
+            if (clean.startsWith(dir + "/")) return true;
+        }
+        return false;
+    }
+
+    private static boolean isLikelyBinaryFile(String name) {
+        String lower = name.toLowerCase(Locale.US);
+        return lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg")
+                || lower.endsWith(".webp") || lower.endsWith(".gif") || lower.endsWith(".mp4")
+                || lower.endsWith(".mp3") || lower.endsWith(".ogg") || lower.endsWith(".wav")
+                || lower.endsWith(".pdf") || lower.endsWith(".zip") || lower.endsWith(".apk")
+                || lower.endsWith(".bin") || lower.endsWith(".so") || lower.endsWith(".ico");
+    }
+
+    public static File exportWorkspaceZip(Context ctx) throws Exception {
+        Context app = app(ctx);
+        if (app == null) throw new Exception("Missing context");
+        File root = getRoot(app).getCanonicalFile();
+        String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+        File out = new File(app.getCacheDir(), "AuraGram_AI_Workspace_" + stamp + ".zip");
+        long[] totalBytes = new long[]{0L};
+        try (ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(out)))) {
+            for (String dirName : EXPORTABLE_DIRS) {
+                File dir = new File(root, dirName);
+                if (dir.exists() && dir.isDirectory()) {
+                    zipWorkspaceDir(zos, dir, dirName, totalBytes);
+                }
+            }
+        }
+        return out;
+    }
+
+    private static void zipWorkspaceDir(ZipOutputStream zos, File dir, String relPrefix, long[] totalBytes) throws Exception {
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File k : kids) {
+            if (k.getName().startsWith(".")) continue;
+            String childRel = relPrefix + "/" + k.getName();
+            if (k.isDirectory()) {
+                zipWorkspaceDir(zos, k, childRel, totalBytes);
+            } else if (k.isFile()) {
+                long len = k.length();
+                if (len > MAX_WORKSPACE_ZIP_ENTRY_BYTES) continue;
+                if (totalBytes[0] + len > MAX_WORKSPACE_EXPORT_BYTES) {
+                    throw new Exception("Workspace exceeds 15 MB ZIP limit");
+                }
+                zos.putNextEntry(new ZipEntry(childRel));
+                try (InputStream is = new BufferedInputStream(new FileInputStream(k))) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = is.read(buf)) > 0) {
+                        zos.write(buf, 0, n);
+                    }
+                }
+                zos.closeEntry();
+                totalBytes[0] += len;
+            }
+        }
+    }
+
+    public static int importWorkspaceZip(Context ctx, InputStream in) throws Exception {
+        Context app = app(ctx);
+        if (app == null || in == null) return 0;
+        getRoot(app); // ensure base folders exist
+        int imported = 0;
+        long totalBytes = 0L;
+        byte[] buf = new byte[8192];
+        try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(in))) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                try {
+                    if (entry.isDirectory()) continue;
+                    String rel = (entry.getName() != null ? entry.getName() : "").replace('\\', '/').trim();
+                    while (rel.startsWith("/")) rel = rel.substring(1);
+                    if (!isAllowedWorkspaceSubpath(rel)) continue;
+                    File dest = resolveSafe(app, rel);
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    long entryBytes = 0L;
+                    int n;
+                    boolean skip = false;
+                    while ((n = zis.read(buf)) > 0) {
+                        entryBytes += n;
+                        totalBytes += n;
+                        if (entryBytes > MAX_WORKSPACE_ZIP_ENTRY_BYTES || totalBytes > MAX_WORKSPACE_EXPORT_BYTES) {
+                            skip = true;
+                            break;
+                        }
+                        baos.write(buf, 0, n);
+                    }
+                    if (skip) continue;
+                    if (dest.getParentFile() != null) dest.getParentFile().mkdirs();
+                    try (FileOutputStream fos = new FileOutputStream(dest)) {
+                        fos.write(baos.toByteArray());
+                    }
+                    imported++;
+                } finally {
+                    zis.closeEntry();
+                }
+            }
+        }
+        return imported;
+    }
+
+    public static JSONObject exportWorkspaceTextBundle(Context ctx) throws Exception {
+        Context app = app(ctx);
+        if (app == null) throw new Exception("Missing context");
+        File root = getRoot(app).getCanonicalFile();
+        JSONArray files = new JSONArray();
+        int[] rawBytes = new int[]{0};
+        for (String dirName : EXPORTABLE_DIRS) {
+            File dir = new File(root, dirName);
+            if (dir.exists() && dir.isDirectory()) {
+                collectTextFilesForBundle(dir, dirName, files, rawBytes);
+            }
+        }
+        JSONObject out = new JSONObject();
+        out.put("files", files);
+        out.put("count", files.length());
+        out.put("rawBytes", rawBytes[0]);
+        return out;
+    }
+
+    private static void collectTextFilesForBundle(File dir, String relPrefix, JSONArray files, int[] rawBytes) throws Exception {
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File k : kids) {
+            if (k.getName().startsWith(".")) continue;
+            String childRel = relPrefix + "/" + k.getName();
+            if (k.isDirectory()) {
+                collectTextFilesForBundle(k, childRel, files, rawBytes);
+            } else if (k.isFile()) {
+                if (isLikelyBinaryFile(k.getName())) continue;
+                long len = k.length();
+                if (len > MAX_CLOUD_BUNDLE_FILE_BYTES) continue;
+                if (rawBytes[0] + len > MAX_CLOUD_BUNDLE_RAW_BYTES) continue;
+                String txt = readTextRaw(k, MAX_CLOUD_BUNDLE_FILE_BYTES);
+                JSONObject item = new JSONObject();
+                item.put("path", childRel);
+                item.put("content", txt);
+                files.put(item);
+                rawBytes[0] += txt.getBytes(StandardCharsets.UTF_8).length;
+            }
+        }
+    }
+
+    public static int importWorkspaceTextBundle(Context ctx, JSONObject bundle) throws Exception {
+        Context app = app(ctx);
+        if (app == null || bundle == null) return 0;
+        JSONArray files = bundle.optJSONArray("files");
+        if (files == null) return 0;
+        int restored = 0;
+        for (int i = 0; i < files.length(); i++) {
+            JSONObject item = files.optJSONObject(i);
+            if (item == null) continue;
+            String rel = item.optString("path", "").replace('\\', '/').trim();
+            while (rel.startsWith("/")) rel = rel.substring(1);
+            if (!isAllowedWorkspaceSubpath(rel)) continue;
+            File dest = resolveSafe(app, rel);
+            writeTextRaw(dest, item.optString("content", ""));
+            restored++;
+        }
+        return restored;
     }
 
     public static long computeWorkspaceSize(Context ctx) {

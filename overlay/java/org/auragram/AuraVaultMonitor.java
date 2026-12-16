@@ -9,7 +9,10 @@ import android.app.job.JobScheduler;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.text.TextUtils;
 
@@ -358,6 +361,35 @@ public final class AuraVaultMonitor {
 
         if (isAutoMonitorEnabled(app)) {
             maybePostGroupedAlertSync(app, s);
+        }
+        if (AuraFirebaseCloud.isAutoVaultBackupEnabled(app) && AuraFirebaseCloud.isSignedIn(app)
+                && (now - AuraFirebaseCloud.getLastSyncMs(app)) > 20L * 3600L * 1000L) {
+            boolean unmetered = false;
+            try {
+                ConnectivityManager cm = (ConnectivityManager) app.getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    unmetered = cm.getActiveNetwork() != null && !cm.isActiveNetworkMetered();
+                }
+            } catch (Throwable ignore) {
+            }
+            boolean chargingOk = true;
+            if (AuraFirebaseCloud.isAutoBackupChargingOnly(app)) {
+                try {
+                    Intent bat = app.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                    int st = bat != null ? bat.getIntExtra(BatteryManager.EXTRA_STATUS, -1) : -1;
+                    chargingOk = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL;
+                } catch (Throwable ignore) {
+                    chargingOk = false;
+                }
+            }
+            if (unmetered && chargingOk) {
+                try {
+                    String backupRes = AuraFirebaseCloud.syncAllToCloudSync(app);
+                    appendLog(app, "Auto-Backup: " + backupRes);
+                } catch (Throwable e) {
+                    appendLog(app, "Auto-Backup error: " + e.getMessage());
+                }
+            }
         }
         return s;
     }

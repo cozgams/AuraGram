@@ -623,6 +623,21 @@ public final class AuraVaultManager {
         return updated;
     }
 
+    public static synchronized int batchSetNote(Context ctx, Set<String> vaultIds, String note) {
+        if (ctx == null || vaultIds == null || vaultIds.isEmpty()) return 0;
+        String cleanNote = note != null ? note.trim() : "";
+        List<AccountRecord> accounts = loadAccounts(ctx);
+        int updated = 0;
+        for (AccountRecord r : accounts) {
+            if (vaultIds.contains(r.id)) {
+                r.note = cleanNote;
+                updated++;
+            }
+        }
+        if (updated > 0) saveAccounts(ctx, accounts);
+        return updated;
+    }
+
     public static AccountRecord pickNextUndoneAccount(Context ctx, String groupFilter) {
         String dayKey = getCurrentDayKey(ctx);
         List<AccountRecord> accounts = loadAccounts(ctx);
@@ -1534,6 +1549,57 @@ public final class AuraVaultManager {
     public static File findLatestBackupFile(Context ctx) {
         List<File> all = listSessionBackups(ctx);
         return all.isEmpty() ? null : all.get(0);
+    }
+
+    private static String csvEscape(String s) {
+        if (s == null) return "";
+        String v = s.replace("\r", " ").replace("\n", " ");
+        if (v.contains(",") || v.contains("\"")) {
+            return "\"" + v.replace("\"", "\"\"") + "\"";
+        }
+        return v;
+    }
+
+    /**
+     * Exports a clean metadata CSV summary of all Vault accounts (zero session keys or secrets).
+     */
+    public static File exportFleetCsv(Context ctx) {
+        if (ctx == null) return null;
+        syncActiveSlotsFromLive(ctx);
+        try {
+            File baseDir = getSessionExportDir(ctx);
+            String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+            File csvFile = new File(baseDir, "AuraGram_Fleet_" + stamp + ".csv");
+            List<AccountRecord> accounts = loadAccounts(ctx);
+            SimpleDateFormat dateFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
+
+            StringBuilder sb = new StringBuilder();
+            sb.append("ID,Title,Username,Phone,Group,Status,DoneToday,Pinned,SwitchCount,LastActive,CloudSynced,Note\n");
+            for (AccountRecord r : accounts) {
+                String state = r.activeSlot >= 0 ? ("Active Slot " + (r.activeSlot + 1)) : "Sleeping";
+                String done = isDoneToday(ctx, r) ? "Yes" : "No";
+                String lastActive = r.lastUsedMs > 0 ? dateFmt.format(new Date(r.lastUsedMs)) : "Never";
+                String synced = r.cloudSyncedMs > 0 ? dateFmt.format(new Date(r.cloudSyncedMs)) : "No";
+                sb.append(csvEscape(r.id)).append(',')
+                        .append(csvEscape(r.getEffectiveTitle())).append(',')
+                        .append(csvEscape(r.username)).append(',')
+                        .append(csvEscape(r.phone)).append(',')
+                        .append(csvEscape(TextUtils.isEmpty(r.group) ? DEFAULT_GROUP : r.group)).append(',')
+                        .append(csvEscape(state)).append(',')
+                        .append(csvEscape(done)).append(',')
+                        .append(csvEscape(r.pinned ? "Yes" : "No")).append(',')
+                        .append(r.switchCount).append(',')
+                        .append(csvEscape(lastActive)).append(',')
+                        .append(csvEscape(synced)).append(',')
+                        .append(csvEscape(r.note))
+                        .append('\n');
+            }
+            writeTextFile(csvFile, sb.toString());
+            return csvFile;
+        } catch (Exception e) {
+            FileLog.e(e);
+            return null;
+        }
     }
 
     private static void addBytesToZip(ZipOutputStream zos, byte[] data, String entryName) throws Exception {

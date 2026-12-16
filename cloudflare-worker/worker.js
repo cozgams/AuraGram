@@ -1,9 +1,9 @@
 /**
- * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v27.0.0)
+ * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v28.0.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + Workers AI 10,000 free neurons/day).
  *
  * Endpoints:
- *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (67 real tools)
+ *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (71 real tools)
  *   POST /v1/chat/completions  Free Cloudflare Text / Coder / Reasoner / Vision AI (zero extra API key!)
  *   POST /v1/images/generations Free Cloudflare Flux 1 Schnell Image Generator (zero extra API key!)
  *   GET  /phone/poll           Phone relay heartbeat + pending tool queue (D1-optimized)
@@ -82,7 +82,11 @@ const TOOLS = [
   { name: "loop_run", description: "Execute a saved /loop automation immediately", inputSchema: { type: "object", properties: { id: { type: "string" } } } },
   { name: "loop_delete", description: "Delete a /loop automation by id", inputSchema: { type: "object", properties: { id: { type: "string" } } } },
   { name: "mcp_call", description: "Invoke a tool on an external MCP server registered in AuraGram", inputSchema: { type: "object", properties: { server: { type: "string" }, tool: { type: "string" }, arguments: { type: "object" } }, required: ["server", "tool"] } },
-  { name: "plugin_call", description: "Invoke a custom HTTP plugin registered in AuraGram", inputSchema: { type: "object", properties: { name: { type: "string" }, input: { type: "string" } }, required: ["name"] } }
+  { name: "plugin_call", description: "Invoke a custom HTTP plugin registered in AuraGram", inputSchema: { type: "object", properties: { name: { type: "string" }, input: { type: "string" } }, required: ["name"] } },
+  { name: "aura_routine_list", description: "List saved Daily Bot Routine Mini Apps and today's completion status", inputSchema: { type: "object", properties: { accountId: { type: "string" } } } },
+  { name: "aura_routine_manage", description: "Add, remove, mark_done, or reset today's Daily Bot Routine", inputSchema: { type: "object", properties: { action: { type: "string" }, title: { type: "string" }, url: { type: "string" }, accountId: { type: "string" } }, required: ["action"] } },
+  { name: "aura_vault_export_csv", description: "Export multi-account Fleet Summary CSV (metadata only, zero secrets)", inputSchema: { type: "object", properties: {} } },
+  { name: "aura_workspace_backup", description: "Export AI Workspace ZIP or run encrypted Workspace Cloud Backup/Restore", inputSchema: { type: "object", properties: { action: { type: "string" } }, required: ["action"] } }
 ];
 
 const CORS = {
@@ -153,7 +157,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "27.0.0",
+        version: "28.0.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -421,7 +425,7 @@ export default {
           result: {
             protocolVersion: "2025-03-26",
             capabilities: { tools: {} },
-            serverInfo: { name: "auragram-mcp", version: "27.0.0" }
+            serverInfo: { name: "auragram-mcp", version: "28.0.0" }
           }
         });
       }

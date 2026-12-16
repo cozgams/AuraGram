@@ -50,6 +50,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
     private static final int ID_MINIAPP_KEEP_ALIVE = 27;
     private static final int ID_MINIAPP_MUTE_AUDIO = 28;
     private static final int ID_MINIAPP_HUB = 29;
+    private static final int ID_SPAM_KEYWORDS = 30;
 
     private static final String[] DOUBLE_TAP_LABELS = new String[]{
             "Default Reaction", "Reply", "Copy", "Translate", "Save to Saved Messages", "Forward", "Off", "Ask Aura AI"
@@ -114,6 +115,8 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asCheck(ID_FORWARD_NO_QUOTE, "Forward without quote (hide sender)").setChecked(AuraConfig.forwardNoQuote));
         items.add(UItem.asCheck(ID_HIDE_JOIN_LEAVE, "Hide group join / leave messages").setChecked(AuraConfig.hideJoinLeaveMessages));
         items.add(UItem.asCheck(ID_HIDE_BLOCKED, "Hide blocked users' messages in groups").setChecked(AuraConfig.hideBlockedMessages));
+        int spamRules = AuraConfig.getSpamFilterRuleCount();
+        items.add(UItem.asButton(ID_SPAM_KEYWORDS, "Auto-Hide Spam / Keywords", spamRules > 0 ? (spamRules + " rule(s)") : "Off"));
         items.add(UItem.asCheck(ID_DISABLE_NEXT_CHANNEL, "Disable swipe to next channel").setChecked(AuraConfig.disableNextChannelSwipe));
         items.add(UItem.asCheck(ID_EXACT_SECONDS, "Exact timestamps with seconds").setChecked(AuraConfig.exactTimestampsSeconds));
         items.add(UItem.asCheck(ID_SKIP_UNDO, "Skip 5-second undo delay").setChecked(AuraConfig.skipUndoDelay));
@@ -288,6 +291,27 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 AuraConfig.setBoolean(AuraConfig.KEY_HIDE_BLOCKED_MSGS, !AuraConfig.hideBlockedMessages);
                 listView.adapter.update(true);
                 break;
+            case ID_SPAM_KEYWORDS: {
+                Context ctx = getParentActivity();
+                if (ctx == null) break;
+                android.widget.EditText kwEdit = AuraUiHelper.createStyledInput(
+                        ctx, "Comma or newline separated (e.g. casino, /promo.*/)", AuraConfig.chatSpamKeywords, true);
+                AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+                b.setTitle("Auto-Hide Spam / Keywords");
+                b.setMessage("Hide incoming messages matching any word or /regex/ in groups & channels.");
+                b.setView(AuraUiHelper.wrapDialogField(ctx, kwEdit));
+                b.setPositiveButton("Save", (d, w) -> {
+                    AuraConfig.setString(AuraConfig.KEY_CHAT_SPAM_KEYWORDS, kwEdit.getText().toString());
+                    listView.adapter.update(true);
+                });
+                b.setNeutralButton("Clear", (d, w) -> {
+                    AuraConfig.setString(AuraConfig.KEY_CHAT_SPAM_KEYWORDS, "");
+                    listView.adapter.update(true);
+                });
+                b.setNegativeButton("Cancel", null);
+                showDialog(b.create());
+                break;
+            }
             case ID_SHOW_AI_TAB:
                 AuraConfig.setBoolean(AuraConfig.KEY_SHOW_AI_BOTTOM_TAB, !AuraConfig.showAiBottomTab);
                 listView.adapter.update(true);

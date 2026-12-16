@@ -1,7 +1,11 @@
 package org.auragram;
 
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.text.TextUtils;
 import android.util.Base64;
 
@@ -31,6 +35,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -57,6 +63,9 @@ public final class AuraFirebaseCloud {
     private static final String KEY_LAST_SYNC_MS = "last_sync_ms";
     private static final String KEY_AUTO_SYNC = "auto_sync";
     private static final String KEY_CLOUD_COUNT = "cloud_account_count";
+    private static final String KEY_AUTO_VAULT_BACKUP = "auto_vault_backup";
+    private static final String KEY_AUTO_BACKUP_CHARGING = "auto_backup_charging_only";
+    public static final int JOB_ID_AUTO_BACKUP = 9429;
 
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
     private static Runnable pendingAutoSyncRunnable;
@@ -126,6 +135,58 @@ public final class AuraFirebaseCloud {
         }
     }
 
+    public static boolean isAutoVaultBackupEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_AUTO_VAULT_BACKUP, false);
+    }
+
+    public static void setAutoVaultBackupEnabled(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean(KEY_AUTO_VAULT_BACKUP, enabled).apply();
+        scheduleAutoBackupJob(ctx);
+    }
+
+    public static boolean isAutoBackupChargingOnly(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_AUTO_BACKUP_CHARGING, false);
+    }
+
+    public static void setAutoBackupChargingOnly(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean(KEY_AUTO_BACKUP_CHARGING, enabled).apply();
+        scheduleAutoBackupJob(ctx);
+    }
+
+    /**
+     * Schedules a 24h periodic unmetered Wi-Fi JobScheduler backup of encrypted Vault + Settings + AI.
+     */
+    public static void scheduleAutoBackupJob(Context ctx) {
+        if (ctx == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return;
+        Context app = ctx.getApplicationContext();
+        try {
+            JobScheduler js = (JobScheduler) app.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (js == null) return;
+            if (!isAutoVaultBackupEnabled(app) || !isSignedIn(app)) {
+                js.cancel(JOB_ID_AUTO_BACKUP);
+                return;
+            }
+            ComponentName cn = new ComponentName(app, AuraAutoBackupJobService.class);
+            long intervalMs = 24L * 3600L * 1000L;
+            boolean chargingOnly = isAutoBackupChargingOnly(app);
+            JobInfo.Builder b = new JobInfo.Builder(JOB_ID_AUTO_BACKUP, cn)
+                    .setPeriodic(intervalMs)
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
+                    .setRequiresCharging(chargingOnly);
+            try {
+                b.setPersisted(true);
+                js.schedule(b.build());
+            } catch (Throwable permFallback) {
+                JobInfo.Builder fb = new JobInfo.Builder(JOB_ID_AUTO_BACKUP, cn)
+                        .setPeriodic(intervalMs)
+                        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
+                        .setRequiresCharging(chargingOnly);
+                js.schedule(fb.build());
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
     /**
      * Debounced background settings auto-sync whenever Auto Sync is enabled.
      */
@@ -161,6 +222,7 @@ public final class AuraFirebaseCloud {
                 .remove(KEY_LAST_SYNC_MS)
                 .remove(KEY_CLOUD_COUNT)
                 .apply();
+        scheduleAutoBackupJob(ctx);
     }
 
     public static void signUpWithEmail(Context ctx, String email, String password, CloudCallback cb) {
@@ -280,6 +342,7 @@ public final class AuraFirebaseCloud {
                 .putString(KEY_REFRESH_TOKEN, obj.optString("refreshToken", ""))
                 .putLong(KEY_TOKEN_EXPIRY, System.currentTimeMillis() + (expiresIn - 120L) * 1000L)
                 .apply();
+        scheduleAutoBackupJob(app);
     }
 
     private static String ensureFreshIdToken(Context app) throws Exception {
@@ -335,67 +398,76 @@ public final class AuraFirebaseCloud {
         final Context app = ctx.getApplicationContext();
         EXEC.execute(() -> {
             try {
-                String token = ensureFreshIdToken(app);
-                String uid = getSignedInUid(app);
-                String projectId = getFirebaseProjectId(app);
-
-                AuraVaultManager.syncActiveSlotsFromLive(app);
-                List<AuraVaultManager.AccountRecord> accounts = AuraVaultManager.loadAccounts(app);
-                int synced = 0;
-
-                for (AuraVaultManager.AccountRecord rec : accounts) {
-                    byte[] rawZip = packCompactSessionBytes(app, rec);
-                    if (rawZip == null || rawZip.length == 0) continue;
-                    EncryptedBlob enc = encryptAesGcm(rawZip, uid);
-                    if (enc.cipherB64.length() > 750000) continue; // Respect 1 MB Firestore doc limit
-
-                    JSONObject fields = new JSONObject();
-                    fields.put("id", fsString(rec.id));
-                    fields.put("label", fsString(rec.label != null ? rec.label : ""));
-                    fields.put("group", fsString(!TextUtils.isEmpty(rec.group) ? rec.group : AuraVaultManager.DEFAULT_GROUP));
-                    fields.put("displayName", fsString(rec.displayName != null ? rec.displayName : ""));
-                    fields.put("username", fsString(rec.username != null ? rec.username : ""));
-                    fields.put("phone", fsString(rec.phone != null ? rec.phone : ""));
-                    fields.put("userId", fsInt(rec.userId));
-                    fields.put("pinned", fsBool(rec.pinned));
-                    fields.put("colorIndex", fsInt(rec.colorIndex));
-                    fields.put("encryptedSession", fsString(enc.cipherB64));
-                    fields.put("salt", fsString(enc.saltB64));
-                    fields.put("iv", fsString(enc.ivB64));
-                    fields.put("updatedAt", fsInt(System.currentTimeMillis()));
-                    fields.put("version", fsInt(1));
-
-                    JSONObject doc = new JSONObject();
-                    doc.put("fields", fields);
-
-                    String url = "https://firestore.googleapis.com/v1/projects/" + projectId
-                            + "/databases/(default)/documents/users/" + uid + "/vault_accounts/" + URLEncoder.encode(rec.id, "UTF-8");
-                    HttpResult res = httpJson("PATCH", url, token, doc.toString());
-                    if (res.code >= 200 && res.code < 300) {
-                        rec.cloudSyncedMs = System.currentTimeMillis();
-                        synced++;
-                    }
-                }
-                if (synced > 0) {
-                    AuraVaultManager.saveAccounts(app, accounts);
-                }
-
-                // Also sync AuraGram Settings JSON + Encrypted AI Backup (keys, MCP, skills, memory)
-                syncSettingsInternal(app, token, uid, projectId);
-                try {
-                    syncAiBackupInternal(app, token, uid, projectId);
-                } catch (Throwable ignore) {
-                }
-                prefs(app).edit()
-                        .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
-                        .putInt(KEY_CLOUD_COUNT, synced)
-                        .apply();
-                post(cb, true, "Synced " + synced + " account(s), settings & AI backup to Firebase Cloud");
+                String summary = syncAllToCloudSync(app);
+                post(cb, true, summary);
             } catch (Throwable e) {
                 FileLog.e(e);
                 post(cb, false, "Cloud sync failed: " + e.getMessage());
             }
         });
+    }
+
+    public static String syncAllToCloudSync(Context ctx) throws Exception {
+        Context app = ctx.getApplicationContext();
+        if (!isSignedIn(app)) {
+            throw new Exception("Sign in to AuraGram Cloud first.");
+        }
+        String token = ensureFreshIdToken(app);
+        String uid = getSignedInUid(app);
+        String projectId = getFirebaseProjectId(app);
+
+        AuraVaultManager.syncActiveSlotsFromLive(app);
+        List<AuraVaultManager.AccountRecord> accounts = AuraVaultManager.loadAccounts(app);
+        int synced = 0;
+
+        for (AuraVaultManager.AccountRecord rec : accounts) {
+            byte[] rawZip = packCompactSessionBytes(app, rec);
+            if (rawZip == null || rawZip.length == 0) continue;
+            EncryptedBlob enc = encryptAesGcm(rawZip, uid);
+            if (enc.cipherB64.length() > 750000) continue; // Respect 1 MB Firestore doc limit
+
+            JSONObject fields = new JSONObject();
+            fields.put("id", fsString(rec.id));
+            fields.put("label", fsString(rec.label != null ? rec.label : ""));
+            fields.put("group", fsString(!TextUtils.isEmpty(rec.group) ? rec.group : AuraVaultManager.DEFAULT_GROUP));
+            fields.put("displayName", fsString(rec.displayName != null ? rec.displayName : ""));
+            fields.put("username", fsString(rec.username != null ? rec.username : ""));
+            fields.put("phone", fsString(rec.phone != null ? rec.phone : ""));
+            fields.put("userId", fsInt(rec.userId));
+            fields.put("pinned", fsBool(rec.pinned));
+            fields.put("colorIndex", fsInt(rec.colorIndex));
+            fields.put("encryptedSession", fsString(enc.cipherB64));
+            fields.put("salt", fsString(enc.saltB64));
+            fields.put("iv", fsString(enc.ivB64));
+            fields.put("updatedAt", fsInt(System.currentTimeMillis()));
+            fields.put("version", fsInt(1));
+
+            JSONObject doc = new JSONObject();
+            doc.put("fields", fields);
+
+            String url = "https://firestore.googleapis.com/v1/projects/" + projectId
+                    + "/databases/(default)/documents/users/" + uid + "/vault_accounts/" + URLEncoder.encode(rec.id, "UTF-8");
+            HttpResult res = httpJson("PATCH", url, token, doc.toString());
+            if (res.code >= 200 && res.code < 300) {
+                rec.cloudSyncedMs = System.currentTimeMillis();
+                synced++;
+            }
+        }
+        if (synced > 0) {
+            AuraVaultManager.saveAccounts(app, accounts);
+        }
+
+        // Also sync AuraGram Settings JSON + Encrypted AI Backup (keys, MCP, skills, memory)
+        syncSettingsInternal(app, token, uid, projectId);
+        try {
+            syncAiBackupInternal(app, token, uid, projectId);
+        } catch (Throwable ignore) {
+        }
+        prefs(app).edit()
+                .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
+                .putInt(KEY_CLOUD_COUNT, synced)
+                .apply();
+        return "Synced " + synced + " account(s), settings & AI backup to Firebase Cloud";
     }
 
     /**
@@ -590,6 +662,11 @@ public final class AuraFirebaseCloud {
             bmArr.put(new JSONObject().put("title", b.title).put("url", b.url));
         }
         bundle.put("miniAppBookmarks", bmArr);
+        JSONArray rtArr = new JSONArray();
+        for (AuraWebAppHelper.RoutineBot rb : AuraWebAppHelper.loadRoutineBots(app)) {
+            rtArr.put(new JSONObject().put("title", rb.title).put("url", rb.url));
+        }
+        bundle.put("routineBots", rtArr);
 
         // 4. Hermes Memory & Skills (bounded cleanly to keep encrypted bundle under 64 KB)
         String memMd = AuraAiWorkspace.readFile(app, "memory/MEMORY.md");
@@ -719,6 +796,13 @@ public final class AuraFirebaseCloud {
                 if (b != null) AuraWebAppHelper.addBookmark(app, b.optString("title", "Mini App"), b.optString("url", ""));
             }
         }
+        JSONArray rtArr = bundle.optJSONArray("routineBots");
+        if (rtArr != null) {
+            for (int i = rtArr.length() - 1; i >= 0; i--) {
+                JSONObject r = rtArr.optJSONObject(i);
+                if (r != null) AuraWebAppHelper.addRoutineBot(app, r.optString("title", "Bot Routine"), r.optString("url", ""));
+            }
+        }
 
         // 4. Restore Hermes Memory & Skills
         String mem = bundle.optString("memoryMd", "");
@@ -736,6 +820,158 @@ public final class AuraFirebaseCloud {
             }
         }
         return "Restored AI backup (" + kCount + " key(s), " + mCount + " MCP, " + sCount + " skill(s))";
+    }
+
+    /**
+     * Compresses (GZIP) and encrypts (AES-256-GCM) all workspace text files
+     * (projects/, skills/, memory/, sessions/) into chunked Firestore settings docs
+     * (each <= 58 KB payload, complying with firestore.rules 65536 char limit).
+     */
+    public static void syncWorkspaceFilesToCloud(Context ctx, CloudCallback cb) {
+        final Context app = ctx.getApplicationContext();
+        EXEC.execute(() -> {
+            try {
+                String msg = syncWorkspaceFilesToCloudSync(app);
+                post(cb, true, msg);
+            } catch (Throwable e) {
+                FileLog.e(e);
+                post(cb, false, "Workspace cloud backup failed: " + e.getMessage());
+            }
+        });
+    }
+
+    public static String syncWorkspaceFilesToCloudSync(Context ctx) throws Exception {
+        Context app = ctx.getApplicationContext();
+        if (!isSignedIn(app)) throw new Exception("Sign in to AuraGram Cloud first.");
+        String token = ensureFreshIdToken(app);
+        String uid = getSignedInUid(app);
+        String projectId = getFirebaseProjectId(app);
+
+        JSONObject bundle = AuraAiWorkspace.exportWorkspaceTextBundle(app);
+        int fileCount = bundle.optInt("count", 0);
+        byte[] gz = gzipBytes(bundle.toString().getBytes(StandardCharsets.UTF_8));
+        EncryptedBlob enc = encryptAesGcm(gz, uid + "_aura_workspace");
+        if (enc.cipherB64.length() > 600_000) {
+            throw new Exception("Encrypted workspace exceeds 600 KB cloud limit (" + enc.cipherB64.length() + " chars)");
+        }
+
+        final int chunkSize = 58_000;
+        JSONObject manifest = new JSONObject();
+        manifest.put("v", 2);
+        manifest.put("files", fileCount);
+        manifest.put("s", enc.saltB64);
+        manifest.put("i", enc.ivB64);
+        long now = System.currentTimeMillis();
+
+        if (enc.cipherB64.length() <= chunkSize) {
+            manifest.put("chunks", 1);
+            manifest.put("c", enc.cipherB64);
+        } else {
+            int chunks = (enc.cipherB64.length() + chunkSize - 1) / chunkSize;
+            manifest.put("chunks", chunks);
+            for (int idx = 0; idx < chunks; idx++) {
+                int start = idx * chunkSize;
+                int end = Math.min(enc.cipherB64.length(), start + chunkSize);
+                String slice = enc.cipherB64.substring(start, end);
+                patchSettingsDoc(projectId, uid, token, "aura_workspace_c" + idx, slice, now, 2);
+            }
+        }
+        patchSettingsDoc(projectId, uid, token, "aura_workspace", manifest.toString(), now, 2);
+        return "Synced " + fileCount + " workspace file(s) (" + AuraCacheManager.formatBytes(gz.length) + " compressed) to Cloud";
+    }
+
+    public static void restoreWorkspaceFilesFromCloud(Context ctx, CloudCallback cb) {
+        final Context app = ctx.getApplicationContext();
+        EXEC.execute(() -> {
+            try {
+                String msg = restoreWorkspaceFilesFromCloudSync(app);
+                post(cb, true, msg);
+            } catch (Throwable e) {
+                FileLog.e(e);
+                post(cb, false, "Workspace cloud restore failed: " + e.getMessage());
+            }
+        });
+    }
+
+    public static String restoreWorkspaceFilesFromCloudSync(Context ctx) throws Exception {
+        Context app = ctx.getApplicationContext();
+        if (!isSignedIn(app)) throw new Exception("Sign in to AuraGram Cloud first.");
+        String token = ensureFreshIdToken(app);
+        String uid = getSignedInUid(app);
+        String projectId = getFirebaseProjectId(app);
+
+        String manifestPayload = readSettingsDocPayload(projectId, uid, token, "aura_workspace");
+        if (TextUtils.isEmpty(manifestPayload)) {
+            return "No Workspace Cloud backup found yet.";
+        }
+        JSONObject manifest = new JSONObject(manifestPayload);
+        int chunks = Math.max(1, manifest.optInt("chunks", 1));
+        String cipherB64;
+        if (chunks == 1 && !TextUtils.isEmpty(manifest.optString("c", ""))) {
+            cipherB64 = manifest.getString("c");
+        } else {
+            StringBuilder joined = new StringBuilder();
+            for (int idx = 0; idx < chunks; idx++) {
+                String part = readSettingsDocPayload(projectId, uid, token, "aura_workspace_c" + idx);
+                if (TextUtils.isEmpty(part)) {
+                    throw new Exception("Missing workspace chunk " + idx);
+                }
+                joined.append(part);
+            }
+            cipherB64 = joined.toString();
+        }
+        byte[] gz = decryptAesGcm(cipherB64, manifest.getString("s"), manifest.getString("i"), uid + "_aura_workspace");
+        byte[] raw = gunzipBytes(gz);
+        JSONObject bundle = new JSONObject(new String(raw, StandardCharsets.UTF_8));
+        int restored = AuraAiWorkspace.importWorkspaceTextBundle(app, bundle);
+        return "Restored " + restored + " workspace file(s) from Cloud";
+    }
+
+    private static void patchSettingsDoc(String projectId, String uid, String token, String docId, String payloadStr, long updatedAt, int version) throws Exception {
+        JSONObject fields = new JSONObject();
+        fields.put("payload", fsString(payloadStr));
+        fields.put("updatedAt", fsInt(updatedAt));
+        fields.put("version", fsInt(version));
+        JSONObject doc = new JSONObject().put("fields", fields);
+        String url = "https://firestore.googleapis.com/v1/projects/" + projectId
+                + "/databases/(default)/documents/users/" + uid + "/settings/" + URLEncoder.encode(docId, "UTF-8");
+        HttpResult res = httpJson("PATCH", url, token, doc.toString());
+        if (res.code < 200 || res.code >= 300) {
+            throw new Exception(parseFirebaseError(res.body, "HTTP " + res.code));
+        }
+    }
+
+    private static String readSettingsDocPayload(String projectId, String uid, String token, String docId) throws Exception {
+        String url = "https://firestore.googleapis.com/v1/projects/" + projectId
+                + "/databases/(default)/documents/users/" + uid + "/settings/" + URLEncoder.encode(docId, "UTF-8");
+        HttpResult res = httpJson("GET", url, token, null);
+        if (res.code == 404) return "";
+        if (res.code < 200 || res.code >= 300) {
+            throw new Exception(parseFirebaseError(res.body, "HTTP " + res.code));
+        }
+        JSONObject root = new JSONObject(res.body);
+        JSONObject fields = root.optJSONObject("fields");
+        return fields != null ? readFsString(fields, "payload") : "";
+    }
+
+    private static byte[] gzipBytes(byte[] raw) throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        try (GZIPOutputStream gos = new GZIPOutputStream(bos)) {
+            gos.write(raw);
+        }
+        return bos.toByteArray();
+    }
+
+    private static byte[] gunzipBytes(byte[] gz) throws Exception {
+        try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(gz));
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = gis.read(buf)) > 0) {
+                bos.write(buf, 0, n);
+            }
+            return bos.toByteArray();
+        }
     }
 
     private static void syncSettingsInternal(Context app, String token, String uid, String projectId) throws Exception {
@@ -787,6 +1023,8 @@ public final class AuraFirebaseCloud {
         payload.put("translatorDoNotTranslate", AuraConfig.translatorDoNotTranslate != null ? AuraConfig.translatorDoNotTranslate : "en");
         payload.put("preferIpv6", AuraConfig.preferIpv6);
         payload.put("nameOrder", AuraConfig.nameOrder);
+        payload.put("disableHeavyAnimations", AuraConfig.disableHeavyAnimations);
+        payload.put("chatSpamKeywords", AuraConfig.chatSpamKeywords != null ? AuraConfig.chatSpamKeywords : "");
 
         JSONObject fields = new JSONObject();
         fields.put("payload", fsString(payload.toString()));
@@ -861,6 +1099,8 @@ public final class AuraFirebaseCloud {
                         if (p.has("translatorDoNotTranslate")) AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_DO_NOT_TRANSLATE, p.optString("translatorDoNotTranslate", "en"));
                         if (p.has("preferIpv6")) AuraConfig.setBoolean(AuraConfig.KEY_PREFER_IPV6, p.optBoolean("preferIpv6", false));
                         if (p.has("nameOrder")) AuraConfig.setInt(AuraConfig.KEY_NAME_ORDER, p.optInt("nameOrder", 1));
+                        if (p.has("disableHeavyAnimations")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_HEAVY_ANIMATIONS, p.optBoolean("disableHeavyAnimations", false));
+                        if (p.has("chatSpamKeywords")) AuraConfig.setString(AuraConfig.KEY_CHAT_SPAM_KEYWORDS, p.optString("chatSpamKeywords", ""));
                     }
                 }
             }

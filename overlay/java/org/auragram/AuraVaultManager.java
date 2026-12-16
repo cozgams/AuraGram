@@ -399,7 +399,7 @@ public final class AuraVaultManager {
         return null;
     }
 
-    private static AccountRecord findByUserIdOrSlot(List<AccountRecord> accounts, long uid, int slot) {
+    public static AccountRecord findByUserIdOrSlot(List<AccountRecord> accounts, long uid, int slot) {
         AccountRecord byUid = findByUserId(accounts, uid);
         if (byUid != null) {
             return byUid;

@@ -476,8 +476,6 @@ public final class AuraConfig {
             case KEY_DISABLE_AUTO_CONTACT_SYNC:
                 disableAutoContactSync = value;
                 break;
-                disableHeavyAnimations = value;
-                break;
         }
         AuraFirebaseCloud.scheduleAutoSyncSettings(ApplicationLoader.applicationContext);
     }

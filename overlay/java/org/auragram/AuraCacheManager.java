@@ -26,6 +26,9 @@ public final class AuraCacheManager {
 
     private static final String SLOTS_ROOT = "auragram_slots";
     private static final long AUTO_CLEAN_INTERVAL_MS = 6L * 60L * 60L * 1000L; // 6 hours
+    public static final long SLEEPING_DB_TRIM_THRESHOLD_BYTES = 25L * 1024L * 1024L;
+    private static final long SWITCH_AVATAR_MAX_FILE_BYTES = 256L * 1024L;
+    private static final long SWITCH_AVATAR_BUDGET_BYTES = 8L * 1024L * 1024L;
     private static final ExecutorService CLEANUP_EXECUTOR = Executors.newSingleThreadExecutor();
 
     private static final SparseArray<SparseArray<File>> slotMediaDirsCache = new SparseArray<>();
@@ -144,6 +147,48 @@ public final class AuraCacheManager {
         return getDirectorySize(getAccountCacheDir(ctx, record));
     }
 
+    /**
+     * Cleans heavy media (videos, documents, audio, stories, files > 256 KB) on account switch
+     * while preserving small chat/group/user avatars & thumbnails (up to 8 MB) for instant load.
+     */
+    public static long cleanHeavyMediaOnSwitch(File accountCacheRoot) {
+        if (accountCacheRoot == null || !accountCacheRoot.exists() || isProtectedPath(accountCacheRoot)) return 0L;
+        long freed = 0L;
+        for (String heavy : new String[]{"video", "documents", "audio", "stories"}) {
+            freed += cleanDirectoryContents(new File(accountCacheRoot, heavy));
+        }
+        List<File> tinyFiles = new ArrayList<>();
+        long tinyTotal = 0L;
+        for (String lightDirName : new String[]{"cache", "images", "files"}) {
+            File dir = new File(accountCacheRoot, lightDirName);
+            if (!dir.exists()) continue;
+            List<File> all = new ArrayList<>();
+            collectFiles(dir, all);
+            for (File f : all) {
+                if (".nomedia".equals(f.getName()) || isProtectedPath(f)) continue;
+                long len = f.length();
+                if (len > SWITCH_AVATAR_MAX_FILE_BYTES) {
+                    if (f.delete()) freed += len;
+                } else {
+                    tinyFiles.add(f);
+                    tinyTotal += len;
+                }
+            }
+        }
+        if (tinyTotal > SWITCH_AVATAR_BUDGET_BYTES) {
+            Collections.sort(tinyFiles, Comparator.comparingLong(File::lastModified));
+            for (File f : tinyFiles) {
+                if (tinyTotal <= SWITCH_AVATAR_BUDGET_BYTES) break;
+                long len = f.length();
+                if (f.delete()) {
+                    tinyTotal -= len;
+                    freed += len;
+                }
+            }
+        }
+        return freed;
+    }
+
     public static long cleanDirectoryContents(File dir) {
         if (dir == null || !dir.exists() || isProtectedPath(dir)) return 0L;
         long freed = 0L;
@@ -215,6 +260,10 @@ public final class AuraCacheManager {
     }
 
     public static long trimSleepingChatDatabases(Context ctx) {
+        return trimSleepingChatDatabases(ctx, false);
+    }
+
+    public static long trimSleepingChatDatabases(Context ctx, boolean forceAll) {
         if (ctx == null) return 0L;
         long freed = 0L;
         for (AuraVaultManager.AccountRecord rec : AuraVaultManager.loadAccounts(ctx)) {
@@ -222,13 +271,22 @@ public final class AuraCacheManager {
             File filesDir = new File(AuraVaultManager.getProfileDir(ctx, rec.id), "files");
             File[] children = filesDir.listFiles();
             if (children == null) continue;
+            long combinedBytes = 0L;
+            List<File> dbFiles = new ArrayList<>();
             for (File f : children) {
                 String n = f.getName();
-                // NEVER touch tgnet*, dc*, auth* session keys! Only trim re-syncable chat SQLite caches.
+                // NEVER touch tgnet*, dc*, auth* session keys! Only inspect re-syncable chat SQLite caches.
                 if (n.startsWith("cache4.db") || n.startsWith("file_paths.db") || n.startsWith("stories")) {
-                    long len = f.length();
-                    if (f.delete()) freed += len;
+                    combinedBytes += f.length();
+                    dbFiles.add(f);
                 }
+            }
+            if (!forceAll && combinedBytes <= SLEEPING_DB_TRIM_THRESHOLD_BYTES) {
+                continue;
+            }
+            for (File f : dbFiles) {
+                long len = f.length();
+                if (f.delete()) freed += len;
             }
         }
         return freed;

@@ -1025,6 +1025,7 @@ public final class AuraFirebaseCloud {
         payload.put("nameOrder", AuraConfig.nameOrder);
         payload.put("disableHeavyAnimations", AuraConfig.disableHeavyAnimations);
         payload.put("chatSpamKeywords", AuraConfig.chatSpamKeywords != null ? AuraConfig.chatSpamKeywords : "");
+        payload.put("disableAutoContactSync", AuraConfig.disableAutoContactSync);
 
         JSONObject fields = new JSONObject();
         fields.put("payload", fsString(payload.toString()));
@@ -1076,7 +1077,7 @@ public final class AuraFirebaseCloud {
                         AuraConfig.setBoolean(AuraConfig.KEY_OPEN_ARCHIVE_PULLDOWN, p.optBoolean("openArchiveOnPulldown", false));
                         AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTOPLAY_MEDIA, p.optBoolean("disableAutoPlayMedia", true));
                         if (p.has("autoCleanWebView")) AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_WEBVIEW, p.optBoolean("autoCleanWebView", true));
-                        if (p.has("trimSleepingDb")) AuraConfig.setBoolean(AuraConfig.KEY_TRIM_SLEEPING_DB, p.optBoolean("trimSleepingDb", true));
+                        if (p.has("trimSleepingDb")) AuraConfig.setBoolean(AuraConfig.KEY_TRIM_SLEEPING_DB, p.optBoolean("trimSleepingDb", false));
                         if (p.has("showAiBottomTab")) AuraConfig.setBoolean(AuraConfig.KEY_SHOW_AI_BOTTOM_TAB, p.optBoolean("showAiBottomTab", true));
                         if (p.has("unlockLocalStt")) AuraConfig.setBoolean(AuraConfig.KEY_UNLOCK_LOCAL_STT, p.optBoolean("unlockLocalStt", true));
                         if (p.has("allowSaveRestrictedMedia")) AuraConfig.setBoolean(AuraConfig.KEY_ALLOW_SAVE_RESTRICTED, p.optBoolean("allowSaveRestrictedMedia", true));
@@ -1101,6 +1102,7 @@ public final class AuraFirebaseCloud {
                         if (p.has("nameOrder")) AuraConfig.setInt(AuraConfig.KEY_NAME_ORDER, p.optInt("nameOrder", 1));
                         if (p.has("disableHeavyAnimations")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_HEAVY_ANIMATIONS, p.optBoolean("disableHeavyAnimations", false));
                         if (p.has("chatSpamKeywords")) AuraConfig.setString(AuraConfig.KEY_CHAT_SPAM_KEYWORDS, p.optString("chatSpamKeywords", ""));
+                        if (p.has("disableAutoContactSync")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTO_CONTACT_SYNC, p.optBoolean("disableAutoContactSync", true));
                     }
                 }
             }

@@ -587,7 +587,7 @@ public final class AuraWebAppHelper {
             File webDefault = new File(new File(dataDir, "app_webview"), "Default");
             if (!webDefault.exists()) return;
             String[] sessionTargets = new String[]{
-                    "Cookies", "Cookies-journal", "Local Storage", "Session Storage", "IndexedDB", "Cache", "Code Cache", "GPUCache"
+                    "Cookies", "Cookies-journal", "Local Storage", "Session Storage", "IndexedDB"
             };
             for (String name : sessionTargets) {
                 File f = new File(webDefault, name);

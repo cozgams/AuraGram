@@ -1775,6 +1775,8 @@ public final class AuraAiAgent {
                 + ", showAiBottomTab=" + AuraConfig.showAiBottomTab
                 + ", miniAppBackgroundKeepAlive=" + AuraConfig.miniAppBackgroundKeepAlive
                 + ", miniAppMuteAudio=" + AuraConfig.miniAppMuteAudio
+                + ", disableAutoContactSync=" + AuraConfig.disableAutoContactSync
+                + ", trimSleepingDb=" + AuraConfig.trimSleepingDb
                 + ", globalCacheLimitMb=" + AuraConfig.globalCacheLimitMb;
     }
 
@@ -1799,6 +1801,12 @@ public final class AuraAiAgent {
                 AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_MUTE_AUDIO, b);
                 AuraWebAppHelper.applyMuteToActiveWebView(b);
                 return "miniAppMuteAudio set to " + b;
+            case "disableAutoContactSync":
+                AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTO_CONTACT_SYNC, b);
+                return "disableAutoContactSync set to " + b;
+            case "trimSleepingDb":
+                AuraConfig.setBoolean(AuraConfig.KEY_TRIM_SLEEPING_DB, b);
+                return "trimSleepingDb set to " + b;
             default: return "Unknown or protected setting key: " + key;
         }
     }

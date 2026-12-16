@@ -5,6 +5,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.Toast;
 
+import org.telegram.messenger.UserConfig;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.RecyclerListView;
@@ -35,6 +36,7 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
     private static final int ID_UNLOCK_LOCAL_STT = 14;
     private static final int ID_ALLOW_RESTRICTED_MEDIA = 15;
     private static final int ID_DISABLE_HEAVY_ANIMATIONS = 16;
+    private static final int ID_DISABLE_CONTACT_SYNC = 17;
 
     @Override
     protected CharSequence getTitle() {
@@ -66,6 +68,7 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
         items.add(UItem.asCheck(ID_GHOST_READ, "Ghost Read Mode (no read ticks)").setChecked(AuraConfig.ghostReadMode));
         items.add(UItem.asCheck(ID_HIDE_TYPING, "Hide typing & recording status").setChecked(AuraConfig.hideTypingStatus));
         items.add(UItem.asCheck(ID_ANON_STORIES, "Anonymous story viewing").setChecked(AuraConfig.anonymousStories));
+        items.add(UItem.asButtonCheck(ID_DISABLE_CONTACT_SYNC, "Stop auto contact sync", "Block phonebook upload & popups.").setChecked(AuraConfig.disableAutoContactSync));
         items.add(UItem.asShadow(null));
     }
 
@@ -152,6 +155,24 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
                 AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_HEAVY_ANIMATIONS, !AuraConfig.disableHeavyAnimations);
                 listView.adapter.update(true);
                 break;
+            case ID_DISABLE_CONTACT_SYNC: {
+                boolean next = !AuraConfig.disableAutoContactSync;
+                AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTO_CONTACT_SYNC, next);
+                if (next) {
+                    for (int slot = 0; slot < Math.min(2, UserConfig.MAX_ACCOUNT_COUNT); slot++) {
+                        try {
+                            UserConfig uc = UserConfig.getInstance(slot);
+                            if (uc != null) {
+                                uc.syncContacts = false;
+                                uc.saveConfig(false);
+                            }
+                        } catch (Throwable ignore) {
+                        }
+                    }
+                }
+                listView.adapter.update(true);
+                break;
+            }
         }
     }
 

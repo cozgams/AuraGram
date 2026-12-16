@@ -1262,6 +1262,111 @@ s = s.replace(old_laj_post, new_laj_post, 1)
 with open(laj, "w", encoding="utf-8") as f:
     f.write(s)
 
+# 24. Stop annoying Auto Contact Sync + clear stale dialog pagination offsets on fresh cache4.db
+uc_p = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java")
+with open(uc_p, "r", encoding="utf-8") as f:
+    s = f.read()
+for old_u, new_u, tag in [
+    ("    public boolean syncContacts = true;", "    public boolean syncContacts = !org.auragram.AuraConfig.disableAutoContactSync;", "UserConfig field"),
+    ('            syncContacts = preferences.getBoolean("syncContacts", true);', '            syncContacts = !org.auragram.AuraConfig.disableAutoContactSync && preferences.getBoolean("syncContacts", false);', "UserConfig load"),
+    ("        syncContacts = true;\n        showCallsTab = false;", "        syncContacts = !org.auragram.AuraConfig.disableAutoContactSync;\n        showCallsTab = false;", "UserConfig reset"),
+]:
+    assert old_u in s, f"{tag} hook not found"
+    s = s.replace(old_u, new_u, 1)
+with open(uc_p, "w", encoding="utf-8") as f:
+    f.write(s)
+
+la_p = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java")
+with open(la_p, "r", encoding="utf-8") as f:
+    s = f.read()
+for old_l, new_l, tag in [
+    ("    private boolean syncContacts = true;", "    private boolean syncContacts = !org.auragram.AuraConfig.disableAutoContactSync;", "LoginActivity field"),
+    ('            syncContacts = savedInstanceState.getInt("syncContacts", 1) == 1;', '            syncContacts = !org.auragram.AuraConfig.disableAutoContactSync && savedInstanceState.getInt("syncContacts", 0) == 1;', "LoginActivity bundle"),
+    ("        UserConfig.getInstance(currentAccount).syncContacts = syncContacts;", "        UserConfig.getInstance(currentAccount).syncContacts = !org.auragram.AuraConfig.disableAutoContactSync && syncContacts;", "LoginActivity apply"),
+]:
+    assert old_l in s, f"{tag} hook not found"
+    s = s.replace(old_l, new_l, 1)
+with open(la_p, "w", encoding="utf-8") as f:
+    f.write(s)
+
+cc_p = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/messenger/ContactsController.java")
+with open(cc_p, "r", encoding="utf-8") as f:
+    s = f.read()
+for old_c, new_c, tag in [
+    (
+        "    public void checkAppAccount() {\n        systemAccount = null;",
+        "    public void checkAppAccount() {\n        if (org.auragram.AuraConfig.disableAutoContactSync) {\n            return;\n        }\n        systemAccount = null;",
+        "ContactsController checkAppAccount",
+    ),
+    (
+        "    public void checkContacts() {\n        Utilities.globalQueue.postRunnable(() -> {",
+        "    public void checkContacts() {\n        if (org.auragram.AuraConfig.disableAutoContactSync) {\n            return;\n        }\n        Utilities.globalQueue.postRunnable(() -> {",
+        "ContactsController checkContacts",
+    ),
+    (
+        "    public void forceImportContacts() {\n        Utilities.globalQueue.postRunnable(() -> {",
+        "    public void forceImportContacts() {\n        if (org.auragram.AuraConfig.disableAutoContactSync) {\n            return;\n        }\n        Utilities.globalQueue.postRunnable(() -> {",
+        "ContactsController forceImportContacts",
+    ),
+    (
+        "    public void syncPhoneBookByAlert(final HashMap<String, Contact> contacts, final boolean first, final boolean schedule, final boolean cancel) {",
+        "    public void syncPhoneBookByAlert(final HashMap<String, Contact> contacts, final boolean first, final boolean schedule, final boolean cancel) {\n        if (org.auragram.AuraConfig.disableAutoContactSync) {\n            return;\n        }",
+        "ContactsController syncPhoneBookByAlert",
+    ),
+    (
+        "    public HashMap<String, Contact> readContactsFromPhoneBook() {\n        if (!getUserConfig().syncContacts) {",
+        "    public HashMap<String, Contact> readContactsFromPhoneBook() {\n        if (org.auragram.AuraConfig.disableAutoContactSync || !getUserConfig().syncContacts) {",
+        "ContactsController readContactsFromPhoneBook",
+    ),
+    (
+        "    protected void performSyncPhoneBook(final HashMap<String, Contact> contactHashMap, final boolean request, final boolean first, final boolean schedule, final boolean force, final boolean checkCount, final boolean canceled) {\n        if (!first && !contactsBookLoaded) {",
+        "    protected void performSyncPhoneBook(final HashMap<String, Contact> contactHashMap, final boolean request, final boolean first, final boolean schedule, final boolean force, final boolean checkCount, final boolean canceled) {\n        if (org.auragram.AuraConfig.disableAutoContactSync) {\n            return;\n        }\n        if (!first && !contactsBookLoaded) {",
+        "ContactsController performSyncPhoneBook",
+    ),
+]:
+    assert old_c in s, f"{tag} hook not found"
+    s = s.replace(old_c, new_c, 1)
+with open(cc_p, "w", encoding="utf-8") as f:
+    f.write(s)
+
+da_p = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java")
+with open(da_p, "r", encoding="utf-8") as f:
+    s = f.read()
+for old_d, new_d, tag in [
+    (
+        "                        } else if (hasNotContactsPermission && askAboutContacts && getUserConfig().syncContacts && activity.shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)) {",
+        "                        } else if (!org.auragram.AuraConfig.disableAutoContactSync && hasNotContactsPermission && askAboutContacts && getUserConfig().syncContacts && activity.shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)) {",
+        "DialogsActivity rationale contact permission",
+    ),
+    (
+        "        if (getUserConfig().syncContacts && askAboutContacts && activity.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {",
+        "        if (!org.auragram.AuraConfig.disableAutoContactSync && getUserConfig().syncContacts && askAboutContacts && activity.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {",
+        "DialogsActivity askForPermissions contact",
+    ),
+]:
+    assert old_d in s, f"{tag} hook not found"
+    s = s.replace(old_d, new_d, 1)
+with open(da_p, "w", encoding="utf-8") as f:
+    f.write(s)
+
+ms_p = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java")
+with open(ms_p, "r", encoding="utf-8") as f:
+    s = f.read()
+old_ms = """            if (createTable) {
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.d("create new database");
+                }
+                createTables(database);"""
+new_ms = """            if (createTable) {
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.d("create new database");
+                }
+                createTables(database);
+                org.auragram.AuraVaultManager.resetStaleDialogOffsets(currentAccount);"""
+assert old_ms in s, "MessagesStorage fresh DB resetStaleDialogOffsets hook not found"
+with open(ms_p, "w", encoding="utf-8") as f:
+    f.write(s.replace(old_ms, new_ms, 1))
+
 print("Applied AuraGram v25.1 (Nagram Login Power Menu + Telegraph 100+ Vault + Auto Monitor + Unified Aura Store) cleanly!")
 PY
 

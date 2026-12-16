@@ -13,10 +13,12 @@ import android.util.LruCache;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.telegram.SQLite.SQLiteDatabase;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.TLRPC;
 
@@ -38,6 +40,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -960,12 +964,29 @@ public final class AuraVaultManager {
 
     private static void launchSwapTrampoline(Activity activity, String statusMessage) {
         try {
-            // Flush current account's UserConfig before killing main process
+            // Flush current account's UserConfig + checkpoint SQLite WAL before terminating main process
             for (int slot = 0; slot < Math.min(2, UserConfig.MAX_ACCOUNT_COUNT); slot++) {
                 try {
                     UserConfig uc = UserConfig.getInstance(slot);
                     if (uc != null && uc.isClientActivated()) {
                         uc.saveConfig(false);
+                        final int s = slot;
+                        final CountDownLatch latch = new CountDownLatch(1);
+                        MessagesStorage ms = MessagesStorage.getInstance(s);
+                        if (ms != null && ms.getStorageQueue() != null) {
+                            ms.getStorageQueue().postRunnable(() -> {
+                                try {
+                                    SQLiteDatabase db = ms.getDatabase();
+                                    if (db != null) {
+                                        db.executeFast("PRAGMA wal_checkpoint(TRUNCATE)").stepThis().dispose();
+                                    }
+                                } catch (Throwable ignore) {
+                                } finally {
+                                    latch.countDown();
+                                }
+                            });
+                            latch.await(350, TimeUnit.MILLISECONDS);
+                        }
                     }
                 } catch (Throwable ignore) {
                 }
@@ -1064,6 +1085,14 @@ public final class AuraVaultManager {
 
             saveAccounts(ctx, accounts);
             writeBootState(ctx, bootState);
+            int targetSel = bootState.optInt("selectSlot", -1);
+            if (targetSel >= 0 && targetSel < UserConfig.MAX_ACCOUNT_COUNT) {
+                try {
+                    ctx.getSharedPreferences("userconfing", Context.MODE_PRIVATE)
+                            .edit().putInt("selectedAccount", targetSel).commit();
+                } catch (Throwable ignore) {
+                }
+            }
             // Isolate Mini App WebView session cookies/storage across accounts before Chromium starts
             AuraWebAppHelper.resetWebViewStorageOnSwap(ctx);
             return true;
@@ -1141,14 +1170,21 @@ public final class AuraVaultManager {
         tmpFiles.mkdirs();
         tmpPrefs.mkdirs();
 
-        // 1. Move account data files into crash-safe staging dir
+        // 1. Move account data files into crash-safe staging dir (keep cache4.db intact unless >25 MB & trim enabled)
         if (slot == 0) {
             File filesDir = ctx.getFilesDir();
             File[] children = filesDir.listFiles();
             if (children != null) {
+                long combinedDbBytes = 0L;
+                for (File f : children) {
+                    if (f.isFile() && (f.getName().startsWith("cache4.db") || f.getName().startsWith("file_paths.db"))) {
+                        combinedDbBytes += f.length();
+                    }
+                }
+                boolean shouldTrimDb = AuraConfig.trimSleepingDb && combinedDbBytes > AuraCacheManager.SLEEPING_DB_TRIM_THRESHOLD_BYTES;
                 for (File f : children) {
                     if (f.isFile() && isSlot0AccountFile(f.getName())) {
-                        if (AuraConfig.trimSleepingDb && (f.getName().startsWith("cache4.db") || f.getName().startsWith("file_paths.db"))) {
+                        if (shouldTrimDb && (f.getName().startsWith("cache4.db") || f.getName().startsWith("file_paths.db"))) {
                             f.delete();
                             continue;
                         }
@@ -1161,8 +1197,15 @@ public final class AuraVaultManager {
             if (srcDir.exists()) {
                 File[] children = srcDir.listFiles();
                 if (children != null) {
+                    long combinedDbBytes = 0L;
                     for (File f : children) {
-                        if (AuraConfig.trimSleepingDb && f.isFile() && (f.getName().startsWith("cache4.db") || f.getName().startsWith("file_paths.db"))) {
+                        if (f.isFile() && (f.getName().startsWith("cache4.db") || f.getName().startsWith("file_paths.db"))) {
+                            combinedDbBytes += f.length();
+                        }
+                    }
+                    boolean shouldTrimDb = AuraConfig.trimSleepingDb && combinedDbBytes > AuraCacheManager.SLEEPING_DB_TRIM_THRESHOLD_BYTES;
+                    for (File f : children) {
+                        if (shouldTrimDb && f.isFile() && (f.getName().startsWith("cache4.db") || f.getName().startsWith("file_paths.db"))) {
                             f.delete();
                             continue;
                         }
@@ -1201,7 +1244,42 @@ public final class AuraVaultManager {
         }
 
         if (autoCleanCache && dstCache.exists()) {
-            AuraCacheManager.cleanDirectoryContents(dstCache);
+            AuraCacheManager.cleanHeavyMediaOnSwitch(dstCache);
+        }
+    }
+
+    /**
+     * Clears stale dialog pagination/filter offsets whenever MessagesStorage creates a fresh cache4.db
+     * so Telegram reloads chats, groups, and channels cleanly from page 1.
+     */
+    public static void resetStaleDialogOffsets(int slot) {
+        try {
+            Context ctx = ApplicationLoader.applicationContext;
+            if (ctx == null || slot < 0 || slot >= UserConfig.MAX_ACCOUNT_COUNT) return;
+            String prefName = slot == 0 ? "userconfing" : ("userconfig" + slot);
+            SharedPreferences sp = ctx.getSharedPreferences(prefName, Context.MODE_PRIVATE);
+            SharedPreferences.Editor ed = sp.edit();
+            for (String suffix : new String[]{"", "1"}) {
+                ed.remove("2totalDialogsLoadCount" + suffix);
+                ed.remove("2dialogsLoadOffsetId" + suffix);
+                ed.remove("2dialogsLoadOffsetDate" + suffix);
+                ed.remove("2dialogsLoadOffsetUserId" + suffix);
+                ed.remove("2dialogsLoadOffsetChatId" + suffix);
+                ed.remove("2dialogsLoadOffsetChannelId" + suffix);
+                ed.remove("2dialogsLoadOffsetAccess" + suffix);
+            }
+            ed.remove("filtersLoaded");
+            ed.remove("6migrateOffsetId");
+            ed.remove("hasValidDialogLoadIds");
+            ed.apply();
+
+            UserConfig uc = UserConfig.getInstance(slot);
+            if (uc != null) {
+                uc.filtersLoaded = false;
+                uc.migrateOffsetId = -1;
+                uc.hasValidDialogLoadIds = false;
+            }
+        } catch (Throwable ignore) {
         }
     }
 

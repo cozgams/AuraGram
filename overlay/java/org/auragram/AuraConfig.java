@@ -77,6 +77,7 @@ public final class AuraConfig {
     public static final String KEY_CUSTOM_DC_PORT = "custom_dc_port";
     public static final String KEY_DISABLE_HEAVY_ANIMATIONS = "disable_heavy_animations";
     public static final String KEY_CHAT_SPAM_KEYWORDS = "chat_spam_keywords";
+    public static final String KEY_DISABLE_AUTO_CONTACT_SYNC = "disable_auto_contact_sync";
 
     private static volatile SharedPreferences prefs;
 
@@ -125,7 +126,7 @@ public final class AuraConfig {
     public static volatile boolean showAiBottomTab = true;
     public static volatile boolean unlockLocalStt = true;
     public static volatile boolean allowSaveRestrictedMedia = true;
-    public static volatile boolean trimSleepingDb = true;
+    public static volatile boolean trimSleepingDb = false;
     public static volatile boolean autoCleanWebView = true;
     public static volatile boolean skipMiniAppCloseConfirm = false;
     public static volatile int miniAppPlatformMode = 0; // 0=Android, 1=iOS, 2=Desktop, 3=Web
@@ -138,6 +139,7 @@ public final class AuraConfig {
     public static volatile int customDcPort = 443;
     public static volatile boolean disableHeavyAnimations = false;
     public static volatile String chatSpamKeywords = "";
+    public static volatile boolean disableAutoContactSync = true;
 
     private static volatile String cachedSpamSource = null;
     private static volatile java.util.List<String> cachedSpamLiterals = java.util.Collections.emptyList();
@@ -212,7 +214,7 @@ public final class AuraConfig {
         showAiBottomTab = p.getBoolean(KEY_SHOW_AI_BOTTOM_TAB, true);
         unlockLocalStt = p.getBoolean(KEY_UNLOCK_LOCAL_STT, true);
         allowSaveRestrictedMedia = p.getBoolean(KEY_ALLOW_SAVE_RESTRICTED, true);
-        trimSleepingDb = p.getBoolean(KEY_TRIM_SLEEPING_DB, true);
+        trimSleepingDb = p.getBoolean(KEY_TRIM_SLEEPING_DB, false);
         autoCleanWebView = p.getBoolean(KEY_AUTO_CLEAN_WEBVIEW, true);
         skipMiniAppCloseConfirm = p.getBoolean(KEY_SKIP_MINIAPP_CLOSE_CONFIRM, false);
         miniAppPlatformMode = p.getInt(KEY_MINIAPP_PLATFORM_MODE, 0);
@@ -225,6 +227,7 @@ public final class AuraConfig {
         customDcPort = p.getInt(KEY_CUSTOM_DC_PORT, 443);
         disableHeavyAnimations = p.getBoolean(KEY_DISABLE_HEAVY_ANIMATIONS, false);
         chatSpamKeywords = p.getString(KEY_CHAT_SPAM_KEYWORDS, "");
+        disableAutoContactSync = p.getBoolean(KEY_DISABLE_AUTO_CONTACT_SYNC, true);
         rebuildSpamFilterCache();
         applyCustomApiToBuildVars();
         loaded = true;
@@ -468,6 +471,11 @@ public final class AuraConfig {
                 miniAppMuteAudio = value;
                 break;
             case KEY_DISABLE_HEAVY_ANIMATIONS:
+                disableHeavyAnimations = value;
+                break;
+            case KEY_DISABLE_AUTO_CONTACT_SYNC:
+                disableAutoContactSync = value;
+                break;
                 disableHeavyAnimations = value;
                 break;
         }

@@ -109,8 +109,8 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
         items.add(UItem.asShadow("Auto-Clean Firewall: Never deletes Aura AI projects, chats, skills, memory, API keys, or account login sessions. Lifetime cleaned: " + AuraCacheManager.formatBytes(AuraConfig.getTotalCleanedBytes(ctx)) + "."));
 
         items.add(UItem.asHeader("Automatic Cleanup"));
-        items.add(UItem.asButtonCheck(ID_AUTO_ON_SWITCH, "Auto-Clean on Switch", "Clear media when sleeping.").setChecked(AuraConfig.autoCleanOnSwitch));
-        items.add(UItem.asButtonCheck(ID_TRIM_DB, "Trim Sleeping Chat DBs", "Shrink 100+ accounts to ~4 MB.").setChecked(AuraConfig.trimSleepingDb));
+        items.add(UItem.asButtonCheck(ID_AUTO_ON_SWITCH, "Auto-Clean on Switch", "Clean heavy media, keep avatars.").setChecked(AuraConfig.autoCleanOnSwitch));
+        items.add(UItem.asButtonCheck(ID_TRIM_DB, "Trim Bloated Sleeping DBs", "Trim sleeping DBs over 25 MB.").setChecked(AuraConfig.trimSleepingDb));
         items.add(UItem.asButtonCheck(ID_AUTO_WEBVIEW, "Clean Mini App WebView", "Clear HTTP & GPU cache.").setChecked(AuraConfig.autoCleanWebView));
         items.add(UItem.asButton(ID_PER_CAP, "Per-Account Cache Limit", AuraConfig.perAccountCacheLimitMb == 0 ? "Unlimited" : AuraConfig.perAccountCacheLimitMb + " MB"));
         items.add(UItem.asButton(ID_GLOBAL_CAP, "Global Storage Guard", AuraConfig.globalCacheLimitMb == 0 ? "Unlimited" : AuraConfig.globalCacheLimitMb + " MB"));

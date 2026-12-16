@@ -140,8 +140,8 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asHeader("Encrypted AI Cloud Backup"));
         items.add(UItem.asButton(ID_CLOUD_BACKUP, R.drawable.aura_ic_cloud_upload, "Backup AI to Cloud", cloudBusy ? "Syncing..." : "AES-256"));
         items.add(UItem.asButton(ID_CLOUD_RESTORE, R.drawable.aura_ic_cloud_download, "Restore AI from Cloud", cloudBusy ? "Restoring..." : "Decrypt"));
-        items.add(UItem.asButton(ID_WS_CLOUD_BACKUP, R.drawable.aura_ic_cloud_upload, "Backup Workspace Files to Cloud", cloudBusy ? "Syncing..." : "GZIP+AES"));
-        items.add(UItem.asButton(ID_WS_CLOUD_RESTORE, R.drawable.aura_ic_cloud_download, "Restore Workspace Files from Cloud", cloudBusy ? "Restoring..." : "Decrypt"));
+        items.add(UItem.asButton(ID_WS_CLOUD_BACKUP, R.drawable.aura_ic_cloud_upload, "Backup Workspace Files", cloudBusy ? "Syncing..." : "GZIP+AES"));
+        items.add(UItem.asButton(ID_WS_CLOUD_RESTORE, R.drawable.aura_ic_cloud_download, "Restore Workspace Files", cloudBusy ? "Restoring..." : "Decrypt"));
         items.add(UItem.asShadow("Encrypts API keys, MCP servers, skills, plugins, loops, memory, and workspace files locally before uploading to Firebase."));
     }
 

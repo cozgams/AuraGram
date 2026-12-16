@@ -127,13 +127,16 @@ public class AuraSwapActivity extends Activity {
         new Thread(() -> {
             try {
                 // Allow main Activity transition to settle, then cleanly terminate main process
-                Thread.sleep(120);
+                Thread.sleep(50);
                 if (mainPid > 0 && mainPid != Process.myPid()) {
                     try {
                         Process.killProcess(mainPid);
                     } catch (Throwable ignore) {
                     }
-                    Thread.sleep(220);
+                    java.io.File procDir = new java.io.File("/proc/" + mainPid);
+                    for (int w = 0; w < 24 && procDir.exists(); w++) {
+                        Thread.sleep(15);
+                    }
                 }
 
                 // Perform atomic sandbox vault swap while main process is completely closed

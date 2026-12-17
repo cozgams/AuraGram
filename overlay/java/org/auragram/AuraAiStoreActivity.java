@@ -217,19 +217,9 @@ public class AuraAiStoreActivity extends BaseFragment {
         });
         searchPill.addView(clearSearchBtn);
 
-        final FrameLayout.LayoutParams pillLp = LayoutHelper.createFrame(
+        root.addView(searchPill, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
-                Gravity.BOTTOM, 16, 0, 16, 14);
-        root.addView(searchPill, pillLp);
-        if (android.os.Build.VERSION.SDK_INT >= 21) {
-            root.setOnApplyWindowInsetsListener((v, insets) -> {
-                int navBottom = insets.getSystemWindowInsetBottom();
-                recyclerView.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(92) + navBottom);
-                pillLp.bottomMargin = AndroidUtilities.dp(14) + navBottom;
-                searchPill.setLayoutParams(pillLp);
-                return insets;
-            });
-        }
+                Gravity.BOTTOM, 16, 0, 16, 14));
 
         fragmentView = root;
         rebuildTabs(context);

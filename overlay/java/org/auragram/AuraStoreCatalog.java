@@ -176,10 +176,10 @@ public final class AuraStoreCatalog {
                 CAT_DEVELOPER, R.drawable.aura_ic_terminal, "Built-In", 0xFF6366F1,
                 "remote", "none", "", "", ""));
         list.add(new CatalogItem(
-                KIND_SKILL, "miniapp_builder.md",
+                KIND_SKILL, "mini_app_builder.md",
                 "Mini App & Site Builder", "Design responsive single-file Telegram Mini Apps cleanly",
                 CAT_DEVELOPER, R.drawable.aura_ic_preview, "Skill", 0xFF0EA5E9,
-                "miniapp_builder.md", "none", "", "",
+                "mini_app_builder.md", "none", "", "",
                 "# Mini App & Site Builder\nBuild complete interactive HTML/CSS/JS apps in projects/<name>/index.html, mobile-first (safe areas, Telegram WebApp theme vars, smooth buttons), then call preview_open so the user can test live."));
         list.add(new CatalogItem(
                 KIND_SKILL, "code_reviewer.md",

@@ -44,7 +44,7 @@ public class AuraBackgroundService extends Service {
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
 
-    private boolean foregroundStarted = false;
+    private static volatile boolean foregroundStarted = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable wakeRefresher = new Runnable() {
         @Override
@@ -114,7 +114,7 @@ public class AuraBackgroundService extends Service {
                 } else {
                     app.startService(i);
                 }
-            } else if (serviceRunning) {
+            } else if (serviceRunning && foregroundStarted) {
                 app.stopService(i);
             }
         } catch (Throwable ignore) {
@@ -157,7 +157,7 @@ public class AuraBackgroundService extends Service {
                 } catch (Throwable ignore) {
                 }
             }
-            stopSelf();
+            stopSelf(startId);
             return START_NOT_STICKY;
         }
         boolean miniOn = isMiniAppActive() && AuraConfig.miniAppBackgroundKeepAlive;
@@ -169,7 +169,7 @@ public class AuraBackgroundService extends Service {
                 } catch (Throwable ignore) {
                 }
             }
-            stopSelf();
+            stopSelf(startId);
             return START_NOT_STICKY;
         }
         refreshWakeLock();
@@ -181,7 +181,7 @@ public class AuraBackgroundService extends Service {
                 startForeground(NOTIF_ID, notif);
                 foregroundStarted = true;
             } catch (Throwable ignore2) {
-                stopSelf();
+                stopSelf(startId);
                 return START_NOT_STICKY;
             }
         }
@@ -201,7 +201,11 @@ public class AuraBackgroundService extends Service {
         if (AuraRemoteControl.isRunning()) {
             AuraRemoteControl.stop();
         }
-        stopSelf(startId);
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } catch (Throwable ignore) {
+        }
+        stopSelf();
     }
 
     @Override

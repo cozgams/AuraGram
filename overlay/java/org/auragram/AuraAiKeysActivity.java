@@ -1,8 +1,10 @@
 package org.auragram;
 
+import android.app.Activity;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
@@ -45,6 +47,19 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
 
     private List<AuraAiKeyRouter.KeyEntry> cachedKeys = new ArrayList<>();
     private boolean testingAll = false;
+    private AlertDialog modelPickerDlg = null;
+
+    @Override
+    public void onFragmentDestroy() {
+        super.onFragmentDestroy();
+        if (modelPickerDlg != null) {
+            try {
+                if (modelPickerDlg.isShowing()) modelPickerDlg.dismiss();
+            } catch (Throwable ignore) {
+            }
+            modelPickerDlg = null;
+        }
+    }
 
     @Override
     protected CharSequence getTitle() {
@@ -412,6 +427,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
 
         final Runnable[] triggerFetchRef = new Runnable[1];
         final boolean[] autoFillAllowed = new boolean[]{isNew || TextUtils.isEmpty(entry.model)};
+        final AlertDialog[] dlgRef = new AlertDialog[1];
 
         java.util.function.Consumer<Boolean> runLiveFetch = openPickerAfter -> {
             String rawKey = keyEt.getText().toString().trim();
@@ -433,7 +449,13 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             }
             fetchModelBtn.setText("Fetching live models from provider...");
             AuraAiKeyRouter.fetchModelsAsync(ctx, entry.providerId, curUrl, curKey, entry.isGemini, (ok, models, msg) -> {
-                if (getParentActivity() == null) return;
+                Activity act = getParentActivity();
+                AlertDialog activeDlg = dlgRef[0];
+                if (act == null || act.isFinishing()
+                        || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())
+                        || activeDlg == null || !activeDlg.isShowing()) {
+                    return;
+                }
                 if (ok && !models.isEmpty()) {
                     fetchedModels.clear();
                     fetchedModels.addAll(models);
@@ -443,7 +465,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                     }
                     fetchModelBtn.setText("Pick Live Model (" + models.size() + " available) \u25BE");
                     if (openPickerAfter) {
-                        showSearchableModelPicker(getParentActivity(), "Live Models (" + models.size() + ")", fetchedModels, picked -> {
+                        showSearchableModelPicker(act, "Live Models (" + models.size() + ")", fetchedModels, picked -> {
                             modelEt.setText(picked);
                             autoFillAllowed[0] = false;
                         });
@@ -451,7 +473,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 } else {
                     fetchModelBtn.setText("Retry Fetch Live Models (" + msg + ")");
                     if (openPickerAfter) {
-                        Toast.makeText(getParentActivity(), msg, Toast.LENGTH_LONG).show();
+                        Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
                     }
                 }
             });
@@ -500,10 +522,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         keyEt.addTextChangedListener(autoFetchWatcher);
         urlEt.addTextChangedListener(autoFetchWatcher);
 
-        if (!TextUtils.isEmpty(entry.apiKey) || AuraAiKeyRouter.supportsPublicModelList(entry.providerId)) {
-            lastAutoSig[0] = (entry.baseUrl != null ? entry.baseUrl.trim() : "") + "|" + (entry.apiKey != null ? entry.apiKey.trim() : "");
-            runLiveFetch.accept(false);
-        }
+        boolean initialAutoFetch = !TextUtils.isEmpty(entry.apiKey) || AuraAiKeyRouter.supportsPublicModelList(entry.providerId);
 
         ScrollView scrollWrap = new ScrollView(ctx);
         scrollWrap.addView(form, new ScrollView.LayoutParams(
@@ -514,43 +533,60 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         b.setView(scrollWrap);
         b.setPositiveButton("Save & Test", (d, w) -> {
             if (triggerFetchRef[0] != null) debounceHandler.removeCallbacks(triggerFetchRef[0]);
-            entry.label = labelEt.getText().toString().trim();
+            String nextLabel = labelEt.getText().toString().trim();
             String rawKey = keyEt.getText().toString().trim();
-            entry.apiKey = (isOpenCode && TextUtils.isEmpty(rawKey)) ? "public" : rawKey;
-            entry.model = modelEt.getText().toString().trim();
-            entry.baseUrl = urlEt.getText().toString().trim();
-            entry.tier = selectedTier[0];
-            if (TextUtils.isEmpty(entry.baseUrl) && !entry.isGemini && !"opencode".equals(entry.providerId)) {
+            String nextApiKey = (isOpenCode && TextUtils.isEmpty(rawKey)) ? "public" : rawKey;
+            String nextModel = modelEt.getText().toString().trim();
+            String nextBaseUrl = urlEt.getText().toString().trim();
+            int nextTier = selectedTier[0];
+            if (TextUtils.isEmpty(nextBaseUrl) && !entry.isGemini && !"opencode".equals(entry.providerId)) {
                 Toast.makeText(ctx, "Base URL is required", Toast.LENGTH_SHORT).show();
                 return;
             }
-            if (TextUtils.isEmpty(entry.apiKey) && !AuraAiKeyRouter.isKeylessAllowed(entry.providerId, entry.baseUrl)) {
+            if (TextUtils.isEmpty(nextApiKey) && !AuraAiKeyRouter.isKeylessAllowed(entry.providerId, nextBaseUrl)) {
                 Toast.makeText(ctx, "API Key is required (unless using localhost / OpenCode)", Toast.LENGTH_SHORT).show();
                 return;
             }
-            if (TextUtils.isEmpty(entry.model)) {
+            if (TextUtils.isEmpty(nextModel)) {
                 Toast.makeText(ctx, "Fetching latest live model from provider...", Toast.LENGTH_SHORT).show();
-                AuraAiKeyRouter.fetchModelsAsync(ctx, entry.providerId, entry.baseUrl, entry.apiKey, entry.isGemini, (ok, models, msg) -> {
-                    if (getParentActivity() == null) return;
+                AuraAiKeyRouter.fetchModelsAsync(ctx, entry.providerId, nextBaseUrl, nextApiKey, entry.isGemini, (ok, models, msg) -> {
+                    Activity act = getParentActivity();
+                    if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+                        return;
+                    }
                     if (ok && !models.isEmpty()) {
+                        entry.label = nextLabel;
+                        entry.apiKey = nextApiKey;
+                        entry.baseUrl = nextBaseUrl;
+                        entry.tier = nextTier;
                         entry.model = models.get(0);
-                        saveAndTestKey(getParentActivity(), entry);
+                        saveAndTestKey(act, entry);
                     } else {
-                        Toast.makeText(getParentActivity(), "Could not auto-detect model: " + msg, Toast.LENGTH_LONG).show();
+                        Toast.makeText(act, "Could not auto-detect model: " + msg, Toast.LENGTH_LONG).show();
                     }
                 });
                 return;
             }
+            entry.label = nextLabel;
+            entry.apiKey = nextApiKey;
+            entry.model = nextModel;
+            entry.baseUrl = nextBaseUrl;
+            entry.tier = nextTier;
             saveAndTestKey(ctx, entry);
         });
         b.setNegativeButton("Cancel", (d, w) -> {
             if (triggerFetchRef[0] != null) debounceHandler.removeCallbacks(triggerFetchRef[0]);
         });
         AlertDialog dlg = b.create();
+        dlgRef[0] = dlg;
         dlg.setOnDismissListener(d -> {
             if (triggerFetchRef[0] != null) debounceHandler.removeCallbacks(triggerFetchRef[0]);
         });
         showDialog(dlg);
+        if (initialAutoFetch) {
+            lastAutoSig[0] = (entry.baseUrl != null ? entry.baseUrl.trim() : "") + "|" + (entry.apiKey != null ? entry.apiKey.trim() : "");
+            runLiveFetch.accept(false);
+        }
     }
 
     private void saveAndTestKey(Context ctx, AuraAiKeyRouter.KeyEntry entry) {
@@ -665,6 +701,16 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         b.setView(wrap);
         b.setNegativeButton("Close", null);
         AlertDialog dlg = b.create();
+        if (modelPickerDlg != null) {
+            try {
+                if (modelPickerDlg.isShowing()) modelPickerDlg.dismiss();
+            } catch (Throwable ignore) {
+            }
+        }
+        modelPickerDlg = dlg;
+        dlg.setOnDismissListener(d -> {
+            if (modelPickerDlg == dlg) modelPickerDlg = null;
+        });
         lv.setOnItemClickListener((parent, view, pos, id) -> {
             if (pos >= 0 && pos < filtered.size()) {
                 onPick.accept(filtered.get(pos));

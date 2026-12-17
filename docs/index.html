@@ -178,7 +178,10 @@
 
   <script>
     fetch('https://api.github.com/repos/cozgams/AuraGram/releases/latest')
-      .then(r => r.ok ? r.json() : null)
+      .then(r => {
+        if (!r.ok) throw new Error(r.status);
+        return r.json();
+      })
       .then(rel => {
         if (!rel) return;
         const apk = (rel.assets || []).find(a => a.name && a.name.endsWith('.apk'));

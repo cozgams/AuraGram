@@ -42,7 +42,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
     private static final int ID_OPEN_VAULT = 4;
     private static final int ID_CLEAR_TR_CACHE = 5;
 
-    private static final ExecutorService EXEC = Executors.newCachedThreadPool();
+    private static final ExecutorService EXEC = Executors.newFixedThreadPool(4);
 
     private volatile boolean trimming = false;
     private volatile boolean probing = false;
@@ -139,7 +139,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 totalRamMb > 0 ? (freeRamMb + " / " + totalRamMb + " MB free") : "--"));
         items.add(UItem.asButton(9102, R.drawable.aura_ic_general, "AuraGram App Heap",
                 heapUsedMb + " / " + heapMaxMb + " MB"));
-        items.add(UItem.asButton(9103, R.drawable.aura_ic_vault, "Active Account Slots",
+        items.add(UItem.asButton(9103, R.drawable.aura_ic_vault, "Active Slots",
                 mon.activeCount + " / " + AuraConfig.maxActiveSlots + (AuraConfig.lowRamMode ? " · Turbo" : "")));
         items.add(UItem.asButton(ID_TRIM_NOW, R.drawable.msg_clear,
                 trimming ? "Trimming RAM & Caches..." : "Trim RAM & Sleeping Caches").accent());
@@ -190,26 +190,30 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 listView.adapter.update(true);
                 final Context app = ctx.getApplicationContext();
                 EXEC.execute(() -> {
-                    long freed = AuraCacheManager.cleanAllSleepingCaches(app);
-                    freed += AuraCacheManager.cleanWebViewCacheDirs(app);
-                    if (AuraConfig.trimSleepingDb) {
-                        freed += AuraCacheManager.trimSleepingChatDatabases(app);
-                    }
-                    if (freed > 0) AuraConfig.recordCleanup(app, freed);
-                    System.gc();
-                    final long fFreed = freed;
-                    long managed = AuraCacheManager.getTotalManagedCacheBytes(app);
-                    long ws = AuraAiWorkspace.computeWorkspaceSize(app);
-                    AndroidUtilities.runOnUIThread(() -> {
-                        trimming = false;
-                        managedCacheBytes = managed;
-                        workspaceBytes = ws;
-                        Context act = getParentActivity();
-                        if (act != null) {
-                            Toast.makeText(act, "Freed " + AuraCacheManager.formatBytes(fFreed) + " & compacted memory", Toast.LENGTH_LONG).show();
+                    try {
+                        long freed = AuraCacheManager.cleanAllSleepingCaches(app);
+                        long extraFreed = AuraCacheManager.cleanWebViewCacheDirs(app);
+                        if (AuraConfig.trimSleepingDb) {
+                            extraFreed += AuraCacheManager.trimSleepingChatDatabases(app);
                         }
-                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
-                    });
+                        if (extraFreed > 0) AuraConfig.recordCleanup(app, extraFreed);
+                        freed += extraFreed;
+                        System.gc();
+                        final long fFreed = freed;
+                        long managed = AuraCacheManager.getTotalManagedCacheBytes(app);
+                        long ws = AuraAiWorkspace.computeWorkspaceSize(app);
+                        AndroidUtilities.runOnUIThread(() -> {
+                            managedCacheBytes = managed;
+                            workspaceBytes = ws;
+                            Context act = getParentActivity();
+                            if (act != null) {
+                                Toast.makeText(act, "Freed " + AuraCacheManager.formatBytes(fFreed) + " & compacted memory", Toast.LENGTH_LONG).show();
+                            }
+                            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                        });
+                    } finally {
+                        trimming = false;
+                    }
                 });
                 break;
             }
@@ -242,40 +246,52 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
 
         final Context app = ctx.getApplicationContext();
         EXEC.execute(() -> {
-            CountDownLatch latch = new CountDownLatch(3);
-
-            EXEC.execute(() -> {
-                String[] res = probeWorkerHealth(AuraRemoteControl.getCloudflareUrl(app) + "/health");
-                cfStatus = res[0];
-                cfWorkerVersion = res[1];
-                latch.countDown();
-            });
-            EXEC.execute(() -> {
-                registryStatus = probeHttpGet("https://registry.modelcontextprotocol.io/v0.1/servers?limit=1", false);
-                latch.countDown();
-            });
-            EXEC.execute(() -> {
-                translateStatus = probeHttpGet("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=hi", false);
-                latch.countDown();
-            });
-
             try {
-                latch.await(12, TimeUnit.SECONDS);
-            } catch (InterruptedException ignore) {
-            }
+                CountDownLatch latch = new CountDownLatch(3);
 
-            long managed = AuraCacheManager.getTotalManagedCacheBytes(app);
-            long ws = AuraAiWorkspace.computeWorkspaceSize(app);
-            AndroidUtilities.runOnUIThread(() -> {
-                probing = false;
-                managedCacheBytes = managed;
-                workspaceBytes = ws;
-                Context act = getParentActivity();
-                if (act != null && listView != null && listView.adapter != null) {
-                    listView.adapter.update(true);
-                    Toast.makeText(act, "Live endpoint check complete", Toast.LENGTH_SHORT).show();
+                EXEC.execute(() -> {
+                    try {
+                        String[] res = probeWorkerHealth(AuraRemoteControl.getCloudflareUrl(app) + "/health");
+                        cfStatus = res[0];
+                        cfWorkerVersion = res[1];
+                    } finally {
+                        latch.countDown();
+                    }
+                });
+                EXEC.execute(() -> {
+                    try {
+                        registryStatus = probeHttpGet("https://registry.modelcontextprotocol.io/v0.1/servers?limit=1", false);
+                    } finally {
+                        latch.countDown();
+                    }
+                });
+                EXEC.execute(() -> {
+                    try {
+                        translateStatus = probeHttpGet("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=hi", false);
+                    } finally {
+                        latch.countDown();
+                    }
+                });
+
+                try {
+                    latch.await(12, TimeUnit.SECONDS);
+                } catch (InterruptedException ignore) {
                 }
-            });
+
+                long managed = AuraCacheManager.getTotalManagedCacheBytes(app);
+                long ws = AuraAiWorkspace.computeWorkspaceSize(app);
+                AndroidUtilities.runOnUIThread(() -> {
+                    managedCacheBytes = managed;
+                    workspaceBytes = ws;
+                    Context act = getParentActivity();
+                    if (act != null && listView != null && listView.adapter != null) {
+                        listView.adapter.update(true);
+                        Toast.makeText(act, "Live endpoint check complete", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } finally {
+                probing = false;
+            }
         });
     }
 

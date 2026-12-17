@@ -212,7 +212,7 @@ public final class AuraVaultMonitor {
 
     // ---- Full Vault Audit ----
     public static VaultSummary scanAllSync(Context ctx) {
-        return scanInternal(ctx, true);
+        return scanInternal(ctx, true, null);
     }
 
     /**
@@ -220,16 +220,20 @@ public final class AuraVaultMonitor {
      * skips recursive media/database size traversal so 100+ accounts evaluate in <3 ms.
      */
     public static VaultSummary scanLightSync(Context ctx) {
-        return scanInternal(ctx, false);
+        return scanInternal(ctx, false, null);
     }
 
-    private static VaultSummary scanInternal(Context ctx, boolean includeDiskSizes) {
+    public static VaultSummary scanLightSync(Context ctx, List<AuraVaultManager.AccountRecord> preloaded) {
+        return scanInternal(ctx, false, preloaded);
+    }
+
+    private static VaultSummary scanInternal(Context ctx, boolean includeDiskSizes, List<AuraVaultManager.AccountRecord> preloaded) {
         VaultSummary summary = new VaultSummary();
         if (ctx == null) return summary;
         Context app = ctx.getApplicationContext();
         summary.lastScanMs = getLastScanMs(app);
-        List<AuraVaultManager.AccountRecord> accounts = AuraVaultManager.loadAccounts(app);
-        Set<String> dupGhosts = AuraVaultManager.findDuplicateOrGhostIds(app);
+        List<AuraVaultManager.AccountRecord> accounts = preloaded != null ? preloaded : AuraVaultManager.loadAccounts(app);
+        Set<String> dupGhosts = AuraVaultManager.findDuplicateOrGhostIds(app, accounts);
         int warnDays = getIdleWarnDays(app);
         int critDays = Math.max(warnDays * 2, 60);
         long now = System.currentTimeMillis();
@@ -281,7 +285,7 @@ public final class AuraVaultMonitor {
                     summary.mostOverdueTitle = rec.getEffectiveTitle();
                 }
 
-                File pDir = AuraVaultManager.getProfileDir(app, rec.id);
+                File pDir = AuraVaultManager.getProfileDirExisting(app, rec.id);
                 File filesDir = new File(pDir, "files");
                 File prefsDir = new File(pDir, "prefs");
                 String[] fList = filesDir.list();
@@ -336,10 +340,10 @@ public final class AuraVaultMonitor {
                 if (rec.activeSlot >= 0) continue;
                 AccountHealth h = s.byId.get(rec.id);
                 if (h != null && h.cacheBytes > (80L * 1024L * 1024L)) {
-                    File vCache = AuraCacheManager.getVaultCacheRoot(app, rec.id);
-                    long before = AuraCacheManager.getAccountCacheBytes(app, rec);
-                    AuraCacheManager.cleanHeavyMediaOnSwitch(vCache);
-                    long after = AuraCacheManager.getAccountCacheBytes(app, rec);
+                    File accCache = AuraCacheManager.getAccountCacheDir(app, rec);
+                    long before = AuraCacheManager.getDirectorySize(accCache);
+                    AuraCacheManager.cleanHeavyMediaOnSwitch(accCache);
+                    long after = AuraCacheManager.getDirectorySize(accCache);
                     if (before > after) autoFreed += (before - after);
                 }
             }

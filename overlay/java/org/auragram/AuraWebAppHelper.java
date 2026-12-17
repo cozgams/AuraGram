@@ -80,8 +80,8 @@ public final class AuraWebAppHelper {
             + "    return origAdd.call(this,type,fn,opts);"
             + "  };"
             + "  ['visibilitychange','webkitvisibilitychange','mozvisibilitychange','blur','pagehide','freeze'].forEach(function(ev){"
-            + "    try{origAdd.call(window,ev,function(e){e.stopImmediatePropagation();},true);}catch(e){}"
-            + "    try{origAdd.call(document,ev,function(e){e.stopImmediatePropagation();},true);}catch(e){}"
+            + "    try{origAdd.call(window,ev,function(e){if(ev==='blur'&&e.target!==window&&e.target!==document)return;e.stopImmediatePropagation();},true);}catch(e){}"
+            + "    try{origAdd.call(document,ev,function(e){if(ev==='blur'&&e.target!==window&&e.target!==document)return;e.stopImmediatePropagation();},true);}catch(e){}"
             + "  });"
             + "  try{Object.defineProperty(document,'onvisibilitychange',{get:function(){return null;},set:function(){},configurable:true});}catch(e){}"
             + "  try{Object.defineProperty(window,'onblur',{get:function(){return null;},set:function(){},configurable:true});}catch(e){}"
@@ -92,8 +92,9 @@ public final class AuraWebAppHelper {
             + "  window.requestAnimationFrame=function(cb){"
             + "    var id=rafSeq++,done=false;"
             + "    var run=function(ts){if(done)return;done=true;delete rafMap[id];try{cb(ts||performance.now());}catch(e){}};"
-            + "    var t=setTimeout(function(){run(performance.now());},42);"
-            + "    var r=origRaf?origRaf(function(ts){clearTimeout(t);run(ts);}):0;"
+            + "    var r=0;"
+            + "    var t=setTimeout(function(){if(origCaf&&r)try{origCaf(r);}catch(e){}run(performance.now());},42);"
+            + "    r=origRaf?origRaf(function(ts){clearTimeout(t);run(ts);}):0;"
             + "    rafMap[id]={t:t,r:r};return id;"
             + "  };"
             + "  window.cancelAnimationFrame=function(id){"
@@ -175,21 +176,35 @@ public final class AuraWebAppHelper {
     public static final String MUTE_AUDIO_JS =
             "(function(){"
             + "try{"
+            + "  window.__auraMuteOn=true;"
             + "  var muteAll=function(m){"
             + "    var els=document.querySelectorAll('video,audio');"
             + "    for(var i=0;i<els.length;i++){try{els[i].muted=m;els[i].volume=m?0:1;}catch(e){}}"
             + "  };"
             + "  muteAll(true);"
+            + "  if(!window.__auraMutePlayPatched){"
+            + "    window.__auraMutePlayPatched=true;"
+            + "    var op=HTMLMediaElement.prototype.play;"
+            + "    HTMLMediaElement.prototype.play=function(){"
+            + "      if(window.__auraMuteOn){try{this.muted=true;this.volume=0;}catch(e){}}"
+            + "      return op.apply(this,arguments);"
+            + "    };"
+            + "  }"
             + "  if(!window.__auraMuteObs){"
-            + "    window.__auraMuteObs=new MutationObserver(function(){if(window.__auraMuteOn)muteAll(true);});"
+            + "    var mt=0;"
+            + "    window.__auraMuteObs=new MutationObserver(function(){"
+            + "      if(!window.__auraMuteOn||mt)return;"
+            + "      mt=setTimeout(function(){mt=0;if(window.__auraMuteOn)muteAll(true);},150);"
+            + "    });"
             + "    window.__auraMuteObs.observe(document.documentElement||document,{childList:true,subtree:true});"
             + "  }"
-            + "  window.__auraMuteOn=true;"
             + "}catch(e){}"
             + "})();";
 
     public static final String UNMUTE_AUDIO_JS =
-            "(function(){try{window.__auraMuteOn=false;var els=document.querySelectorAll('video,audio');"
+            "(function(){try{window.__auraMuteOn=false;"
+            + "if(window.__auraMuteObs){try{window.__auraMuteObs.disconnect();}catch(e){}window.__auraMuteObs=null;}"
+            + "var els=document.querySelectorAll('video,audio');"
             + "for(var i=0;i<els.length;i++){try{els[i].muted=false;els[i].volume=1;}catch(e){}}}catch(e){}})();";
 
     private static final List<WebAppEntry> RECENT = new ArrayList<>();
@@ -209,24 +224,36 @@ public final class AuraWebAppHelper {
         }
     }
 
-    public static synchronized void clearActiveWebView(WebView wv) {
-        if (wv != null) {
-            OPEN_WEBVIEWS.remove(wv);
-            URL_BY_WEBVIEW.remove(wv);
-        } else {
-            OPEN_WEBVIEWS.clear();
-            URL_BY_WEBVIEW.clear();
-        }
-        WeakReference<WebView> ref = activeWebViewRef;
-        if (ref == null || wv == null || ref.get() == wv) {
-            activeWebViewRef = null;
-            for (WebView candidate : OPEN_WEBVIEWS.keySet()) {
-                if (candidate != null) {
-                    activeWebViewRef = new WeakReference<>(candidate);
-                    break;
+    public static void clearActiveWebView(WebView wv) {
+        synchronized (AuraWebAppHelper.class) {
+            if (wv != null) {
+                OPEN_WEBVIEWS.remove(wv);
+                URL_BY_WEBVIEW.remove(wv);
+            } else {
+                OPEN_WEBVIEWS.clear();
+                URL_BY_WEBVIEW.clear();
+            }
+            WeakReference<WebView> ref = activeWebViewRef;
+            if (ref == null || wv == null || ref.get() == wv) {
+                activeWebViewRef = null;
+                for (WebView candidate : OPEN_WEBVIEWS.keySet()) {
+                    if (candidate != null) {
+                        activeWebViewRef = new WeakReference<>(candidate);
+                        break;
+                    }
                 }
             }
         }
+        // Call outside AuraWebAppHelper.class lock to prevent ABBA deadlock with AuraBackgroundService
+        if (wv != null) {
+            AuraBackgroundService.setMiniAppActive(ApplicationLoader.applicationContext, wv, false);
+        } else {
+            AuraBackgroundService.clearAllMiniApps(ApplicationLoader.applicationContext);
+        }
+    }
+
+    public static synchronized int getOpenWebViewCount() {
+        return OPEN_WEBVIEWS.size();
     }
 
     public static synchronized List<WebView> snapshotOpenWebViews() {
@@ -321,6 +348,27 @@ public final class AuraWebAppHelper {
         return raw;
     }
 
+    private static String buildEvalWrapper(String key, String innerCode, boolean asExpression) {
+        String body = asExpression
+                ? ("  var r=(function(){return (\n" + innerCode + "\n);})();")
+                : ("  var r=(function(){\n" + innerCode + "\n})();");
+        return "(function(){"
+                + "var k=" + JSONObject.quote(key) + ";"
+                + "var ser=function(v){if(v===undefined)return 'undefined';if(typeof v==='string')return v;try{return JSON.stringify(v);}catch(e){return String(v);}};"
+                + "try{"
+                + body
+                + "  if(r&&typeof r.then==='function'){"
+                + "    window[k]=null;"
+                + "    r.then(function(v){window[k]={done:true,ok:true,val:ser(v)};},function(e){window[k]={done:true,ok:false,err:(e&&e.message?e.message:String(e))};});"
+                + "    return JSON.stringify({pending:true});"
+                + "  }"
+                + "  return JSON.stringify({done:true,ok:true,val:ser(r)});"
+                + "}catch(e){"
+                + "  return JSON.stringify({done:true,ok:false,err:(e&&e.message?e.message:String(e))});"
+                + "}"
+                + "})()";
+    }
+
     /**
      * Evaluates synchronous or Promise/async JavaScript inside the active Telegram Mini App WebView.
      */
@@ -335,37 +383,39 @@ public final class AuraWebAppHelper {
         }
         String token = Long.toHexString(System.nanoTime());
         String key = "__auraRes_" + token;
-        String wrapped = "(function(){"
-                + "var k=" + JSONObject.quote(key) + ";"
-                + "window[k]=null;"
-                + "var ser=function(v){if(v===undefined)return 'undefined';if(typeof v==='string')return v;try{return JSON.stringify(v);}catch(e){return String(v);}};"
-                + "try{"
-                + "  var r=(function(){return eval(" + JSONObject.quote(script) + ");})();"
-                + "  if(r&&typeof r.then==='function'){"
-                + "    r.then(function(v){window[k]={done:true,ok:true,val:ser(v)};},function(e){window[k]={done:true,ok:false,err:(e&&e.message?e.message:String(e))};});"
-                + "    return JSON.stringify({pending:true});"
-                + "  }"
-                + "  return JSON.stringify({done:true,ok:true,val:ser(r)});"
-                + "}catch(e){"
-                + "  return JSON.stringify({done:true,ok:false,err:(e&&e.message?e.message:String(e))});"
-                + "}"
-                + "})()";
 
-        String raw = evalRawOnWebView(wv, wrapped);
+        String raw = evalRawOnWebView(wv, buildEvalWrapper(key, script, true));
         if ("TIMEOUT".equals(raw)) {
             return "ERROR: Mini App JS evaluation timed out (WebView may be paused or unloading).";
         }
         if ("INTERRUPTED".equals(raw) || raw.startsWith("JS_BRIDGE_ERR:")) {
             return "ERROR: " + raw;
         }
+        String unquoted = unquoteJsResult(raw);
+        if ("null".equals(raw) || TextUtils.isEmpty(unquoted) || !unquoted.startsWith("{")) {
+            raw = evalRawOnWebView(wv, buildEvalWrapper(key, script, false));
+            if ("TIMEOUT".equals(raw)) {
+                return "ERROR: Mini App JS evaluation timed out (WebView may be paused or unloading).";
+            }
+            if ("INTERRUPTED".equals(raw) || raw.startsWith("JS_BRIDGE_ERR:")) {
+                return "ERROR: " + raw;
+            }
+            if ("null".equals(raw)) {
+                return "JS_ERROR: Syntax error in script";
+            }
+            unquoted = unquoteJsResult(raw);
+        }
         try {
-            String unquoted = unquoteJsResult(raw);
             JSONObject resObj = new JSONObject(unquoted);
             if (resObj.optBoolean("pending", false)) {
                 long deadline = System.currentTimeMillis() + 8000L;
                 while (System.currentTimeMillis() < deadline) {
                     try { Thread.sleep(120); } catch (InterruptedException ie) { break; }
                     String pollRaw = evalRawOnWebView(wv, "(function(){var k=" + JSONObject.quote(key) + ";var o=window[k];if(o){try{delete window[k];}catch(e){}return JSON.stringify(o);}return '';})()");
+                    if ("TIMEOUT".equals(pollRaw) || "INTERRUPTED".equals(pollRaw)
+                            || (pollRaw != null && pollRaw.startsWith("JS_BRIDGE_ERR:"))) {
+                        return "ERROR: " + pollRaw;
+                    }
                     String pollStr = unquoteJsResult(pollRaw);
                     if (!TextUtils.isEmpty(pollStr) && pollStr.startsWith("{")) {
                         resObj = new JSONObject(pollStr);
@@ -397,10 +447,11 @@ public final class AuraWebAppHelper {
     public static String inspectActiveWebView() {
         WebView wv = getBestActiveWebView();
         if (wv == null) {
-            return "No active Mini App WebView open. Open tabs=" + OPEN_WEBVIEWS.size()
+            return "No active Mini App WebView open. Open tabs=" + getOpenWebViewCount()
                     + (TextUtils.isEmpty(lastCapturedUrl) ? "" : (", lastUrl=" + lastCapturedUrl));
         }
         String js = "(function(){"
+                + "var esc=function(x){return (window.CSS&&CSS.escape)?CSS.escape(x):String(x).replace(/[^a-zA-Z0-9_-]/g,'\\\\$&');};"
                 + "var out={url:location.href,title:document.title||'',readyState:document.readyState};"
                 + "var txt=(document.body&&document.body.innerText?document.body.innerText:'').replace(/\\s+/g,' ').trim();"
                 + "out.text=txt.slice(0,2500);"
@@ -412,7 +463,8 @@ public final class AuraWebAppHelper {
                 + "  if(st&&(st.display==='none'||st.visibility==='hidden'))continue;"
                 + "  var r=el.getBoundingClientRect();"
                 + "  if(r.width<=0&&r.height<=0)continue;"
-                + "  var sel=el.id?('#'+el.id):(el.tagName.toLowerCase()+(el.className&&typeof el.className==='string'&&el.className.trim()?('.'+el.className.trim().split(/\\s+/)[0]):''));"
+                + "  var cls=(el.className&&typeof el.className==='string'&&el.className.trim())?el.className.trim().split(/\\s+/)[0]:'';"
+                + "  var sel=el.id?('#'+esc(el.id)):(el.tagName.toLowerCase()+(cls?('.'+esc(cls)):''));"
                 + "  var label=(el.innerText||el.value||el.placeholder||el.getAttribute('aria-label')||el.getAttribute('title')||'').replace(/\\s+/g,' ').trim().slice(0,64);"
                 + "  if(!label&&el.tagName!=='INPUT'&&el.tagName!=='TEXTAREA')continue;"
                 + "  items.push({i:i,tag:el.tagName.toLowerCase(),sel:sel,label:label,type:el.type||''});"
@@ -425,7 +477,7 @@ public final class AuraWebAppHelper {
             JSONObject obj = new JSONObject(res);
             StringBuilder sb = new StringBuilder();
             sb.append("URL: ").append(obj.optString("url", "")).append("\n");
-            sb.append("Title: ").append(obj.optString("title", "")).append(" (readyState=").append(obj.optString("readyState", "")).append(", openTabs=").append(OPEN_WEBVIEWS.size()).append(")\n");
+            sb.append("Title: ").append(obj.optString("title", "")).append(" (readyState=").append(obj.optString("readyState", "")).append(", openTabs=").append(getOpenWebViewCount()).append(")\n");
             JSONArray controls = obj.optJSONArray("controls");
             if (controls != null && controls.length() > 0) {
                 sb.append("Interactive Elements (").append(controls.length()).append("):\n");
@@ -460,6 +512,8 @@ public final class AuraWebAppHelper {
             return "ERROR: No active Mini App WebView open. Call tg_open_webapp first.";
         }
         String act = action != null ? action.trim().toLowerCase(Locale.US) : "";
+        if ("fill".equals(act)) act = "type";
+        if ("wait".equals(act)) act = "wait_for_text";
         if ("reload".equals(act)) {
             MAIN.post(() -> {
                 try { wv.reload(); } catch (Throwable ignore) {}
@@ -468,7 +522,7 @@ public final class AuraWebAppHelper {
         }
         if ("scroll".equals(act)) {
             int dy = waitMs != 0 ? waitMs : 450;
-            return evalActiveWebViewJs("window.scrollBy(0," + dy + ");'Scrolled by " + dy + "px; y=' + Math.round(window.scrollY)");
+            return evalActiveWebViewJs("window.scrollBy(0," + dy + "); return 'Scrolled by " + dy + "px; y=' + Math.round(window.scrollY);");
         }
         if ("wait_for_text".equals(act)) {
             String needle = !TextUtils.isEmpty(text) ? text : value;
@@ -484,13 +538,37 @@ public final class AuraWebAppHelper {
             }
             return "TIMEOUT: Text '" + needle + "' did not appear.";
         }
+        final String safeQsFn = "var safeQs=function(s){if(!s)return {el:null,err:null};try{return {el:document.querySelector(s),err:null};}catch(e){return {el:null,err:(e&&e.message?e.message:String(e))};}};";
+        if ("select".equals(act)) {
+            String selQ = JSONObject.quote(selector != null ? selector : "");
+            String wantQ = JSONObject.quote(!TextUtils.isEmpty(value) ? value : (text != null ? text : ""));
+            String js = "(function(){"
+                    + safeQsFn
+                    + "var sel=" + selQ + ",want=" + wantQ + ".toLowerCase().trim();"
+                    + "var q=safeQs(sel);if(q.err)return 'INVALID_SELECTOR: '+q.err;"
+                    + "var el=q.el||document.querySelector('select');"
+                    + "if(!el||el.tagName!=='SELECT')return 'NOT_FOUND: select element not found';"
+                    + "var idx=-1;"
+                    + "for(var i=0;i<el.options.length;i++){var o=el.options[i];if((o.value||'').toLowerCase()===want||(o.text||'').trim().toLowerCase()===want){idx=i;break;}}"
+                    + "if(idx<0&&want){for(var i=0;i<el.options.length;i++){var o=el.options[i];if((o.text||'').trim().toLowerCase().indexOf(want)>=0){idx=i;break;}}}"
+                    + "if(idx<0)return 'NOT_FOUND: option \"'+want+'\" not found';"
+                    + "el.selectedIndex=idx;el.value=el.options[idx].value;"
+                    + "el.dispatchEvent(new Event('input',{bubbles:true}));"
+                    + "el.dispatchEvent(new Event('change',{bubbles:true}));"
+                    + "return 'SELECTED: '+(el.options[idx].text||el.value);"
+                    + "})()";
+            return evalActiveWebViewJs(js);
+        }
         if ("type".equals(act)) {
+            String typedValue = !TextUtils.isEmpty(value) ? value : (!TextUtils.isEmpty(selector) && !TextUtils.isEmpty(text) ? text : "");
             String selQ = JSONObject.quote(selector != null ? selector : "");
             String txtQ = JSONObject.quote(text != null ? text : "");
-            String valQ = JSONObject.quote(value != null ? value : "");
+            String valQ = JSONObject.quote(typedValue);
             String js = "(function(){"
+                    + safeQsFn
                     + "var sel=" + selQ + ",needle=" + txtQ + ".toLowerCase(),val=" + valQ + ";"
-                    + "var el=sel?document.querySelector(sel):null;"
+                    + "var q=safeQs(sel);if(q.err)return 'INVALID_SELECTOR: '+q.err;"
+                    + "var el=q.el;"
                     + "if(!el){"
                     + "  var ins=document.querySelectorAll('input,textarea');"
                     + "  for(var i=0;i<ins.length;i++){"
@@ -513,37 +591,42 @@ public final class AuraWebAppHelper {
             String selQ = JSONObject.quote(selector != null ? selector : "");
             String txtQ = JSONObject.quote(text != null ? text : "");
             String js = "(function(){"
+                    + safeQsFn
                     + "var sel=" + selQ + ",needle=" + txtQ + ".toLowerCase().trim();"
-                    + "var el=sel?document.querySelector(sel):null;"
-                    + "if(!el&&needle){"
-                    + "  var list=document.querySelectorAll('button,a,[role=\"button\"],div,span,li');"
+                    + "var q=safeQs(sel);if(q.err)return 'INVALID_SELECTOR: '+q.err;"
+                    + "var el=q.el;"
+                    + "var isVis=function(c){"
+                    + "  var st=window.getComputedStyle?getComputedStyle(c):null;"
+                    + "  if(st&&(st.display==='none'||st.visibility==='hidden'||st.opacity==='0'))return false;"
+                    + "  var r=c.getBoundingClientRect();return r.width>0||r.height>0;"
+                    + "};"
+                    + "var matchList=function(list){"
+                    + "  var sub=null;"
                     + "  for(var i=0;i<list.length;i++){"
-                    + "    var c=list[i];"
-                    + "    var st=window.getComputedStyle?getComputedStyle(c):null;"
-                    + "    if(st&&(st.display==='none'||st.visibility==='hidden'))continue;"
+                    + "    var c=list[i];if(!isVis(c))continue;"
                     + "    var lb=((c.innerText||c.textContent||c.getAttribute('aria-label')||c.value||'')).replace(/\\s+/g,' ').trim().toLowerCase();"
-                    + "    if(lb===needle){el=c;break;}"
+                    + "    if(lb===needle)return c;"
+                    + "    if(!sub&&lb&&lb.indexOf(needle)>=0&&lb.length<80)sub=c;"
                     + "  }"
-                    + "  if(!el){"
-                    + "    for(var i=0;i<list.length;i++){"
-                    + "      var c=list[i];"
-                    + "      var lb=((c.innerText||c.textContent||c.getAttribute('aria-label')||c.value||'')).replace(/\\s+/g,' ').trim().toLowerCase();"
-                    + "      if(lb&&lb.indexOf(needle)>=0&&lb.length<80){el=c;break;}"
-                    + "    }"
-                    + "  }"
+                    + "  return sub;"
+                    + "};"
+                    + "if(!el&&needle){"
+                    + "  el=matchList(document.querySelectorAll('button,a,[role=\"button\"],input[type=\"button\"],input[type=\"submit\"]'));"
+                    + "  if(!el){el=matchList(document.querySelectorAll('div,span,li'));}"
                     + "}"
                     + "if(!el)return 'NOT_FOUND: element not found';"
                     + "try{el.scrollIntoView({block:'center'});}catch(e){}"
-                    + "['pointerdown','mousedown','pointerup','mouseup','click'].forEach(function(ev){"
+                    + "['pointerdown','mousedown','pointerup','mouseup'].forEach(function(ev){"
                     + "  try{el.dispatchEvent(new MouseEvent(ev,{bubbles:true,cancelable:true,view:window}));}catch(e){}"
                     + "});"
-                    + "if(typeof el.click==='function')try{el.click();}catch(e){}"
+                    + "if(typeof el.click==='function'){try{el.click();}catch(e){}}"
+                    + "else{try{el.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window}));}catch(e){}}"
                     + "var outLabel=(el.innerText||el.value||el.getAttribute('aria-label')||el.tagName).replace(/\\s+/g,' ').trim().slice(0,60);"
                     + "return 'CLICKED: '+outLabel;"
                     + "})()";
             return evalActiveWebViewJs(js);
         }
-        return "Unsupported action '" + act + "'. Use click, type, scroll, wait_for_text, or reload.";
+        return "Unsupported action '" + act + "'. Use click, type (or fill), select, scroll, wait_for_text (or wait), or reload.";
     }
 
     public static synchronized List<BookmarkEntry> loadBookmarks(Context ctx) {
@@ -564,26 +647,45 @@ public final class AuraWebAppHelper {
         return list;
     }
 
+    public static String normalizeMiniAppUrl(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.isEmpty()) return "";
+        if (s.startsWith("@") && s.length() > 1 && !s.contains(" ")) {
+            return "https://t.me/" + s.substring(1);
+        }
+        if (s.regionMatches(true, 0, "t.me/", 0, 5)) {
+            return "https://t.me/" + s.substring(5);
+        }
+        if (s.regionMatches(true, 0, "telegram.me/", 0, 12)) {
+            return "https://t.me/" + s.substring(12);
+        }
+        return s;
+    }
+
     public static synchronized boolean addBookmark(Context ctx, String title, String url) {
-        if (TextUtils.isEmpty(url)) return false;
+        String cleanUrl = normalizeMiniAppUrl(url);
+        if (TextUtils.isEmpty(cleanUrl)) return false;
         Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
         if (app == null) return false;
         List<BookmarkEntry> list = loadBookmarks(app);
         for (int i = list.size() - 1; i >= 0; i--) {
-            if (url.equals(list.get(i).url)) list.remove(i);
+            if (cleanUrl.equals(list.get(i).url)) list.remove(i);
         }
-        list.add(0, new BookmarkEntry(title, url));
+        list.add(0, new BookmarkEntry(title, cleanUrl));
         while (list.size() > 30) list.remove(list.size() - 1);
         saveBookmarks(app, list);
         return true;
     }
 
     public static synchronized void removeBookmark(Context ctx, String url) {
+        String cleanUrl = normalizeMiniAppUrl(url);
+        if (TextUtils.isEmpty(cleanUrl)) return;
         Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
         if (app == null) return;
         List<BookmarkEntry> list = loadBookmarks(app);
         for (int i = list.size() - 1; i >= 0; i--) {
-            if (url.equals(list.get(i).url)) list.remove(i);
+            if (cleanUrl.equals(list.get(i).url) || url.equals(list.get(i).url)) list.remove(i);
         }
         saveBookmarks(app, list);
     }
@@ -636,10 +738,10 @@ public final class AuraWebAppHelper {
     }
 
     public static synchronized boolean addRoutineBot(Context ctx, String title, String url) {
-        if (TextUtils.isEmpty(url)) return false;
+        String cleanUrl = normalizeMiniAppUrl(url);
+        if (TextUtils.isEmpty(cleanUrl)) return false;
         Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
         if (app == null) return false;
-        String cleanUrl = url.trim();
         List<RoutineBot> list = loadRoutineBots(app);
         for (int i = list.size() - 1; i >= 0; i--) {
             if (cleanUrl.equals(list.get(i).url)) list.remove(i);
@@ -651,13 +753,14 @@ public final class AuraWebAppHelper {
     }
 
     public static synchronized boolean removeRoutineBot(Context ctx, String url) {
-        if (TextUtils.isEmpty(url)) return false;
+        String cleanUrl = normalizeMiniAppUrl(url);
+        if (TextUtils.isEmpty(cleanUrl)) return false;
         Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
         if (app == null) return false;
         List<RoutineBot> list = loadRoutineBots(app);
         boolean removed = false;
         for (int i = list.size() - 1; i >= 0; i--) {
-            if (url.trim().equals(list.get(i).url)) {
+            if (cleanUrl.equals(list.get(i).url) || url.trim().equals(list.get(i).url)) {
                 list.remove(i);
                 removed = true;
             }

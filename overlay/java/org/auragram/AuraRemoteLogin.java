@@ -96,8 +96,9 @@ public final class AuraRemoteLogin {
         RpcResult out = new RpcResult();
         CountDownLatch latch = new CountDownLatch(1);
         int flags = ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin;
+        final int reqId;
         if (dcId > 0) {
-            ConnectionsManager.getInstance(slot).sendRequest(
+            reqId = ConnectionsManager.getInstance(slot).sendRequest(
                     req,
                     (response, error) -> {
                         out.response = response;
@@ -112,7 +113,7 @@ public final class AuraRemoteLogin {
                     true
             );
         } else {
-            ConnectionsManager.getInstance(slot).sendRequest(req, (response, error) -> {
+            reqId = ConnectionsManager.getInstance(slot).sendRequest(req, (response, error) -> {
                 out.response = response;
                 out.error = error;
                 latch.countDown();
@@ -124,6 +125,12 @@ public final class AuraRemoteLogin {
             }
         } catch (InterruptedException ie) {
             out.timedOut = true;
+        }
+        if (out.timedOut && reqId > 0) {
+            try {
+                ConnectionsManager.getInstance(slot).cancelRequest(reqId, true);
+            } catch (Throwable ignore) {
+            }
         }
         return out;
     }
@@ -390,9 +397,15 @@ public final class AuraRemoteLogin {
         if (LaunchActivity.instance == null) {
             return "ERROR: Open AuraGram in foreground once before parking an active slot to Vault.";
         }
-        int targetSlot = (requestedSlot >= 0 && requestedSlot < 2) ? requestedSlot : AuraVaultManager.pickTargetSlot(ctx);
+        int maxSlots = Math.min(2, Math.max(1, AuraConfig.maxActiveSlots));
+        int targetSlot = (requestedSlot >= 0 && requestedSlot < maxSlots) ? requestedSlot : AuraVaultManager.pickTargetSlot(ctx);
         AuraRemoteControl.markResumeAfterSwapIfRunning(ctx);
-        MAIN.postDelayed(() -> AuraVaultManager.requestAddNewAccount(LaunchActivity.instance, targetSlot, label, group), 1200L);
+        MAIN.postDelayed(() -> {
+            LaunchActivity act = LaunchActivity.instance;
+            if (act != null && !act.isFinishing()) {
+                AuraVaultManager.requestAddNewAccount(act, targetSlot, label, group);
+            }
+        }, 1200L);
         return "Triggered atomic Vault park on slot " + targetSlot + ". Wait 4 seconds, then call tg_login_status to confirm the slot is empty and ready for tg_login_send_code.";
     }
 }

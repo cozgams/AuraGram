@@ -11,10 +11,10 @@ mkdir -p "$WORK_DIR" "$OUT_DIR"
 echo "==> 1. Downloading official Telegram Android APK for native engine libraries..."
 curl -sL -o "$WORK_DIR/official-telegram.apk" "https://telegram.org/dl/android/apk"
 
-echo "==> 2. Cloning official Telegram Android source code..."
+echo "==> 2. Checking out pinned official Telegram 13.4.6 source code..."
 if [ ! -d "$SRC_DIR/.git" ]; then
-  git clone --depth 1 https://github.com/TelegramMessenger/Telegram-Android.git "$SRC_DIR"
-  (cd "$SRC_DIR" && git submodule update --init --depth 1 TMessagesProj_Modules/jlatexmath TMessagesProj_Modules/media)
+  mkdir -p "$SRC_DIR"
+  (cd "$SRC_DIR" && git init && git remote add origin https://github.com/TelegramMessenger/Telegram-Android.git && git fetch --depth 1 origin 4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7 && git checkout FETCH_HEAD && git submodule update --init --depth 1 TMessagesProj_Modules/jlatexmath TMessagesProj_Modules/media)
 fi
 
 echo "==> 3. Extracting official native libraries (arm64-v8a & armeabi-v7a)..."
@@ -143,17 +143,38 @@ with open(lm, "w", encoding="utf-8") as f:
 ta = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/Components/TranslateAlert2.java")
 with open(ta, "r", encoding="utf-8") as f:
     s = f.read()
-old_ta = """    public static void alternativeTranslate(String text, String fromLng, String toLng, Utilities.Callback2<String, Boolean> done) {
+old_ta = """    public void translate() {
+        if (reqId != null) {
+            ConnectionsManager.getInstance(currentAccount).cancelRequest(reqId, true);
+            reqId = null;
+        }
+
+        final String method = MessagesController.getInstance(currentAccount).config.translationsManualEnabled.get();"""
+new_ta = """    public void translate() {
+        if (reqId != null) {
+            ConnectionsManager.getInstance(currentAccount).cancelRequest(reqId, true);
+            reqId = null;
+        }
+        if (org.auragram.AuraConfig.freeTranslation && org.auragram.AuraConfig.translatorProvider != org.auragram.AuraTranslator.PROVIDER_TELEGRAM) {
+            translateAlt();
+            return;
+        }
+
+        final String method = MessagesController.getInstance(currentAccount).config.translationsManualEnabled.get();"""
+assert old_ta in s, "TranslateAlert2 translate hook not found"
+s = s.replace(old_ta, new_ta, 1)
+
+old_ta_alt = """    public static void alternativeTranslate(String text, String fromLng, String toLng, Utilities.Callback2<String, Boolean> done) {
         if (done == null) return;"""
-new_ta = """    public static void alternativeTranslate(String text, String fromLng, String toLng, Utilities.Callback2<String, Boolean> done) {
+new_ta_alt = """    public static void alternativeTranslate(String text, String fromLng, String toLng, Utilities.Callback2<String, Boolean> done) {
         if (done == null) return;
         if (org.auragram.AuraConfig.freeTranslation && org.auragram.AuraConfig.translatorProvider != org.auragram.AuraTranslator.PROVIDER_TELEGRAM) {
             org.auragram.AuraTranslator.translate(text, fromLng, toLng, done);
             return;
         }"""
-assert old_ta in s, "TranslateAlert2 hook not found"
+assert old_ta_alt in s, "TranslateAlert2 alt hook not found"
 with open(ta, "w", encoding="utf-8") as f:
-    f.write(s.replace(old_ta, new_ta, 1))
+    f.write(s.replace(old_ta_alt, new_ta_alt, 1))
 
 # 4. Wire Bot API (-100...) vs Telegram API ID format in ProfileActivity
 pa = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java")
@@ -174,16 +195,21 @@ assert old_pa in s, "ProfileActivity Bot API ID hook not found"
 with open(pa, "w", encoding="utf-8") as f:
     f.write(s.replace(old_pa, new_pa, 1))
 
-# 5. Wire Prefer IPv6 and persisted Custom Backend DC in ConnectionsManager
+# 5. Wire Prefer IPv6 and persisted Custom Backend DC in ConnectionsManager (after native_init)
 cm = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java")
 with open(cm, "r", encoding="utf-8") as f:
     s = f.read()
 old_cm = '        forceTryIpV6 = mainPreferences.getBoolean("forceTryIpV6", false);'
-new_cm = '''        forceTryIpV6 = org.auragram.AuraConfig.preferIpv6 || mainPreferences.getBoolean("forceTryIpV6", false);
-        try { org.auragram.AuraConfig.applyCustomBackendDcTo(this); } catch (Throwable ignore) {}'''
+new_cm = '        forceTryIpV6 = org.auragram.AuraConfig.preferIpv6 || mainPreferences.getBoolean("forceTryIpV6", false);'
 assert old_cm in s, "ConnectionsManager IPv6 hook not found"
+s = s.replace(old_cm, new_cm, 1)
+old_cm_init = 'SharedConfig.measureDevicePerformanceClass());\n        checkConnection();'
+new_cm_init = '''SharedConfig.measureDevicePerformanceClass());
+        try { org.auragram.AuraConfig.applyCustomBackendDcTo(this); } catch (Throwable ignore) {}
+        checkConnection();'''
+assert old_cm_init in s, "ConnectionsManager init Custom DC hook not found"
 with open(cm, "w", encoding="utf-8") as f:
-    f.write(s.replace(old_cm, new_cm, 1))
+    f.write(s.replace(old_cm_init, new_cm_init, 1))
 
 # 6. Integrate AuraGram Settings cleanly in SettingsActivity (exact Nekogram 13.4.6 slot below Language) + clean Shortcuts card
 sa = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java")
@@ -402,58 +428,110 @@ assert old_smh in s, "SendMessagesHelper drop_author hook not found"
 with open(smh, "w", encoding="utf-8") as f:
     f.write(s.replace(old_smh, new_smh, 1))
 
-# 11. Local Edit History in MessagesStorage.java
-ms = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java")
-with open(ms, "r", encoding="utf-8") as f:
+# 11. Local Edit History & Anti-Delete in MessagesController.processUpdateArray (stageQueue)
+with open(mc, "r", encoding="utf-8") as f:
     s = f.read()
-old_ms = '''                    cursor = database.queryFinalized(String.format(Locale.US, "SELECT uid, read_state, custom_params FROM messages_v2 WHERE mid = %d AND uid = %d LIMIT 1", message.id, MessageObject.getDialogId(message)));
-                    if (!cursor.next()) {
-                        cursor.dispose();
-                        return;
+old_mc_del1 = '''            } else if (baseUpdate instanceof TL_update.TL_updateDeleteMessages) {
+                TL_update.TL_updateDeleteMessages update = (TL_update.TL_updateDeleteMessages) baseUpdate;
+                if (deletedMessages == null) {
+                    deletedMessages = new LongSparseArray<>();
+                }
+                ArrayList<Integer> arrayList = deletedMessages.get(0);
+                if (arrayList == null) {
+                    arrayList = new ArrayList<>();
+                    deletedMessages.put(0, arrayList);
+                }
+                arrayList.addAll(update.messages);'''
+new_mc_del1 = '''            } else if (baseUpdate instanceof TL_update.TL_updateDeleteMessages) {
+                if (!org.auragram.AuraConfig.keepDeletedMessages) {
+                    TL_update.TL_updateDeleteMessages update = (TL_update.TL_updateDeleteMessages) baseUpdate;
+                    if (deletedMessages == null) {
+                        deletedMessages = new LongSparseArray<>();
                     }
-                    readState = cursor.intValue(1);
-                    customParams = cursor.byteBufferValue(2);'''
-new_ms = '''                    cursor = database.queryFinalized(String.format(Locale.US, "SELECT uid, read_state, custom_params, data FROM messages_v2 WHERE mid = %d AND uid = %d LIMIT 1", message.id, MessageObject.getDialogId(message)));
-                    if (!cursor.next()) {
-                        cursor.dispose();
-                        return;
+                    ArrayList<Integer> arrayList = deletedMessages.get(0);
+                    if (arrayList == null) {
+                        arrayList = new ArrayList<>();
+                        deletedMessages.put(0, arrayList);
                     }
-                    readState = cursor.intValue(1);
-                    customParams = cursor.byteBufferValue(2);
-                    NativeByteBuffer auraOldData = cursor.byteBufferValue(3);
-                    if (auraOldData != null) {
-                        try {
-                            if (org.auragram.AuraConfig.keepEditHistory && message.message != null) {
-                                TLRPC.Message auraOldMsg = TLRPC.Message.TLdeserialize(auraOldData, auraOldData.readInt32(false), false);
-                                if (auraOldMsg != null && auraOldMsg.message != null && !auraOldMsg.message.isEmpty()
-                                        && !auraOldMsg.message.equals(message.message) && !message.message.contains("[Previous]")) {
-                                    String auraHist = auraOldMsg.message;
-                                    int auraCut = -1, auraCount = 0, auraSearch = 0;
-                                    while ((auraSearch = auraHist.indexOf("\\n\\n[Previous]\\n", auraSearch)) >= 0) {
-                                        auraCount++;
-                                        if (auraCount >= 3) {
-                                            auraCut = auraSearch;
-                                            break;
-                                        }
-                                        auraSearch += 13;
-                                    }
-                                    if (auraCut > 0) {
-                                        auraHist = auraHist.substring(0, auraCut);
-                                    }
-                                    if (auraHist.length() > 3500) {
-                                        auraHist = auraHist.substring(0, 3500) + "...";
-                                    }
-                                    message.message = message.message + "\\n\\n[Previous]\\n" + auraHist;
+                    arrayList.addAll(update.messages);
+                }'''
+assert old_mc_del1 in s, "MessagesController TL_updateDeleteMessages hook not found"
+s = s.replace(old_mc_del1, new_mc_del1, 1)
+
+old_mc_del2 = '''            } else if (baseUpdate instanceof TL_update.TL_updateDeleteChannelMessages) {
+                TL_update.TL_updateDeleteChannelMessages update = (TL_update.TL_updateDeleteChannelMessages) baseUpdate;
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.d(baseUpdate + " channelId = " + update.channel_id);
+                }
+                if (deletedMessages == null) {
+                    deletedMessages = new LongSparseArray<>();
+                }
+                long dialogId = -update.channel_id;
+                ArrayList<Integer> arrayList = deletedMessages.get(dialogId);
+                if (arrayList == null) {
+                    arrayList = new ArrayList<>();
+                    deletedMessages.put(dialogId, arrayList);
+                }
+                arrayList.addAll(update.messages);'''
+new_mc_del2 = '''            } else if (baseUpdate instanceof TL_update.TL_updateDeleteChannelMessages) {
+                if (!org.auragram.AuraConfig.keepDeletedMessages) {
+                    TL_update.TL_updateDeleteChannelMessages update = (TL_update.TL_updateDeleteChannelMessages) baseUpdate;
+                    if (BuildVars.LOGS_ENABLED) {
+                        FileLog.d(baseUpdate + " channelId = " + update.channel_id);
+                    }
+                    if (deletedMessages == null) {
+                        deletedMessages = new LongSparseArray<>();
+                    }
+                    long dialogId = -update.channel_id;
+                    ArrayList<Integer> arrayList = deletedMessages.get(dialogId);
+                    if (arrayList == null) {
+                        arrayList = new ArrayList<>();
+                        deletedMessages.put(dialogId, arrayList);
+                    }
+                    arrayList.addAll(update.messages);
+                }'''
+assert old_mc_del2 in s, "MessagesController TL_updateDeleteChannelMessages hook not found"
+s = s.replace(old_mc_del2, new_mc_del2, 1)
+
+old_mc_edit = '''                boolean isDialogCreated = createdDialogIds.contains(message.dialog_id);
+                MessageObject obj = new MessageObject(currentAccount, message, usersDict, chatsDict, isDialogCreated, isDialogCreated);'''
+new_mc_edit = '''                if (org.auragram.AuraConfig.keepEditHistory && message.message != null) {
+                    try {
+                        TLRPC.Message auraPrev = getMessagesStorage().getMessage(message.dialog_id, message.id);
+                        if (auraPrev != null && auraPrev.message != null && !auraPrev.message.isEmpty()
+                                && !auraPrev.message.equals(message.message) && !message.message.contains("[Previous]")) {
+                            String auraHist = auraPrev.message;
+                            int auraCut = -1, auraCount = 0, auraSearch = 0;
+                            while ((auraSearch = auraHist.indexOf("\\n\\n[Previous]\\n", auraSearch)) >= 0) {
+                                auraCount++;
+                                if (auraCount >= 3) {
+                                    auraCut = auraSearch;
+                                    break;
                                 }
+                                auraSearch += 13;
                             }
-                        } catch (Throwable ignore) {
-                        } finally {
-                            auraOldData.reuse();
+                            if (auraCut > 0) {
+                                auraHist = auraHist.substring(0, auraCut);
+                            }
+                            if (auraHist.length() > 2800) {
+                                auraHist = auraHist.substring(0, 2800) + "...";
+                            }
+                            int maxHist = 4096 - message.message.length() - 13;
+                            if (maxHist > 32) {
+                                if (auraHist.length() > maxHist) {
+                                    auraHist = auraHist.substring(0, maxHist - 3) + "...";
+                                }
+                                message.message = message.message + "\\n\\n[Previous]\\n" + auraHist;
+                            }
                         }
-                    }'''
-assert old_ms in s, "MessagesStorage edit history hook not found"
-with open(ms, "w", encoding="utf-8") as f:
-    f.write(s.replace(old_ms, new_ms, 1))
+                    } catch (Throwable ignore) {
+                    }
+                }
+                boolean isDialogCreated = createdDialogIds.contains(message.dialog_id);
+                MessageObject obj = new MessageObject(currentAccount, message, usersDict, chatsDict, isDialogCreated, isDialogCreated);'''
+assert old_mc_edit in s, "MessagesController edit history hook not found"
+with open(mc, "w", encoding="utf-8") as f:
+    f.write(s.replace(old_mc_edit, new_mc_edit, 1))
 
 # 12. Open Archive on Pulldown in DialogsActivity.java
 da = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java")
@@ -477,9 +555,23 @@ ca = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/ChatActivity
 with open(ca, "r", encoding="utf-8") as f:
     s = f.read()
 
-old_dt_can = "            return messageObject != null && !messageObject.isDateObject && !messageObject.isSending() && messageObject.canSetReaction() && !messageObject.isEditing() && !actionBar.isActionModeShowed() && !isSecretChat() && !isInScheduleMode() && !messageObject.isSponsored();"
-new_dt_can = "            if (org.auragram.AuraConfig.doubleTapAction == 6) return false;\n            return messageObject != null && !messageObject.isDateObject && !messageObject.isSending() && (org.auragram.AuraConfig.doubleTapAction > 0 || messageObject.canSetReaction()) && !messageObject.isEditing() && !actionBar.isActionModeShowed() && !isSecretChat() && !isInScheduleMode() && !messageObject.isSponsored();"
-assert old_dt_can in s, "ChatActivity canDoubleTap hook not found"
+old_dt_can = '''            if (view instanceof ChatMessageCell && ((ChatMessageCell) view).isWidgetPress()) return false;
+            String reactionStringSetting = getMediaDataController().getDoubleTapReaction();'''
+new_dt_can = '''            if (view instanceof ChatMessageCell && ((ChatMessageCell) view).isWidgetPress()) return false;
+            if (org.auragram.AuraConfig.doubleTapAction == 6) return false;
+            if (org.auragram.AuraConfig.doubleTapAction > 0) {
+                MessageObject messageObject;
+                if (view instanceof ChatMessageCell) {
+                    messageObject = ((ChatMessageCell) view).getPrimaryMessageObject();
+                } else if (view instanceof ChatActionCell) {
+                    messageObject = ((ChatActionCell) view).getMessageObject();
+                } else {
+                    return false;
+                }
+                return messageObject != null && !messageObject.isDateObject && !messageObject.isSending() && !messageObject.isEditing() && !actionBar.isActionModeShowed() && !isSecretChat() && !isInScheduleMode() && !messageObject.isSponsored();
+            }
+            String reactionStringSetting = getMediaDataController().getDoubleTapReaction();'''
+assert old_dt_can in s, "ChatActivity hasDoubleTap hook not found"
 s = s.replace(old_dt_can, new_dt_can, 1)
 
 old_dt_run = '''            if (messageObject.isSecret() || !messageObject.canSetReaction() || messageObject.isExpiredStory() || messageObject.type == MessageObject.TYPE_JOINED_CHANNEL) {
@@ -489,14 +581,18 @@ new_dt_run = '''            int auraDt = org.auragram.AuraConfig.doubleTapAction
             if (auraDt == 6) {
                 return;
             }
+            if (messageObject.isSecret() || messageObject.isExpiredStory() || messageObject.type == MessageObject.TYPE_JOINED_CHANNEL) {
+                return;
+            }
             if (auraDt > 0) {
                 selectedObject = messageObject;
+                selectedObjectGroup = getValidGroupedMessage(messageObject);
                 if (auraDt == 1) {
                     processSelectedOption(OPTION_REPLY);
                 } else if (auraDt == 2) {
                     processSelectedOption(OPTION_COPY);
                 } else if (auraDt == 3) {
-                    processSelectedOption(OPTION_TRANSLATE);
+                    org.auragram.AuraChatTools.translateMessage(ChatActivity.this, currentAccount, selectedObject, selectedObjectGroup, null, TranslateAlert2.getToLanguage(), currentChat != null && currentChat.noforwards, null, null);
                 } else if (auraDt == 4) {
                     ArrayList<MessageObject> auraSave = new ArrayList<>();
                     auraSave.add(messageObject);
@@ -509,7 +605,7 @@ new_dt_run = '''            int auraDt = org.auragram.AuraConfig.doubleTapAction
                 }
                 return;
             }
-            if (messageObject.isSecret() || !messageObject.canSetReaction() || messageObject.isExpiredStory() || messageObject.type == MessageObject.TYPE_JOINED_CHANNEL) {
+            if (!messageObject.canSetReaction()) {
                 return;
             }'''
 assert old_dt_run in s, "ChatActivity onDoubleTap hook not found"
@@ -527,7 +623,7 @@ new_filter_load = '''            if (obj.messageOwner.action instanceof TLRPC.TL
             if (org.auragram.AuraConfig.hideBlockedMessages && currentChat != null && obj.messageOwner.from_id instanceof TLRPC.TL_peerUser && getMessagesController().blockePeers.indexOfKey(obj.messageOwner.from_id.user_id) >= 0) {
                 continue;
             }
-            if (org.auragram.AuraConfig.shouldFilterMessage(obj)) {
+            if (currentChat != null && org.auragram.AuraConfig.shouldFilterMessage(obj)) {
                 continue;
             }'''
 assert old_filter_load in s, "ChatActivity messagesDidLoad filter hook not found"
@@ -545,7 +641,7 @@ new_filter = '''                if (action instanceof TLRPC.TL_messageActionChan
                 if (org.auragram.AuraConfig.hideBlockedMessages && currentChat != null && obj.messageOwner.from_id instanceof TLRPC.TL_peerUser && getMessagesController().blockePeers.indexOfKey(obj.messageOwner.from_id.user_id) >= 0) {
                     continue;
                 }
-                if (org.auragram.AuraConfig.shouldFilterMessage(obj)) {
+                if (currentChat != null && org.auragram.AuraConfig.shouldFilterMessage(obj)) {
                     continue;
                 }'''
 assert s.count(old_filter) >= 2, "ChatActivity didReceivedNewMessages filter hook not found"
@@ -657,6 +753,22 @@ new_contacts_frag = """            if (org.auragram.AuraConfig.showAiBottomTab) 
             return new ContactsActivity(args);"""
 assert old_contacts_frag in s, "MainTabsActivity contacts fragment hook not found"
 s = s.replace(old_contacts_frag, new_contacts_frag, 1)
+
+old_mta_end = """    @Override
+    public EdgeToEdgeSupportMode getEdgeToEdgeSupportMode() {"""
+new_mta_end = """    @Override
+    public void onActivityResultFragment(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResultFragment(requestCode, resultCode, data);
+        BaseFragment cur = getCurrentVisibleFragment();
+        if (cur != null && cur != this) {
+            cur.onActivityResultFragment(requestCode, resultCode, data);
+        }
+    }
+
+    @Override
+    public EdgeToEdgeSupportMode getEdgeToEdgeSupportMode() {"""
+assert old_mta_end in s, "MainTabsActivity onActivityResultFragment hook not found"
+s = s.replace(old_mta_end, new_mta_end, 1)
 
 with open(mta, "w", encoding="utf-8") as f:
     f.write(s)
@@ -1217,10 +1329,21 @@ if "org.auragram.AuraBackgroundService" not in s:
     assert old_mf in s, "AndroidManifest NotificationsService hook not found"
     s = s.replace(old_mf, new_mf, 1)
 
-if "android:configChanges=\"orientation|screenSize|screenLayout|keyboardHidden\"" not in s:
-    old_swap_act = '        <activity\n            android:name="org.auragram.AuraSwapActivity"'
-    new_swap_act = '        <activity\n            android:name="org.auragram.AuraSwapActivity"\n            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"'
-    assert old_swap_act in s, "AndroidManifest AuraSwapActivity hook not found"
+pp_xml = os.path.join(src, "TMessagesProj/src/main/res/xml/provider_paths.xml")
+with open(pp_xml, "r", encoding="utf-8") as f:
+    pp_s = f.read()
+old_pp = '    <files-path name="cache" path="/cache/"/>'
+new_pp = '    <files-path name="cache" path="/cache/"/>\n    <cache-path name="app_cache" path="."/>'
+assert old_pp in pp_s, "provider_paths.xml cache-path hook not found"
+with open(pp_xml, "w", encoding="utf-8") as f:
+    f.write(pp_s.replace(old_pp, new_pp, 1))
+
+old_swap_act = '        <activity\n            android:name="org.auragram.AuraSwapActivity"'
+new_swap_act = '        <activity\n            android:name="org.auragram.AuraSwapActivity"\n            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"'
+assert old_swap_act in s, "AndroidManifest AuraSwapActivity hook not found"
+swap_end_idx = s.find("/>", s.find(old_swap_act))
+swap_tag = s[s.find(old_swap_act):swap_end_idx] if swap_end_idx > 0 else ""
+if 'android:configChanges=' not in swap_tag:
     s = s.replace(old_swap_act, new_swap_act, 1)
 
 if "org.auragram.AuraMcpOAuthActivity" not in s:

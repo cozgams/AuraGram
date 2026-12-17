@@ -219,8 +219,10 @@ public class AuraPreviewActivity extends BaseFragment {
             public boolean onConsoleMessage(ConsoleMessage cm) {
                 String tag = cm.messageLevel() != null ? cm.messageLevel().name() : "LOG";
                 String line = "[" + tag + ":" + cm.lineNumber() + "] " + cm.message();
+                while (logs.size() >= 200) logs.remove(0);
                 logs.add(line);
                 if (cm.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                    while (errors.size() >= 200) errors.remove(0);
                     errors.add(line);
                 }
                 refreshConsoleUi();
@@ -343,6 +345,12 @@ public class AuraPreviewActivity extends BaseFragment {
         }
     }
 
+    private File resolvePreviewFile(Context ctx) throws Exception {
+        File f = AuraAiWorkspace.resolveSafe(ctx, relPath);
+        if (f.isDirectory()) f = new File(f, "index.html");
+        return f;
+    }
+
     private void loadProject() {
         Context ctx = getParentActivity();
         if (ctx == null || webView == null) return;
@@ -350,8 +358,7 @@ public class AuraPreviewActivity extends BaseFragment {
         errors.clear();
         refreshConsoleUi();
         try {
-            File f = AuraAiWorkspace.resolveSafe(ctx, relPath);
-            if (f.isDirectory()) f = new File(f, "index.html");
+            File f = resolvePreviewFile(ctx);
             if (!f.exists()) {
                 webView.loadDataWithBaseURL(null, "<html><body style='font-family:sans-serif;padding:24px'><h3>File not found</h3><p>" + relPath + "</p></body></html>", "text/html", "UTF-8", null);
                 return;
@@ -396,8 +403,11 @@ public class AuraPreviewActivity extends BaseFragment {
                 + "  showAlert: function(msg){ alert(msg); },"
                 + "  showConfirm: function(msg, cb){ var ok = confirm(msg); if (cb) cb(ok); }"
                 + "};"
-                + "window.addEventListener('error', function(e){ console.error('Uncaught: ' + e.message + ' @ line ' + e.lineno); });"
-                + "window.addEventListener('unhandledrejection', function(e){ console.error('Promise rejection: ' + (e.reason && e.reason.message ? e.reason.message : e.reason)); });";
+                + "if(!window.__auraShimErrBound){"
+                + "  window.__auraShimErrBound=true;"
+                + "  window.addEventListener('error', function(e){ console.error('Uncaught: ' + e.message + ' @ line ' + e.lineno); });"
+                + "  window.addEventListener('unhandledrejection', function(e){ console.error('Promise rejection: ' + (e.reason && e.reason.message ? e.reason.message : e.reason)); });"
+                + "}";
     }
 
     private void injectTelegramWebAppShim(WebView view) {
@@ -449,8 +459,19 @@ public class AuraPreviewActivity extends BaseFragment {
         }
     }
 
+    private String readResolvedPreviewText(Context ctx) {
+        try {
+            File f = resolvePreviewFile(ctx);
+            if (f.exists() && f.isFile()) {
+                return AuraAiWorkspace.readTextRaw(f, 524_288);
+            }
+        } catch (Throwable ignore) {
+        }
+        return AuraAiWorkspace.readFile(ctx, relPath);
+    }
+
     private void showSourceDialog(Context ctx) {
-        final String fullSrc = AuraAiWorkspace.readFile(ctx, relPath);
+        final String fullSrc = readResolvedPreviewText(ctx);
         String display = fullSrc.length() > 16000 ? (fullSrc.substring(0, 16000) + "\n... [truncated]") : fullSrc;
 
         ScrollView sv = new ScrollView(ctx);
@@ -478,11 +499,17 @@ public class AuraPreviewActivity extends BaseFragment {
     }
 
     private File writeExportFile(Context ctx) throws Exception {
-        String src = AuraAiWorkspace.readFile(ctx, relPath);
+        File resolved = resolvePreviewFile(ctx);
+        String src = (resolved.exists() && resolved.isFile())
+                ? AuraAiWorkspace.readTextRaw(resolved, 524_288)
+                : AuraAiWorkspace.readFile(ctx, relPath);
         File dl = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
         if (dl == null) dl = new File(ctx.getFilesDir(), "cache");
         if (!dl.exists()) dl.mkdirs();
-        String safeName = relPath.replace('/', '_');
+        String safeName = resolved.getName();
+        if (TextUtils.isEmpty(safeName) || "index.html".equals(safeName)) {
+            safeName = relPath.replace('/', '_');
+        }
         if (!safeName.endsWith(".html") && !safeName.endsWith(".htm") && !safeName.endsWith(".svg")) {
             safeName += ".html";
         }
@@ -521,8 +548,17 @@ public class AuraPreviewActivity extends BaseFragment {
         AuraBackgroundService.setMiniAppActive(ApplicationLoader.applicationContext, this, false);
         if (webView != null) {
             try {
+                if (webFrame != null) {
+                    webFrame.removeView(webView);
+                } else if (webView.getParent() instanceof android.view.ViewGroup) {
+                    ((android.view.ViewGroup) webView.getParent()).removeView(webView);
+                }
+                webView.setWebChromeClient(null);
+                webView.setWebViewClient(new WebViewClient());
+                webView.stopLoading();
                 webView.loadUrl("about:blank");
                 webView.clearHistory();
+                webView.removeAllViews();
                 webView.destroy();
             } catch (Throwable ignore) {
             }

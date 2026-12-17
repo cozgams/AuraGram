@@ -32,6 +32,7 @@ public final class AuraCacheManager {
     private static final ExecutorService CLEANUP_EXECUTOR = Executors.newSingleThreadExecutor();
 
     private static final SparseArray<SparseArray<File>> slotMediaDirsCache = new SparseArray<>();
+    private static volatile File[][] fastSlotDirs = new File[4][];
 
     private AuraCacheManager() {
     }
@@ -78,7 +79,19 @@ public final class AuraCacheManager {
             return null;
         }
         int slot = account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT ? account : Math.max(0, UserConfig.selectedAccount);
+        int safeSlot = Math.max(0, Math.min(3, slot));
+        File[][] fast = fastSlotDirs;
+        if (type >= 0 && type < 16 && fast[safeSlot] != null) {
+            File f = fast[safeSlot][type];
+            if (f != null) return f;
+        }
         SparseArray<File> dirs = getIsolatedMediaDirs(ctx, slot);
+        File[] flat = new File[16];
+        for (int i = 0; i < dirs.size(); i++) {
+            int k = dirs.keyAt(i);
+            if (k >= 0 && k < 16) flat[k] = dirs.valueAt(i);
+        }
+        fast[safeSlot] = flat;
         File dir = dirs.get(type);
         if (dir == null) {
             dir = dirs.get(FileLoader.MEDIA_DIR_CACHE);
@@ -125,7 +138,7 @@ public final class AuraCacheManager {
         if (ext.exists() && ext.list() != null && ext.list().length > 0) {
             return ext;
         }
-        File legacy = new File(AuraVaultManager.getProfileDir(ctx, record.id), "cache");
+        File legacy = new File(AuraVaultManager.getProfileDirExisting(ctx, record.id), "cache");
         return legacy.exists() ? legacy : ext;
     }
 
@@ -271,7 +284,7 @@ public final class AuraCacheManager {
         long freed = 0L;
         for (AuraVaultManager.AccountRecord rec : AuraVaultManager.loadAccounts(ctx)) {
             if (rec.activeSlot >= 0) continue;
-            File filesDir = new File(AuraVaultManager.getProfileDir(ctx, rec.id), "files");
+            File filesDir = new File(AuraVaultManager.getProfileDirExisting(ctx, rec.id), "files");
             File[] children = filesDir.listFiles();
             if (children == null) continue;
             long combinedBytes = 0L;
@@ -300,7 +313,7 @@ public final class AuraCacheManager {
         long total = 0L;
         for (AuraVaultManager.AccountRecord rec : AuraVaultManager.loadAccounts(ctx)) {
             if (rec.activeSlot >= 0) continue;
-            File filesDir = new File(AuraVaultManager.getProfileDir(ctx, rec.id), "files");
+            File filesDir = new File(AuraVaultManager.getProfileDirExisting(ctx, rec.id), "files");
             File[] children = filesDir.listFiles();
             if (children == null) continue;
             for (File f : children) {
@@ -445,7 +458,16 @@ public final class AuraCacheManager {
                     });
                     for (AuraVaultManager.AccountRecord rec : ordered) {
                         if (currentTotal <= globalTargetBytes) break;
-                        long freed = cleanDirectoryContents(getAccountCacheDir(ctx, rec));
+                        File accCache = getAccountCacheDir(ctx, rec);
+                        long freed;
+                        if (rec.activeSlot >= 0) {
+                            long sz = getDirectorySize(accCache);
+                            long needFree = Math.max(0L, currentTotal - globalTargetBytes);
+                            long target = Math.max(0L, sz - needFree);
+                            freed = sz > target ? trimDirectoryToTarget(accCache, sz, target) : 0L;
+                        } else {
+                            freed = cleanDirectoryContents(accCache);
+                        }
                         totalFreed += freed;
                         currentTotal -= freed;
                     }
@@ -462,7 +484,7 @@ public final class AuraCacheManager {
                 totalFreed += trimSleepingChatDatabases(ctx);
             }
 
-            AuraConfig.recordCleanup(ctx, totalFreed);
+            AuraConfig.recordAutoCleanup(ctx, totalFreed);
             return totalFreed;
         } catch (Throwable e) {
             FileLog.e(e);

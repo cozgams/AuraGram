@@ -375,8 +375,8 @@ public final class AuraLoginTools {
             int parsedId = 0;
             try { parsedId = Integer.parseInt(idEt.getText().toString().trim()); } catch (Throwable ignore) {}
             String h = hashEt.getText().toString().trim();
-            if (parsedId <= 0 || h.length() != 32) {
-                Toast.makeText(act, "Enter a valid numeric API ID and 32-char API Hash", Toast.LENGTH_LONG).show();
+            if (parsedId <= 0 || !h.matches("^[0-9a-fA-F]{32}$")) {
+                Toast.makeText(act, "Enter a valid numeric API ID and 32-hex API Hash", Toast.LENGTH_LONG).show();
                 return;
             }
             AuraConfig.setCustomApi(act, parsedId, h);
@@ -402,9 +402,12 @@ public final class AuraLoginTools {
                 AuraConfig.setCustomBackendDc(act, 0, "", 443);
                 if (isTest) {
                     cm.switchBackend(false);
+                } else {
+                    cm.updateDcSettings();
                 }
                 Toast.makeText(act, "Switched to Production Telegram servers", Toast.LENGTH_SHORT).show();
             } else if (which == 1) {
+                AuraConfig.setCustomBackendDc(act, 0, "", 443);
                 if (!isTest) {
                     cm.switchBackend(false);
                 }
@@ -433,8 +436,8 @@ public final class AuraLoginTools {
             try { dcId = Integer.parseInt(dcEt.getText().toString().trim()); } catch (Throwable ignore) {}
             try { port = Integer.parseInt(portEt.getText().toString().trim()); } catch (Throwable ignore) {}
             String ip = ipEt.getText().toString().trim();
-            if (dcId <= 0 || TextUtils.isEmpty(ip)) {
-                Toast.makeText(act, "Enter valid DC ID and IP address", Toast.LENGTH_SHORT).show();
+            if (dcId < 1 || dcId > 5 || port < 1 || port > 65535 || TextUtils.isEmpty(ip)) {
+                Toast.makeText(act, "Enter valid DC ID (1..5), IP address, and port (1..65535)", Toast.LENGTH_SHORT).show();
                 return;
             }
             AuraConfig.setCustomBackendDc(act, dcId, ip, port);

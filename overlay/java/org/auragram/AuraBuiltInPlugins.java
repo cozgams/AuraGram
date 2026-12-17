@@ -204,7 +204,7 @@ public final class AuraBuiltInPlugins {
 
             // Try extracting shortDescription cleanly from watch HTML
             try {
-                String html = httpGet(q, 131_072, null);
+                String html = httpGet(q, 512 * 1024, null);
                 Matcher dm = Pattern.compile("\"shortDescription\":\"((?:\\\\.|[^\"\\\\])*)\"").matcher(html);
                 if (dm.find()) {
                     String desc = unescapeJsonString(dm.group(1));
@@ -392,17 +392,23 @@ public final class AuraBuiltInPlugins {
                         .replaceFirst("(?i)^https?://(?:www\\.)?github\\.com/", "")
                         .replaceFirst("(?i)\\.git$", "")
                         .replaceAll("^/+|/+$", "");
+                if (!cleanRepo.matches("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")) {
+                    return "Invalid GitHub repository format. Use owner/repo.";
+                }
                 JSONObject rObj = new JSONObject(httpGet("https://api.github.com/repos/" + cleanRepo, 65_536, pat));
                 StringBuilder sb = new StringBuilder();
-                sb.append("GitHub Repo: ").append(rObj.optString("full_name", cleanRepo)).append("\n");
+                sb.append("GitHub Repo: ").append(optJsonStr(rObj, "full_name", cleanRepo)).append("\n");
                 sb.append("- Stars: ").append(rObj.optInt("stargazers_count", 0))
                         .append(" · Forks: ").append(rObj.optInt("forks_count", 0))
-                        .append(" · Language: ").append(rObj.optString("language", "N/A")).append("\n");
-                sb.append("- Description: ").append(rObj.optString("description", "")).append("\n");
+                        .append(" · Language: ").append(optJsonStr(rObj, "language", "N/A")).append("\n");
+                String desc = optJsonStr(rObj, "description", "");
+                if (!desc.isEmpty()) {
+                    sb.append("- Description: ").append(desc).append("\n");
+                }
                 try {
                     JSONObject rel = new JSONObject(httpGet("https://api.github.com/repos/" + cleanRepo + "/releases/latest", 32_768, pat));
-                    sb.append("- Latest Release: ").append(rel.optString("tag_name", ""))
-                            .append(" (").append(rel.optString("published_at", "")).append(")");
+                    sb.append("- Latest Release: ").append(optJsonStr(rel, "tag_name", ""))
+                            .append(" (").append(optJsonStr(rel, "published_at", "")).append(")");
                 } catch (Throwable ignore) {
                 }
                 return sb.toString().trim();
@@ -416,10 +422,11 @@ public final class AuraBuiltInPlugins {
             StringBuilder sb = new StringBuilder("GitHub Search Results:\n");
             for (int i = 0; i < items.length(); i++) {
                 JSONObject it = items.getJSONObject(i);
-                sb.append(i + 1).append(". ").append(it.optString("full_name"))
+                String desc = optJsonStr(it, "description", "");
+                sb.append(i + 1).append(". ").append(optJsonStr(it, "full_name", ""))
                         .append(" (").append(it.optInt("stargazers_count")).append(" stars)\n   ")
-                        .append(it.optString("description", "")).append("\n   ")
-                        .append(it.optString("html_url")).append("\n");
+                        .append(desc).append("\n   ")
+                        .append(optJsonStr(it, "html_url", "")).append("\n");
             }
             return sb.toString().trim();
         } catch (Throwable e) {
@@ -447,19 +454,45 @@ public final class AuraBuiltInPlugins {
         }
     }
 
+    private static String optJsonStr(JSONObject o, String key, String def) {
+        if (o == null || !o.has(key) || o.isNull(key)) return def;
+        String v = o.optString(key, def);
+        return TextUtils.isEmpty(v) ? def : v;
+    }
+
     private static String httpGet(String urlStr, int maxChars, String bearerPat) throws Exception {
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) new URL(urlStr).openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(15000);
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
-            if (!TextUtils.isEmpty(bearerPat)) {
-                conn.setRequestProperty("Authorization", "Bearer " + bearerPat.trim());
+            URL initialUrl = new URL(urlStr);
+            String curUrl = urlStr;
+            int code = 0;
+            for (int hop = 0; hop < 5; hop++) {
+                URL targetUrl = new URL(curUrl);
+                conn = (HttpURLConnection) targetUrl.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
+                if (!TextUtils.isEmpty(bearerPat)
+                        && targetUrl.getHost() != null
+                        && targetUrl.getHost().equalsIgnoreCase(initialUrl.getHost())) {
+                    conn.setRequestProperty("Authorization", "Bearer " + bearerPat.trim());
+                }
+                code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (TextUtils.isEmpty(loc)) {
+                        throw new Exception("Redirect without Location header");
+                    }
+                    curUrl = new URL(targetUrl, loc).toString();
+                    continue;
+                }
+                break;
             }
-            int code = conn.getResponseCode();
+            if (conn == null) throw new Exception("Too many redirects");
             InputStream is = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
             if (is == null) throw new Exception("HTTP " + code);
             StringBuilder sb = new StringBuilder();

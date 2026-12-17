@@ -147,6 +147,7 @@ public final class AuraConfig {
 
     private static volatile boolean loaded = false;
     private static volatile boolean suppressAutoSync = false;
+    public static volatile boolean bypassGhostReadOnce = false;
 
     public static void setSuppressAutoSync(boolean on) {
         suppressAutoSync = on;
@@ -499,7 +500,7 @@ public final class AuraConfig {
                 disableAutoContactSync = value;
                 if (value) {
                     try {
-                        for (int s = 0; s < Math.max(1, Math.min(2, maxActiveSlots)); s++) {
+                        for (int s = 0; s < Math.min(2, org.telegram.messenger.UserConfig.MAX_ACCOUNT_COUNT); s++) {
                             org.telegram.messenger.UserConfig uc = org.telegram.messenger.UserConfig.getInstance(s);
                             if (uc != null && uc.syncContacts) {
                                 uc.syncContacts = false;
@@ -522,6 +523,16 @@ public final class AuraConfig {
     }
 
     public static synchronized void recordCleanup(Context ctx, long freedBytes) {
+        SharedPreferences p = getPrefs(ctx);
+        if (p != null) {
+            long prev = p.getLong(KEY_TOTAL_CLEANED_BYTES, 0L);
+            p.edit()
+                .putLong(KEY_TOTAL_CLEANED_BYTES, prev + Math.max(0L, freedBytes))
+                .apply();
+        }
+    }
+
+    public static synchronized void recordAutoCleanup(Context ctx, long freedBytes) {
         SharedPreferences p = getPrefs(ctx);
         if (p != null) {
             long prev = p.getLong(KEY_TOTAL_CLEANED_BYTES, 0L);

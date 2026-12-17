@@ -28,6 +28,7 @@ import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -60,6 +61,7 @@ public final class AuraRemoteControl {
     private static final String KEY_RESUME_AFTER_SWAP = "resume_after_swap";
 
     public static final int LOCAL_PORT = 8765;
+    public static final String SERVER_VERSION = "31.0.0";
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
 
     private static volatile boolean running = false;
@@ -69,6 +71,7 @@ public final class AuraRemoteControl {
     private static volatile HttpURLConnection activePollConn = null;
     private static Thread localServerThread;
     private static Thread cfPollerThread;
+    private static final AtomicLong LOCAL_GEN = new AtomicLong(0);
     private static final AtomicLong POLLER_GEN = new AtomicLong(0);
     private static final ExecutorService LOCAL_CLIENT_POOL = Executors.newFixedThreadPool(4);
     private static final ExecutorService CF_CMD_POOL = Executors.newFixedThreadPool(2);
@@ -86,7 +89,7 @@ public final class AuraRemoteControl {
         SharedPreferences p = prefs(ctx);
         if (p == null) return "auragram_local_token";
         String tok = p.getString(KEY_TOKEN, "");
-        if (TextUtils.isEmpty(tok) || tok.length() < 16) {
+        if (TextUtils.isEmpty(tok) || tok.length() < 12) {
             tok = generateToken();
             p.edit().putString(KEY_TOKEN, tok).apply();
         }
@@ -163,7 +166,16 @@ public final class AuraRemoteControl {
     public static void setCloudflareUrl(Context ctx, String url) {
         SharedPreferences p = prefs(ctx);
         if (p != null) {
-            String clean = url != null ? url.trim().replaceAll("/+$", "") : "";
+            String clean = url != null ? url.trim() : "";
+            if (!clean.isEmpty()) {
+                if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
+                    clean = "https://" + clean;
+                }
+                clean = clean.replaceAll("/+$", "");
+                if (clean.endsWith("/mcp")) {
+                    clean = clean.substring(0, clean.length() - 4).replaceAll("/+$", "");
+                }
+            }
             p.edit().putString(KEY_CF_URL, clean.isEmpty() ? DEFAULT_CLOUDFLARE_URL : clean).apply();
         }
     }
@@ -294,20 +306,29 @@ public final class AuraRemoteControl {
 
     public static synchronized void start(Context ctx) {
         if (running) return;
-        final Context app = ctx.getApplicationContext();
+        final Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        if (app == null) return;
+        final boolean localOn = isLocalEnabled(app);
+        final boolean cfOn = isCloudflareEnabled(app);
+        if (!localOn && !cfOn) {
+            addLog("System", "Remote AI Control not started: enable Local or Cloudflare relay first.");
+            return;
+        }
         getOrCreateToken(app);
         running = true;
         startedAtMs = System.currentTimeMillis();
         lastRelayStatus = "Running · Keep-Alive ON";
+        final long localGen = LOCAL_GEN.incrementAndGet();
+        final long pollGen = POLLER_GEN.incrementAndGet();
         AuraBackgroundService.setRemoteControlActive(app, true);
         addLog("System", "Remote AI Control started (" + (isFullControl(app) ? "Full Control" : "Read-Only") + ")");
 
-        if (isLocalEnabled(app)) {
-            localServerThread = new Thread(() -> runLocalServer(app), "AuraLocalMcp");
+        if (localOn) {
+            localServerThread = new Thread(() -> runLocalServer(app, localGen), "AuraLocalMcp");
             localServerThread.start();
         }
-        if (isCloudflareEnabled(app)) {
-            cfPollerThread = new Thread(() -> runCloudflarePoller(app), "AuraCloudflareMcp");
+        if (cfOn) {
+            cfPollerThread = new Thread(() -> runCloudflarePoller(app, pollGen), "AuraCloudflareMcp");
             cfPollerThread.start();
         }
         syncQuickSettingsTile(app);
@@ -316,20 +337,30 @@ public final class AuraRemoteControl {
     public static synchronized void stop() {
         if (!running) return;
         running = false;
+        LOCAL_GEN.incrementAndGet();
         POLLER_GEN.incrementAndGet();
         lastRelayStatus = "Stopped";
-        AuraBackgroundService.setRemoteControlActive(ApplicationLoader.applicationContext, false);
-        HttpURLConnection pollConn = activePollConn;
+        final Context app = ApplicationLoader.applicationContext;
+        AuraBackgroundService.setRemoteControlActive(app, false);
+        final HttpURLConnection pollConn = activePollConn;
         activePollConn = null;
-        if (pollConn != null) {
-            try { pollConn.disconnect(); } catch (Throwable ignore) {}
-        }
-        try {
-            if (serverSocket != null) {
-                serverSocket.close();
-                serverSocket = null;
-            }
-        } catch (Throwable ignore) {
+        final ServerSocket ss = serverSocket;
+        serverSocket = null;
+        final boolean sendCfOffline = app != null && isCloudflareEnabled(app);
+        final String offlineBase = sendCfOffline ? getCloudflareUrl(app) : "";
+        final String offlineTok = sendCfOffline ? getOrCreateToken(app) : "";
+        if (pollConn != null || ss != null || sendCfOffline) {
+            new Thread(() -> {
+                if (pollConn != null) {
+                    try { pollConn.disconnect(); } catch (Throwable ignore) {}
+                }
+                if (ss != null) {
+                    try { ss.close(); } catch (Throwable ignore) {}
+                }
+                if (sendCfOffline && !TextUtils.isEmpty(offlineBase) && !TextUtils.isEmpty(offlineTok)) {
+                    postCloudflareOffline(offlineBase, offlineTok);
+                }
+            }, "AuraRemoteStop").start();
         }
         if (localServerThread != null) {
             localServerThread.interrupt();
@@ -340,7 +371,7 @@ public final class AuraRemoteControl {
             cfPollerThread = null;
         }
         addLog("System", "Remote AI Control stopped (0 MB RAM)");
-        syncQuickSettingsTile(ApplicationLoader.applicationContext);
+        syncQuickSettingsTile(app);
     }
 
     private static void syncQuickSettingsTile(Context ctx) {
@@ -366,29 +397,52 @@ public final class AuraRemoteControl {
     }
 
     // ---- Mode 1: Lightweight Local HTTP MCP Server (port 8765) ----
-    private static void runLocalServer(Context ctx) {
+    private static final class PayloadTooLargeException extends Exception {
+    }
+
+    private static void runLocalServer(Context ctx, final long myGen) {
+        ServerSocket ss = null;
         try {
-            ServerSocket ss = new ServerSocket();
-            ss.setReuseAddress(true);
-            ss.bind(new InetSocketAddress(LOCAL_PORT));
-            ss.setSoTimeout(5000);
+            for (int bindAttempt = 0; bindAttempt < 4; bindAttempt++) {
+                if (!running || myGen != LOCAL_GEN.get()) return;
+                ServerSocket candidate = new ServerSocket();
+                try {
+                    candidate.setReuseAddress(true);
+                    candidate.bind(new InetSocketAddress(LOCAL_PORT));
+                    candidate.setSoTimeout(5000);
+                    ss = candidate;
+                    break;
+                } catch (java.net.BindException be) {
+                    try { candidate.close(); } catch (Throwable ignore) {}
+                    if (bindAttempt == 3 || !running || myGen != LOCAL_GEN.get()) throw be;
+                    try { Thread.sleep(80); } catch (InterruptedException ie) { return; }
+                }
+            }
+            if (ss == null || !running || myGen != LOCAL_GEN.get()) {
+                return;
+            }
             serverSocket = ss;
             addLog("Local", "MCP Server listening on :" + LOCAL_PORT);
-            while (running && !ss.isClosed()) {
+            while (running && myGen == LOCAL_GEN.get() && !ss.isClosed()) {
                 try {
                     Socket client = ss.accept();
-                    if (checkAutoOff(ctx)) {
+                    if (!running || myGen != LOCAL_GEN.get() || checkAutoOff(ctx)) {
                         try { client.close(); } catch (Throwable ignore) {}
                         break;
                     }
                     LOCAL_CLIENT_POOL.execute(() -> handleLocalHttp(ctx, client));
                 } catch (SocketTimeoutException ste) {
-                    if (checkAutoOff(ctx)) break;
+                    if (!running || myGen != LOCAL_GEN.get() || checkAutoOff(ctx)) break;
                 }
             }
         } catch (Throwable e) {
-            if (running) {
+            if (running && myGen == LOCAL_GEN.get()) {
                 addLog("Local", "Server stopped: " + e.getMessage());
+            }
+        } finally {
+            if (ss != null) {
+                try { ss.close(); } catch (Throwable ignore) {}
+                if (serverSocket == ss) serverSocket = null;
             }
         }
     }
@@ -408,12 +462,26 @@ public final class AuraRemoteControl {
             if (semi >= 0) sizeHex = sizeHex.substring(0, semi).trim();
             if (sizeHex.isEmpty()) continue;
             int chunkSize = Integer.parseInt(sizeHex, 16);
-            if (chunkSize <= 0) break;
-            int toRead = Math.min(chunkSize, maxBytes - bos.size());
-            byte[] tmp = new byte[Math.min(toRead, 8192)];
+            if (chunkSize <= 0) {
+                // Consume optional trailing headers and final empty CRLF line
+                for (int t = 0; t < 32; t++) {
+                    ByteArrayOutputStream tr = new ByteArrayOutputStream(64);
+                    int tc = -1;
+                    while (tr.size() < 512 && (tc = bis.read()) != -1) {
+                        if (tc == '\n') break;
+                        if (tc != '\r') tr.write(tc);
+                    }
+                    if (tr.size() == 0 || tc == -1) break;
+                }
+                break;
+            }
+            if (bos.size() + chunkSize > maxBytes) {
+                throw new PayloadTooLargeException();
+            }
+            byte[] tmp = new byte[Math.min(chunkSize, 8192)];
             int read = 0;
-            while (read < toRead) {
-                int n = bis.read(tmp, 0, Math.min(tmp.length, toRead - read));
+            while (read < chunkSize) {
+                int n = bis.read(tmp, 0, Math.min(tmp.length, chunkSize - read));
                 if (n < 0) break;
                 bos.write(tmp, 0, n);
                 read += n;
@@ -432,7 +500,13 @@ public final class AuraRemoteControl {
                 || out.startsWith("Unknown tool:")
                 || out.startsWith("MCP_ERROR:")
                 || out.startsWith("Tool '")
-                || out.startsWith("Timed out");
+                || out.startsWith("Timed out")
+                || out.startsWith("JS_ERROR:")
+                || out.startsWith("TIMEOUT:")
+                || out.startsWith("NOT_FOUND:")
+                || out.startsWith("Unsupported ")
+                || out.startsWith("Failed to ")
+                || out.startsWith("Workspace backup failed:");
     }
 
     private static void handleLocalHttp(Context ctx, Socket sock) {
@@ -443,38 +517,62 @@ public final class AuraRemoteControl {
 
             ByteArrayOutputStream hdrBuf = new ByteArrayOutputStream(512);
             int ch;
-            while (hdrBuf.size() < 16_384 && (ch = bis.read()) != -1) {
+            boolean headerTooBig = false;
+            boolean headerEnd = false;
+            while ((ch = bis.read()) != -1) {
                 hdrBuf.write(ch);
                 if (ch == '\n') {
                     byte[] arr = hdrBuf.toByteArray();
                     int len = arr.length;
                     if ((len >= 4 && arr[len - 4] == '\r' && arr[len - 3] == '\n' && arr[len - 2] == '\r' && arr[len - 1] == '\n')
                             || (len >= 2 && arr[len - 2] == '\n' && arr[len - 1] == '\n')) {
+                        headerEnd = true;
                         break;
                     }
                 }
+                if (hdrBuf.size() >= 16_384) {
+                    headerTooBig = true;
+                    break;
+                }
+            }
+            if (headerTooBig || !headerEnd && hdrBuf.size() >= 16_384) {
+                writeHttp(out, 431, "{\"error\":\"Request Header Fields Too Large\"}");
+                return;
             }
             String hdrText = new String(hdrBuf.toByteArray(), StandardCharsets.ISO_8859_1);
             String[] hdrLines = hdrText.split("\\r?\\n");
             String reqLine = hdrLines.length > 0 ? hdrLines[0] : "";
             if (TextUtils.isEmpty(reqLine)) return;
             String[] parts = reqLine.split(" ");
-            String method = parts.length > 0 ? parts[0] : "GET";
-            String rawTarget = parts.length > 1 ? parts[1] : "/";
+            if (parts.length < 2) {
+                writeHttp(out, 400, "{\"error\":\"Malformed HTTP request line\"}");
+                return;
+            }
+            String method = parts[0];
+            String rawTarget = parts[1];
             int qPos = rawTarget.indexOf('?');
             String path = qPos >= 0 ? rawTarget.substring(0, qPos) : rawTarget;
 
             int contentLength = 0;
             boolean isChunked = false;
+            boolean expectContinue = false;
             String authHeader = "";
             for (int i = 1; i < hdrLines.length; i++) {
                 String line = hdrLines[i];
                 if (TextUtils.isEmpty(line)) continue;
                 String lower = line.toLowerCase(Locale.US);
                 if (lower.startsWith("content-length:")) {
-                    try { contentLength = Integer.parseInt(line.substring(15).trim()); } catch (Throwable ignore) {}
+                    try {
+                        contentLength = Integer.parseInt(line.substring(15).trim());
+                        if (contentLength < 0) throw new NumberFormatException();
+                    } catch (Throwable badLen) {
+                        writeHttp(out, 400, "{\"error\":\"Invalid Content-Length\"}");
+                        return;
+                    }
                 } else if (lower.startsWith("transfer-encoding:") && lower.contains("chunked")) {
                     isChunked = true;
+                } else if (lower.startsWith("expect:") && lower.contains("100-continue")) {
+                    expectContinue = true;
                 } else if (lower.startsWith("authorization:")) {
                     authHeader = line.substring(14).trim();
                 }
@@ -485,23 +583,45 @@ public final class AuraRemoteControl {
                 return;
             }
             if (path.startsWith("/health")) {
-                writeHttp(out, 200, "{\"ok\":true,\"service\":\"auragram-local-mcp\",\"version\":\"30.0.0\",\"toolsCount\":" + getLocalToolsCount() + ",\"port\":" + LOCAL_PORT + "}");
+                writeHttp(out, 200, "{\"ok\":true,\"service\":\"auragram-local-mcp\",\"version\":\"" + SERVER_VERSION + "\",\"toolsCount\":" + getLocalToolsCount() + ",\"port\":" + LOCAL_PORT + "}");
                 return;
             }
 
             String expectedTok = getOrCreateToken(ctx);
-            boolean authOk = authHeader.length() > 7
-                    && authHeader.substring(0, 7).equalsIgnoreCase("Bearer ")
-                    && expectedTok.equals(authHeader.substring(7).trim());
+            String providedTok = authHeader.length() > 7 && authHeader.substring(0, 7).equalsIgnoreCase("Bearer ")
+                    ? authHeader.substring(7).trim()
+                    : "";
+            boolean authOk = !providedTok.isEmpty() && MessageDigest.isEqual(
+                    expectedTok.getBytes(StandardCharsets.UTF_8),
+                    providedTok.getBytes(StandardCharsets.UTF_8)
+            );
             if (!authOk) {
                 writeHttp(out, 401, "{\"error\":\"Unauthorized\"}");
                 return;
             }
 
+            if (contentLength > 524_288) {
+                writeHttp(out, 413, "{\"error\":\"Payload Too Large\"}");
+                return;
+            }
+
+            if (expectContinue && (isChunked || contentLength > 0)) {
+                out.write("HTTP/1.1 100 Continue\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+            }
+
             String bodyStr = "";
             if (isChunked) {
-                bodyStr = readChunkedBody(bis, 524_288);
-            } else if (contentLength > 0 && contentLength <= 524_288) {
+                try {
+                    bodyStr = readChunkedBody(bis, 524_288);
+                } catch (PayloadTooLargeException tooBig) {
+                    writeHttp(out, 413, "{\"error\":\"Payload Too Large\"}");
+                    return;
+                } catch (NumberFormatException badChunk) {
+                    writeHttp(out, 400, "{\"error\":\"Invalid chunk encoding\"}");
+                    return;
+                }
+            } else if (contentLength > 0) {
                 byte[] bodyBytes = new byte[contentLength];
                 int read = 0;
                 while (read < contentLength) {
@@ -525,13 +645,27 @@ public final class AuraRemoteControl {
                         } else {
                             writeHttp(out, 200, respJson);
                         }
-                    } catch (Throwable rpcErr) {
+                    } catch (org.json.JSONException parseErr) {
                         String errJson = new JSONObject()
                                 .put("jsonrpc", "2.0")
                                 .put("id", JSONObject.NULL)
-                                .put("error", new JSONObject().put("code", -32700).put("message", "Invalid JSON-RPC request"))
+                                .put("error", new JSONObject().put("code", -32700).put("message", "Parse error"))
                                 .toString();
                         writeHttp(out, 400, errJson);
+                    } catch (IllegalArgumentException invalidReq) {
+                        String errJson = new JSONObject()
+                                .put("jsonrpc", "2.0")
+                                .put("id", JSONObject.NULL)
+                                .put("error", new JSONObject().put("code", -32600).put("message", invalidReq.getMessage()))
+                                .toString();
+                        writeHttp(out, 400, errJson);
+                    } catch (Throwable internalErr) {
+                        String errJson = new JSONObject()
+                                .put("jsonrpc", "2.0")
+                                .put("id", JSONObject.NULL)
+                                .put("error", new JSONObject().put("code", -32603).put("message", "Internal error"))
+                                .toString();
+                        writeHttp(out, 500, errJson);
                     }
                     return;
                 }
@@ -539,35 +673,97 @@ public final class AuraRemoteControl {
             writeHttp(out, 404, "{\"error\":\"Not found\"}");
         } catch (Throwable ignore) {
         } finally {
+            try { sock.shutdownOutput(); } catch (Throwable ignore) {}
             try { sock.close(); } catch (Throwable ignore) {}
         }
     }
 
     private static String handleLocalMcpRpc(Context ctx, String rawBody) throws Exception {
-        JSONObject rpc = new JSONObject(rawBody);
-        Object id = rpc.has("id") ? rpc.get("id") : JSONObject.NULL;
-        String method = rpc.optString("method", "");
+        if (TextUtils.isEmpty(rawBody) || TextUtils.isEmpty(rawBody.trim())) {
+            throw new IllegalArgumentException("Empty JSON-RPC request");
+        }
+        Object parsed = new org.json.JSONTokener(rawBody.trim()).nextValue();
+        if (parsed instanceof JSONArray) {
+            JSONArray batch = (JSONArray) parsed;
+            if (batch.length() == 0) {
+                throw new IllegalArgumentException("Empty JSON-RPC batch");
+            }
+            JSONArray outArr = new JSONArray();
+            int cap = Math.min(batch.length(), 20);
+            for (int i = 0; i < cap; i++) {
+                Object item = batch.opt(i);
+                if (!(item instanceof JSONObject)) {
+                    outArr.put(new JSONObject()
+                            .put("jsonrpc", "2.0")
+                            .put("id", JSONObject.NULL)
+                            .put("error", new JSONObject().put("code", -32600).put("message", "Invalid Request")));
+                    continue;
+                }
+                JSONObject itemResp = processSingleRpcObject(ctx, (JSONObject) item);
+                if (itemResp != null) {
+                    outArr.put(itemResp);
+                }
+            }
+            return outArr.length() == 0 ? null : outArr.toString();
+        }
+        if (!(parsed instanceof JSONObject)) {
+            throw new IllegalArgumentException("Invalid JSON-RPC request");
+        }
+        JSONObject single = processSingleRpcObject(ctx, (JSONObject) parsed);
+        return single != null ? single.toString() : null;
+    }
 
-        if (method.startsWith("notifications/")) {
-            return null; // Signal HTTP 202 Accepted with empty body per Streamable-HTTP MCP
+    private static JSONObject processSingleRpcObject(Context ctx, JSONObject rpc) throws Exception {
+        // Client JSON-RPC response (result/error without method) -> HTTP 202
+        if (!rpc.has("method") && rpc.has("id") && (rpc.has("result") || rpc.has("error"))) {
+            return null;
+        }
+        Object id = rpc.has("id") ? rpc.get("id") : null;
+        if (!"2.0".equals(rpc.optString("jsonrpc", "")) || !rpc.has("method") || !(rpc.opt("method") instanceof String)) {
+            return new JSONObject().put("jsonrpc", "2.0")
+                    .put("id", id != null ? id : JSONObject.NULL)
+                    .put("error", new JSONObject().put("code", -32600).put("message", "Invalid JSON-RPC request"));
+        }
+        String method = rpc.optString("method", "");
+        if (method.isEmpty()) {
+            return new JSONObject().put("jsonrpc", "2.0")
+                    .put("id", id != null ? id : JSONObject.NULL)
+                    .put("error", new JSONObject().put("code", -32600).put("message", "Missing method"));
+        }
+        // Any notification (no id) or notifications/* returns null -> HTTP 202 Accepted
+        if (method.startsWith("notifications/") || !rpc.has("id")) {
+            return null;
         }
         if ("initialize".equals(method)) {
             JSONObject res = new JSONObject()
                     .put("protocolVersion", "2025-03-26")
                     .put("capabilities", new JSONObject().put("tools", new JSONObject()))
-                    .put("serverInfo", new JSONObject().put("name", "auragram-local-mcp").put("version", "30.0.0"));
-            return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", res).toString();
+                    .put("serverInfo", new JSONObject().put("name", "auragram-local-mcp").put("version", SERVER_VERSION));
+            return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", res);
         }
         if ("ping".equals(method)) {
-            return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", new JSONObject()).toString();
+            return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", new JSONObject());
         }
         if ("tools/list".equals(method)) {
-            return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", new JSONObject().put("tools", buildLocalToolsSchema())).toString();
+            return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", new JSONObject().put("tools", buildLocalToolsSchema()));
         }
         if ("tools/call".equals(method)) {
             JSONObject params = rpc.optJSONObject("params");
-            String tool = params != null ? params.optString("name", "") : "";
-            JSONObject args = params != null ? params.optJSONObject("arguments") : new JSONObject();
+            if (params == null) {
+                return new JSONObject().put("jsonrpc", "2.0").put("id", id)
+                        .put("error", new JSONObject().put("code", -32602).put("message", "Invalid params: missing params object"));
+            }
+            String tool = params.isNull("name") ? "" : params.optString("name", "").trim();
+            if (TextUtils.isEmpty(tool)) {
+                return new JSONObject().put("jsonrpc", "2.0").put("id", id)
+                        .put("error", new JSONObject().put("code", -32602).put("message", "Invalid params: missing tool name"));
+            }
+            if (params.has("arguments") && !params.isNull("arguments") && !(params.opt("arguments") instanceof JSONObject)) {
+                return new JSONObject().put("jsonrpc", "2.0").put("id", id)
+                        .put("error", new JSONObject().put("code", -32602).put("message", "Invalid params: arguments must be a JSON object"));
+            }
+            JSONObject args = params.optJSONObject("arguments");
+            if (args == null) args = new JSONObject();
             addLog("Local", "tools/call -> " + tool);
             String out = AuraAiAgent.executeRemoteTool(ctx, tool, args, isFullControl(ctx));
             JSONArray content = new JSONArray().put(new JSONObject().put("type", "text").put("text", out));
@@ -575,10 +771,10 @@ public final class AuraRemoteControl {
             if (isToolErrorText(out)) {
                 resObj.put("isError", true);
             }
-            return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", resObj).toString();
+            return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", resObj);
         }
         return new JSONObject().put("jsonrpc", "2.0").put("id", id)
-                .put("error", new JSONObject().put("code", -32601).put("message", "Method not found: " + method)).toString();
+                .put("error", new JSONObject().put("code", -32601).put("message", "Method not found: " + method));
     }
 
     // Format: {name, description, paramsSpec ("arg:type,..."), requiredSpec ("arg1,arg2")}
@@ -608,7 +804,7 @@ public final class AuraRemoteControl {
             {"tg_last_webapp_url", "Get recently opened Mini App URLs & tgWebAppData", "", ""},
             {"tg_open_webapp", "Open a Telegram bot or Mini App deep link", "botUsernameOrUrl:string", "botUsernameOrUrl"},
             {"tg_webapp_inspect", "Inspect structured DOM state of the active Mini App WebView", "", ""},
-            {"tg_webapp_interact", "Click, fill, scroll, select, or wait inside the active Mini App WebView", "action:string,selector:string,text:string,value:string,waitMs:integer", "action"},
+            {"tg_webapp_interact", "Click, type/fill, select, scroll, wait_for_text/wait, or reload inside the active Mini App WebView", "action:string,selector:string,text:string,value:string,waitMs:integer", "action"},
             {"tg_webapp_eval_js", "Execute JavaScript/Promises inside the active Telegram Mini App WebView", "script:string", "script"},
             {"aura_app_context", "Get live snapshot of AuraGram active account, Vault, RAM/storage, Mini Apps, and AI Team", "", ""},
             {"aura_navigate", "Navigate app UI to a tab, chat, or any AuraGram screen", "screen:string,dialogId:integer,username:string,path:string", "screen"},
@@ -662,7 +858,7 @@ public final class AuraRemoteControl {
             {"mcp_call", "Call an external MCP server tool", "server:string,tool:string,args:object", "server,tool"},
             {"plugin_call", "Call a custom HTTP plugin", "name:string,args:object,input:string", "name"},
             {"aura_routine_list", "List Daily Bot Routine Mini Apps and today's completion", "accountId:string", ""},
-            {"aura_routine_manage", "Add, remove, mark_done, or reset Daily Bot Routine", "action:string,title:string,url:string,accountId:string", "action"},
+            {"aura_routine_manage", "Add, remove, mark_done, or reset_today (reset) Daily Bot Routine", "action:string,title:string,url:string,accountId:string", "action"},
             {"aura_routine_run", "Launch next undone (or specific) Daily Routine Mini App and mark it done", "accountId:string,url:string,resetToday:boolean", ""},
             {"aura_vault_export_csv", "Export multi-account Fleet Summary CSV (zero secrets)", "", ""},
             {"aura_workspace_backup", "Export AI Workspace ZIP or sync Workspace Cloud backup", "action:string", "action"}
@@ -721,6 +917,9 @@ public final class AuraRemoteControl {
             case 401: statusText = "Unauthorized"; break;
             case 404: statusText = "Not Found"; break;
             case 405: statusText = "Method Not Allowed"; break;
+            case 413: statusText = "Payload Too Large"; break;
+            case 431: statusText = "Request Header Fields Too Large"; break;
+            case 500: statusText = "Internal Server Error"; break;
             default: statusText = "Error"; break;
         }
         StringBuilder hdr = new StringBuilder();
@@ -742,8 +941,7 @@ public final class AuraRemoteControl {
     }
 
     // ---- Mode 2: Cloudflare Worker Global MCP Relay Poller (Smart Adaptive Polling -> 85% fewer D1 writes) ----
-    private static void runCloudflarePoller(Context ctx) {
-        final long myGen = POLLER_GEN.incrementAndGet();
+    private static void runCloudflarePoller(Context ctx, final long myGen) {
         String device = Build.MANUFACTURER + " " + Build.MODEL;
         addLog("Cloudflare", "Connected to " + getCloudflareUrl(ctx));
         long lastActivityMs = System.currentTimeMillis();
@@ -784,6 +982,7 @@ public final class AuraRemoteControl {
                                 final String tool = c.optString("tool", "");
                                 final String argsJsonStr = c.optString("args_json", "{}");
                                 CF_CMD_POOL.execute(() -> {
+                                    if (!running || myGen != POLLER_GEN.get()) return;
                                     String result;
                                     try {
                                         JSONObject args = new JSONObject(argsJsonStr);
@@ -802,7 +1001,7 @@ public final class AuraRemoteControl {
                         lastRelayStatus = "Cloudflare HTTP " + code;
                     }
                 } finally {
-                    activePollConn = null;
+                    if (activePollConn == conn) activePollConn = null;
                     if (conn != null) conn.disconnect();
                 }
             } catch (Throwable e) {
@@ -819,6 +1018,26 @@ public final class AuraRemoteControl {
             } catch (InterruptedException ie) {
                 break;
             }
+        }
+    }
+
+    private static void postCloudflareOffline(String baseUrl, String tok) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(baseUrl + "/phone/offline").openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(4000);
+            conn.setReadTimeout(5000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Authorization", "Bearer " + tok);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write("{}".getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            readStream(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
+        } catch (Throwable ignore) {
+        } finally {
+            if (conn != null) conn.disconnect();
         }
     }
 

@@ -15,28 +15,29 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class AuraAutoBackupJobService extends JobService {
 
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
-    private final AtomicBoolean cancelled = new AtomicBoolean(false);
+    private volatile AtomicBoolean cancelled = null;
 
     @Override
     public boolean onStartJob(JobParameters params) {
-        cancelled.set(false);
+        final AtomicBoolean runCancel = new AtomicBoolean(false);
+        this.cancelled = runCancel;
         final Context app = getApplicationContext();
         EXEC.execute(() -> {
             boolean needsRetry = false;
             try {
                 AuraVaultManager.ensureUserConfigsLoaded();
-                if (!cancelled.get()
+                if (!runCancel.get()
                         && AuraFirebaseCloud.isAutoVaultBackupEnabled(app)
                         && AuraFirebaseCloud.isSignedIn(app)) {
                     long sinceLast = System.currentTimeMillis() - AuraFirebaseCloud.getLastVaultBackupMs(app);
                     if (sinceLast > 12L * 3600L * 1000L) {
-                        String msg = AuraFirebaseCloud.syncAllToCloudSync(app);
+                        String msg = AuraFirebaseCloud.syncAllToCloudSync(app, runCancel);
                         AuraVaultMonitor.appendLog(app, "Auto-Backup: " + msg);
                     }
                 }
             } catch (Throwable e) {
                 AuraVaultMonitor.appendLog(app, "Auto-Backup skipped: " + e.getMessage());
-                needsRetry = !cancelled.get();
+                needsRetry = !runCancel.get();
             } finally {
                 try {
                     jobFinished(params, needsRetry);
@@ -49,7 +50,8 @@ public class AuraAutoBackupJobService extends JobService {
 
     @Override
     public boolean onStopJob(JobParameters params) {
-        cancelled.set(true);
+        AtomicBoolean cur = cancelled;
+        if (cur != null) cur.set(true);
         return true;
     }
 }

@@ -59,6 +59,9 @@ public abstract class AuraBaseFragment extends UniversalFragment {
                     GradientDrawable.Orientation.TOP_BOTTOM,
                     new int[]{solid, solid, mid, transparent}
             );
+            if (topHeaderScrim != null && topHeaderScrim.getParent() instanceof FrameLayout) {
+                ((FrameLayout) topHeaderScrim.getParent()).removeView(topHeaderScrim);
+            }
             topHeaderScrim = new View(view.getContext());
             topHeaderScrim.setBackground(fade);
             topHeaderScrim.setClickable(false);
@@ -73,6 +76,44 @@ public abstract class AuraBaseFragment extends UniversalFragment {
             } else {
                 root.addView(topHeaderScrim, lp);
             }
+            simpleActionBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if (topHeaderScrim == null) return;
+                int want = b + AndroidUtilities.dp(18);
+                if (want > AndroidUtilities.dp(40)) {
+                    android.view.ViewGroup.LayoutParams p = topHeaderScrim.getLayoutParams();
+                    if (p != null && p.height != want) {
+                        p.height = want;
+                        topHeaderScrim.setLayoutParams(p);
+                    }
+                }
+            });
         }
+    }
+
+    /** Re-tints the header scrim after theme / day-night changes. */
+    protected void updateHeaderScrimAppearance() {
+        if (topHeaderScrim == null) return;
+        int bg = Theme.getColor(Theme.key_windowBackgroundGray);
+        int solid = Color.argb(248, Color.red(bg), Color.green(bg), Color.blue(bg));
+        int mid = Color.argb(228, Color.red(bg), Color.green(bg), Color.blue(bg));
+        int transparent = Color.argb(0, Color.red(bg), Color.green(bg), Color.blue(bg));
+        topHeaderScrim.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{solid, solid, mid, transparent}));
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        updateHeaderScrimAppearance();
+    }
+
+    @Override
+    public java.util.ArrayList<org.telegram.ui.ActionBar.ThemeDescription> getThemeDescriptions() {
+        java.util.ArrayList<org.telegram.ui.ActionBar.ThemeDescription> list = super.getThemeDescriptions();
+        if (list == null) list = new java.util.ArrayList<>();
+        list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
+                this::updateHeaderScrimAppearance, Theme.key_windowBackgroundGray));
+        return list;
     }
 }

@@ -372,6 +372,9 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
         if (!TextUtils.isEmpty(accId)) {
             o.add(R.drawable.aura_ic_skill, done ? "Mark Undone Today" : "Mark Done Today \u2713", () -> {
                 AuraWebAppHelper.setRoutineBotDoneToday(ctx, accId, rb.url, !done);
+                if (!routineBots.isEmpty()) {
+                    AuraVaultManager.setDoneToday(ctx, accId, AuraWebAppHelper.countRoutineDoneToday(ctx, accId) >= routineBots.size());
+                }
                 listView.adapter.update(true);
             });
         }

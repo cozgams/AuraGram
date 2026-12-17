@@ -60,10 +60,42 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     private static final int RC_WS_IMPORT_ZIP = 9442;
 
     private boolean cloudBusy = false;
+    private volatile long cachedWorkspaceSize = -1L;
+    private volatile boolean loadingWorkspaceSize = false;
 
     @Override
     protected CharSequence getTitle() {
         return "Aura AI Settings";
+    }
+
+    @Override
+    public View createView(Context context) {
+        View v = super.createView(context);
+        refreshWorkspaceSizeAsync();
+        return v;
+    }
+
+    private void refreshWorkspaceSizeAsync() {
+        if (loadingWorkspaceSize) return;
+        Activity act = getParentActivity();
+        Context app = act != null ? act.getApplicationContext() : ApplicationLoader.applicationContext;
+        if (app == null) return;
+        loadingWorkspaceSize = true;
+        new Thread(() -> {
+            long sz = 0L;
+            try {
+                sz = AuraAiWorkspace.computeWorkspaceSize(app);
+            } catch (Throwable ignore) {
+            }
+            final long finalSz = sz;
+            loadingWorkspaceSize = false;
+            AndroidUtilities.runOnUIThread(() -> {
+                cachedWorkspaceSize = finalSz;
+                if (getParentActivity() != null && listView != null && listView.adapter != null) {
+                    listView.adapter.update(false);
+                }
+            });
+        }, "AuraWsSize").start();
     }
 
     @Override
@@ -132,7 +164,8 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asButton(ID_WORKSPACE_BROWSER, R.drawable.msg_folders, "Workspace Files", "Explore"));
         items.add(UItem.asButton(ID_MEMORY, R.drawable.msg_edit, "Workspace MEMORY.md", AuraAiWorkspace.getActiveWorkspace(ctx)));
         items.add(UItem.asButton(ID_USER_MD, R.drawable.aura_ic_sparkle, "Global USER.md", "Preferences"));
-        items.add(UItem.asButton(ID_WS_EXPORT_ZIP, R.drawable.msg_share, "Export Workspace (.zip)", AuraCacheManager.formatBytes(AuraAiWorkspace.computeWorkspaceSize(ctx))));
+        items.add(UItem.asButton(ID_WS_EXPORT_ZIP, R.drawable.msg_share, "Export Workspace (.zip)",
+                cachedWorkspaceSize >= 0 ? AuraCacheManager.formatBytes(cachedWorkspaceSize) : "Calculating..."));
         items.add(UItem.asButton(ID_WS_IMPORT_ZIP, R.drawable.msg_add, "Import Workspace (.zip)", "Restore"));
         items.add(UItem.asShadow("Auto-Clean never deletes AI projects, sessions, skills, memory, or API keys."));
 
@@ -244,7 +277,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 String cur = AuraAiWorkspace.readFile(ctx, rel);
                 if (cur.startsWith("File not found")) cur = "# Project Memory (" + ws + ")\n";
                 showEditTextDialog(ctx, "Edit " + rel, cur, "Memory notes...", text -> {
-                    AuraAiWorkspace.writeFile(ctx, rel, text);
+                    AuraAiWorkspace.writeFileInternal(ctx, rel, text, false);
                     Toast.makeText(ctx, "Saved " + rel, Toast.LENGTH_SHORT).show();
                 });
                 break;
@@ -252,7 +285,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             case ID_USER_MD: {
                 String cur = AuraAiWorkspace.readFile(ctx, "memory/USER.md");
                 showEditTextDialog(ctx, "Edit Global USER.md", cur, "Your preferences...", text -> {
-                    AuraAiWorkspace.writeFile(ctx, "memory/USER.md", text);
+                    AuraAiWorkspace.writeFileInternal(ctx, "memory/USER.md", text, false);
                     Toast.makeText(ctx, "Saved USER.md", Toast.LENGTH_SHORT).show();
                 });
                 break;
@@ -367,9 +400,9 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         b.setTitle("every " + task.intervalMinutes + "m · " + task.id);
         b.setItems(opts, (d, which) -> {
             if (which == 0) {
-                task.enabled = !task.enabled;
-                AuraAiWorkspace.saveLoops(ctx, loops);
-                Toast.makeText(ctx, task.enabled ? "Automation resumed (JobScheduler active)" : "Automation paused", Toast.LENGTH_SHORT).show();
+                AuraAiWorkspace.LoopTask toggled = AuraAiWorkspace.toggleLoopEnabled(ctx, loopId);
+                boolean nextEnabled = toggled != null && toggled.enabled;
+                Toast.makeText(ctx, nextEnabled ? "Automation resumed (JobScheduler active)" : "Automation paused", Toast.LENGTH_SHORT).show();
                 if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 showLoopsManagerDialog(ctx);
             } else if (which == 1) {
@@ -399,8 +432,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 rb.setPositiveButton("Close", null);
                 showDialog(rb.create());
             } else if (which == 3) {
-                loops.remove(idx);
-                AuraAiWorkspace.saveLoops(ctx, loops);
+                AuraAiWorkspace.deleteLoop(ctx, loopId);
                 Toast.makeText(ctx, "Deleted automation", Toast.LENGTH_SHORT).show();
                 if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 showLoopsManagerDialog(ctx);
@@ -434,6 +466,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             t.id = "loop_" + System.currentTimeMillis();
             t.prompt = p;
             t.intervalMinutes = mins;
+            t.workspace = AuraAiWorkspace.getActiveWorkspace(ctx);
             t.enabled = true;
             loops.add(t);
             AuraAiWorkspace.saveLoops(ctx, loops);
@@ -561,6 +594,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     public void onResume() {
         super.onResume();
         if (listView != null && listView.adapter != null) listView.adapter.update(true);
+        refreshWorkspaceSizeAsync();
     }
 
     @Override

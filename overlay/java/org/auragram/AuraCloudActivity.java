@@ -97,8 +97,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
             if (cloudCount >= 0) {
                 items.add(UItem.asButton(9003, R.drawable.aura_ic_vault, "Cloud Vault", cloudCount + " saved"));
             }
-            items.add(UItem.asButton(9004, R.drawable.aura_ic_shield, "Local Coverage", AuraFirebaseCloud.getLastBackupSummary(ctx)));
-            items.add(UItem.asShadow(null));
+            items.add(UItem.asShadow(AuraFirebaseCloud.getLastBackupSummary(ctx)));
 
             items.add(UItem.asHeader("Encrypted Vault Sync"));
             items.add(UItem.asButton(ID_SYNC_NOW, R.drawable.aura_ic_cloud_upload, busy ? "Syncing..." : "Sync Accounts to Cloud").accent());

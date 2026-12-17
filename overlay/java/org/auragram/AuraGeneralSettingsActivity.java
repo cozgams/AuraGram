@@ -6,6 +6,7 @@ import android.view.View;
 
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
+import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.RecyclerListView;
@@ -128,6 +129,12 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
         switch (item.id) {
             case ID_IPV6:
                 AuraConfig.setBoolean(AuraConfig.KEY_PREFER_IPV6, !AuraConfig.preferIpv6);
+                for (int slot = 0; slot < 2; slot++) {
+                    try {
+                        ConnectionsManager.getInstance(slot).setForceTryIpV6(AuraConfig.preferIpv6);
+                    } catch (Throwable ignore) {
+                    }
+                }
                 listView.adapter.update(true);
                 break;
             case ID_TR_TYPE: {
@@ -325,7 +332,12 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 break;
             case ID_MINIAPP_KEEP_ALIVE:
                 AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, !AuraConfig.miniAppBackgroundKeepAlive);
-                AuraBackgroundService.syncServiceState(getParentActivity());
+                if (AuraConfig.miniAppBackgroundKeepAlive) {
+                    AuraBackgroundService.syncOpenWebViewsKeepAlive(getParentActivity());
+                    AuraWebAppHelper.applyAntiPauseToActiveWebViews();
+                } else {
+                    AuraBackgroundService.syncServiceState(getParentActivity());
+                }
                 listView.adapter.update(true);
                 break;
             case ID_MINIAPP_MUTE_AUDIO:

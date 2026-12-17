@@ -30,10 +30,9 @@ public class AuraMcpOAuthActivity extends Activity {
             finish();
             return;
         }
-        Toast.makeText(this, "Completing MCP OAuth connection...", Toast.LENGTH_SHORT).show();
-        AuraMcpClient.handleOAuthCallbackAsync(this, data, (ok, message, server) -> {
-            Toast.makeText(getApplicationContext(), message, Toast.LENGTH_LONG).show();
-            finish();
-        });
+        Toast.makeText(getApplicationContext(), "Completing MCP OAuth connection...", Toast.LENGTH_SHORT).show();
+        AuraMcpClient.handleOAuthCallbackAsync(getApplicationContext(), data, (ok, message, server) ->
+                Toast.makeText(getApplicationContext(), message, Toast.LENGTH_LONG).show());
+        finish();
     }
 }

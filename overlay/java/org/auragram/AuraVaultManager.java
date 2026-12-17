@@ -7,6 +7,8 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Process;
 import android.text.TextUtils;
 import android.util.LruCache;
@@ -71,6 +73,8 @@ public final class AuraVaultManager {
     private static final String KEY_LOCK_SLOT_ONE = "lock_slot_one";
     private static final String KEY_DAILY_RESET_UTC = "daily_reset_utc";
     private static volatile boolean monitorScheduledOnce = false;
+    private static volatile List<AccountRecord> cachedAccounts = null;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private static final LruCache<String, Bitmap> AVATAR_CACHE = new LruCache<String, Bitmap>(2 * 1024 * 1024) {
         @Override
@@ -100,6 +104,33 @@ public final class AuraVaultManager {
         public long lastUnreadMs;
         public String dailyDoneKey;
         public String lastHealthNote;
+
+        public AccountRecord() {
+        }
+
+        public AccountRecord(AccountRecord src) {
+            if (src == null) return;
+            this.id = src.id;
+            this.label = src.label;
+            this.group = src.group;
+            this.note = src.note;
+            this.displayName = src.displayName;
+            this.username = src.username;
+            this.phone = src.phone;
+            this.userId = src.userId;
+            this.activeSlot = src.activeSlot;
+            this.pinned = src.pinned;
+            this.colorIndex = src.colorIndex;
+            this.lastUsedMs = src.lastUsedMs;
+            this.createdMs = src.createdMs;
+            this.cloudSyncedMs = src.cloudSyncedMs;
+            this.switchCount = src.switchCount;
+            this.sortOrder = src.sortOrder;
+            this.lastUnreadCount = src.lastUnreadCount;
+            this.lastUnreadMs = src.lastUnreadMs;
+            this.dailyDoneKey = src.dailyDoneKey;
+            this.lastHealthNote = src.lastHealthNote;
+        }
 
         public String getEffectiveTitle() {
             if (!TextUtils.isEmpty(label)) {
@@ -208,11 +239,28 @@ public final class AuraVaultManager {
     }
 
     public static File getProfileDir(Context ctx, String vaultId) {
-        File dir = new File(getProfilesDir(ctx), vaultId);
+        File dir = getProfileDirExisting(ctx, vaultId);
         if (!dir.exists()) {
             dir.mkdirs();
         }
         return dir;
+    }
+
+    public static File getProfileDirExisting(Context ctx, String vaultId) {
+        File dataDir = ctx.getFilesDir().getParentFile();
+        File vault = new File(dataDir, VAULT_DIR_NAME);
+        File profiles = new File(vault, PROFILES_DIR_NAME);
+        return new File(profiles, vaultId);
+    }
+
+    private static List<AccountRecord> cloneAccounts(List<AccountRecord> src) {
+        List<AccountRecord> out = new ArrayList<>(src != null ? src.size() : 0);
+        if (src != null) {
+            for (AccountRecord r : src) {
+                if (r != null) out.add(new AccountRecord(r));
+            }
+        }
+        return out;
     }
 
     private static List<AccountRecord> parseAccountsFile(File file) {
@@ -247,19 +295,26 @@ public final class AuraVaultManager {
     }
 
     public static synchronized List<AccountRecord> loadAccounts(Context ctx) {
+        if (cachedAccounts != null) {
+            return cloneAccounts(cachedAccounts);
+        }
         File root = getVaultRoot(ctx);
         File indexFile = new File(root, INDEX_FILE_NAME);
         List<AccountRecord> parsed = parseAccountsFile(indexFile);
         if (parsed != null) {
+            cachedAccounts = cloneAccounts(parsed);
             return parsed;
         }
         File bakFile = new File(root, INDEX_FILE_NAME + ".bak");
         List<AccountRecord> recovered = parseAccountsFile(bakFile);
-        return recovered != null ? recovered : new ArrayList<>();
+        List<AccountRecord> result = recovered != null ? recovered : new ArrayList<>();
+        cachedAccounts = cloneAccounts(result);
+        return result;
     }
 
     public static synchronized void saveAccounts(Context ctx, List<AccountRecord> accounts) {
         try {
+            cachedAccounts = cloneAccounts(accounts);
             JSONObject root = new JSONObject();
             root.put("version", 1);
             JSONArray arr = new JSONArray();
@@ -373,7 +428,7 @@ public final class AuraVaultManager {
         // Clear activeSlot for records whose slot is no longer activated
         for (AccountRecord rec : accounts) {
             if (rec.activeSlot >= 0 && !liveActiveSlots.contains(rec.activeSlot)) {
-                File pFiles = new File(getProfileDir(ctx, rec.id), "files");
+                File pFiles = new File(getProfileDirExisting(ctx, rec.id), "files");
                 rec.activeSlot = -1;
                 if (pFiles.exists() && pFiles.list() != null && pFiles.list().length > 0) {
                     changed = true;
@@ -413,7 +468,7 @@ public final class AuraVaultManager {
         try {
             Context app = ApplicationLoader.applicationContext;
             if (app != null) AuraConfig.load(app);
-            int max = Math.max(1, Math.min(2, AuraConfig.maxActiveSlots));
+            int max = Math.min(2, UserConfig.MAX_ACCOUNT_COUNT);
             for (int slot = 0; slot < max; slot++) {
                 try {
                     UserConfig uc = UserConfig.getInstance(slot);
@@ -537,15 +592,40 @@ public final class AuraVaultManager {
             if (uc == null || !uc.isClientActivated()) return 0;
             MessagesController mc = MessagesController.getInstance(slot);
             if (mc == null) return -1;
-            ArrayList<TLRPC.Dialog> dialogs = new ArrayList<>(mc.getDialogs(0));
-            if (dialogs.isEmpty()) return -1;
-            int unreadDialogs = 0;
-            for (TLRPC.Dialog d : dialogs) {
-                if (mc.getDialogUnreadCount(d) > 0 || d.unread_mark) {
-                    unreadDialogs++;
+            final int[] out = new int[]{-1};
+            Runnable readTask = () -> {
+                try {
+                    ArrayList<TLRPC.Dialog> dialogs = mc.getDialogs(0);
+                    if (dialogs == null) {
+                        out[0] = -1;
+                        return;
+                    }
+                    int unreadDialogs = 0;
+                    for (int i = 0; i < dialogs.size(); i++) {
+                        TLRPC.Dialog d = dialogs.get(i);
+                        if (d != null && (mc.getDialogUnreadCount(d) > 0 || d.unread_mark)) {
+                            unreadDialogs++;
+                        }
+                    }
+                    out[0] = unreadDialogs;
+                } catch (Throwable ignore) {
+                    out[0] = -1;
                 }
+            };
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                readTask.run();
+            } else {
+                CountDownLatch latch = new CountDownLatch(1);
+                MAIN.post(() -> {
+                    try {
+                        readTask.run();
+                    } finally {
+                        latch.countDown();
+                    }
+                });
+                latch.await(400, TimeUnit.MILLISECONDS);
             }
-            return unreadDialogs;
+            return out[0];
         } catch (Throwable ignore) {
             return -1;
         }
@@ -665,13 +745,24 @@ public final class AuraVaultManager {
         return updated;
     }
 
+    private static boolean isBuiltInFilterTab(String g) {
+        return TextUtils.isEmpty(g)
+                || "All".equalsIgnoreCase(g)
+                || "Active".equalsIgnoreCase(g)
+                || "Pinned".equalsIgnoreCase(g)
+                || "Attention".equalsIgnoreCase(g)
+                || "Undone".equalsIgnoreCase(g)
+                || "Unsynced".equalsIgnoreCase(g);
+    }
+
     public static AccountRecord pickNextUndoneAccount(Context ctx, String groupFilter) {
         String dayKey = getCurrentDayKey(ctx);
         List<AccountRecord> accounts = loadAccounts(ctx);
+        boolean filterByGroup = !isBuiltInFilterTab(groupFilter);
         AccountRecord candidate = null;
         for (AccountRecord r : accounts) {
-            if (!TextUtils.isEmpty(groupFilter) && !"All".equalsIgnoreCase(groupFilter)) {
-                if (!groupFilter.equalsIgnoreCase(r.group)) continue;
+            if (filterByGroup && !groupFilter.equalsIgnoreCase(r.group)) {
+                continue;
             }
             if (dayKey.equals(r.dailyDoneKey)) continue;
             if (r.activeSlot == UserConfig.selectedAccount) continue;
@@ -683,8 +774,8 @@ public final class AuraVaultManager {
         }
         if (candidate == null) {
             for (AccountRecord r : accounts) {
-                if (!TextUtils.isEmpty(groupFilter) && !"All".equalsIgnoreCase(groupFilter)) {
-                    if (!groupFilter.equalsIgnoreCase(r.group)) continue;
+                if (filterByGroup && !groupFilter.equalsIgnoreCase(r.group)) {
+                    continue;
                 }
                 if (!dayKey.equals(r.dailyDoneKey)) return r;
             }
@@ -721,9 +812,13 @@ public final class AuraVaultManager {
     }
 
     public static Set<String> findDuplicateOrGhostIds(Context ctx) {
+        return findDuplicateOrGhostIds(ctx, null);
+    }
+
+    public static Set<String> findDuplicateOrGhostIds(Context ctx, List<AccountRecord> preloaded) {
         Set<String> flagged = new HashSet<>();
         if (ctx == null) return flagged;
-        List<AccountRecord> accounts = loadAccounts(ctx);
+        List<AccountRecord> accounts = preloaded != null ? preloaded : loadAccounts(ctx);
         Map<Long, List<AccountRecord>> byUid = new HashMap<>();
         Map<String, List<AccountRecord>> byPhone = new HashMap<>();
         for (AccountRecord r : accounts) {
@@ -735,7 +830,7 @@ public final class AuraVaultManager {
                 }
                 list.add(r);
             } else if (r.activeSlot < 0) {
-                File fDir = new File(getProfileDir(ctx, r.id), "files");
+                File fDir = new File(getProfileDirExisting(ctx, r.id), "files");
                 String[] fl = fDir.list();
                 if (fl == null || fl.length == 0) {
                     flagged.add(r.id);
@@ -788,10 +883,10 @@ public final class AuraVaultManager {
         boolean curActive = cur.activeSlot >= 0;
         if (candActive != curActive) return candActive;
 
-        File cf = new File(getProfileDir(ctx, cand.id), "files");
+        File cf = new File(getProfileDirExisting(ctx, cand.id), "files");
         String[] cfl = cf.list();
         boolean candHasFiles = candActive || (cfl != null && cfl.length > 0);
-        File kf = new File(getProfileDir(ctx, cur.id), "files");
+        File kf = new File(getProfileDirExisting(ctx, cur.id), "files");
         String[] kfl = kf.list();
         boolean curHasFiles = curActive || (kfl != null && kfl.length > 0);
         if (candHasFiles != curHasFiles) return candHasFiles;
@@ -821,7 +916,7 @@ public final class AuraVaultManager {
     }
 
     public static File getAvatarThumbFile(Context ctx, String vaultId) {
-        return new File(getProfileDir(ctx, vaultId), "avatar.jpg");
+        return new File(getProfileDirExisting(ctx, vaultId), "avatar.jpg");
     }
 
     public static void captureActiveAvatarThumb(Context ctx, int slot, String vaultId) {
@@ -987,31 +1082,44 @@ public final class AuraVaultManager {
 
     private static void launchSwapTrampoline(Activity activity, String statusMessage) {
         try {
-            // Flush current account's UserConfig + checkpoint SQLite WAL before terminating main process
+            // Synchronously commit active UserConfig prefs before launching :swap kill,
+            // and run SQLite WAL checkpoints across active slots in parallel (capped at 400ms).
+            List<MessagesStorage> toCheckpoint = new ArrayList<>();
             for (int slot = 0; slot < Math.min(2, UserConfig.MAX_ACCOUNT_COUNT); slot++) {
                 try {
                     UserConfig uc = UserConfig.getInstance(slot);
                     if (uc != null && uc.isClientActivated()) {
                         uc.saveConfig(false);
-                        final int s = slot;
-                        final CountDownLatch latch = new CountDownLatch(1);
-                        MessagesStorage ms = MessagesStorage.getInstance(s);
+                        try {
+                            uc.getPreferences().edit().commit();
+                        } catch (Throwable ignore) {
+                        }
+                        MessagesStorage ms = MessagesStorage.getInstance(slot);
                         if (ms != null && ms.getStorageQueue() != null) {
-                            ms.getStorageQueue().postRunnable(() -> {
-                                try {
-                                    SQLiteDatabase db = ms.getDatabase();
-                                    if (db != null) {
-                                        db.executeFast("PRAGMA wal_checkpoint(TRUNCATE)").stepThis().dispose();
-                                    }
-                                } catch (Throwable ignore) {
-                                } finally {
-                                    latch.countDown();
-                                }
-                            });
-                            latch.await(600, TimeUnit.MILLISECONDS);
+                            toCheckpoint.add(ms);
                         }
                     }
                 } catch (Throwable ignore) {
+                }
+            }
+            if (!toCheckpoint.isEmpty()) {
+                final CountDownLatch latch = new CountDownLatch(toCheckpoint.size());
+                for (final MessagesStorage ms : toCheckpoint) {
+                    ms.getStorageQueue().postRunnable(() -> {
+                        try {
+                            SQLiteDatabase db = ms.getDatabase();
+                            if (db != null) {
+                                db.executeFast("PRAGMA wal_checkpoint(TRUNCATE)").stepThis().dispose();
+                            }
+                        } catch (Throwable ignore) {
+                        } finally {
+                            latch.countDown();
+                        }
+                    });
+                }
+                try {
+                    latch.await(400, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ignore) {
                 }
             }
             AuraRemoteControl.markResumeAfterSwapIfRunning(activity);
@@ -1278,17 +1386,31 @@ public final class AuraVaultManager {
         }
         movePrefIfPresent(prefsDir, slot == 0 ? "Notifications.xml" : "Notifications" + slot + ".xml", tmpPrefs, "Notifications.xml");
 
-        // Atomic swap staging -> final
-        File oldFiles = new File(profileDir, "files_old");
-        File oldPrefs = new File(profileDir, "prefs_old");
-        deleteRecursive(oldFiles);
-        deleteRecursive(oldPrefs);
-        if (dstFiles.exists()) moveFileOrDir(dstFiles, oldFiles);
-        if (dstPrefs.exists()) moveFileOrDir(dstPrefs, oldPrefs);
-        moveFileOrDir(tmpFiles, dstFiles);
-        moveFileOrDir(tmpPrefs, dstPrefs);
-        if (dstFiles.exists()) deleteRecursive(oldFiles);
-        if (dstPrefs.exists()) deleteRecursive(oldPrefs);
+        // Atomic swap staging -> final (ONLY replace existing dst when staging actually holds files)
+        if (hasAnyFiles(tmpFiles)) {
+            File oldFiles = new File(profileDir, "files_old");
+            deleteRecursive(oldFiles);
+            boolean hadOldFiles = dstFiles.exists() && moveFileOrDir(dstFiles, oldFiles);
+            if (!moveFileOrDir(tmpFiles, dstFiles) && hadOldFiles) {
+                moveFileOrDir(oldFiles, dstFiles);
+            } else if (dstFiles.exists()) {
+                deleteRecursive(oldFiles);
+            }
+        } else {
+            deleteRecursive(tmpFiles);
+        }
+        if (hasAnyFiles(tmpPrefs)) {
+            File oldPrefs = new File(profileDir, "prefs_old");
+            deleteRecursive(oldPrefs);
+            boolean hadOldPrefs = dstPrefs.exists() && moveFileOrDir(dstPrefs, oldPrefs);
+            if (!moveFileOrDir(tmpPrefs, dstPrefs) && hadOldPrefs) {
+                moveFileOrDir(oldPrefs, dstPrefs);
+            } else if (dstPrefs.exists()) {
+                deleteRecursive(oldPrefs);
+            }
+        } else {
+            deleteRecursive(tmpPrefs);
+        }
 
         // 3. Move isolated per-account media cache atomically (same mount = instant <1 ms)
         File liveCache = AuraCacheManager.getSlotCacheRoot(ctx, slot);
@@ -1362,6 +1484,9 @@ public final class AuraVaultManager {
             File[] children = srcFiles.listFiles();
             if (children != null) {
                 for (File f : children) {
+                    if (slot == 0 && !(f.isFile() && isSlot0AccountFile(f.getName()))) {
+                        continue;
+                    }
                     moveFileOrDir(f, new File(dstFilesDir, f.getName()));
                 }
             }
@@ -1428,26 +1553,40 @@ public final class AuraVaultManager {
             || name.startsWith("account_");
     }
 
+    private static boolean hasAnyFiles(File dir) {
+        if (dir == null || !dir.exists() || !dir.isDirectory()) return false;
+        File[] children = dir.listFiles();
+        return children != null && children.length > 0;
+    }
+
     private static void movePrefIfPresent(File srcDir, String srcName, File dstDir, String dstName) {
         File src = new File(srcDir, srcName);
-        if (src.exists()) {
+        if (!src.exists() || src.length() == 0) {
+            File bak = new File(srcDir, srcName + ".bak");
+            if (bak.exists() && bak.length() > 0) {
+                src = bak;
+            }
+        }
+        if (src.exists() && src.length() > 0) {
             File dst = new File(dstDir, dstName);
             if (dst.exists()) dst.delete();
             moveFileOrDir(src, dst);
         }
     }
 
-    private static void moveFileOrDir(File src, File dst) {
-        if (!src.exists()) return;
+    private static boolean moveFileOrDir(File src, File dst) {
+        if (!src.exists()) return false;
         if (dst.getParentFile() != null && !dst.getParentFile().exists()) {
             dst.getParentFile().mkdirs();
         }
         if (src.renameTo(dst)) {
-            return;
+            return true;
         }
         if (copyRecursive(src, dst)) {
             deleteRecursive(src);
+            return true;
         }
+        return false;
     }
 
     private static boolean copyRecursive(File src, File dst) {
@@ -1515,7 +1654,7 @@ public final class AuraVaultManager {
     private static File getSessionExportDir(Context ctx) {
         File dir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
         if (dir == null) {
-            dir = new File(ctx.getFilesDir(), "backups");
+            dir = new File(ctx.getFilesDir(), "cache/backups");
         }
         File sub = new File(dir, "AuraGram_Sessions");
         if (!sub.exists()) sub.mkdirs();
@@ -1531,6 +1670,10 @@ public final class AuraVaultManager {
                 UserConfig uc = UserConfig.getInstance(rec.activeSlot);
                 if (uc != null && uc.isClientActivated()) {
                     uc.saveConfig(false);
+                    try {
+                        uc.getPreferences().edit().commit();
+                    } catch (Throwable ignore) {
+                    }
                 }
             } catch (Throwable ignore) {
             }

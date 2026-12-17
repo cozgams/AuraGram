@@ -164,7 +164,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         recyclerView = new RecyclerView(context);
         recyclerView.setLayoutManager(new LinearLayoutManager(context));
         recyclerView.setClipToPadding(false);
-        recyclerView.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(104));
+        recyclerView.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(104) + AndroidUtilities.navigationBarHeight);
         adapter = new StoreAdapter();
         recyclerView.setAdapter(adapter);
         content.addView(recyclerView, new LinearLayout.LayoutParams(
@@ -219,7 +219,7 @@ public class AuraAiStoreActivity extends BaseFragment {
 
         root.addView(searchPill, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
-                Gravity.BOTTOM, 16, 0, 16, 14));
+                Gravity.BOTTOM, 16, 0, 16, 14 + AndroidUtilities.navigationBarHeight));
 
         fragmentView = root;
         rebuildTabs(context);
@@ -795,7 +795,7 @@ public class AuraAiStoreActivity extends BaseFragment {
                     if (exists) {
                         showSkillOptions(ctx, actionBtn, skillFile);
                     } else {
-                        AuraAiWorkspace.writeFile(ctx, "skills/" + ci.endpointOrFile, ci.skillContent);
+                        AuraAiWorkspace.writeFileInternal(ctx, "skills/" + ci.endpointOrFile, ci.skillContent, false);
                         AuraAiWorkspace.setSkillEnabled(ctx, ci.endpointOrFile, true);
                         Toast.makeText(ctx, "Installed skill: " + ci.title, Toast.LENGTH_SHORT).show();
                         rebuildRows(ctx);
@@ -1248,6 +1248,9 @@ public class AuraAiStoreActivity extends BaseFragment {
         oLp.topMargin = AndroidUtilities.dp(10);
         box.addView(oauthBtn, oLp);
 
+        final String origAuthType = s.authType;
+        final String origToken = s.authToken != null ? s.authToken.trim() : "";
+
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(isNew ? "Add Custom MCP Server" : "Edit " + s.name);
         b.setView(box);
@@ -1259,9 +1262,17 @@ public class AuraAiStoreActivity extends BaseFragment {
             }
             s.name = TextUtils.isEmpty(nameEt.getText().toString().trim()) ? "MCP Server" : nameEt.getText().toString().trim();
             s.url = u;
-            s.authToken = tokEt.getText().toString().trim();
+            String nextTok = tokEt.getText().toString().trim();
+            s.authToken = nextTok;
             s.customHeaderName = hdrEt.getText().toString().trim();
-            s.authType = TextUtils.isEmpty(s.authToken) ? "none" : (TextUtils.isEmpty(s.customHeaderName) ? "bearer" : "header");
+            if ("oauth".equalsIgnoreCase(origAuthType)
+                    && TextUtils.equals(nextTok, origToken)
+                    && TextUtils.isEmpty(s.customHeaderName)
+                    && !TextUtils.isEmpty(nextTok)) {
+                s.authType = "oauth";
+            } else {
+                s.authType = TextUtils.isEmpty(s.authToken) ? "none" : (TextUtils.isEmpty(s.customHeaderName) ? "bearer" : "header");
+            }
             s.enabled = true;
             AuraMcpClient.upsertServer(ctx, s);
             rebuildRows(ctx);
@@ -1427,7 +1438,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             String n = nameEt.getText().toString().trim().replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("^\\.+", "");
             if (n.isEmpty()) return;
             if (!n.endsWith(".md")) n += ".md";
-            AuraAiWorkspace.writeFile(ctx, "skills/" + n, bodyEt.getText().toString());
+            AuraAiWorkspace.writeFileInternal(ctx, "skills/" + n, bodyEt.getText().toString(), false);
             if (!TextUtils.isEmpty(existingName) && !existingName.equals(n)) {
                 AuraAiWorkspace.deleteFile(ctx, "skills/" + existingName);
             }
@@ -1455,6 +1466,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             t.id = "loop_" + System.currentTimeMillis();
             t.prompt = pr;
             t.intervalMinutes = mins;
+            t.workspace = AuraAiWorkspace.getActiveWorkspace(ctx);
             list.add(t);
             AuraAiWorkspace.saveLoops(ctx, list);
             rebuildRows(ctx);

@@ -1,6 +1,8 @@
 package org.auragram;
 
+import android.app.Activity;
 import android.content.Context;
+import android.os.Build;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -46,6 +48,14 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
     @Override
     protected CharSequence getTitle() {
         return "Remote AI Control";
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (listView != null && listView.adapter != null) {
+            listView.adapter.update(false);
+        }
     }
 
     @Override
@@ -169,12 +179,16 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 if (testingCf) return;
                 testingCf = true;
                 Toast.makeText(ctx, "Testing Cloudflare Worker...", Toast.LENGTH_SHORT).show();
+                final Context app = ctx.getApplicationContext();
                 TEST_EXEC.execute(() -> {
-                    String res = AuraRemoteControl.testCloudflareConnection(ctx);
+                    String res = AuraRemoteControl.testCloudflareConnection(app);
                     AndroidUtilities.runOnUIThread(() -> {
                         testingCf = false;
-                        if (getParentActivity() == null) return;
-                        AlertDialog.Builder b = new AlertDialog.Builder(getParentActivity());
+                        Activity act = getParentActivity();
+                        if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+                            return;
+                        }
+                        AlertDialog.Builder b = new AlertDialog.Builder(act);
                         b.setTitle("Cloudflare MCP Status");
                         b.setMessage(res);
                         b.setPositiveButton("OK", null);

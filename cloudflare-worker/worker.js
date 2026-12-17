@@ -41,7 +41,7 @@ const TOOLS = [
   { name: "tg_last_webapp_url", description: "Get recently opened Telegram Mini App URLs and extracted tgWebAppData", inputSchema: { type: "object", properties: {} } },
   { name: "tg_open_webapp", description: "Open a Telegram bot or Mini App deep link (t.me/bot/app) on the phone", inputSchema: { type: "object", properties: { botUsernameOrUrl: { type: "string" } }, required: ["botUsernameOrUrl"] } },
   { name: "tg_webapp_inspect", description: "Inspect structured DOM state of the active Mini App WebView", inputSchema: { type: "object", properties: {} } },
-  { name: "tg_webapp_interact", description: "Click, fill, scroll, select, or wait inside the active Mini App WebView", inputSchema: { type: "object", properties: { action: { type: "string" }, selector: { type: "string" }, text: { type: "string" }, value: { type: "string" }, waitMs: { type: "integer" } }, required: ["action"] } },
+  { name: "tg_webapp_interact", description: "Click, type/fill, select, scroll, wait_for_text/wait, or reload inside the active Mini App WebView", inputSchema: { type: "object", properties: { action: { type: "string" }, selector: { type: "string" }, text: { type: "string" }, value: { type: "string" }, waitMs: { type: "integer" } }, required: ["action"] } },
   { name: "tg_webapp_eval_js", description: "Execute JavaScript/Promises inside the currently open Telegram Mini App WebView", inputSchema: { type: "object", properties: { script: { type: "string" } }, required: ["script"] } },
   { name: "aura_app_context", description: "Get full live AuraGram app & phone snapshot (active user, Vault, RAM, storage, Mini Apps, workspace, MCP, AI Team)", inputSchema: { type: "object", properties: {} } },
   { name: "aura_navigate", description: "Navigate app UI to a main tab (chats, ai, settings, profile), chat, or any AuraGram screen", inputSchema: { type: "object", properties: { screen: { type: "string" }, dialogId: { type: "integer" }, username: { type: "string" }, path: { type: "string" } }, required: ["screen"] } },
@@ -95,7 +95,7 @@ const TOOLS = [
   { name: "mcp_call", description: "Invoke a tool on an external MCP server registered in AuraGram", inputSchema: { type: "object", properties: { server: { type: "string" }, tool: { type: "string" }, args: { type: "object" } }, required: ["server", "tool"] } },
   { name: "plugin_call", description: "Invoke a custom HTTP plugin registered in AuraGram", inputSchema: { type: "object", properties: { name: { type: "string" }, args: { type: "object" }, input: { type: "string" } }, required: ["name"] } },
   { name: "aura_routine_list", description: "List saved Daily Bot Routine Mini Apps and today's completion status", inputSchema: { type: "object", properties: { accountId: { type: "string" } } } },
-  { name: "aura_routine_manage", description: "Add, remove, mark_done, or reset today's Daily Bot Routine", inputSchema: { type: "object", properties: { action: { type: "string" }, title: { type: "string" }, url: { type: "string" }, accountId: { type: "string" } }, required: ["action"] } },
+  { name: "aura_routine_manage", description: "Add, remove, mark_done, or reset_today (reset) Daily Bot Routine", inputSchema: { type: "object", properties: { action: { type: "string" }, title: { type: "string" }, url: { type: "string" }, accountId: { type: "string" } }, required: ["action"] } },
   { name: "aura_routine_run", description: "Launch the next undone (or specific) Daily Routine Mini App and mark it done today", inputSchema: { type: "object", properties: { accountId: { type: "string" }, url: { type: "string" }, resetToday: { type: "boolean" } } } },
   { name: "aura_vault_export_csv", description: "Export multi-account Fleet Summary CSV (metadata only, zero secrets)", inputSchema: { type: "object", properties: {} } },
   { name: "aura_workspace_backup", description: "Export AI Workspace ZIP or run encrypted Workspace Cloud Backup/Restore", inputSchema: { type: "object", properties: { action: { type: "string" } }, required: ["action"] } }
@@ -122,6 +122,16 @@ async function sha256Hex(str) {
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
+const ALLOWED_AI_MODELS = new Set([
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "@cf/qwen/qwen2.5-coder-32b-instruct",
+  "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
+  "@cf/qwen/qwq-32b",
+  "@cf/mistralai/mistral-small-3.1-24b-instruct",
+  "@cf/google/gemma-3-12b-it",
+  "@cf/meta/llama-3.1-8b-instruct-fast"
+]);
+
 function isToolErrorText(out) {
   if (!out) return false;
   return out.startsWith("ERROR")
@@ -130,14 +140,19 @@ function isToolErrorText(out) {
     || out.startsWith("Unknown tool:")
     || out.startsWith("MCP_ERROR:")
     || out.startsWith("Tool '")
-    || out.startsWith("Timed out");
+    || out.startsWith("Timed out")
+    || out.startsWith("JS_ERROR:")
+    || out.startsWith("TIMEOUT:")
+    || out.startsWith("NOT_FOUND:")
+    || out.startsWith("Unsupported ")
+    || out.startsWith("Failed to ")
+    || out.startsWith("Workspace backup failed:");
 }
 
 async function getTokenHash(request) {
   const auth = request.headers.get("Authorization") || "";
-  const url = new URL(request.url);
   const bearerMatch = auth.match(/^Bearer\s+(.+)$/i);
-  const raw = bearerMatch ? bearerMatch[1].trim() : (url.searchParams.get("token") || "").trim();
+  const raw = bearerMatch ? bearerMatch[1].trim() : "";
   if (!raw || raw.length < 12) return null;
   return await sha256Hex("auragram_mcp_v1:" + raw);
 }
@@ -181,7 +196,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "30.0.0",
+        version: "31.0.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -242,16 +257,31 @@ export default {
       }
       try {
         const body = await request.json();
-        let model = String(body.model || "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+        const model = String(body.model || "@cf/meta/llama-3.3-70b-instruct-fp8-fast").trim();
+        if (!ALLOWED_AI_MODELS.has(model)) {
+          return jsonResp({ error: { message: "Model not allowed: " + model } }, 400);
+        }
         const messages = Array.isArray(body.messages) ? body.messages : [];
         const aiReq = {
-          messages: messages.map(m => ({
-            role: m.role === "tool" ? "user" : (m.role || "user"),
-            content: typeof m.content === "string"
-              ? m.content
-              : (Array.isArray(m.content) ? m.content.map(p => p.text || "").join("\n") : JSON.stringify(m.content || ""))
-          })),
-          max_tokens: Math.min(Number(body.max_tokens) || 2400, 4096)
+          messages: messages.map(m => {
+            const outMsg = { role: m.role || "user" };
+            if (typeof m.content === "string") {
+              outMsg.content = m.content;
+            } else if (Array.isArray(m.content)) {
+              const hasMedia = m.content.some(p => p && (p.type === "image_url" || p.image_url));
+              if (hasMedia) {
+                outMsg.content = m.content;
+              } else {
+                outMsg.content = m.content.map(p => (p && typeof p.text === "string" ? p.text : "")).join("\n");
+              }
+            } else {
+              outMsg.content = JSON.stringify(m.content || "");
+            }
+            if (Array.isArray(m.tool_calls)) outMsg.tool_calls = m.tool_calls;
+            if (m.tool_call_id !== undefined) outMsg.tool_call_id = m.tool_call_id;
+            return outMsg;
+          }),
+          max_tokens: Math.min(Math.max(Number(body.max_tokens) || 2400, 1), 4096)
         };
         if (Array.isArray(body.tools) && body.tools.length > 0) {
           aiReq.tools = body.tools;
@@ -288,7 +318,8 @@ export default {
                 const reasoningDelta = (d0 && typeof d0.reasoning_content === "string")
                   ? d0.reasoning_content
                   : (d0 && typeof d0.reasoning === "string" ? d0.reasoning : "");
-                if (delta || reasoningDelta) {
+                const finishReason = (c0 && c0.finish_reason) ? c0.finish_reason : null;
+                if (delta || reasoningDelta || finishReason) {
                   const outDelta = {};
                   if (delta) outDelta.content = delta;
                   if (reasoningDelta) outDelta.reasoning_content = reasoningDelta;
@@ -297,7 +328,7 @@ export default {
                     object: "chat.completion.chunk",
                     created,
                     model,
-                    choices: [{ index: 0, delta: outDelta, finish_reason: null }]
+                    choices: [{ index: 0, delta: outDelta, finish_reason: finishReason }]
                   };
                   controller.enqueue(encoder.encode("data: " + JSON.stringify(sseObj) + "\n\n"));
                 }
@@ -327,49 +358,59 @@ export default {
               headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", ...CORS }
             });
           }
-          // Non-stream fallback below if Workers AI returns an eager object
+          // Non-stream fallback: still emit SSE chunk when body.stream === true
           const res = cfStream;
           const m0 = res && res.choices && res.choices[0] && res.choices[0].message;
           const text = typeof res === "string"
             ? res
             : (res && res.response != null
-              ? String(res.response)
+              ? (typeof res.response === "string" ? res.response : JSON.stringify(res.response))
               : (m0 ? (m0.content || m0.reasoning_content || m0.reasoning || "") : ""));
-          return jsonResp({
+          const sseObj = {
             id: "cf-" + crypto.randomUUID().slice(0, 12),
-            object: "chat.completion",
+            object: "chat.completion.chunk",
             created: Math.floor(Date.now() / 1000),
             model,
-            choices: [{ index: 0, message: { role: "assistant", content: text || "" }, finish_reason: "stop" }]
+            choices: [{ index: 0, delta: { role: "assistant", content: text || "" }, finish_reason: "stop" }]
+          };
+          const sseBody = "data: " + JSON.stringify(sseObj) + "\n\ndata: [DONE]\n\n";
+          return new Response(sseBody, {
+            status: 200,
+            headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", ...CORS }
           });
         }
         const res = await env.AI.run(model, aiReq);
-        const m0 = res && res.choices && res.choices[0] && res.choices[0].message;
+        const c0 = res && res.choices && res.choices[0];
+        const m0 = c0 && c0.message;
         const text = typeof res === "string"
           ? res
           : (res && res.response != null
-            ? String(res.response)
+            ? (typeof res.response === "string" ? res.response : JSON.stringify(res.response))
             : (m0 ? (m0.content || m0.reasoning_content || m0.reasoning || "") : ""));
         const msg = { role: "assistant", content: text || "" };
         const rawToolCalls = (res && Array.isArray(res.tool_calls) && res.tool_calls.length > 0)
           ? res.tool_calls
           : (m0 && Array.isArray(m0.tool_calls) && m0.tool_calls.length > 0 ? m0.tool_calls : null);
         if (rawToolCalls) {
-          msg.tool_calls = rawToolCalls.map((tc, idx) => ({
-            id: tc.id || ("cf_call_" + idx),
-            type: "function",
-            function: {
-              name: tc.name || (tc.function && tc.function.name) || "",
-              arguments: typeof tc.arguments === "string" ? tc.arguments : JSON.stringify(tc.arguments || (tc.function && tc.function.arguments) || {})
-            }
-          }));
+          msg.tool_calls = rawToolCalls.map((tc, idx) => {
+            const rawArgs = tc.arguments !== undefined ? tc.arguments : (tc.function && tc.function.arguments);
+            return {
+              id: tc.id || ("cf_call_" + idx),
+              type: "function",
+              function: {
+                name: tc.name || (tc.function && tc.function.name) || "",
+                arguments: typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs || {})
+              }
+            };
+          });
         }
+        const finishReason = (c0 && c0.finish_reason) || (msg.tool_calls ? "tool_calls" : "stop");
         return jsonResp({
           id: "cf-" + crypto.randomUUID().slice(0, 12),
           object: "chat.completion",
           created: Math.floor(Date.now() / 1000),
           model,
-          choices: [{ index: 0, message: msg, finish_reason: msg.tool_calls ? "tool_calls" : "stop" }]
+          choices: [{ index: 0, message: msg, finish_reason: finishReason }]
         });
       } catch (err) {
         return jsonResp({ error: { message: "Cloudflare Workers AI error: " + String(err && err.message || err) } }, 500);
@@ -394,6 +435,8 @@ export default {
       if (now - lastPurgeMs > 60000) {
         lastPurgeMs = now;
         await env.DB.prepare(`DELETE FROM commands WHERE created_ms < ?`).bind(now - 300000).run();
+        await env.DB.prepare(`DELETE FROM heartbeats WHERE last_seen_ms < ?`).bind(now - 30 * 86400000).run();
+        await env.DB.prepare(`UPDATE commands SET status = 'done', result_text = 'Timed out waiting for AuraGram phone response (stale running task).', updated_ms = ? WHERE status = 'running' AND updated_ms < ?`).bind(now, now - 30000).run();
       }
 
       const rows = await env.DB.prepare(
@@ -425,6 +468,12 @@ export default {
       return jsonResp({ ok: true });
     }
 
+    // ---- Phone Explicit Offline Notification ----
+    if (path === "/phone/offline" && request.method === "POST") {
+      await env.DB.prepare(`DELETE FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).run();
+      return jsonResp({ ok: true, phoneOnline: false });
+    }
+
     // ---- Phone Status Check ----
     if (path === "/phone/status" && request.method === "GET") {
       const hb = await env.DB.prepare(`SELECT last_seen_ms, device_info FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).first();
@@ -447,99 +496,139 @@ export default {
       });
     }
     if (path === "/mcp" && request.method === "POST") {
-      const rpc = await request.json().catch(() => null);
-      if (!rpc || !rpc.method) {
+      let parsed;
+      try {
+        parsed = await request.json();
+      } catch (_) {
+        return jsonResp({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
+      }
+      if (Array.isArray(parsed)) {
+        if (parsed.length === 0) {
+          return jsonResp({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC batch" } }, 400);
+        }
+        const results = [];
+        for (const item of parsed.slice(0, 20)) {
+          const out = await handleSingleMcpRpc(item, env, tokenHash);
+          if (out !== null) results.push(out);
+        }
+        if (results.length === 0) {
+          return new Response(null, { status: 202, headers: CORS });
+        }
+        return jsonResp(results);
+      }
+      if (!parsed || typeof parsed !== "object") {
         return jsonResp({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC request" } }, 400);
       }
-      const id = rpc.id !== undefined ? rpc.id : null;
-      const method = rpc.method;
-
-      if (method === "initialize") {
-        return jsonResp({
-          jsonrpc: "2.0",
-          id,
-          result: {
-            protocolVersion: "2025-03-26",
-            capabilities: { tools: {} },
-            serverInfo: { name: "auragram-mcp", version: "30.0.0" }
-          }
-        });
-      }
-
-      if (method.startsWith("notifications/")) {
+      const singleOut = await handleSingleMcpRpc(parsed, env, tokenHash);
+      if (singleOut === null) {
         return new Response(null, { status: 202, headers: CORS });
       }
-
-      if (method === "ping") {
-        return jsonResp({ jsonrpc: "2.0", id, result: {} });
-      }
-
-      if (method === "tools/list") {
-        return jsonResp({ jsonrpc: "2.0", id, result: { tools: TOOLS } });
-      }
-
-      if (method === "tools/call") {
-        const params = rpc.params || {};
-        const toolName = String(params.name || "");
-        const argsObj = params.arguments || {};
-        if (!toolName) {
-          return jsonResp({ jsonrpc: "2.0", id, error: { code: -32602, message: "Missing tool name" } });
-        }
-
-        const hb = await env.DB.prepare(`SELECT last_seen_ms FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).first();
-        if (!hb || (Date.now() - hb.last_seen_ms) > 45000) {
-          return jsonResp({
-            jsonrpc: "2.0",
-            id,
-            result: {
-              isError: true,
-              content: [{ type: "text", text: "AuraGram phone is offline or Remote AI Control is turned OFF. Open AuraGram -> Remote AI Control and turn it ON." }]
-            }
-          });
-        }
-
-        const cmdId = crypto.randomUUID();
-        const t0 = Date.now();
-        await env.DB.prepare(
-          `INSERT INTO commands (id, token_hash, tool, args_json, status, created_ms, updated_ms) VALUES (?, ?, ?, ?, 'pending', ?, ?)`
-        ).bind(cmdId, tokenHash, toolName, JSON.stringify(argsObj), t0, t0).run();
-
-        let checks = 0;
-        while (Date.now() - t0 < 28000) {
-          await sleep(checks < 5 ? 300 : 700);
-          checks++;
-          const row = await env.DB.prepare(`SELECT status, result_text FROM commands WHERE id = ?`).bind(cmdId).first();
-          if (row && row.status === "done") {
-            await env.DB.prepare(`DELETE FROM commands WHERE id = ?`).bind(cmdId).run();
-            const outText = row.result_text || "(empty result)";
-            const resPayload = {
-              content: [{ type: "text", text: outText }]
-            };
-            if (isToolErrorText(outText)) {
-              resPayload.isError = true;
-            }
-            return jsonResp({
-              jsonrpc: "2.0",
-              id,
-              result: resPayload
-            });
-          }
-        }
-
-        await env.DB.prepare(`DELETE FROM commands WHERE id = ?`).bind(cmdId).run();
-        return jsonResp({
-          jsonrpc: "2.0",
-          id,
-          result: {
-            isError: true,
-            content: [{ type: "text", text: "Timed out waiting for AuraGram phone response (28s)." }]
-          }
-        });
-      }
-
-      return jsonResp({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found: " + method } });
+      return jsonResp(singleOut);
     }
 
     return jsonResp({ error: "Not found" }, 404);
   }
 };
+
+async function handleSingleMcpRpc(rpc, env, tokenHash) {
+  if (!rpc || typeof rpc !== "object" || Array.isArray(rpc)) {
+    return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC request" } };
+  }
+  // Client response -> HTTP 202 Accepted
+  if (rpc.method === undefined && Object.prototype.hasOwnProperty.call(rpc, "id")
+      && (rpc.result !== undefined || rpc.error !== undefined)) {
+    return null;
+  }
+  const hasId = Object.prototype.hasOwnProperty.call(rpc, "id");
+  const id = hasId ? rpc.id : null;
+  if (rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string" || !rpc.method) {
+    return { jsonrpc: "2.0", id, error: { code: -32600, message: "Invalid JSON-RPC request" } };
+  }
+  const method = rpc.method;
+  if (method.startsWith("notifications/") || !hasId) {
+    return null;
+  }
+  if (method === "initialize") {
+    return {
+      jsonrpc: "2.0",
+      id,
+      result: {
+        protocolVersion: "2025-03-26",
+        capabilities: { tools: {} },
+        serverInfo: { name: "auragram-mcp", version: "31.0.0" }
+      }
+    };
+  }
+  if (method === "ping") {
+    return { jsonrpc: "2.0", id, result: {} };
+  }
+  if (method === "tools/list") {
+    return { jsonrpc: "2.0", id, result: { tools: TOOLS } };
+  }
+  if (method === "tools/call") {
+    const params = (rpc.params && typeof rpc.params === "object" && !Array.isArray(rpc.params)) ? rpc.params : null;
+    if (!params || typeof params.name !== "string" || !params.name.trim()) {
+      return { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid params: missing tool name" } };
+    }
+    const toolName = params.name.trim();
+    if (params.arguments !== undefined && (typeof params.arguments !== "object" || params.arguments === null || Array.isArray(params.arguments))) {
+      return { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid params: arguments must be a JSON object" } };
+    }
+    const argsObj = params.arguments || {};
+
+    const hb = await env.DB.prepare(`SELECT last_seen_ms FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).first();
+    if (!hb || (Date.now() - hb.last_seen_ms) > 45000) {
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          isError: true,
+          content: [{ type: "text", text: "AuraGram phone is offline or Remote AI Control is turned OFF. Open AuraGram -> Remote AI Control and turn it ON." }]
+        }
+      };
+    }
+
+    const cmdId = crypto.randomUUID();
+    const t0 = Date.now();
+    await env.DB.prepare(
+      `INSERT INTO commands (id, token_hash, tool, args_json, status, created_ms, updated_ms) VALUES (?, ?, ?, ?, 'pending', ?, ?)`
+    ).bind(cmdId, tokenHash, toolName, JSON.stringify(argsObj), t0, t0).run();
+
+    const backoffMs = [300, 500, 800, 1200];
+    let checks = 0;
+    while (Date.now() - t0 < 28000) {
+      const waitMs = checks < backoffMs.length ? backoffMs[checks] : 1500;
+      await sleep(waitMs);
+      checks++;
+      const row = await env.DB.prepare(`SELECT status, result_text FROM commands WHERE id = ?`).bind(cmdId).first();
+      if (!row) break;
+      if (row.status === "done") {
+        await env.DB.prepare(`DELETE FROM commands WHERE id = ?`).bind(cmdId).run();
+        const outText = row.result_text || "(empty result)";
+        const resPayload = {
+          content: [{ type: "text", text: outText }]
+        };
+        if (isToolErrorText(outText)) {
+          resPayload.isError = true;
+        }
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: resPayload
+        };
+      }
+    }
+
+    await env.DB.prepare(`DELETE FROM commands WHERE id = ?`).bind(cmdId).run();
+    return {
+      jsonrpc: "2.0",
+      id,
+      result: {
+        isError: true,
+        content: [{ type: "text", text: "Timed out waiting for AuraGram phone response (28s)." }]
+      }
+    };
+  }
+
+  return { jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found: " + method } };
+}

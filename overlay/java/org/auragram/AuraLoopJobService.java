@@ -15,16 +15,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class AuraLoopJobService extends JobService {
 
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
-    private final AtomicBoolean activeCancel = new AtomicBoolean(false);
+    private volatile AtomicBoolean currentCancel = null;
 
     @Override
     public boolean onStartJob(JobParameters params) {
-        activeCancel.set(false);
+        final AtomicBoolean runCancel = new AtomicBoolean(false);
+        this.currentCancel = runCancel;
         final Context app = getApplicationContext();
         EXEC.execute(() -> {
             try {
                 AuraVaultManager.ensureUserConfigsLoaded();
-                AuraAiAgent.runDueLoopsSync(app, activeCancel);
+                AuraAiAgent.runDueLoopsSync(app, runCancel);
             } catch (Throwable ignore) {
             } finally {
                 try {
@@ -38,7 +39,8 @@ public class AuraLoopJobService extends JobService {
 
     @Override
     public boolean onStopJob(JobParameters params) {
-        activeCancel.set(true);
+        AtomicBoolean cur = currentCancel;
+        if (cur != null) cur.set(true);
         return true;
     }
 }

@@ -85,6 +85,9 @@ public final class AuraFirebaseCloud {
 
     private static SharedPreferences prefs(Context ctx) {
         Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        if (app == null) {
+            throw new IllegalStateException("Application context unavailable");
+        }
         return app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
@@ -438,6 +441,10 @@ public final class AuraFirebaseCloud {
     }
 
     public static String syncAllToCloudSync(Context ctx) throws Exception {
+        return syncAllToCloudSync(ctx, null);
+    }
+
+    public static String syncAllToCloudSync(Context ctx, AtomicBoolean cancelled) throws Exception {
         Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
         if (!isSignedIn(app)) {
             throw new Exception("Sign in to AuraGram Cloud first.");
@@ -458,6 +465,10 @@ public final class AuraFirebaseCloud {
             long nowMs = System.currentTimeMillis();
 
             for (AuraVaultManager.AccountRecord rec : accounts) {
+                if (cancelled != null && cancelled.get()) {
+                    throw new InterruptedException("Backup cancelled");
+                }
+                token = ensureFreshIdToken(app);
                 byte[] rawZip = packCompactSessionBytes(app, rec);
                 if (rawZip == null || rawZip.length == 0) continue;
                 EncryptedBlob enc = encryptAesGcm(rawZip, uid);
@@ -466,8 +477,9 @@ public final class AuraFirebaseCloud {
                     continue; // Respect 1 MB Firestore doc limit
                 }
 
+                String safeId = capStr(rec.id, 64);
                 JSONObject fields = new JSONObject();
-                fields.put("id", fsString(capStr(rec.id, 64)));
+                fields.put("id", fsString(safeId));
                 fields.put("label", fsString(capStr(rec.label != null ? rec.label : "", 128)));
                 fields.put("group", fsString(capStr(!TextUtils.isEmpty(rec.group) ? rec.group : AuraVaultManager.DEFAULT_GROUP, 64)));
                 fields.put("displayName", fsString(capStr(rec.displayName != null ? rec.displayName : "", 128)));
@@ -475,7 +487,7 @@ public final class AuraFirebaseCloud {
                 fields.put("phone", fsString(capStr(rec.phone != null ? rec.phone : "", 32)));
                 fields.put("userId", fsInt(rec.userId));
                 fields.put("pinned", fsBool(rec.pinned));
-                fields.put("colorIndex", fsInt(rec.colorIndex));
+                fields.put("colorIndex", fsInt(Math.max(0, Math.min(100, rec.colorIndex))));
                 fields.put("encryptedSession", fsString(enc.cipherB64));
                 fields.put("salt", fsString(enc.saltB64));
                 fields.put("iv", fsString(enc.ivB64));
@@ -486,8 +498,13 @@ public final class AuraFirebaseCloud {
                 doc.put("fields", fields);
 
                 String url = "https://firestore.googleapis.com/v1/projects/" + projectId
-                        + "/databases/(default)/documents/users/" + uid + "/vault_accounts/" + URLEncoder.encode(rec.id, "UTF-8");
+                        + "/databases/(default)/documents/users/" + uid + "/vault_accounts/" + URLEncoder.encode(safeId, "UTF-8");
                 HttpResult res = httpJson("PATCH", url, token, doc.toString());
+                if (res.code == 401) {
+                    prefs(app).edit().remove(KEY_ID_TOKEN).apply();
+                    token = ensureFreshIdToken(app);
+                    res = httpJson("PATCH", url, token, doc.toString());
+                }
                 if (res.code >= 200 && res.code < 300) {
                     synced++;
                     syncedIds.add(rec.id);
@@ -532,17 +549,23 @@ public final class AuraFirebaseCloud {
     public static void restoreAllFromCloud(Context ctx, CloudCallback cb) {
         final Context app = ctx.getApplicationContext();
         EXEC.execute(() -> {
+            if (!FULL_SYNC_IN_PROGRESS.compareAndSet(false, true)) {
+                post(cb, false, "Cloud sync/restore already in progress.");
+                return;
+            }
             try {
                 String token = ensureFreshIdToken(app);
                 String uid = getSignedInUid(app);
                 String projectId = getFirebaseProjectId(app);
 
-                List<AuraVaultManager.AccountRecord> local = AuraVaultManager.loadAccounts(app);
+                List<AuraVaultManager.AccountRecord> initialLocal = AuraVaultManager.loadAccounts(app);
+                List<AuraVaultManager.AccountRecord> newlyRestored = new ArrayList<>();
                 int restored = 0;
                 int totalCloudDocs = 0;
                 String pageToken = null;
 
                 do {
+                    token = ensureFreshIdToken(app);
                     String url = "https://firestore.googleapis.com/v1/projects/" + projectId
                             + "/databases/(default)/documents/users/" + uid + "/vault_accounts?pageSize=200"
                             + (!TextUtils.isEmpty(pageToken) ? "&pageToken=" + URLEncoder.encode(pageToken, "UTF-8") : "");
@@ -572,10 +595,18 @@ public final class AuraFirebaseCloud {
                             long cloudUid = readFsLong(fields, "userId");
 
                             boolean exists = false;
-                            for (AuraVaultManager.AccountRecord existing : local) {
+                            for (AuraVaultManager.AccountRecord existing : initialLocal) {
                                 if (id.equals(existing.id) || (cloudUid > 0 && cloudUid == existing.userId)) {
                                     exists = true;
                                     break;
+                                }
+                            }
+                            if (!exists) {
+                                for (AuraVaultManager.AccountRecord existing : newlyRestored) {
+                                    if (id.equals(existing.id) || (cloudUid > 0 && cloudUid == existing.userId)) {
+                                        exists = true;
+                                        break;
+                                    }
                                 }
                             }
                             if (exists) continue;
@@ -599,7 +630,7 @@ public final class AuraFirebaseCloud {
                                 rec.lastUsedMs = System.currentTimeMillis();
                                 rec.createdMs = System.currentTimeMillis();
                                 rec.cloudSyncedMs = System.currentTimeMillis();
-                                local.add(rec);
+                                newlyRestored.add(rec);
                                 restored++;
                             } catch (Throwable docErr) {
                                 FileLog.e(docErr);
@@ -608,8 +639,21 @@ public final class AuraFirebaseCloud {
                     }
                 } while (!TextUtils.isEmpty(pageToken));
 
-                if (restored > 0) {
-                    AuraVaultManager.saveAccounts(app, local);
+                if (!newlyRestored.isEmpty()) {
+                    synchronized (AuraVaultManager.class) {
+                        List<AuraVaultManager.AccountRecord> latest = AuraVaultManager.loadAccounts(app);
+                        for (AuraVaultManager.AccountRecord nr : newlyRestored) {
+                            boolean existsNow = false;
+                            for (AuraVaultManager.AccountRecord cur : latest) {
+                                if (nr.id.equals(cur.id) || (nr.userId > 0 && nr.userId == cur.userId)) {
+                                    existsNow = true;
+                                    break;
+                                }
+                            }
+                            if (!existsNow) latest.add(nr);
+                        }
+                        AuraVaultManager.saveAccounts(app, latest);
+                    }
                 }
 
                 restoreSettingsInternal(app, token, uid, projectId);
@@ -625,6 +669,8 @@ public final class AuraFirebaseCloud {
             } catch (Throwable e) {
                 FileLog.e(e);
                 post(cb, false, "Cloud restore failed: " + e.getMessage());
+            } finally {
+                FULL_SYNC_IN_PROGRESS.set(false);
             }
         });
     }
@@ -738,9 +784,10 @@ public final class AuraFirebaseCloud {
         }
         bundle.put("skills", skillsObj);
 
-        byte[] plain = bundle.toString().getBytes(StandardCharsets.UTF_8);
+        byte[] plain = gzipBytes(bundle.toString().getBytes(StandardCharsets.UTF_8));
         EncryptedBlob enc = encryptAesGcm(plain, uid + "_aura_ai");
         JSONObject envelope = new JSONObject();
+        envelope.put("gz", true);
         envelope.put("c", enc.cipherB64);
         envelope.put("s", enc.saltB64);
         envelope.put("i", enc.ivB64);
@@ -782,6 +829,9 @@ public final class AuraFirebaseCloud {
 
         JSONObject envelope = new JSONObject(payloadStr);
         byte[] plain = decryptAesGcm(envelope.getString("c"), envelope.getString("s"), envelope.getString("i"), uid + "_aura_ai");
+        if (envelope.optBoolean("gz", false)) {
+            plain = gunzipBytes(plain);
+        }
         JSONObject bundle = new JSONObject(new String(plain, StandardCharsets.UTF_8));
 
         // 1. Restore API Keys
@@ -821,6 +871,7 @@ public final class AuraFirebaseCloud {
             List<AuraAiWorkspace.LoopTask> loops = new ArrayList<>();
             for (int i = 0; i < loopArr.length(); i++) loops.add(AuraAiWorkspace.LoopTask.fromJson(loopArr.getJSONObject(i)));
             AuraAiWorkspace.saveLoops(app, loops);
+            AuraAiWorkspace.syncLoopSchedule(app);
         }
         if (bundle.has("remoteBridgeUrl")) {
             AuraAiWorkspace.setRemoteBridge(app, bundle.optString("remoteBridgeUrl", ""), bundle.optString("remoteBridgeToken", ""));
@@ -911,6 +962,18 @@ public final class AuraFirebaseCloud {
             throw new Exception("Encrypted workspace exceeds 600 KB cloud limit (" + enc.cipherB64.length() + " chars)");
         }
 
+        long prevGen = 0L;
+        int prevChunks = 0;
+        try {
+            String prevPayload = readSettingsDocPayload(projectId, uid, token, "aura_workspace");
+            if (!TextUtils.isEmpty(prevPayload)) {
+                JSONObject prevMan = new JSONObject(prevPayload);
+                prevGen = prevMan.optLong("gen", 0L);
+                prevChunks = prevMan.optInt("chunks", 0);
+            }
+        } catch (Throwable ignore) {
+        }
+
         final int chunkSize = 58_000;
         JSONObject manifest = new JSONObject();
         manifest.put("v", 2);
@@ -934,6 +997,17 @@ public final class AuraFirebaseCloud {
             }
         }
         patchSettingsDoc(projectId, uid, token, "aura_workspace", manifest.toString(), now, 2);
+        if (prevGen > 0 && prevChunks > 1 && prevGen != now) {
+            for (int idx = 0; idx < prevChunks; idx++) {
+                try {
+                    String delUrl = "https://firestore.googleapis.com/v1/projects/" + projectId
+                            + "/databases/(default)/documents/users/" + uid + "/settings/"
+                            + URLEncoder.encode("aura_workspace_g" + prevGen + "_c" + idx, "UTF-8");
+                    httpJson("DELETE", delUrl, token, null);
+                } catch (Throwable ignore) {
+                }
+            }
+        }
         return "Synced " + fileCount + " workspace file(s) (" + AuraCacheManager.formatBytes(gz.length) + " compressed) to Cloud";
     }
 
@@ -1083,7 +1157,7 @@ public final class AuraFirebaseCloud {
         payload.put("preferIpv6", AuraConfig.preferIpv6);
         payload.put("nameOrder", AuraConfig.nameOrder);
         payload.put("disableHeavyAnimations", AuraConfig.disableHeavyAnimations);
-        payload.put("chatSpamKeywords", AuraConfig.chatSpamKeywords != null ? AuraConfig.chatSpamKeywords : "");
+        payload.put("chatSpamKeywords", capStr(AuraConfig.chatSpamKeywords != null ? AuraConfig.chatSpamKeywords : "", 16384));
         payload.put("disableAutoContactSync", AuraConfig.disableAutoContactSync);
         payload.put("forceLightTheme", AuraConfig.forceLightTheme);
         payload.put("freeTranslation", AuraConfig.freeTranslation);

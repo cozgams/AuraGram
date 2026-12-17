@@ -310,8 +310,12 @@ public final class AuraAiAgent {
     }
 
     public static List<UiMessage> loadMessages(Context ctx, String sessionId) {
+        return loadMessages(ctx, AuraAiWorkspace.getActiveWorkspace(ctx), sessionId);
+    }
+
+    public static List<UiMessage> loadMessages(Context ctx, String workspace, String sessionId) {
         List<UiMessage> list = new ArrayList<>();
-        String ws = AuraAiWorkspace.getActiveWorkspace(ctx);
+        String ws = AuraAiWorkspace.sanitizeWorkspaceName(workspace);
         File f = new File(AuraAiWorkspace.getWorkspaceSessionsDir(ctx, ws), sessionId + ".json");
         if (!f.exists()) return list;
         try {
@@ -325,8 +329,12 @@ public final class AuraAiAgent {
     }
 
     public static void saveMessages(Context ctx, String sessionId, List<UiMessage> list) {
+        saveMessages(ctx, AuraAiWorkspace.getActiveWorkspace(ctx), sessionId, list);
+    }
+
+    public static void saveMessages(Context ctx, String workspace, String sessionId, List<UiMessage> list) {
         try {
-            String ws = AuraAiWorkspace.getActiveWorkspace(ctx);
+            String ws = AuraAiWorkspace.sanitizeWorkspaceName(workspace);
             File f = new File(AuraAiWorkspace.getWorkspaceSessionsDir(ctx, ws), sessionId + ".json");
             JSONArray arr = new JSONArray();
             int start = Math.max(0, list.size() - 60);
@@ -730,8 +738,15 @@ public final class AuraAiAgent {
                 if (TextUtils.isEmpty(reply.text) && !cancelled.get() && toolCount > 0) {
                     postStatus(cb, "Summarizing tool results...");
                     List<AuraAiKeyRouter.ChatMsg> finalConvo = new ArrayList<>(convo);
-                    finalConvo.add(new AuraAiKeyRouter.ChatMsg("user",
-                            "Max steps reached. Summarize the final results and state clearly what succeeded or failed based ONLY on the tool results above. Do NOT output <tool_call>."));
+                    String summaryInstr = "Max steps reached. Summarize the final results and state clearly what succeeded or failed based ONLY on the tool results above. Do NOT output <tool_call>.";
+                    if (!finalConvo.isEmpty() && "user".equals(finalConvo.get(finalConvo.size() - 1).role)) {
+                        int lastIdx = finalConvo.size() - 1;
+                        AuraAiKeyRouter.ChatMsg prevUser = finalConvo.get(lastIdx);
+                        finalConvo.set(lastIdx, new AuraAiKeyRouter.ChatMsg("user",
+                                (prevUser.text != null ? prevUser.text : "") + "\n\n" + summaryInstr));
+                    } else {
+                        finalConvo.add(new AuraAiKeyRouter.ChatMsg("user", summaryInstr));
+                    }
                     AuraAiKeyRouter.CompletionResult finRes = AuraAiKeyRouter.complete(ctx, finalConvo, preferredTier, false, null, cancelled);
                     if (finRes.ok && !TextUtils.isEmpty(finRes.text)) {
                         reply.text = stripToolTags(finRes.text);
@@ -1005,6 +1020,7 @@ public final class AuraAiAgent {
 
     private static boolean isApprovalRequiredTool(String name) {
         return "tg_send_message".equals(name)
+                || "tg_edit_message".equals(name)
                 || "tg_delete_message".equals(name)
                 || "tg_forward_message".equals(name)
                 || "tg_join_chat".equals(name)
@@ -1012,13 +1028,26 @@ public final class AuraAiAgent {
                 || "tg_click_button".equals(name)
                 || "file_delete".equals(name)
                 || "tg_mark_all_read".equals(name)
-                || "aura_cloud_restore".equals(name);
+                || "aura_cloud_restore".equals(name)
+                || "shell_exec".equals(name)
+                || "tg_webapp_eval_js".equals(name)
+                || "tg_webapp_interact".equals(name)
+                || "aura_vault_switch".equals(name)
+                || "aura_vault_next".equals(name)
+                || "aura_vault_next_undone".equals(name)
+                || "aura_vault_prepare_new_slot".equals(name)
+                || "tg_login_send_code".equals(name)
+                || "tg_login_verify_code".equals(name)
+                || "tg_login_2fa_password".equals(name);
     }
 
     private static String describePendingAction(String name, JSONObject args) {
         String target = !TextUtils.isEmpty(optStr(args, "username", "")) ? ("@" + optStr(args, "username", "")) : ("ID " + args.optLong("dialogId"));
         if ("tg_send_message".equals(name)) {
             return "Send Telegram message to " + target + ":\n\"" + optStr(args, "text", "") + "\"";
+        }
+        if ("tg_edit_message".equals(name)) {
+            return "Edit Telegram message #" + args.optInt("messageId", args.optInt("msgId")) + " in " + target;
         }
         if ("tg_delete_message".equals(name)) {
             return "Delete Telegram message #" + args.optInt("messageId", args.optInt("msgId")) + " in " + target;
@@ -1043,6 +1072,33 @@ public final class AuraAiAgent {
         }
         if ("aura_cloud_restore".equals(name)) {
             return "Restore settings & vault metadata from AuraGram Cloud";
+        }
+        if ("shell_exec".equals(name)) {
+            return "Execute shell command:\n" + optStr(args, "cmd", "");
+        }
+        if ("tg_webapp_eval_js".equals(name)) {
+            return "Execute JS inside active Mini App WebView";
+        }
+        if ("tg_webapp_interact".equals(name)) {
+            return "Interact with active Mini App (" + optStr(args, "action", "click") + ")";
+        }
+        if ("aura_vault_switch".equals(name)) {
+            return "Switch active account to Vault ID " + optStr(args, "accountId", "");
+        }
+        if ("aura_vault_next".equals(name) || "aura_vault_next_undone".equals(name)) {
+            return "Switch to next Vault account";
+        }
+        if ("aura_vault_prepare_new_slot".equals(name)) {
+            return "Park active slot to Vault and prepare new login slot";
+        }
+        if ("tg_login_send_code".equals(name)) {
+            return "Send Telegram login code to " + optStr(args, "phoneNumber", "");
+        }
+        if ("tg_login_verify_code".equals(name)) {
+            return "Verify Telegram login code on slot " + args.optInt("slot", -1);
+        }
+        if ("tg_login_2fa_password".equals(name)) {
+            return "Submit 2FA cloud password for Telegram login on slot " + args.optInt("slot", -1);
         }
         return "Run " + name + " " + args.toString();
     }
@@ -1126,7 +1182,7 @@ public final class AuraAiAgent {
                             optStr(args, "selector", ""),
                             optStr(args, "text", ""),
                             optStr(args, "value", ""),
-                            args.optInt("waitMs", 600)), "", "");
+                            args.optInt("waitMs", 0)), "", "");
                 case "tg_webapp_eval_js":
                     return new ToolOutcome(AuraWebAppHelper.evalActiveWebViewJs(optStr(args, "script", "")), "", "");
                 case "aura_app_context":
@@ -1140,11 +1196,11 @@ public final class AuraAiAgent {
                     return new ToolOutcome(tr.finalAnswer + (TextUtils.isEmpty(tr.teamTrace) ? "" : ("\n\n[Team Trace]\n" + tr.teamTrace)), "", tr.previewRelPath);
                 }
                 case "aura_vault_next":
-                    return new ToolOutcome(toolVaultNext(ctx, args.optString("group", "")), "", "");
+                    return new ToolOutcome(toolVaultNext(ctx, optStr(args, "group", "")), "", "");
                 case "knowledge_search":
-                    return new ToolOutcome(AuraAppKnowledge.searchKnowledge(ctx, args.optString("query", "")), "", "");
+                    return new ToolOutcome(AuraAppKnowledge.searchKnowledge(ctx, optStr(args, "query", "")), "", "");
                 case "image_generate": {
-                    String imgRes = AuraAiKeyRouter.generateCloudflareImage(ctx, args.optString("prompt", ""));
+                    String imgRes = AuraAiKeyRouter.generateCloudflareImage(ctx, optStr(args, "prompt", ""));
                     if (imgRes.startsWith("ERROR:")) {
                         return new ToolOutcome(imgRes, "", "");
                     }
@@ -1154,7 +1210,7 @@ public final class AuraAiAgent {
                     return new ToolOutcome("Generated free image via Cloudflare Flux 1 Schnell -> " + imgRes, "", previewHtml);
                 }
                 case "workspace_switch": {
-                    String n = args.optString("name", AuraAiWorkspace.DEFAULT_WORKSPACE);
+                    String n = optStr(args, "name", AuraAiWorkspace.DEFAULT_WORKSPACE);
                     AuraAiWorkspace.setActiveWorkspace(ctx, n);
                     return new ToolOutcome("Switched active project workspace to: " + AuraAiWorkspace.getActiveWorkspace(ctx), "", "");
                 }
@@ -1163,13 +1219,13 @@ public final class AuraAiAgent {
                 case "aura_set_setting":
                     return new ToolOutcome(toolSetSetting(ctx, optStr(args, "key", ""), args.opt("value")), "", "");
                 case "aura_vault_list":
-                    return new ToolOutcome(toolVaultList(ctx, args.optString("group", args.optString("tag", ""))), "", "");
+                    return new ToolOutcome(toolVaultList(ctx, optStr(args, "group", optStr(args, "tag", ""))), "", "");
                 case "aura_vault_switch":
-                    return new ToolOutcome(toolVaultSwitch(ctx, args.optString("accountId", ""), args.optInt("targetSlot", -1)), "", "");
+                    return new ToolOutcome(toolVaultSwitch(ctx, optStr(args, "accountId", ""), args.optInt("targetSlot", -1)), "", "");
                 case "aura_vault_prepare_new_slot":
-                    return new ToolOutcome(AuraRemoteLogin.prepareNewSlot(ctx, args.optString("label", ""), args.optString("group", AuraVaultManager.DEFAULT_GROUP), args.optInt("targetSlot", -1)), "", "");
+                    return new ToolOutcome(AuraRemoteLogin.prepareNewSlot(ctx, optStr(args, "label", ""), optStr(args, "group", AuraVaultManager.DEFAULT_GROUP), args.optInt("targetSlot", -1)), "", "");
                 case "aura_vault_note":
-                    return new ToolOutcome(toolVaultNote(ctx, args.optString("accountId", ""), args.has("note") ? args.optString("note", "") : null, args.optString("group", args.optString("tag", ""))), "", "");
+                    return new ToolOutcome(toolVaultNote(ctx, optStr(args, "accountId", ""), (args.has("note") && !args.isNull("note")) ? optStr(args, "note", "") : null, optStr(args, "group", optStr(args, "tag", ""))), "", "");
                 case "aura_vault_health":
                     return new ToolOutcome(AuraVaultMonitor.buildHealthReport(ctx), "", "");
                 case "aura_vault_mark_done":
@@ -1190,11 +1246,11 @@ public final class AuraAiAgent {
                 case "aura_cloud_restore":
                     return new ToolOutcome(toolCloudSync(ctx, true), "", "");
                 case "shell_exec":
-                    return new ToolOutcome(AuraAiWorkspace.execShell(ctx, args.optString("cmd", ""), args.optBoolean("remote", false), cancelled), "", "");
+                    return new ToolOutcome(AuraAiWorkspace.execShell(ctx, optStr(args, "cmd", ""), args.optBoolean("remote", false), cancelled), "", "");
                 case "file_list":
-                    return new ToolOutcome(AuraAiWorkspace.listFiles(ctx, args.optString("path", "")), "", "");
+                    return new ToolOutcome(AuraAiWorkspace.listFiles(ctx, optStr(args, "path", "")), "", "");
                 case "file_read":
-                    return new ToolOutcome(AuraAiWorkspace.readFile(ctx, args.optString("path", "")), "", "");
+                    return new ToolOutcome(AuraAiWorkspace.readFile(ctx, optStr(args, "path", "")), "", "");
                 case "file_write": {
                     String p = optStr(args, "path", "");
                     AuraAiWorkspace.EditResult r = AuraAiWorkspace.writeFile(ctx, p, optStr(args, "content", ""));
@@ -1290,32 +1346,24 @@ public final class AuraAiAgent {
                     return new ToolOutcome("Created automation " + t.id + " (every " + t.intervalMinutes + " min, workspace=" + t.workspace + ").", "", "");
                 }
                 case "loop_run":
-                    return new ToolOutcome(toolRunLoopNow(ctx, args.optString("id", "")), "", "");
+                    return new ToolOutcome(toolRunLoopNow(ctx, optStr(args, "id", "")), "", "");
                 case "loop_delete": {
-                    String id = args.optString("id", "").trim();
-                    List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
-                    int removed = 0;
-                    for (int i = loops.size() - 1; i >= 0; i--) {
-                        if (id.equalsIgnoreCase(loops.get(i).id)) {
-                            loops.remove(i);
-                            removed++;
-                        }
-                    }
-                    AuraAiWorkspace.saveLoops(ctx, loops);
-                    return new ToolOutcome(removed > 0 ? ("Removed automation " + id) : ("ERROR: Automation not found: " + id), "", "");
+                    String id = optStr(args, "id", "").trim();
+                    boolean removed = AuraAiWorkspace.deleteLoop(ctx, id);
+                    return new ToolOutcome(removed ? ("Removed automation " + id) : ("ERROR: Automation not found: " + id), "", "");
                 }
                 case "mcp_call": {
                     JSONObject ma = args.optJSONObject("args");
                     if (ma == null) ma = args.optJSONObject("arguments");
-                    return new ToolOutcome(AuraMcpClient.callToolSync(ctx, args.optString("server", ""), args.optString("tool", ""), ma), "", "");
+                    return new ToolOutcome(AuraMcpClient.callToolSync(ctx, optStr(args, "server", ""), optStr(args, "tool", ""), ma), "", "");
                 }
                 case "plugin_call": {
                     JSONObject pa = args.optJSONObject("args");
                     if (pa == null) pa = args.optJSONObject("arguments");
                     if (pa == null && args.has("input")) {
-                        pa = new JSONObject().put("query", args.optString("input", ""));
+                        pa = new JSONObject().put("query", optStr(args, "input", ""));
                     }
-                    return new ToolOutcome(AuraAiWorkspace.runCustomPlugin(ctx, args.optString("name", ""), pa), "", "");
+                    return new ToolOutcome(AuraAiWorkspace.runCustomPlugin(ctx, optStr(args, "name", ""), pa), "", "");
                 }
                 case "aura_routine_list":
                     return new ToolOutcome(toolRoutineList(ctx, optStr(args, "accountId", "")), "", "");
@@ -1436,10 +1484,63 @@ public final class AuraAiAgent {
         return respRef.get();
     }
 
+    private static boolean runOnMainSync(Runnable r, long timeoutSec) {
+        if (r == null) return true;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            r.run();
+            return true;
+        }
+        CountDownLatch latch = new CountDownLatch(1);
+        MAIN.post(() -> {
+            try {
+                r.run();
+            } finally {
+                latch.countDown();
+            }
+        });
+        try {
+            return latch.await(Math.max(1L, timeoutSec), TimeUnit.SECONDS);
+        } catch (InterruptedException ie) {
+            return false;
+        }
+    }
+
+    private static ArrayList<TLRPC.Dialog> snapshotDialogsSafe(MessagesController mc, int folder) {
+        if (mc == null) return new ArrayList<>();
+        final ArrayList<TLRPC.Dialog>[] ref = new ArrayList[]{new ArrayList<>()};
+        runOnMainSync(() -> {
+            try {
+                ArrayList<TLRPC.Dialog> raw = mc.getDialogs(folder);
+                if (raw != null) ref[0] = new ArrayList<>(raw);
+            } catch (Throwable ignore) {
+            }
+        }, 2L);
+        return ref[0];
+    }
+
+    private static ArrayList<MessageObject> snapshotDialogMessagesSafe(MessagesController mc, long did) {
+        if (mc == null) return new ArrayList<>();
+        final ArrayList<MessageObject>[] ref = new ArrayList[]{new ArrayList<>()};
+        runOnMainSync(() -> {
+            try {
+                ArrayList<MessageObject> raw = mc.dialogMessage.get(did);
+                if (raw != null) ref[0] = new ArrayList<>(raw);
+            } catch (Throwable ignore) {
+            }
+        }, 2L);
+        return ref[0];
+    }
+
     private static String sendRpcSync(int account, TLObject req, String okMessage) {
         String[] err = new String[1];
         TLObject res = sendRpcRawSync(account, req, 12, err);
         if (!TextUtils.isEmpty(err[0])) return err[0];
+        if (res instanceof TLRPC.Updates) {
+            try {
+                MessagesController.getInstance(account).processUpdates((TLRPC.Updates) res, false);
+            } catch (Throwable ignore) {
+            }
+        }
         return res != null ? okMessage : "TELEGRAM_ERROR: Empty response.";
     }
 
@@ -1482,7 +1583,7 @@ public final class AuraAiAgent {
         }
         MessagesController mc = MessagesController.getInstance(account);
         for (int folder = 0; folder <= 1; folder++) {
-            for (TLRPC.Dialog d : new ArrayList<>(mc.getDialogs(folder))) {
+            for (TLRPC.Dialog d : snapshotDialogsSafe(mc, folder)) {
                 if (d.id > 0) {
                     TLRPC.User u = mc.getUser(d.id);
                     if (u != null && u.username != null && u.username.equalsIgnoreCase(clean)) return d.id;
@@ -1546,7 +1647,7 @@ public final class AuraAiAgent {
     }
 
     private static MessageObject firstMessage(MessagesController mc, long did) {
-        ArrayList<MessageObject> arr = mc.dialogMessage.get(did);
+        ArrayList<MessageObject> arr = snapshotDialogMessagesSafe(mc, did);
         return (arr != null && !arr.isEmpty()) ? arr.get(0) : null;
     }
 
@@ -1556,7 +1657,7 @@ public final class AuraAiAgent {
         StringBuilder sb = new StringBuilder();
         int count = 0;
         for (int folder = 0; folder <= 1; folder++) {
-            ArrayList<TLRPC.Dialog> dialogs = new ArrayList<>(mc.getDialogs(folder));
+            ArrayList<TLRPC.Dialog> dialogs = snapshotDialogsSafe(mc, folder);
             for (TLRPC.Dialog d : dialogs) {
                 if (isProtectedDialog(ctx, d.id)) continue;
                 int unread = mc.getDialogUnreadCount(d);
@@ -1722,7 +1823,7 @@ public final class AuraAiAgent {
         }
 
         // 2. Fallback to RAM dialog cache
-        ArrayList<MessageObject> arr = mc.dialogMessage.get(dialogId);
+        ArrayList<MessageObject> arr = snapshotDialogMessagesSafe(mc, dialogId);
         if (arr != null && !arr.isEmpty()) {
             StringBuilder sb = new StringBuilder("Recent messages in " + name + " [dialogId=" + dialogId + "]:\n");
             int cap = Math.min(arr.size(), max);
@@ -1787,7 +1888,7 @@ public final class AuraAiAgent {
         if (!remoteOnly) {
             if (targetDid == 0) {
                 for (int folder = 0; folder <= 1; folder++) {
-                    for (TLRPC.Dialog d : new ArrayList<>(mc.getDialogs(folder))) {
+                    for (TLRPC.Dialog d : snapshotDialogsSafe(mc, folder)) {
                         if (isProtectedDialog(ctx, d.id)) continue;
                         String name = resolveDialogName(mc, d.id);
                         MessageObject last = firstMessage(mc, d.id);
@@ -1861,6 +1962,7 @@ public final class AuraAiAgent {
                 s.peer = peer;
                 s.q = query.trim();
                 s.filter = new TLRPC.TL_inputMessagesFilterEmpty();
+                s.saved_reaction = null;
                 s.limit = cap;
                 req = s;
             } else {
@@ -1919,22 +2021,15 @@ public final class AuraAiAgent {
         }
 
         AtomicReference<String> errRef = new AtomicReference<>("");
-        CountDownLatch latch = new CountDownLatch(1);
-        MAIN.post(() -> {
+        boolean completed = runOnMainSync(() -> {
             try {
                 SendMessagesHelper.getInstance(account).sendMessage(SendMessagesHelper.SendMessageParams.of(text, dialogId));
             } catch (Throwable e) {
                 errRef.set(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
-            } finally {
-                latch.countDown();
             }
-        });
-        try {
-            if (!latch.await(4, TimeUnit.SECONDS)) {
-                return "Timed out waiting to send message.";
-            }
-        } catch (InterruptedException ie) {
-            return "Interrupted while sending message.";
+        }, 4L);
+        if (!completed) {
+            return "Timed out waiting to send message.";
         }
         if (!TextUtils.isEmpty(errRef.get())) {
             return "ERROR sending message: " + errRef.get();
@@ -2077,12 +2172,23 @@ public final class AuraAiAgent {
             if (!matchQ.isEmpty()) {
                 for (TL_keyboard.KeyboardButtonRow rObj : km.rows) {
                     for (TL_keyboard.KeyboardButton b : rObj.buttons) {
-                        if (b.text != null && b.text.toLowerCase(Locale.US).contains(matchQ)) { chosen = b; break; }
+                        if (b.text != null && b.text.trim().toLowerCase(Locale.US).equals(matchQ)) { chosen = b; break; }
                     }
                     if (chosen != null) break;
                 }
-            } else if (row >= 0 && row < km.rows.size() && col >= 0 && col < km.rows.get(row).buttons.size()) {
-                chosen = km.rows.get(row).buttons.get(col);
+                if (chosen == null) {
+                    for (TL_keyboard.KeyboardButtonRow rObj : km.rows) {
+                        for (TL_keyboard.KeyboardButton b : rObj.buttons) {
+                            if (b.text != null && b.text.toLowerCase(Locale.US).contains(matchQ)) { chosen = b; break; }
+                        }
+                        if (chosen != null) break;
+                    }
+                }
+            } else if (row >= 0 && row < km.rows.size()) {
+                int targetCol = Math.max(0, col);
+                if (targetCol < km.rows.get(row).buttons.size()) {
+                    chosen = km.rows.get(row).buttons.get(targetCol);
+                }
             }
             if (chosen == null) return "ERROR: Matching reply button not found.";
             if (chosen.type instanceof TL_keyboard.TL_buttonTypeSimpleWebView) {
@@ -2115,11 +2221,13 @@ public final class AuraAiAgent {
         long dialogId = resolveDialogOrUsername(account, rawDialogId, username, err);
         if (dialogId == 0 || msgId <= 0) return "ERROR: Missing dialogId/username or messageId.";
         if (isProtectedDialog(ctx, dialogId)) return "Blocked by Secret/Login-Code protection in AI Settings.";
-        resolveInputPeerSync(account, dialogId);
+        TLRPC.InputPeer peer = resolveInputPeerSync(account, dialogId);
+        if (peer == null) return "ERROR: Could not resolve peer for dialog " + dialogId;
         MessagesController mc = MessagesController.getInstance(account);
         if (dialogId < 0) {
             TLRPC.Chat chat = mc.getChat(-dialogId);
-            if (chat != null && ChatObject.isChannel(chat)) {
+            if (chat == null) return "ERROR: Could not resolve chat/channel for dialog " + dialogId;
+            if (ChatObject.isChannel(chat)) {
                 TLRPC.TL_channels_deleteMessages req = new TLRPC.TL_channels_deleteMessages();
                 req.channel = mc.getInputChannel(-dialogId);
                 req.id.add(msgId);
@@ -2197,10 +2305,14 @@ public final class AuraAiAgent {
             inviteHash = s.substring(1);
         }
         if (!inviteHash.isEmpty()) {
+            int hash = inviteHash.indexOf('#');
+            if (hash >= 0) inviteHash = inviteHash.substring(0, hash);
             int q = inviteHash.indexOf('?');
             if (q >= 0) inviteHash = inviteHash.substring(0, q);
+            inviteHash = inviteHash.replaceAll("/+$", "").trim();
+            if (inviteHash.isEmpty()) return "ERROR: Invalid invite link.";
             TLRPC.TL_messages_importChatInvite req = new TLRPC.TL_messages_importChatInvite();
-            req.hash = inviteHash.trim();
+            req.hash = inviteHash;
             return sendRpcSync(account, req, "Joined invite chat/group (" + req.hash + ").");
         }
         String[] err = new String[1];
@@ -2220,10 +2332,12 @@ public final class AuraAiAgent {
         long dialogId = resolveDialogOrUsername(account, rawDialogId, username, err);
         if (dialogId == 0) return !TextUtils.isEmpty(err[0]) ? err[0] : "ERROR: Provide dialogId or username.";
         if (dialogId > 0) return "ERROR: Dialog " + dialogId + " is a private user chat, not a group or channel.";
-        resolveInputPeerSync(account, dialogId);
+        TLRPC.InputPeer peer = resolveInputPeerSync(account, dialogId);
+        if (peer == null) return "ERROR: Could not resolve peer for dialog " + dialogId;
         MessagesController mc = MessagesController.getInstance(account);
         TLRPC.Chat chat = mc.getChat(-dialogId);
-        if (chat != null && ChatObject.isChannel(chat)) {
+        if (chat == null) return "ERROR: Could not resolve group or channel for dialog " + dialogId;
+        if (ChatObject.isChannel(chat)) {
             TLRPC.TL_channels_leaveChannel req = new TLRPC.TL_channels_leaveChannel();
             req.channel = mc.getInputChannel(-dialogId);
             return sendRpcSync(account, req, "Left channel/supergroup " + dialogId + ".");
@@ -2301,9 +2415,15 @@ public final class AuraAiAgent {
             rpcOut = sendRpcSync(account, req, "Marked dialog " + dialogId + " read.");
         }
         final int topId = Math.max(0, readUpTo);
-        MAIN.post(() -> {
-            try { mc.markDialogAsRead(dialogId, topId, topId, 0, false, 0, 0, true, 0); } catch (Throwable ignore) {}
-        });
+        runOnMainSync(() -> {
+            AuraConfig.bypassGhostReadOnce = true;
+            try {
+                mc.markDialogAsRead(dialogId, topId, topId, 0, false, 0, 0, true, 0);
+            } catch (Throwable ignore) {
+            } finally {
+                AuraConfig.bypassGhostReadOnce = false;
+            }
+        }, 2L);
         return rpcOut;
     }
 
@@ -2318,8 +2438,7 @@ public final class AuraAiAgent {
         }
         final long chatDid = resolvedChatId;
         AtomicReference<String> resRef = new AtomicReference<>("Timed out navigating UI.");
-        CountDownLatch latch = new CountDownLatch(1);
-        MAIN.post(() -> {
+        runOnMainSync(() -> {
             try {
                 LaunchActivity act = LaunchActivity.instance;
                 if (act == null || act.isFinishing()) {
@@ -2475,18 +2594,14 @@ public final class AuraAiAgent {
                 }
             } catch (Throwable e) {
                 resRef.set("ERROR navigating to '" + target + "': " + e.getMessage());
-            } finally {
-                latch.countDown();
             }
-        });
-        try { latch.await(4, TimeUnit.SECONDS); } catch (InterruptedException ignore) {}
+        }, 4L);
         return resRef.get();
     }
 
     private static String toolAuraUiState(Context ctx, int account) {
         AtomicReference<String> resRef = new AtomicReference<>("Timed out reading UI state.");
-        CountDownLatch latch = new CountDownLatch(1);
-        MAIN.post(() -> {
+        runOnMainSync(() -> {
             try {
                 LaunchActivity act = LaunchActivity.instance;
                 StringBuilder sb = new StringBuilder();
@@ -2525,11 +2640,8 @@ public final class AuraAiAgent {
                 resRef.set(sb.toString().trim());
             } catch (Throwable e) {
                 resRef.set("ERROR inspecting UI state: " + e.getMessage());
-            } finally {
-                latch.countDown();
             }
-        });
-        try { latch.await(3, TimeUnit.SECONDS); } catch (InterruptedException ignore) {}
+        }, 3L);
         return resRef.get();
     }
 
@@ -2612,11 +2724,10 @@ public final class AuraAiAgent {
         AuraVaultManager.ensureUserConfigsLoaded();
         AuraConfig.ensureLoaded();
 
-        String prevWs = AuraAiWorkspace.getActiveWorkspace(app);
-        boolean switchedWs = !TextUtils.isEmpty(workspace) && !workspace.trim().equals(prevWs);
+        String loopWs = !TextUtils.isEmpty(workspace) ? workspace.trim() : "";
         try {
-            if (switchedWs) {
-                AuraAiWorkspace.setActiveWorkspace(app, workspace.trim());
+            if (!TextUtils.isEmpty(loopWs)) {
+                AuraAiWorkspace.setThreadWorkspaceOverride(loopWs);
             }
             int turnAccount = UserConfig.selectedAccount;
             int maxSteps = Math.max(2, Math.min(getMaxSteps(app), 10));
@@ -2674,9 +2785,7 @@ public final class AuraAiAgent {
         } catch (Throwable e) {
             return "ERROR: " + e.getMessage();
         } finally {
-            if (switchedWs) {
-                try { AuraAiWorkspace.setActiveWorkspace(app, prevWs); } catch (Throwable ignore) {}
-            }
+            AuraAiWorkspace.clearThreadWorkspaceOverride();
         }
     }
 
@@ -2689,11 +2798,12 @@ public final class AuraAiAgent {
                 ch.setDescription("Background results from scheduled /loop automations");
                 nm.createNotificationChannel(ch);
             }
+            int notifId = LOOP_NOTIFY_ID + (task != null && task.id != null ? Math.abs(task.id.hashCode() % 1000) : 0);
             int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) piFlags |= PendingIntent.FLAG_IMMUTABLE;
             Intent openIntent = new Intent(app, LaunchActivity.class);
             openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            PendingIntent pi = PendingIntent.getActivity(app, 94, openIntent, piFlags);
+            PendingIntent pi = PendingIntent.getActivity(app, notifId, openIntent, piFlags);
 
             String title = "Loop [" + task.id + "] " + task.lastRunStatus;
             String body = resultText != null ? resultText.replace('\n', ' ').trim() : "(no output)";
@@ -2707,7 +2817,7 @@ public final class AuraAiAgent {
                     .setContentText(body)
                     .setAutoCancel(true)
                     .setContentIntent(pi);
-            nm.notify(LOOP_NOTIFY_ID, b.build());
+            nm.notify(notifId, b.build());
         } catch (Throwable ignore) {
         }
     }
@@ -2728,28 +2838,31 @@ public final class AuraAiAgent {
             List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(app);
             if (loops.isEmpty()) return 0;
             int ran = 0;
-            for (AuraAiWorkspace.LoopTask t : loops) {
-                if (cancelled != null && cancelled.get()) break;
-                if (!t.enabled || TextUtils.isEmpty(t.prompt)) continue;
-                long dueMs = Math.max(5, t.intervalMinutes) * 60_000L;
-                long now = System.currentTimeMillis();
-                if (now - t.lastRunMs >= dueMs) {
-                    t.lastRunMs = now;
-                    AuraAiWorkspace.saveLoops(app, loops);
-                    String res = runHeadlessAutomationSync(app, t.prompt, t.workspace, cancelled);
-                    boolean isErr = res.startsWith("ERROR") || res.startsWith("Cancelled");
-                    t.lastRunMs = System.currentTimeMillis();
-                    t.runCount++;
-                    t.lastRunStatus = isErr ? "ERROR" : "OK";
-                    t.lastRunOutput = res.length() > 600 ? (res.substring(0, 600) + "...") : res;
-                    AuraAiWorkspace.saveLoops(app, loops);
-                    AuraAiWorkspace.appendLoopLog(app, "[" + t.id + "] (" + t.lastRunStatus + " #" + t.runCount + ") " + t.prompt + " => " + t.lastRunOutput.replace('\n', ' '));
-                    if (t.notifyOnComplete && !isErr) {
-                        postLoopNotification(app, t, t.lastRunOutput);
+            IN_LOOP_EXEC.set(Boolean.TRUE);
+            try {
+                for (AuraAiWorkspace.LoopTask t : loops) {
+                    if (cancelled != null && cancelled.get()) break;
+                    if (!t.enabled || TextUtils.isEmpty(t.prompt)) continue;
+                    long dueMs = Math.max(5, t.intervalMinutes) * 60_000L;
+                    long now = System.currentTimeMillis();
+                    if (now - t.lastRunMs >= dueMs) {
+                        String res = runHeadlessAutomationSync(app, t.prompt, t.workspace, cancelled);
+                        boolean isErr = res.startsWith("ERROR") || res.startsWith("Cancelled");
+                        t.lastRunMs = System.currentTimeMillis();
+                        t.runCount++;
+                        t.lastRunStatus = isErr ? "ERROR" : "OK";
+                        t.lastRunOutput = res.length() > 600 ? (res.substring(0, 600) + "...") : res;
+                        AuraAiWorkspace.updateLoopRunResult(app, t.id, t.lastRunMs, t.lastRunStatus, t.lastRunOutput);
+                        AuraAiWorkspace.appendLoopLog(app, "[" + t.id + "] (" + t.lastRunStatus + " #" + t.runCount + ") " + t.prompt + " => " + t.lastRunOutput.replace('\n', ' '));
+                        if (t.notifyOnComplete && !isErr) {
+                            postLoopNotification(app, t, t.lastRunOutput);
+                        }
+                        ran++;
+                        if (ran >= 3) break; // keep background sweep responsive on mobile
                     }
-                    ran++;
-                    if (ran >= 3) break; // keep background sweep responsive on mobile
                 }
+            } finally {
+                IN_LOOP_EXEC.remove();
             }
             return ran;
         }
@@ -2775,15 +2888,13 @@ public final class AuraAiAgent {
             if (target == null) return "ERROR: Loop not found: " + loopId;
             IN_LOOP_EXEC.set(Boolean.TRUE);
             try {
-                target.lastRunMs = System.currentTimeMillis();
-                AuraAiWorkspace.saveLoops(app, loops);
                 String res = runHeadlessAutomationSync(app, target.prompt, target.workspace, null);
                 boolean isErr = res.startsWith("ERROR");
                 target.lastRunMs = System.currentTimeMillis();
                 target.runCount++;
                 target.lastRunStatus = isErr ? "ERROR" : "OK";
                 target.lastRunOutput = res.length() > 600 ? (res.substring(0, 600) + "...") : res;
-                AuraAiWorkspace.saveLoops(app, loops);
+                AuraAiWorkspace.updateLoopRunResult(app, target.id, target.lastRunMs, target.lastRunStatus, target.lastRunOutput);
                 AuraAiWorkspace.appendLoopLog(app, "[" + target.id + "] (MANUAL " + target.lastRunStatus + " #" + target.runCount + ") " + target.prompt + " => " + target.lastRunOutput.replace('\n', ' '));
                 if (target.notifyOnComplete && !isErr) {
                     postLoopNotification(app, target, target.lastRunOutput);
@@ -2804,7 +2915,9 @@ public final class AuraAiAgent {
             md.append("## ").append("user".equals(m.role) ? "You" : "Aura AI").append("\n")
                     .append(m.text != null ? m.text : "").append("\n\n");
         }
-        File out = new File(app.getCacheDir(), "auragram_ai_" + System.currentTimeMillis() + ".md");
+        File cacheDir = new File(app.getFilesDir(), "cache");
+        if (!cacheDir.exists()) cacheDir.mkdirs();
+        File out = new File(cacheDir, "auragram_ai_" + System.currentTimeMillis() + ".md");
         AuraAiWorkspace.writeTextRaw(out, md.toString());
         return out;
     }
@@ -2848,7 +2961,7 @@ public final class AuraAiAgent {
             if (TextUtils.isEmpty(url)) return "Provide Mini App url to remove from Daily Routine.";
             boolean rm = AuraWebAppHelper.removeRoutineBot(app, url);
             return rm ? ("Removed " + url + " from Daily Bot Routine.") : ("Routine bot not found: " + url);
-        } else if ("reset_today".equals(act)) {
+        } else if ("reset_today".equals(act) || "reset".equals(act)) {
             if (TextUtils.isEmpty(accId)) return "No active or matching Vault account found for reset_today.";
             AuraWebAppHelper.resetRoutineTodayForAccount(app, accId);
             return "Reset today's Daily Routine checkmarks for account " + accId + ".";
@@ -2896,8 +3009,7 @@ public final class AuraAiAgent {
         }
         final String finalUrl = u;
         AtomicReference<String> errRef = new AtomicReference<>("");
-        CountDownLatch latch = new CountDownLatch(1);
-        MAIN.post(() -> {
+        runOnMainSync(() -> {
             try {
                 if (LaunchActivity.instance != null && !LaunchActivity.instance.isFinishing()) {
                     Browser.openUrl(LaunchActivity.instance, finalUrl);
@@ -2910,11 +3022,8 @@ public final class AuraAiAgent {
                 }
             } catch (Throwable e) {
                 errRef.set(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
-            } finally {
-                latch.countDown();
             }
-        });
-        try { latch.await(3, TimeUnit.SECONDS); } catch (InterruptedException ignore) {}
+        }, 3L);
         if (!TextUtils.isEmpty(errRef.get())) {
             return "ERROR opening Mini App / URL: " + errRef.get();
         }
@@ -3001,25 +3110,24 @@ public final class AuraAiAgent {
         Context app = ApplicationLoader.applicationContext;
         MessagesController mc = MessagesController.getInstance(account);
         ArrayList<TLRPC.Dialog> toMark = new ArrayList<>();
-        for (TLRPC.Dialog d : new ArrayList<>(mc.getDialogs(0))) {
+        for (TLRPC.Dialog d : snapshotDialogsSafe(mc, 0)) {
             if (app != null && isProtectedDialog(app, d.id)) continue;
             if (d.unread_count > 0 || d.unread_mark) {
                 toMark.add(d);
             }
         }
         if (toMark.isEmpty()) return "Marked 0 chat(s) as read.";
-        CountDownLatch latch = new CountDownLatch(1);
-        MAIN.post(() -> {
+        runOnMainSync(() -> {
+            AuraConfig.bypassGhostReadOnce = true;
             try {
                 for (TLRPC.Dialog d : toMark) {
                     mc.markDialogAsRead(d.id, d.top_message, d.top_message, 0, false, 0, 0, true, 0);
                 }
             } catch (Throwable ignore) {
             } finally {
-                latch.countDown();
+                AuraConfig.bypassGhostReadOnce = false;
             }
-        });
-        try { latch.await(4, TimeUnit.SECONDS); } catch (InterruptedException ignore) {}
+        }, 4L);
         return "Marked " + toMark.size() + " chat(s) as read.";
     }
 
@@ -3142,6 +3250,18 @@ public final class AuraAiAgent {
                 return "miniAppMuteAudio set to " + b;
             case "disableAutoContactSync":
                 AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTO_CONTACT_SYNC, b);
+                if (b) {
+                    for (int slot = 0; slot < UserConfig.MAX_ACCOUNT_COUNT; slot++) {
+                        try {
+                            UserConfig uc = UserConfig.getInstance(slot);
+                            if (uc != null && uc.syncContacts) {
+                                uc.syncContacts = false;
+                                uc.saveConfig(false);
+                            }
+                        } catch (Throwable ignore) {
+                        }
+                    }
+                }
                 return "disableAutoContactSync set to " + b;
             case "trimSleepingDb":
                 AuraConfig.setBoolean(AuraConfig.KEY_TRIM_SLEEPING_DB, b);
@@ -3420,7 +3540,10 @@ public final class AuraAiAgent {
                 }
                 int bar = promptPart.indexOf('|');
                 if (bar > 0 && bar + 1 < promptPart.length()) {
-                    promptPart = promptPart.substring(bar + 1).trim();
+                    String prefix = promptPart.substring(0, bar).trim();
+                    if (!prefix.isEmpty() && !prefix.matches(".*\\s.*")) {
+                        promptPart = promptPart.substring(bar + 1).trim();
+                    }
                 }
                 if (TextUtils.isEmpty(promptPart)) return "Usage: /loop add <mins> <name> | <prompt>";
                 List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
@@ -3509,11 +3632,21 @@ public final class AuraAiAgent {
     }
 
     private static void postStatus(RunCallback cb, String s) {
-        if (cb != null) MAIN.post(() -> cb.onStatus(s));
+        if (cb == null) return;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            cb.onStatus(s);
+        } else {
+            MAIN.post(() -> cb.onStatus(s));
+        }
     }
 
     private static void postStream(RunCallback cb, String s) {
-        if (cb != null) MAIN.post(() -> cb.onStreamText(s));
+        if (cb == null) return;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            cb.onStreamText(s);
+        } else {
+            MAIN.post(() -> cb.onStreamText(s));
+        }
     }
 
     private static void finish(RunCallback cb, UiMessage m) {

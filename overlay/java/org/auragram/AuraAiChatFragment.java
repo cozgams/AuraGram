@@ -108,6 +108,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     private AtomicBoolean activeCancelToken = null;
     private boolean isRunning = false;
+    private volatile boolean ttsReady = false;
     private volatile boolean ttsSpeaking = false;
     private long activeTurnId = 0L;
     private long lastStreamUiMs = 0L;
@@ -564,8 +565,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         userMsg.role = "user";
         userMsg.text = text;
         userMsg.hasImage = !TextUtils.isEmpty(imgB64);
+        final String turnWorkspace = AuraAiWorkspace.getActiveWorkspace(ctx);
         messages.add(userMsg);
-        AuraAiAgent.saveMessages(ctx, sessionId, messages);
+        AuraAiAgent.saveMessages(ctx, turnWorkspace, sessionId, messages);
 
         // Placeholder assistant bubble for live streaming
         AuraAiAgent.UiMessage streaming = new AuraAiAgent.UiMessage();
@@ -600,14 +602,16 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
             @Override
             public void onStreamText(String partialText) {
-                if (thisTurnId != activeTurnId || getParentActivity() == null || !turnSessionId.equals(sessionId)) return;
+                if (!isRunning || thisTurnId != activeTurnId || getParentActivity() == null || !turnSessionId.equals(sessionId)) return;
                 if (replyIdx < messages.size()) {
                     messages.get(replyIdx).text = partialText;
                     long now = android.os.SystemClock.uptimeMillis();
-                    if (now - lastStreamUiMs >= 65L) {
+                    if (now - lastStreamUiMs >= 140L) {
                         lastStreamUiMs = now;
                         adapter.notifyItemChanged(replyIdx);
-                        scrollToBottom();
+                        if (recyclerView != null && !recyclerView.canScrollVertically(1)) {
+                            scrollToBottom();
+                        }
                     }
                 }
             }
@@ -617,10 +621,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 if (thisTurnId != activeTurnId || !turnSessionId.equals(sessionId)) {
                     return;
                 }
+                activeTurnId++;
                 isRunning = false;
                 activeCancelToken = null;
                 // Sync with disk in case Auto-Compress, /compact, /fork, or /clear rewrote session history during this run!
-                List<AuraAiAgent.UiMessage> onDisk = AuraAiAgent.loadMessages(ctx, turnSessionId);
+                List<AuraAiAgent.UiMessage> onDisk = AuraAiAgent.loadMessages(ctx, turnWorkspace, turnSessionId);
                 boolean wasCompressed = !onDisk.isEmpty() && onDisk.get(0).text != null
                         && onDisk.get(0).text.startsWith("[Compressed Context Checkpoint")
                         && onDisk.size() < messages.size();
@@ -643,10 +648,10 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     sessionId = postSid;
                     saveTargetSid = postSid;
                     messages.clear();
-                    messages.addAll(AuraAiAgent.loadMessages(ctx, postSid));
+                    messages.addAll(AuraAiAgent.loadMessages(ctx, turnWorkspace, postSid));
                     messages.add(reply);
                 }
-                AuraAiAgent.saveMessages(ctx, saveTargetSid, messages);
+                AuraAiAgent.saveMessages(ctx, turnWorkspace, saveTargetSid, messages);
                 if (getParentActivity() == null) {
                     return;
                 }
@@ -784,7 +789,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             for (AuraAiAgent.UiMessage m : messages) {
                 md.append("## ").append("user".equals(m.role) ? "You" : "Aura AI").append("\n").append(m.text).append("\n\n");
             }
-            File out = new File(ctx.getCacheDir(), "auragram_ai_" + System.currentTimeMillis() + ".md");
+            File cacheDir = new File(ctx.getFilesDir(), "cache");
+            if (!cacheDir.exists()) cacheDir.mkdirs();
+            File out = new File(cacheDir, "auragram_ai_" + System.currentTimeMillis() + ".md");
             AuraAiWorkspace.writeTextRaw(out, md.toString());
             try {
                 Uri uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", out);
@@ -808,7 +815,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
             i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Aura AI...");
-            startActivityForResult(i, RC_VOICE);
+            if (parentTabsActivity != null) {
+                parentTabsActivity.startActivityForResult(i, RC_VOICE);
+            } else {
+                startActivityForResult(i, RC_VOICE);
+            }
         } catch (Throwable e) {
             Toast.makeText(ctx, "Voice input unavailable on this device", Toast.LENGTH_SHORT).show();
         }
@@ -881,7 +892,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("*/*");
             i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "text/*", "application/json", "application/javascript"});
-            startActivityForResult(i, RC_ATTACH);
+            if (parentTabsActivity != null) {
+                parentTabsActivity.startActivityForResult(i, RC_ATTACH);
+            } else {
+                startActivityForResult(i, RC_ATTACH);
+            }
         } catch (Throwable e) {
             if (getParentActivity() != null) {
                 Toast.makeText(getParentActivity(), "File picker unavailable", Toast.LENGTH_SHORT).show();
@@ -1010,6 +1025,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         if (TextUtils.isEmpty(text)) return;
         String clean = text.length() > 1500 ? text.substring(0, 1500) : text;
         if (tts == null) {
+            ttsReady = false;
             tts = new TextToSpeech(ctx.getApplicationContext(), status -> {
                 if (status == TextToSpeech.SUCCESS && tts != null) {
                     tts.setLanguage(Locale.US);
@@ -1018,10 +1034,13 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         @Override public void onDone(String utteranceId) { ttsSpeaking = false; }
                         @Override public void onError(String utteranceId) { ttsSpeaking = false; }
                     });
+                    ttsReady = true;
                     ttsSpeaking = true;
                     tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "aura_tts");
                 }
             });
+        } else if (!ttsReady) {
+            Toast.makeText(ctx, "Initializing voice engine...", Toast.LENGTH_SHORT).show();
         } else {
             ttsSpeaking = true;
             tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "aura_tts");
@@ -1072,10 +1091,15 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     @Override
     public void onFragmentDestroy() {
         cancelActiveTurnIfAny(getParentActivity());
+        if (hasMainTabs && parentTabsActivity != null) {
+            parentTabsActivity.setTabsVisibleByTab(true);
+        }
         super.onFragmentDestroy();
         if (fragmentView != null && keyboardListener != null) {
             fragmentView.getViewTreeObserver().removeOnGlobalLayoutListener(keyboardListener);
         }
+        ttsReady = false;
+        ttsSpeaking = false;
         if (tts != null) {
             try {
                 tts.stop();
@@ -1193,7 +1217,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             View headerSpacer = new View(ctx);
             headerRow.addView(headerSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
 
-            boolean isThinking = "...".equals(msg.text);
+            boolean isThinking = isRunning && position == messages.size() - 1 && "...".equals(msg.text);
             if (isThinking) {
                 ProgressBar spin = new ProgressBar(ctx, null, android.R.attr.progressBarStyleSmall);
                 headerRow.addView(spin, LayoutHelper.createLinear(16, 16, Gravity.CENTER_VERTICAL));
@@ -1257,7 +1281,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 AuraAiMarkdown.renderInto(ctx, bodyWrap, msg.text, (lang, code) -> {
                     String ext = (lang != null && lang.toLowerCase(Locale.US).contains("svg")) ? "index.svg" : "index.html";
                     String rel = "projects/_quick_preview/" + ext;
-                    AuraAiWorkspace.writeFile(ctx, rel, code != null ? code : "");
+                    AuraAiWorkspace.writeFileInternal(ctx, rel, code != null ? code : "", false);
                     openSubFragment(new AuraPreviewActivity(rel, fixPrompt -> sendUserPrompt(ctx, fixPrompt, null, null)));
                 });
             }

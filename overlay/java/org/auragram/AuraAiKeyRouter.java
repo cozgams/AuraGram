@@ -22,7 +22,9 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -311,12 +313,13 @@ public final class AuraAiKeyRouter {
     private static List<String> fetchGeminiModelsSync(String baseUrl, String apiKey) throws Exception {
         if (TextUtils.isEmpty(apiKey)) throw new Exception("Paste your Gemini API key to load live models");
         String base = TextUtils.isEmpty(baseUrl) ? "https://generativelanguage.googleapis.com/v1beta" : baseUrl.replaceAll("/+$", "");
-        String urlStr = base + "/models?pageSize=200&key=" + apiKey;
+        String urlStr = base + "/models?pageSize=200";
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         try {
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(20000);
+            conn.setRequestProperty("x-goog-api-key", apiKey.trim());
             int code = conn.getResponseCode();
             String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 3_500_000);
             if (code < 200 || code >= 300) {
@@ -761,11 +764,25 @@ public final class AuraAiKeyRouter {
         Collections.sort(cooling, (a, b) -> Long.compare(a.cooldownUntilMs, b.cooldownUntilMs));
 
         List<KeyEntry> ordered = new ArrayList<>();
-        ordered.addAll(readyPreferred);
-        ordered.addAll(readyOther);
-        ordered.addAll(cooling);
-        // Always include built-in free Cloudflare Workers AI (10,000 free neurons/day) as zero-key default / fallback
-        ordered.add(buildBuiltInCloudflareEntry(ctx));
+        Set<String> seenKeys = new HashSet<>();
+        for (KeyEntry e : readyPreferred) {
+            String sig = (e.baseUrl != null ? e.baseUrl.trim() : "") + "|" + (e.model != null ? e.model.trim() : "");
+            if (seenKeys.add(sig)) ordered.add(e);
+        }
+        for (KeyEntry e : readyOther) {
+            String sig = (e.baseUrl != null ? e.baseUrl.trim() : "") + "|" + (e.model != null ? e.model.trim() : "");
+            if (seenKeys.add(sig)) ordered.add(e);
+        }
+        // Always include built-in free Cloudflare Workers AI (10,000 free neurons/day) BEFORE cooling user keys
+        KeyEntry cfBuiltin = buildBuiltInCloudflareEntry(ctx);
+        String cfSig = (cfBuiltin.baseUrl != null ? cfBuiltin.baseUrl.trim() : "") + "|" + (cfBuiltin.model != null ? cfBuiltin.model.trim() : "");
+        if (seenKeys.add(cfSig)) {
+            ordered.add(cfBuiltin);
+        }
+        for (KeyEntry e : cooling) {
+            String sig = (e.baseUrl != null ? e.baseUrl.trim() : "") + "|" + (e.model != null ? e.model.trim() : "");
+            if (seenKeys.add(sig)) ordered.add(e);
+        }
         return ordered;
     }
 
@@ -788,6 +805,21 @@ public final class AuraAiKeyRouter {
         }
     }
 
+    private static boolean isVisionCapable(KeyEntry e) {
+        if (e == null) return false;
+        if (e.isGemini || "gemini".equals(e.providerId)) return true;
+        return !"opencode".equals(e.providerId)
+                && (e.id == null || !e.id.startsWith("builtin_cloudflare_"));
+    }
+
+    private static long cooldownForHttpCode(int httpCode) {
+        long now = System.currentTimeMillis();
+        if (httpCode == 429) return now + 65_000L;
+        if (httpCode == 401 || httpCode == 403) return now + 300_000L;
+        if (httpCode >= 500) return now + 30_000L;
+        return now + 15_000L;
+    }
+
     /**
      * Sends a completion request through the multi-key failover router.
      * Automatically retries on the next key/provider when encountering HTTP 429/401/5xx/network errors.
@@ -796,6 +828,25 @@ public final class AuraAiKeyRouter {
         List<KeyEntry> candidates = buildCandidateOrder(ctx, preferredTier);
         if (candidates.isEmpty()) {
             return new CompletionResult(false, "", "No active API keys configured. Open AI Settings -> API Keys & Router to add a free Gemini, Groq, or OpenRouter key.", "", "", 0, 0);
+        }
+        boolean hasImage = false;
+        if (messages != null) {
+            for (ChatMsg m : messages) {
+                if (m != null && !TextUtils.isEmpty(m.imageBase64)) {
+                    hasImage = true;
+                    break;
+                }
+            }
+        }
+        if (hasImage && candidates.size() > 1) {
+            List<KeyEntry> visionFirst = new ArrayList<>();
+            List<KeyEntry> textOnly = new ArrayList<>();
+            for (KeyEntry k : candidates) {
+                if (isVisionCapable(k)) visionFirst.add(k);
+                else textOnly.add(k);
+            }
+            visionFirst.addAll(textOnly);
+            candidates = visionFirst;
         }
 
         StringBuilder errorTrail = new StringBuilder();
@@ -811,28 +862,29 @@ public final class AuraAiKeyRouter {
                 return new CompletionResult(false, "", "Cancelled by user.", key.displayName(), key.model, elapsed, 0);
             }
 
+            String actualModel = !TextUtils.isEmpty(out.usedModel) ? out.usedModel : key.model;
             if (out.ok) {
-                updateKeyHealth(ctx, key.id, elapsed, "OK · " + elapsed + " ms", 0L, true);
-                updateKeyModel(ctx, key.id, key.model);
+                if (key.id == null || !key.id.startsWith("builtin_cloudflare_")) {
+                    updateKeyHealth(ctx, key.id, elapsed, "OK · " + elapsed + " ms", 0L, true);
+                    updateKeyModel(ctx, key.id, actualModel);
+                }
                 int estTokens = Math.max(1, out.text.length() / 4);
-                return new CompletionResult(true, out.text, "", key.displayName(), key.model, elapsed, estTokens);
+                return new CompletionResult(true, out.text, "", key.displayName(), actualModel, elapsed, estTokens);
             } else {
-                long cooldown = 0L;
+                long cooldown = cooldownForHttpCode(out.httpCode);
                 String statusTag;
                 if (out.httpCode == 429) {
-                    cooldown = System.currentTimeMillis() + 65_000L;
                     statusTag = "429 Rate Limit (cooldown 60s)";
                 } else if (out.httpCode == 401 || out.httpCode == 403) {
-                    cooldown = System.currentTimeMillis() + 300_000L;
                     statusTag = "HTTP " + out.httpCode + " Auth Error";
                 } else if (out.httpCode >= 500) {
-                    cooldown = System.currentTimeMillis() + 30_000L;
                     statusTag = "HTTP " + out.httpCode + " Server Busy";
                 } else {
-                    cooldown = System.currentTimeMillis() + 15_000L;
                     statusTag = out.shortError;
                 }
-                updateKeyHealth(ctx, key.id, elapsed, statusTag, cooldown, false);
+                if (key.id == null || !key.id.startsWith("builtin_cloudflare_")) {
+                    updateKeyHealth(ctx, key.id, elapsed, statusTag, cooldown, false);
+                }
                 if (errorTrail.length() > 0) errorTrail.append(" | ");
                 errorTrail.append(key.displayName()).append(": ").append(out.shortError);
             }
@@ -860,22 +912,19 @@ public final class AuraAiKeyRouter {
         if (cancelled != null && cancelled.get()) {
             return new CompletionResult(false, "", "Cancelled by user.", key.displayName(), key.model, elapsed, 0);
         }
+        String actualModel = !TextUtils.isEmpty(out.usedModel) ? out.usedModel : key.model;
         if (out.ok) {
             if (!key.id.startsWith("builtin_cloudflare_")) {
                 updateKeyHealth(ctx, key.id, elapsed, "OK · " + elapsed + " ms", 0L, true);
-                updateKeyModel(ctx, key.id, key.model);
+                updateKeyModel(ctx, key.id, actualModel);
             }
-            return new CompletionResult(true, out.text, "", key.displayName(), key.model, elapsed, Math.max(1, out.text.length() / 4));
+            return new CompletionResult(true, out.text, "", key.displayName(), actualModel, elapsed, Math.max(1, out.text.length() / 4));
         }
         if (!key.id.startsWith("builtin_cloudflare_")) {
-            long cooldown = 15_000L;
-            if (out.httpCode == 429) cooldown = System.currentTimeMillis() + 65_000L;
-            else if (out.httpCode == 401 || out.httpCode == 403) cooldown = System.currentTimeMillis() + 300_000L;
-            else if (out.httpCode >= 500) cooldown = System.currentTimeMillis() + 30_000L;
-            else cooldown = System.currentTimeMillis() + 15_000L;
+            long cooldown = cooldownForHttpCode(out.httpCode);
             updateKeyHealth(ctx, key.id, elapsed, out.shortError, cooldown, false);
         }
-        return new CompletionResult(false, "", out.shortError, key.displayName(), key.model, elapsed, 0);
+        return new CompletionResult(false, "", out.shortError, key.displayName(), actualModel, elapsed, 0);
     }
 
     /**
@@ -893,6 +942,9 @@ public final class AuraAiKeyRouter {
             conn.setReadTimeout(60000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            if (!TextUtils.isEmpty(key.apiKey)) {
+                conn.setRequestProperty("x-goog-api-key", key.apiKey.trim());
+            }
             conn.setRequestProperty("Authorization", "Bearer " + AuraRemoteControl.getOrCreateToken(ctx));
 
             JSONObject body = new JSONObject();
@@ -947,11 +999,12 @@ public final class AuraAiKeyRouter {
             long ms = Math.max(1L, System.currentTimeMillis() - t0);
             if (out.ok) {
                 String msg = "OK · " + ms + " ms";
+                String actualModel = !TextUtils.isEmpty(out.usedModel) ? out.usedModel : entry.model;
                 updateKeyHealth(ctx, entry.id, ms, msg, 0L, false);
-                updateKeyModel(ctx, entry.id, entry.model);
+                updateKeyModel(ctx, entry.id, actualModel);
                 if (cb != null) MAIN.post(() -> cb.onResult(true, ms, msg));
             } else {
-                updateKeyHealth(ctx, entry.id, ms, out.shortError, 0L, false);
+                updateKeyHealth(ctx, entry.id, ms, out.shortError, cooldownForHttpCode(out.httpCode), false);
                 if (cb != null) MAIN.post(() -> cb.onResult(false, ms, out.shortError));
             }
         });
@@ -993,9 +1046,9 @@ public final class AuraAiKeyRouter {
         if (TextUtils.isEmpty(id) || TextUtils.isEmpty(model)) return;
         List<KeyEntry> list = loadKeys(ctx);
         for (KeyEntry e : list) {
-            if (id.equals(e.id) && !model.equals(e.model)) {
-                if ("opencode".equals(e.providerId) && TextUtils.isEmpty(e.model)) {
-                    return; // Preserve OpenCode auto-discover blank model
+            if (id.equals(e.id)) {
+                if ("opencode".equals(e.providerId) || !TextUtils.isEmpty(e.model)) {
+                    return; // Preserve OpenCode auto-discover blank model and existing explicit model
                 }
                 e.model = model;
                 saveKeys(ctx, list);
@@ -1009,12 +1062,18 @@ public final class AuraAiKeyRouter {
         final int httpCode;
         final String text;
         final String shortError;
+        final String usedModel;
 
         CallOutcome(boolean ok, int httpCode, String text, String shortError) {
+            this(ok, httpCode, text, shortError, "");
+        }
+
+        CallOutcome(boolean ok, int httpCode, String text, String shortError, String usedModel) {
             this.ok = ok;
             this.httpCode = httpCode;
             this.text = text;
             this.shortError = shortError;
+            this.usedModel = usedModel != null ? usedModel : "";
         }
     }
 
@@ -1083,8 +1142,7 @@ public final class AuraAiKeyRouter {
                 if (TextUtils.isEmpty(model)) continue;
                 last = AuraOpenCodeClient.complete(model, msgs, sessionKey, relay, cancelled);
                 if (last.ok) {
-                    key.model = model;
-                    return new CallOutcome(true, last.httpCode, last.text, "");
+                    return new CallOutcome(true, last.httpCode, last.text, "", model);
                 }
                 // If a model already streamed text, retrying would duplicate
                 // the answer. A transport failure means the next model will
@@ -1112,8 +1170,10 @@ public final class AuraAiKeyRouter {
 
     private static CallOutcome callGemini(KeyEntry key, List<ChatMsg> messages, boolean stream, StreamListener streamListener, AtomicBoolean cancelled) throws Exception {
         String base = TextUtils.isEmpty(key.baseUrl) ? "https://generativelanguage.googleapis.com/v1beta" : key.baseUrl.replaceAll("/+$", "");
-        String action = (stream && streamListener != null) ? ":streamGenerateContent?alt=sse&key=" : ":generateContent?key=";
-        String urlStr = base + "/models/" + key.model.trim() + action + key.apiKey.trim();
+        String gemModel = key.model != null ? key.model.trim() : "";
+        if (gemModel.startsWith("models/")) gemModel = gemModel.substring(7);
+        String action = (stream && streamListener != null) ? ":streamGenerateContent?alt=sse" : ":generateContent";
+        String urlStr = base + "/models/" + gemModel + action;
 
         JSONObject body = new JSONObject();
         StringBuilder sysBuf = new StringBuilder();
@@ -1187,6 +1247,9 @@ public final class AuraAiKeyRouter {
             conn.setReadTimeout(60000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            if (!TextUtils.isEmpty(key.apiKey)) {
+                conn.setRequestProperty("x-goog-api-key", key.apiKey.trim());
+            }
 
             byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
@@ -1292,8 +1355,22 @@ public final class AuraAiKeyRouter {
         body.put("stream", stream && streamListener != null);
         JSONArray msgs = new JSONArray();
         for (ChatMsg m : messages) {
+            String role = m.role != null ? m.role : "user";
+            if (!"system".equals(role) && TextUtils.isEmpty(m.imageBase64) && msgs.length() > 0) {
+                JSONObject prev = msgs.optJSONObject(msgs.length() - 1);
+                if (prev != null && role.equals(prev.optString("role", ""))) {
+                    Object prevContent = prev.opt("content");
+                    if (prevContent instanceof String) {
+                        prev.put("content", ((String) prevContent) + "\n\n" + (m.text != null ? m.text : ""));
+                        continue;
+                    } else if (prevContent instanceof JSONArray && !TextUtils.isEmpty(m.text)) {
+                        ((JSONArray) prevContent).put(new JSONObject().put("type", "text").put("text", m.text));
+                        continue;
+                    }
+                }
+            }
             JSONObject obj = new JSONObject();
-            obj.put("role", m.role);
+            obj.put("role", role);
             if (!TextUtils.isEmpty(m.imageBase64)) {
                 JSONArray contentArr = new JSONArray();
                 if (!TextUtils.isEmpty(m.text)) {
@@ -1318,6 +1395,9 @@ public final class AuraAiKeyRouter {
             conn.setReadTimeout(60000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            if (!TextUtils.isEmpty(key.apiKey)) {
+                conn.setRequestProperty("x-goog-api-key", key.apiKey.trim());
+            }
             if (!TextUtils.isEmpty(key.apiKey)) {
                 conn.setRequestProperty("Authorization", "Bearer " + key.apiKey.trim());
             }
@@ -1352,6 +1432,10 @@ public final class AuraAiKeyRouter {
                             if (jsonStr.isEmpty() || "[DONE]".equals(jsonStr)) continue;
                             try {
                                 JSONObject chunk = new JSONObject(jsonStr);
+                                String chunkErr = extractJsonErrorField(chunk);
+                                if (!TextUtils.isEmpty(chunkErr) && full.length() == 0) {
+                                    return new CallOutcome(false, code, "", clipShortError(chunkErr));
+                                }
                                 JSONArray choices = chunk.optJSONArray("choices");
                                 if (choices != null && choices.length() > 0) {
                                     JSONObject delta = choices.getJSONObject(0).optJSONObject("delta");
@@ -1390,7 +1474,12 @@ public final class AuraAiKeyRouter {
                 }
                 if (!sawSse && rawFallback.length() > 0) {
                     try {
-                        String parsed = extractOpenAiText(new JSONObject(rawFallback.toString()));
+                        JSONObject fbObj = new JSONObject(rawFallback.toString());
+                        String fbErr = extractJsonErrorField(fbObj);
+                        if (!TextUtils.isEmpty(fbErr)) {
+                            return new CallOutcome(false, code, "", clipShortError(fbErr));
+                        }
+                        String parsed = extractOpenAiText(fbObj);
                         if (!parsed.isEmpty()) {
                             MAIN.post(() -> streamListener.onDelta(parsed, parsed));
                             return new CallOutcome(true, code, parsed.trim(), "");
@@ -1408,7 +1497,12 @@ public final class AuraAiKeyRouter {
                 return new CallOutcome(true, code, res, "");
             } else {
                 String raw = readAll(conn.getInputStream());
-                String text = extractOpenAiText(new JSONObject(raw)).trim();
+                JSONObject root = new JSONObject(raw);
+                String bodyErr = extractJsonErrorField(root);
+                if (!TextUtils.isEmpty(bodyErr)) {
+                    return new CallOutcome(false, code, "", clipShortError(bodyErr));
+                }
+                String text = extractOpenAiText(root).trim();
                 if (text.isEmpty()) {
                     return new CallOutcome(false, code, "", "Empty response");
                 }
@@ -1418,6 +1512,24 @@ public final class AuraAiKeyRouter {
             if (cancelWatch2 != null) cancelWatch2.cancel(false);
             conn.disconnect();
         }
+    }
+
+    private static String extractJsonErrorField(JSONObject obj) {
+        if (obj == null || !obj.has("error") || obj.isNull("error")) return "";
+        JSONObject errObj = obj.optJSONObject("error");
+        if (errObj != null) {
+            String msg = errObj.optString("message", "");
+            return !TextUtils.isEmpty(msg) ? msg : errObj.toString();
+        }
+        Object raw = obj.opt("error");
+        if (raw instanceof String) return (String) raw;
+        return raw != null ? String.valueOf(raw) : "";
+    }
+
+    private static String clipShortError(String err) {
+        if (TextUtils.isEmpty(err)) return "Unknown API error";
+        String clean = err.replaceAll("\\s+", " ").trim();
+        return clean.length() > 90 ? clean.substring(0, 90) : clean;
     }
 
     private static String extractOpenAiText(JSONObject root) {

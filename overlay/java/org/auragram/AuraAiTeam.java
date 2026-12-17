@@ -50,9 +50,15 @@ public final class AuraAiTeam {
 
     private static final ExecutorService TEAM_POOL = Executors.newFixedThreadPool(3);
     private static final Pattern FILE_BLOCK_PATTERN = Pattern.compile(
-            "```(?:html|css|js|javascript|json|md|txt|py)?\\s*file=([a-zA-Z0-9_./-]+)\\s*\\n(.*?)```",
-            Pattern.DOTALL
+            "```(?:html|htm|css|js|javascript|ts|svg|json|md|txt|py)?\\s*file=[\"']?([a-zA-Z0-9_./-]+)[\"']?\\s*\\r?\\n(.*?)```",
+            Pattern.DOTALL | Pattern.CASE_INSENSITIVE
     );
+
+    private static boolean isPreviewablePath(String rel) {
+        if (TextUtils.isEmpty(rel)) return false;
+        String lower = rel.toLowerCase(Locale.US);
+        return lower.endsWith(".html") || lower.endsWith(".htm") || lower.endsWith(".svg");
+    }
 
     public interface TeamProgress {
         void onStatus(String status);
@@ -256,15 +262,18 @@ public final class AuraAiTeam {
                             + (isBuildTask ? "Specify exact filename projects/" + activeWs + "/index.html, light professional Telegram UI (no dark default, no emojis), and Telegram.WebApp SDK hooks." : "Focus on key facts, steps, and edge cases.")));
             archMsgs.add(new AuraAiKeyRouter.ChatMsg("user", userTask));
 
+            final AtomicBoolean archCancel = new AtomicBoolean(cancelled != null && cancelled.get());
             Callable<AuraAiKeyRouter.CompletionResult> archCall = () -> {
-                AuraAiKeyRouter.CompletionResult r = AuraAiKeyRouter.callSpecificKey(ctx, archKey, archMsgs, cancelled);
-                if (!r.ok && (cancelled == null || !cancelled.get())) {
-                    r = AuraAiKeyRouter.complete(ctx, archMsgs, AuraAiKeyRouter.TIER_SMART, false, null, cancelled);
+                AuraAiKeyRouter.CompletionResult r = AuraAiKeyRouter.callSpecificKey(ctx, archKey, archMsgs, archCancel);
+                if (!r.ok && !archCancel.get() && (cancelled == null || !cancelled.get())) {
+                    r = AuraAiKeyRouter.complete(ctx, archMsgs, AuraAiKeyRouter.TIER_SMART, false, null, archCancel);
                 }
                 return r;
             };
 
+            final AtomicBoolean resCancel = new AtomicBoolean(cancelled != null && cancelled.get());
             Callable<String> researchCall = () -> {
+                if (resCancel.get() || (cancelled != null && cancelled.get())) return "";
                 String lower = userTask.toLowerCase(Locale.US);
                 if (AuraAiWorkspace.isWebSearchEnabled(ctx) && (lower.contains("latest") || lower.contains("news") || lower.contains("price") || lower.contains("api") || lower.contains("research"))) {
                     return AuraAiWorkspace.webSearch(userTask);
@@ -275,9 +284,9 @@ public final class AuraAiTeam {
             Future<AuraAiKeyRouter.CompletionResult> archFut = TEAM_POOL.submit(archCall);
             Future<String> resFut = TEAM_POOL.submit(researchCall);
 
-            AuraAiKeyRouter.CompletionResult archRes = awaitFuture(archFut, 30_000L, cancelled);
+            AuraAiKeyRouter.CompletionResult archRes = awaitFuture(archFut, 30_000L, cancelled, archCancel);
             String plan = "";
-            String research = awaitFuture(resFut, 10_000L, cancelled);
+            String research = awaitFuture(resFut, 10_000L, cancelled, resCancel);
             if (research == null) research = "";
             if (archRes != null && archRes.ok) {
                 plan = stripThinkTags(archRes.text);
@@ -343,7 +352,8 @@ public final class AuraAiTeam {
                                 + "If everything is solid, reply starting with exactly: PASS\n"
                                 + "If you find real bugs or gaps, reply starting with: FIX:\nfollowed by concise bullet fixes (max 5 bullets)."));
                 revMsgs.add(new AuraAiKeyRouter.ChatMsg("user",
-                        "Original Request: " + userTask + "\n\nBuilder Output:\n" + clip(draft, 5000)));
+                        "Original Request: " + userTask + "\n\nBuilder Output:\n"
+                                + (draft.length() > 16000 ? (draft.substring(0, 16000) + "\n[truncated for review]") : draft)));
 
                 AuraAiKeyRouter.CompletionResult revRes = AuraAiKeyRouter.callSpecificKey(ctx, reviewerKey, revMsgs, cancelled);
                 if (!revRes.ok && (cancelled == null || !cancelled.get())) {
@@ -388,7 +398,7 @@ public final class AuraAiTeam {
                 AuraAiWorkspace.EditResult er = AuraAiWorkspace.writeFile(ctx, rel, code);
                 if (er.ok) {
                     savedFiles.add(rel);
-                    if (rel.endsWith(".html")) {
+                    if (isPreviewablePath(rel)) {
                         result.previewRelPath = rel;
                     }
                 }
@@ -412,6 +422,9 @@ public final class AuraAiTeam {
                     recMsgs.add(new AuraAiKeyRouter.ChatMsg("user",
                             "User Goal: " + userTask + (TextUtils.isEmpty(plan) ? "" : ("\n\nArchitect Plan:\n" + plan))));
                     AuraAiKeyRouter.CompletionResult recRes = AuraAiKeyRouter.callSpecificKey(ctx, coderKey, recMsgs, cancelled);
+                    if ((!recRes.ok || TextUtils.isEmpty(recRes.text)) && (cancelled == null || !cancelled.get())) {
+                        recRes = AuraAiKeyRouter.complete(ctx, recMsgs, AuraAiKeyRouter.TIER_ANY, false, null, cancelled);
+                    }
                     if (recRes.ok && !TextUtils.isEmpty(recRes.text)) {
                         String cleanRec = stripThinkTags(recRes.text);
                         Matcher rm = FILE_BLOCK_PATTERN.matcher(cleanRec);
@@ -421,14 +434,15 @@ public final class AuraAiTeam {
                         } else {
                             recoveredHtml = extractRawHtmlBlock(cleanRec);
                         }
-                        trace.append("[Coder Recovery · Qwen 2.5 Coder · ").append(fmtSec(System.currentTimeMillis() - sRec)).append("]\n");
+                        String recModel = !TextUtils.isEmpty(recRes.usedModel) ? AuraAiKeyRouter.prettyModelName(recRes.usedModel) : "Qwen 2.5 Coder";
+                        trace.append("[Coder Recovery · ").append(recModel).append(" · ").append(fmtSec(System.currentTimeMillis() - sRec)).append("]\n");
                     }
                 }
                 if (!TextUtils.isEmpty(recoveredHtml)) {
                     AuraAiWorkspace.EditResult er = AuraAiWorkspace.writeFile(ctx, targetRel, recoveredHtml);
                     if (er.ok) {
                         savedFiles.add(targetRel);
-                        if (targetRel.endsWith(".html")) {
+                        if (isPreviewablePath(targetRel)) {
                             result.previewRelPath = targetRel;
                         }
                         if (!buildRes.ok) {
@@ -466,10 +480,11 @@ public final class AuraAiTeam {
         }
     }
 
-    private static <T> T awaitFuture(Future<T> fut, long timeoutMs, AtomicBoolean cancelled) {
+    private static <T> T awaitFuture(Future<T> fut, long timeoutMs, AtomicBoolean cancelled, AtomicBoolean stageCancel) {
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < deadline) {
-            if (cancelled != null && cancelled.get()) {
+            if ((cancelled != null && cancelled.get()) || (stageCancel != null && stageCancel.get())) {
+                if (stageCancel != null) stageCancel.set(true);
                 fut.cancel(true);
                 return null;
             }
@@ -478,10 +493,12 @@ public final class AuraAiTeam {
             } catch (java.util.concurrent.TimeoutException te) {
                 // poll until deadline or cancellation
             } catch (Throwable ignore) {
+                if (stageCancel != null) stageCancel.set(true);
                 fut.cancel(true);
                 return null;
             }
         }
+        if (stageCancel != null) stageCancel.set(true);
         fut.cancel(true);
         return null;
     }

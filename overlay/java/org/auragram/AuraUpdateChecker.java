@@ -37,6 +37,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -70,7 +71,6 @@ public final class AuraUpdateChecker {
     public static void checkForUpdates(Activity activity) {
         if (activity == null) return;
         Toast.makeText(activity, "Checking GitHub Releases for updates...", Toast.LENGTH_SHORT).show();
-        final Context app = activity.getApplicationContext();
         EXEC.execute(() -> {
             HttpURLConnection conn = null;
             try {
@@ -95,7 +95,11 @@ public final class AuraUpdateChecker {
                 JSONObject rel = new JSONObject(sb.toString());
                 String tag = rel.optString("tag_name", "");
                 String title = rel.optString("name", tag);
-                String notes = rel.optString("body", "").replace("**", "").replace("`", "").trim();
+                String notes = rel.optString("body", "")
+                        .replaceAll("(?m)^#{1,6}\\s*", "")
+                        .replace("**", "")
+                        .replace("`", "")
+                        .trim();
                 if (notes.length() > 600) {
                     notes = notes.substring(0, 600).trim() + "...";
                 }
@@ -151,10 +155,10 @@ public final class AuraUpdateChecker {
                     if (!TextUtils.isEmpty(finalApkUrl)) {
                         b.setPositiveButton(isUpToDate ? "Re-download & Install" : "Download & Install", (d, w) ->
                                 downloadAndInstallApk(activity, finalApkUrl, finalTag, finalApkSize));
-                        b.setNeutralButton("Browser", (d, w) -> Browser.openUrl(app, finalApkUrl));
+                        b.setNeutralButton("Browser", (d, w) -> Browser.openUrl(activity, finalApkUrl));
                         b.setNegativeButton(isUpToDate ? "Close" : "Later", null);
                     } else {
-                        b.setPositiveButton("Open Releases", (d, w) -> Browser.openUrl(app, finalHtmlUrl));
+                        b.setPositiveButton("Open Releases", (d, w) -> Browser.openUrl(activity, finalHtmlUrl));
                         b.setNegativeButton("Close", null);
                     }
                     b.show();
@@ -163,6 +167,7 @@ public final class AuraUpdateChecker {
                 FileLog.e(e);
                 showToast(activity, "Update check failed: " + e.getMessage());
             } finally {
+                activeConn.set(null);
                 if (conn != null) conn.disconnect();
             }
         });
@@ -172,6 +177,7 @@ public final class AuraUpdateChecker {
         if (activity == null || TextUtils.isEmpty(apkUrl)) return;
         final Context app = activity.getApplicationContext();
         final AtomicBoolean cancelled = new AtomicBoolean(false);
+        final AtomicReference<HttpURLConnection> activeConn = new AtomicReference<>();
 
         LinearLayout wrap = new LinearLayout(activity);
         wrap.setOrientation(LinearLayout.VERTICAL);
@@ -192,13 +198,26 @@ public final class AuraUpdateChecker {
         lp.topMargin = AndroidUtilities.dp(12);
         wrap.addView(bar, lp);
 
+        final Runnable cancelAction = () -> {
+            cancelled.set(true);
+            final HttpURLConnection c = activeConn.get();
+            if (c != null) {
+                new Thread(() -> {
+                    try {
+                        c.disconnect();
+                    } catch (Throwable ignore) {
+                    }
+                }, "AuraUpdateCancel").start();
+            }
+        };
+
         AlertDialog.Builder pb = new AlertDialog.Builder(activity);
         pb.setTitle("Downloading Update");
         pb.setView(wrap);
-        pb.setNegativeButton("Cancel", (d, w) -> cancelled.set(true));
+        pb.setNegativeButton("Cancel", (d, w) -> cancelAction.run());
         AlertDialog progDlg = pb.create();
         progDlg.setCanceledOnTouchOutside(false);
-        progDlg.setOnCancelListener(d -> cancelled.set(true));
+        progDlg.setOnCancelListener(d -> cancelAction.run());
         progDlg.show();
 
         EXEC.execute(() -> {
@@ -214,12 +233,35 @@ public final class AuraUpdateChecker {
                 String safeTag = !TextUtils.isEmpty(tag) ? tag.replaceAll("[^a-zA-Z0-9._-]+", "_") : "latest";
                 File outFile = new File(dlDir, "AuraGram-" + safeTag + ".apk");
                 partFile = new File(dlDir, "AuraGram-" + safeTag + ".apk.part");
+
+                // Prune older downloaded release APKs in dlDir while preserving an exact cached hit
+                File[] existing = dlDir.listFiles();
+                if (existing != null) {
+                    for (File f : existing) {
+                        String n = f.getName();
+                        if (n.startsWith("AuraGram-") && (n.endsWith(".apk") || n.endsWith(".apk.part"))
+                                && !n.equals(outFile.getName())) {
+                            f.delete();
+                        }
+                    }
+                }
+                if (outFile.exists() && expectedSize > 0 && outFile.length() == expectedSize) {
+                    AndroidUtilities.runOnUIThread(() -> {
+                        try {
+                            if (progDlg.isShowing()) progDlg.dismiss();
+                        } catch (Throwable ignore) {
+                        }
+                        launchApkInstaller(activity, outFile);
+                    });
+                    return;
+                }
                 if (partFile.exists()) partFile.delete();
 
                 String currentUrl = apkUrl;
                 for (int hop = 0; hop < 6; hop++) {
                     if (cancelled.get()) throw new InterruptedException("Cancelled");
                     conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                    activeConn.set(conn);
                     conn.setInstanceFollowRedirects(false);
                     conn.setConnectTimeout(12000);
                     conn.setReadTimeout(25000);
@@ -227,6 +269,7 @@ public final class AuraUpdateChecker {
                     int code = conn.getResponseCode();
                     if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                         String loc = conn.getHeaderField("Location");
+                        activeConn.compareAndSet(conn, null);
                         conn.disconnect();
                         conn = null;
                         if (TextUtils.isEmpty(loc)) {
@@ -315,6 +358,7 @@ public final class AuraUpdateChecker {
                     }
                 });
             } finally {
+                activeConn.set(null);
                 if (conn != null) conn.disconnect();
             }
         });

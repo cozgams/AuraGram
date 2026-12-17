@@ -2,6 +2,8 @@ package org.auragram;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Environment;
@@ -10,6 +12,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
@@ -24,6 +27,8 @@ import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -312,6 +317,10 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                 String nextRel = TextUtils.isEmpty(currentRelDir) ? nextName : (currentRelDir + "/" + nextName);
                 File src = AuraAiWorkspace.resolveSafe(ctx, relPath);
                 File dst = AuraAiWorkspace.resolveSafe(ctx, nextRel);
+                if (dst.exists()) {
+                    Toast.makeText(ctx, "Target file already exists", Toast.LENGTH_SHORT).show();
+                    return;
+                }
                 if (src.renameTo(dst)) {
                     Toast.makeText(ctx, "Renamed to " + nextName, Toast.LENGTH_SHORT).show();
                     listView.adapter.update(true);
@@ -326,17 +335,60 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         showDialog(b.create());
     }
 
+    private static String mimeTypeForFileName(String name) {
+        String lower = name != null ? name.toLowerCase(Locale.US) : "";
+        if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
+        if (lower.endsWith(".svg")) return "image/svg+xml";
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".webp")) return "image/webp";
+        if (lower.endsWith(".gif")) return "image/gif";
+        if (lower.endsWith(".json")) return "application/json";
+        if (lower.endsWith(".js")) return "application/javascript";
+        if (lower.endsWith(".css")) return "text/css";
+        if (lower.endsWith(".md")) return "text/markdown";
+        if (lower.endsWith(".zip")) return "application/zip";
+        if (lower.endsWith(".pdf")) return "application/pdf";
+        return "application/octet-stream";
+    }
+
+    private static boolean isImageExtension(String name) {
+        String lower = name != null ? name.toLowerCase(Locale.US) : "";
+        return lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp");
+    }
+
+    private static boolean isNonTextBinary(String name) {
+        String lower = name != null ? name.toLowerCase(Locale.US) : "";
+        return lower.endsWith(".gif") || lower.endsWith(".mp4") || lower.endsWith(".mp3")
+                || lower.endsWith(".ogg") || lower.endsWith(".wav") || lower.endsWith(".pdf")
+                || lower.endsWith(".zip") || lower.endsWith(".apk") || lower.endsWith(".bin")
+                || lower.endsWith(".so") || lower.endsWith(".ico") || lower.endsWith(".db")
+                || lower.endsWith(".sqlite") || lower.endsWith(".webp") || lower.endsWith(".png")
+                || lower.endsWith(".jpg") || lower.endsWith(".jpeg");
+    }
+
     private void shareWorkspaceFile(Context ctx, String relPath, String fileName) {
         try {
-            String content = AuraAiWorkspace.readFile(ctx, relPath);
+            File src = AuraAiWorkspace.resolveSafe(ctx, relPath);
+            if (!src.exists() || !src.isFile()) {
+                Toast.makeText(ctx, "File not found", Toast.LENGTH_SHORT).show();
+                return;
+            }
             File dl = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
             if (dl == null) dl = new File(ctx.getFilesDir(), "cache");
             if (!dl.exists()) dl.mkdirs();
             File tmp = new File(dl, fileName);
-            AuraAiWorkspace.writeTextRaw(tmp, content);
+            try (FileInputStream fis = new FileInputStream(src);
+                 FileOutputStream fos = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = fis.read(buf)) > 0) {
+                    fos.write(buf, 0, n);
+                }
+            }
             Uri uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", tmp);
             Intent i = new Intent(Intent.ACTION_SEND);
-            i.setType("text/plain");
+            i.setType(mimeTypeForFileName(fileName));
             i.putExtra(Intent.EXTRA_STREAM, uri);
             i.putExtra(Intent.EXTRA_SUBJECT, fileName);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -347,6 +399,39 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     }
 
     private void openEditor(Context ctx, String relPath) {
+        try {
+            File f = AuraAiWorkspace.resolveSafe(ctx, relPath);
+            if (!f.exists() || !f.isFile()) {
+                Toast.makeText(ctx, "File not found", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (isImageExtension(f.getName())) {
+                Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
+                if (bmp == null) {
+                    Toast.makeText(ctx, "Could not decode image", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                ImageView iv = new ImageView(ctx);
+                iv.setImageBitmap(bmp);
+                iv.setAdjustViewBounds(true);
+                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                iv.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12));
+                AlertDialog.Builder ib = new AlertDialog.Builder(ctx);
+                ib.setTitle(relPath + " (" + bmp.getWidth() + "x" + bmp.getHeight() + ")");
+                ib.setView(iv);
+                ib.setPositiveButton("Share", (d, w) -> shareWorkspaceFile(ctx, relPath, f.getName()));
+                ib.setNegativeButton("Close", null);
+                showDialog(ib.create());
+                return;
+            }
+            if (isNonTextBinary(f.getName()) || f.length() > 262_144L) {
+                Toast.makeText(ctx, "Binary or large (>256 KB) files cannot be edited inline", Toast.LENGTH_LONG).show();
+                return;
+            }
+        } catch (Throwable e) {
+            Toast.makeText(ctx, "Open failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            return;
+        }
         String content = AuraAiWorkspace.readFile(ctx, relPath);
         int lines = content.isEmpty() ? 0 : content.split("\n", -1).length;
         EditText et = AuraUiHelper.createStyledInput(ctx, "File content...", content, true);

@@ -19,6 +19,7 @@ import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
+import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -93,7 +94,7 @@ public final class AuraChatTools {
             Toast.makeText(ctx, "No text to translate in this message", Toast.LENGTH_SHORT).show();
             return false;
         }
-        final String resolvedTo = !TextUtils.isEmpty(toLang) ? toLang : TranslateAlert2.getToLanguage();
+        final String resolvedTo = AuraTranslator.resolveTargetLanguage(toLang);
         final String resolvedFrom = !TextUtils.isEmpty(fromLang) ? fromLang : "auto";
 
         if (AuraConfig.translatorType == 1) {
@@ -114,7 +115,9 @@ public final class AuraChatTools {
                     onLinkPress,
                     onDismiss
             );
-            alert.setDimBehind(false);
+            if (onDismiss != null) {
+                alert.setDimBehind(false);
+            }
             return true;
         }
 
@@ -142,38 +145,90 @@ public final class AuraChatTools {
         }
 
         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslating, msg);
-        AuraTranslator.translate(text, resolvedFrom, resolvedTo, (translated, err) -> AndroidUtilities.runOnUIThread(() -> {
-            if (!TextUtils.isEmpty(translated) && !Boolean.TRUE.equals(err)) {
-                TLRPC.TL_textWithEntities tw = new TLRPC.TL_textWithEntities();
-                tw.text = translated;
-                msg.messageOwner.translatedText = tw;
-                msg.messageOwner.translatedToLanguage = resolvedTo;
-                INLINE_HIDDEN_KEYS.remove(key);
-                synchronized (INLINE_TRANSLATED_KEYS) {
-                    if (INLINE_TRANSLATED_KEYS.size() >= MAX_INLINE_KEYS) {
-                        java.util.Iterator<String> it = INLINE_TRANSLATED_KEYS.iterator();
-                        if (it.hasNext()) {
-                            it.next();
-                            it.remove();
-                        }
-                    }
-                    INLINE_TRANSLATED_KEYS.add(key);
-                }
-                msg.updateTranslation(true);
-                try {
-                    MessagesStorage.getInstance(currentAccount).updateMessageCustomParams(msg.getDialogId(), msg.messageOwner);
-                } catch (Throwable ignore) {
-                }
-                NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslated, msg);
+        if (AuraConfig.translatorProvider == AuraTranslator.PROVIDER_TELEGRAM) {
+            TLRPC.InputPeer peer = MessagesController.getInstance(currentAccount).getInputPeer(msg.getDialogId());
+            TLRPC.TL_messages_translateText req = new TLRPC.TL_messages_translateText();
+            if (peer != null) {
+                req.flags |= 1;
+                req.peer = peer;
+                req.id.add(msg.getId());
             } else {
-                NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslated, msg);
-                Context host = chat.getParentActivity();
-                if (host != null) {
-                    Toast.makeText(host, !TextUtils.isEmpty(translated) ? translated : "Translation unavailable", Toast.LENGTH_SHORT).show();
+                req.flags |= 2;
+                TLRPC.TL_textWithEntities srcTw = new TLRPC.TL_textWithEntities();
+                srcTw.text = text;
+                if (msg.messageOwner != null && msg.messageOwner.entities != null) {
+                    srcTw.entities = msg.messageOwner.entities;
                 }
+                req.text.add(srcTw);
             }
-        }));
+            String tgLang = resolvedTo.split("[-_]")[0];
+            if ("nb".equals(tgLang)) tgLang = "no";
+            req.to_lang = tgLang;
+            ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                if (res instanceof TLRPC.TL_messages_translateResult
+                        && !((TLRPC.TL_messages_translateResult) res).result.isEmpty()
+                        && ((TLRPC.TL_messages_translateResult) res).result.get(0) != null
+                        && !TextUtils.isEmpty(((TLRPC.TL_messages_translateResult) res).result.get(0).text)) {
+                    TLRPC.TL_textWithEntities outTw = ((TLRPC.TL_messages_translateResult) res).result.get(0);
+                    if (AuraConfig.translatorWithOriginal && !outTw.text.trim().equalsIgnoreCase(text.trim())) {
+                        TLRPC.TL_textWithEntities combined = new TLRPC.TL_textWithEntities();
+                        combined.text = text + "\n\n" + outTw.text;
+                        outTw = combined;
+                    }
+                    deliverInlineTranslation(chat, currentAccount, msg, key, resolvedTo, outTw, null, false);
+                } else {
+                    AuraTranslator.translate(text, resolvedFrom, resolvedTo, (translated, rateErr) -> AndroidUtilities.runOnUIThread(() ->
+                            deliverInlineTranslation(chat, currentAccount, msg, key, resolvedTo, null, translated, Boolean.TRUE.equals(rateErr))));
+                }
+            }));
+            return false;
+        }
+        AuraTranslator.translate(text, resolvedFrom, resolvedTo, (translated, err) -> AndroidUtilities.runOnUIThread(() ->
+                deliverInlineTranslation(chat, currentAccount, msg, key, resolvedTo, null, translated, Boolean.TRUE.equals(err))));
         return false;
+    }
+
+    private static void deliverInlineTranslation(
+            ChatActivity chat,
+            int currentAccount,
+            MessageObject msg,
+            String key,
+            String resolvedTo,
+            TLRPC.TL_textWithEntities prebuiltTw,
+            String translated,
+            boolean err) {
+        if (prebuiltTw != null || (!TextUtils.isEmpty(translated) && !err)) {
+            TLRPC.TL_textWithEntities tw = prebuiltTw;
+            if (tw == null) {
+                tw = new TLRPC.TL_textWithEntities();
+                tw.text = translated;
+            }
+            msg.messageOwner.translatedText = tw;
+            msg.messageOwner.translatedToLanguage = resolvedTo;
+            INLINE_HIDDEN_KEYS.remove(key);
+            synchronized (INLINE_TRANSLATED_KEYS) {
+                if (INLINE_TRANSLATED_KEYS.size() >= MAX_INLINE_KEYS) {
+                    java.util.Iterator<String> it = INLINE_TRANSLATED_KEYS.iterator();
+                    if (it.hasNext()) {
+                        it.next();
+                        it.remove();
+                    }
+                }
+                INLINE_TRANSLATED_KEYS.add(key);
+            }
+            msg.updateTranslation(true);
+            try {
+                MessagesStorage.getInstance(currentAccount).updateMessageCustomParams(msg.getDialogId(), msg.messageOwner);
+            } catch (Throwable ignore) {
+            }
+            NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslated, msg);
+        } else {
+            NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslated, msg);
+            Context host = chat != null ? chat.getParentActivity() : null;
+            if (host != null) {
+                Toast.makeText(host, !TextUtils.isEmpty(translated) ? translated : "Translation unavailable", Toast.LENGTH_SHORT).show();
+            }
+        }
     }
 
     public static void showMessageDetailsDialog(BaseFragment fragment, int currentAccount, MessageObject msg) {
@@ -267,16 +322,17 @@ public final class AuraChatTools {
         Context ctx = chat.getParentActivity();
         long dialogId = chat.getDialogId();
         SendMessagesHelper smh = SendMessagesHelper.getInstance(currentAccount);
+        MessageObject topMsg = chat.getThreadMessage();
         try {
             if (msg.type == MessageObject.TYPE_TEXT && msg.messageOwner != null && !TextUtils.isEmpty(msg.messageOwner.message)
                     && (msg.messageOwner.media == null || msg.messageOwner.media instanceof TLRPC.TL_messageMediaEmpty || msg.messageOwner.media instanceof TLRPC.TL_messageMediaWebPage)) {
                 smh.sendMessage(SendMessagesHelper.SendMessageParams.of(
-                        msg.messageOwner.message, dialogId, null, null, null,
+                        msg.messageOwner.message, dialogId, null, topMsg, null,
                         true, msg.messageOwner.entities, null, null, true, 0, 0, null, false));
             } else {
                 ArrayList<MessageObject> arr = new ArrayList<>();
                 arr.add(msg);
-                smh.sendMessage(arr, dialogId, AuraConfig.forwardNoQuote, false, true, 0, 0, null, -1, 0, 0, null);
+                smh.sendMessage(arr, dialogId, AuraConfig.forwardNoQuote, false, true, 0, topMsg, -1, 0);
             }
             Toast.makeText(ctx, "Repeated (+1)", Toast.LENGTH_SHORT).show();
         } catch (Throwable e) {
@@ -341,7 +397,9 @@ public final class AuraChatTools {
         final String titleFinal = chatTitle;
         new Thread(() -> {
             try {
-                File outFile = new File(ctx.getCacheDir(), "auragram_chat_" + dialogId + "_" + System.currentTimeMillis() + ".txt");
+                File cacheDir = new File(ctx.getFilesDir(), "cache");
+                if (!cacheDir.exists()) cacheDir.mkdirs();
+                File outFile = new File(cacheDir, "auragram_chat_" + dialogId + "_" + System.currentTimeMillis() + ".txt");
                 try (FileOutputStream fos = new FileOutputStream(outFile)) {
                     fos.write(exportText.getBytes(StandardCharsets.UTF_8));
                 }

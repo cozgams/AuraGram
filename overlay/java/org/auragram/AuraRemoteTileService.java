@@ -26,6 +26,14 @@ public class AuraRemoteTileService extends TileService {
     @Override
     public void onClick() {
         super.onClick();
+        if (isLocked()) {
+            unlockAndRun(this::toggleAndUpdate);
+        } else {
+            toggleAndUpdate();
+        }
+    }
+
+    private void toggleAndUpdate() {
         if (AuraRemoteControl.isRunning()) {
             AuraRemoteControl.stop();
         } else {

@@ -338,7 +338,7 @@ index 5e8a3a7..47bc123 100644
      }
  
      public void markDialogAsRead(long dialogId, int maxPositiveId, int maxNegativeId, int maxDate, boolean popup, long threadId, int countDiff, boolean readNow, int scheduledCount) {
-+        if (org.auragram.AuraConfig.ghostReadMode) {
++        if (org.auragram.AuraConfig.ghostReadMode && !org.auragram.AuraConfig.bypassGhostReadOnce) {
 +            return;
 +        }
          boolean createReadTask;
@@ -354,20 +354,6 @@ index 5e8a3a7..47bc123 100644
          SponsoredMessagesInfo info = sponsoredMessages.get(dialogId);
          if (info != null && (info.loading || Math.abs(SystemClock.elapsedRealtime() - info.loadTime) <= 5 * 60 * 1000)) {
              return info;
-diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
-index f6c12ca..a7fd317 100644
---- a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
-+++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
-@@ -15465,6 +15465,9 @@ public class MessagesStorage extends BaseController {
-     }
- 
-     private ArrayList<Long> markMessagesAsDeletedInternal(long dialogId, ArrayList<Integer> messages, boolean deleteFiles, int mode, int threadMessageId) {
-+        if (org.auragram.AuraConfig.keepDeletedMessages && mode == 0) {
-+            return new ArrayList<>();
-+        }
-         SQLiteCursor cursor = null;
-         SQLitePreparedStatement state = null;
-         try {
 diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/TranslateController.java b/TMessagesProj/src/main/java/org/telegram/messenger/TranslateController.java
 index 6e43132..52648cd 100644
 --- a/TMessagesProj/src/main/java/org/telegram/messenger/TranslateController.java

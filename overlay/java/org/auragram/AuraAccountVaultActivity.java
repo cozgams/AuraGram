@@ -399,6 +399,8 @@ public class AuraAccountVaultActivity extends BaseFragment {
         dailyProgressTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
         dailyProgressTv.setTypeface(AndroidUtilities.bold());
         dailyProgressTv.setTextColor(AuraUiHelper.textSecondary());
+        dailyProgressTv.setSingleLine(true);
+        dailyProgressTv.setEllipsize(TextUtils.TruncateAt.END);
         dailyStrip.addView(dailyProgressTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView routineBtn = new TextView(ctx);
@@ -507,14 +509,14 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 break;
             }
         }
-        keepAliveTitleTv.setText("Keep-Alive Queue · " + prog[0] + "/" + prog[1] + " · " + title);
+        keepAliveTitleTv.setText("Queue " + prog[0] + "/" + prog[1] + " · " + title);
         boolean auto = AuraVaultMonitor.isKeepAliveAutoCycle(ctx);
         keepAliveToggleBtn.setText(auto ? "Auto" : "Paused");
 
         if (!auto) {
             stopKeepAliveTicker();
             keepAliveTimerTv.setText("Paused · Tap Next when ready");
-        } else if (keepAliveTickRunnable == null && resumeKeepAlive) {
+        } else if (keepAliveTickRunnable == null) {
             keepAliveCountdownSec = AuraVaultMonitor.getKeepAliveDelaySec(ctx);
             startKeepAliveTicker(ctx);
         } else {
@@ -688,7 +690,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 if (dailyStrip != null) {
                     if (allAccounts.size() > 0) {
                         dailyStrip.setVisibility(View.VISIBLE);
-                        dailyProgressTv.setText("Daily Routine: " + sum.doneTodayCount + " / " + sum.totalCount + " done today");
+                        dailyProgressTv.setText("Today: " + sum.doneTodayCount + "/" + sum.totalCount);
                     } else {
                         dailyStrip.setVisibility(View.GONE);
                     }
@@ -1404,18 +1406,9 @@ public class AuraAccountVaultActivity extends BaseFragment {
             subTv.setTextColor(AuraUiHelper.textSecondary());
 
             pillsRow.removeAllViews();
-            if (rec.activeSlot >= 0) {
-                addMetaPill(ctx, pillsRow, "S" + (rec.activeSlot + 1), AuraUiHelper.softGreenBg(), AuraUiHelper.softGreenText());
-            } else {
-                addMetaPill(ctx, pillsRow, "Sleep", AuraUiHelper.softGrayBg(), AuraUiHelper.softGrayText());
-            }
-            addMetaPill(ctx, pillsRow, rec.cloudSyncedMs > 0 ? "Cloud" : "Local",
-                    rec.cloudSyncedMs > 0 ? AuraUiHelper.softBlueBg() : AuraUiHelper.softGrayBg(),
-                    rec.cloudSyncedMs > 0 ? AuraUiHelper.softBlueText() : AuraUiHelper.textSecondary());
-            addMetaPill(ctx, pillsRow, TextUtils.isEmpty(rec.group) ? AuraVaultManager.DEFAULT_GROUP : rec.group,
-                    AuraUiHelper.softGrayBg(), AuraUiHelper.softGrayText());
-
+            boolean healthAlert = false;
             if (health != null) {
+                healthAlert = true;
                 if (!health.sessionValid) {
                     addMetaPill(ctx, pillsRow, "No Session", AuraUiHelper.softRedBg(), AuraUiHelper.softRedText());
                 } else if (health.isDuplicateOrGhost) {
@@ -1426,7 +1419,21 @@ public class AuraAccountVaultActivity extends BaseFragment {
                             health.idleCritical ? AuraUiHelper.softRedText() : AuraUiHelper.softAmberText());
                 } else if (health.bloatedCache) {
                     addMetaPill(ctx, pillsRow, "Large Cache", AuraUiHelper.softAmberBg(), AuraUiHelper.softAmberText());
+                } else {
+                    healthAlert = false;
                 }
+            }
+            if (rec.activeSlot >= 0) {
+                addMetaPill(ctx, pillsRow, "S" + (rec.activeSlot + 1), AuraUiHelper.softGreenBg(), AuraUiHelper.softGreenText());
+            } else {
+                addMetaPill(ctx, pillsRow, "Sleep", AuraUiHelper.softGrayBg(), AuraUiHelper.softGrayText());
+            }
+            addMetaPill(ctx, pillsRow, rec.cloudSyncedMs > 0 ? "Cloud" : "Local",
+                    rec.cloudSyncedMs > 0 ? AuraUiHelper.softBlueBg() : AuraUiHelper.softGrayBg(),
+                    rec.cloudSyncedMs > 0 ? AuraUiHelper.softBlueText() : AuraUiHelper.textSecondary());
+            if (!healthAlert) {
+                addMetaPill(ctx, pillsRow, TextUtils.isEmpty(rec.group) ? AuraVaultManager.DEFAULT_GROUP : rec.group,
+                        AuraUiHelper.softGrayBg(), AuraUiHelper.softGrayText());
             }
 
             long bytes = health != null ? (health.cacheBytes + health.dbBytes) : 0L;
@@ -1437,7 +1444,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
             tail.setTextColor(AuraUiHelper.textSecondary());
             tail.setSingleLine(true);
             tail.setEllipsize(TextUtils.TruncateAt.END);
-            pillsRow.addView(tail, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
+            pillsRow.addView(tail, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
             if (!TextUtils.isEmpty(rec.note)) {
                 noteTv.setVisibility(View.VISIBLE);
@@ -1643,7 +1650,21 @@ public class AuraAccountVaultActivity extends BaseFragment {
     }
 
     private void jumpNextUndone(Context ctx) {
-        AuraVaultManager.AccountRecord next = AuraVaultManager.pickNextUndoneAccount(ctx, selectedGroup);
+        AuraVaultManager.AccountRecord next = null;
+        // Smart tabs (Active / Pinned / Attention / Undone / Unsynced) are not real groups, so pick from the visible list first.
+        AuraVaultManager.AccountRecord fallback = null;
+        for (AuraVaultManager.AccountRecord r : new ArrayList<>(displayedAccounts)) {
+            if (AuraVaultManager.isDoneToday(ctx, r)) continue;
+            if (r.activeSlot == UserConfig.selectedAccount) {
+                if (fallback == null) fallback = r;
+                continue;
+            }
+            if (next == null || (r.pinned && !next.pinned)) next = r;
+        }
+        if (next == null && fallback == null && !"All".equals(selectedGroup)) {
+            next = AuraVaultManager.pickNextUndoneAccount(ctx, selectedGroup);
+        }
+        if (next == null) next = fallback;
         if (next == null) {
             Toast.makeText(ctx, "All accounts are marked Done today!", Toast.LENGTH_SHORT).show();
             return;
@@ -2256,6 +2277,18 @@ public class AuraAccountVaultActivity extends BaseFragment {
                         AuraVaultManager.setDoneToday(ctx, accId, true);
                     }
                     refreshVaultAsync(ctx);
+                }
+                if (rec != null && rec.activeSlot < 0) {
+                    Activity hostAct = getParentActivity();
+                    if (hostAct != null) {
+                        AlertDialog.Builder wb = new AlertDialog.Builder(hostAct);
+                        wb.setTitle("Wake account first?");
+                        wb.setMessage(rec.getEffectiveTitle() + " is sleeping. Wake it now, then open \"" + rb.title + "\" again so the bot runs on the right account.");
+                        wb.setPositiveButton("Wake", (d2, w2) -> AuraVaultManager.requestActivateAccount(hostAct, rec.id, AuraVaultManager.pickTargetSlot(hostAct)));
+                        wb.setNegativeButton("Cancel", null);
+                        showDialog(wb.create());
+                    }
+                    return;
                 }
                 if (rec != null && rec.activeSlot != UserConfig.selectedAccount && rec.activeSlot >= 0 && LaunchActivity.instance != null) {
                     LaunchActivity.instance.switchToAccount(rec.activeSlot, true);

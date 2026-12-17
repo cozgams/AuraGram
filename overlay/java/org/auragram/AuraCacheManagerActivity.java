@@ -102,7 +102,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
         items.add(UItem.asHeader("Isolated Storage"));
         items.add(UItem.asButton(9001, "Total Cache Used", AuraCacheManager.formatBytes(totalBytes + webViewBytes)));
         items.add(UItem.asButton(9002, "Active / Sleeping", AuraCacheManager.formatBytes(activeBytes) + " / " + AuraCacheManager.formatBytes(sleepingBytes)));
-        items.add(UItem.asButton(9003, "WebView / Sleeping DBs", AuraCacheManager.formatBytes(webViewBytes) + " / " + AuraCacheManager.formatBytes(sleepingDbBytes)));
+        items.add(UItem.asButton(9003, "WebView / DBs", AuraCacheManager.formatBytes(webViewBytes) + " / " + AuraCacheManager.formatBytes(sleepingDbBytes)));
         items.add(UItem.asButton(ID_CLEAN_SLEEPING, R.drawable.msg_clear, "Clean Sleeping Accounts").accent());
         items.add(UItem.asButton(ID_RUN_AUTO, R.drawable.msg_reset, "Run Auto-Clean Now"));
         items.add(UItem.asButton(ID_CLEAN_ALL, R.drawable.msg_delete, "Clean All Temporary Media").red());
@@ -142,15 +142,19 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                 final Context app = ctx.getApplicationContext();
                 Toast.makeText(ctx, "Cleaning cache...", Toast.LENGTH_SHORT).show();
                 SIZE_EXEC.execute(() -> {
-                    long freed = AuraCacheManager.cleanAccountCache(app, rec);
-                    cacheSizeMap.put(rec.id, 0L);
-                    AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        long freed = AuraCacheManager.cleanAccountCache(app, rec);
+                        long remaining = AuraCacheManager.getAccountCacheBytes(app, rec);
+                        cacheSizeMap.put(rec.id, remaining);
+                        AndroidUtilities.runOnUIThread(() -> {
+                            Context act = getParentActivity();
+                            if (act == null) return;
+                            Toast.makeText(act, "Cleaned " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
+                            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                        });
+                    } finally {
                         cleaning = false;
-                        Context act = getParentActivity();
-                        if (act == null) return;
-                        Toast.makeText(act, "Cleaned " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
-                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
-                    });
+                    }
                 });
             });
             o.setGravity(Gravity.RIGHT).show();
@@ -164,16 +168,19 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                     cleaning = true;
                     final Context app = ctx.getApplicationContext();
                     SIZE_EXEC.execute(() -> {
-                        long freed = AuraCacheManager.cleanWebViewCacheDirs(app);
-                        if (freed > 0) AuraConfig.recordCleanup(app, freed);
-                        AndroidUtilities.runOnUIThread(() -> {
+                        try {
+                            long freed = AuraCacheManager.cleanWebViewCacheDirs(app);
+                            if (freed > 0) AuraConfig.recordCleanup(app, freed);
+                            AndroidUtilities.runOnUIThread(() -> {
+                                Context act = getParentActivity();
+                                if (act != null) {
+                                    Toast.makeText(act, "Cleaned WebView: " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
+                                    refreshSizesAsync(act);
+                                }
+                            });
+                        } finally {
                             cleaning = false;
-                            Context act = getParentActivity();
-                            if (act != null) {
-                                Toast.makeText(act, "Cleaned WebView: " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
-                                refreshSizesAsync(act);
-                            }
-                        });
+                        }
                     });
                 });
                 o.add(R.drawable.aura_ic_compress, "Trim Sleeping Chat DBs", () -> {
@@ -181,16 +188,19 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                     cleaning = true;
                     final Context app = ctx.getApplicationContext();
                     SIZE_EXEC.execute(() -> {
-                        long freed = AuraCacheManager.trimSleepingChatDatabases(app);
-                        if (freed > 0) AuraConfig.recordCleanup(app, freed);
-                        AndroidUtilities.runOnUIThread(() -> {
+                        try {
+                            long freed = AuraCacheManager.trimSleepingChatDatabases(app, true);
+                            if (freed > 0) AuraConfig.recordCleanup(app, freed);
+                            AndroidUtilities.runOnUIThread(() -> {
+                                Context act = getParentActivity();
+                                if (act != null) {
+                                    Toast.makeText(act, "Trimmed DBs: " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
+                                    refreshSizesAsync(act);
+                                }
+                            });
+                        } finally {
                             cleaning = false;
-                            Context act = getParentActivity();
-                            if (act != null) {
-                                Toast.makeText(act, "Trimmed DBs: " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
-                                refreshSizesAsync(act);
-                            }
-                        });
+                        }
                     });
                 });
                 o.setGravity(Gravity.RIGHT).show();
@@ -202,14 +212,17 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                 final Context app = ctx.getApplicationContext();
                 Toast.makeText(ctx, "Cleaning sleeping accounts...", Toast.LENGTH_SHORT).show();
                 SIZE_EXEC.execute(() -> {
-                    long freed = AuraCacheManager.cleanAllSleepingCaches(app);
-                    AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        long freed = AuraCacheManager.cleanAllSleepingCaches(app);
+                        AndroidUtilities.runOnUIThread(() -> {
+                            Context act = getParentActivity();
+                            if (act == null) return;
+                            Toast.makeText(act, "Cleaned " + AuraCacheManager.formatBytes(freed) + " from sleeping accounts", Toast.LENGTH_SHORT).show();
+                            refreshSizesAsync(act);
+                        });
+                    } finally {
                         cleaning = false;
-                        Context act = getParentActivity();
-                        if (act == null) return;
-                        Toast.makeText(act, "Cleaned " + AuraCacheManager.formatBytes(freed) + " from sleeping accounts", Toast.LENGTH_SHORT).show();
-                        refreshSizesAsync(act);
-                    });
+                    }
                 });
                 break;
             }
@@ -219,14 +232,17 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                 final Context app = ctx.getApplicationContext();
                 Toast.makeText(ctx, "Running Auto-Clean...", Toast.LENGTH_SHORT).show();
                 SIZE_EXEC.execute(() -> {
-                    long freed = AuraCacheManager.runAutoCleanupSync(app, true);
-                    AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        long freed = AuraCacheManager.runAutoCleanupSync(app, true);
+                        AndroidUtilities.runOnUIThread(() -> {
+                            Context act = getParentActivity();
+                            if (act == null) return;
+                            Toast.makeText(act, "Auto-Clean freed " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
+                            refreshSizesAsync(act);
+                        });
+                    } finally {
                         cleaning = false;
-                        Context act = getParentActivity();
-                        if (act == null) return;
-                        Toast.makeText(act, "Auto-Clean freed " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
-                        refreshSizesAsync(act);
-                    });
+                    }
                 });
                 break;
             }
@@ -236,14 +252,17 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                 final Context app = ctx.getApplicationContext();
                 Toast.makeText(ctx, "Cleaning temporary media...", Toast.LENGTH_SHORT).show();
                 SIZE_EXEC.execute(() -> {
-                    long freed = AuraCacheManager.cleanAllCaches(app);
-                    AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        long freed = AuraCacheManager.cleanAllCaches(app);
+                        AndroidUtilities.runOnUIThread(() -> {
+                            Context act = getParentActivity();
+                            if (act == null) return;
+                            Toast.makeText(act, "Cleaned " + AuraCacheManager.formatBytes(freed) + " across all accounts", Toast.LENGTH_SHORT).show();
+                            refreshSizesAsync(act);
+                        });
+                    } finally {
                         cleaning = false;
-                        Context act = getParentActivity();
-                        if (act == null) return;
-                        Toast.makeText(act, "Cleaned " + AuraCacheManager.formatBytes(freed) + " across all accounts", Toast.LENGTH_SHORT).show();
-                        refreshSizesAsync(act);
-                    });
+                    }
                 });
                 break;
             }

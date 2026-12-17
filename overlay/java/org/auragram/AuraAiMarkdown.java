@@ -25,6 +25,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.Components.LayoutHelper;
 
 import java.util.ArrayList;
@@ -68,21 +69,28 @@ public final class AuraAiMarkdown {
         StringBuilder proseBuf = new StringBuilder();
         StringBuilder codeBuf = new StringBuilder();
         String codeLang = "";
+        int codeFenceLen = 0;
         boolean inCode = false;
 
         int i = 0;
         while (i < lines.length) {
             String line = lines[i];
             String trimmed = line.trim();
-            if (!inCode && trimmed.startsWith("```")) {
+            int ticks = 0;
+            while (ticks < trimmed.length() && trimmed.charAt(ticks) == '`') {
+                ticks++;
+            }
+            if (!inCode && ticks >= 3) {
                 flushProse(ctx, container, proseBuf);
-                codeLang = trimmed.substring(3).trim();
+                codeFenceLen = ticks;
+                codeLang = trimmed.substring(ticks).trim();
                 inCode = true;
                 i++;
-            } else if (inCode && trimmed.startsWith("```")) {
+            } else if (inCode && ticks >= codeFenceLen && trimmed.substring(ticks).trim().isEmpty()) {
                 flushCodeCard(ctx, container, codeLang, codeBuf.toString(), previewCb);
                 codeBuf.setLength(0);
                 codeLang = "";
+                codeFenceLen = 0;
                 inCode = false;
                 i++;
             } else if (inCode) {
@@ -469,11 +477,25 @@ public final class AuraAiMarkdown {
                     continue;
                 }
             }
-            // Markdown link [label](https://...)
+            // Markdown link [label](https://...) with balanced parentheses support
             if (c == '[') {
                 int labelClose = text.indexOf(']', i + 1);
                 if (labelClose > i + 1 && labelClose + 1 < n && text.charAt(labelClose + 1) == '(') {
-                    int urlClose = text.indexOf(')', labelClose + 2);
+                    int urlClose = -1;
+                    int depth = 1;
+                    for (int p = labelClose + 2; p < n; p++) {
+                        char uc = text.charAt(p);
+                        if (Character.isWhitespace(uc)) break;
+                        if (uc == '(') {
+                            depth++;
+                        } else if (uc == ')') {
+                            depth--;
+                            if (depth == 0) {
+                                urlClose = p;
+                                break;
+                            }
+                        }
+                    }
                     if (urlClose > labelClose + 2) {
                         String rawUrl = text.substring(labelClose + 2, urlClose).trim();
                         if ((rawUrl.startsWith("https://") || rawUrl.startsWith("http://")) && !rawUrl.contains(" ")) {
@@ -481,7 +503,7 @@ public final class AuraAiMarkdown {
                             appendInlineFormatted(out, text.substring(i + 1, labelClose), hasLinks);
                             int e = out.length();
                             if (e > s) {
-                                out.setSpan(new URLSpan(rawUrl), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                                out.setSpan(new SafeUrlSpan(rawUrl), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                                 out.setSpan(new ForegroundColorSpan(linkCol), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                                 if (hasLinks != null) hasLinks[0] = true;
                             }
@@ -507,7 +529,7 @@ public final class AuraAiMarkdown {
                 if (url.length() > 10) {
                     int s = out.length();
                     out.append(url);
-                    out.setSpan(new URLSpan(url), s, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    out.setSpan(new SafeUrlSpan(url), s, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     out.setSpan(new ForegroundColorSpan(linkCol), s, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     if (hasLinks != null) hasLinks[0] = true;
                     i = end;
@@ -525,6 +547,20 @@ public final class AuraAiMarkdown {
                         out.setSpan(new StrikethroughSpan(), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     }
                     i = close + 2;
+                    continue;
+                }
+            }
+            // Bold+Italic ***text*** (must precede **bold**)
+            if (c == '*' && i + 2 < n && text.charAt(i + 1) == '*' && text.charAt(i + 2) == '*') {
+                int close = text.indexOf("***", i + 3);
+                if (close > i + 3) {
+                    int s = out.length();
+                    appendInlineFormatted(out, text.substring(i + 3, close), hasLinks);
+                    int e = out.length();
+                    if (e > s) {
+                        out.setSpan(new StyleSpan(Typeface.BOLD_ITALIC), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                    i = close + 3;
                     continue;
                 }
             }
@@ -556,6 +592,29 @@ public final class AuraAiMarkdown {
             }
             out.append(c);
             i++;
+        }
+    }
+
+    private static final class SafeUrlSpan extends URLSpan {
+        SafeUrlSpan(String url) {
+            super(url);
+        }
+
+        @Override
+        public void onClick(View widget) {
+            try {
+                Context ctx = widget != null ? widget.getContext() : null;
+                if (ctx != null && !TextUtils.isEmpty(getURL())) {
+                    Browser.openUrl(ctx, getURL());
+                    return;
+                }
+                super.onClick(widget);
+            } catch (Throwable ignore) {
+                try {
+                    super.onClick(widget);
+                } catch (Throwable ignore2) {
+                }
+            }
         }
     }
 }

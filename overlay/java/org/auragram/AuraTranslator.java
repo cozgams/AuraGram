@@ -123,11 +123,21 @@ public final class AuraTranslator {
         }
         AuraConfig.ensureLoaded();
         final String targetLang = resolveTargetLanguage(toLng);
-        // Respect "Do Not Translate" language setting
-        if (!TextUtils.isEmpty(fromLng) && !TextUtils.isEmpty(AuraConfig.translatorDoNotTranslate)
-                && fromLng.equalsIgnoreCase(AuraConfig.translatorDoNotTranslate)) {
-            AndroidUtilities.runOnUIThread(() -> done.run(text, false));
-            return;
+        // Respect "Do Not Translate" language setting (comma/whitespace-separated codes allowed)
+        if (!TextUtils.isEmpty(fromLng)
+                && !"auto".equalsIgnoreCase(fromLng)
+                && !"und".equalsIgnoreCase(fromLng)
+                && !TextUtils.isEmpty(AuraConfig.translatorDoNotTranslate)) {
+            String baseFrom = fromLng.split("[-_]")[0];
+            String[] skipTokens = AuraConfig.translatorDoNotTranslate.split("[,\\s;]+");
+            for (String tok : skipTokens) {
+                if (TextUtils.isEmpty(tok)) continue;
+                String baseTok = tok.split("[-_]")[0];
+                if (fromLng.equalsIgnoreCase(tok) || baseFrom.equalsIgnoreCase(baseTok)) {
+                    AndroidUtilities.runOnUIThread(() -> done.run(text, false));
+                    return;
+                }
+            }
         }
         final int provider = AuraConfig.translatorProvider;
         final String cacheKey = makeCacheKey(provider, targetLang, text);
@@ -143,36 +153,45 @@ public final class AuraTranslator {
         EXEC.execute(() -> {
             String translated = null;
             boolean rateLimited = false;
-            try {
-                if (provider == PROVIDER_MICROSOFT) {
+            if (provider == PROVIDER_MICROSOFT) {
+                try {
                     translated = translateMicrosoft(text, targetLang);
-                } else if (provider == PROVIDER_YANDEX) {
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                }
+            } else if (provider == PROVIDER_YANDEX) {
+                try {
                     translated = translateYandex(text, fromLng, targetLang);
-                } else if (provider == PROVIDER_LINGVA) {
-                    translated = translateLingva(text, fromLng, targetLang);
-                } else if (provider == PROVIDER_SIMPLY) {
-                    translated = translateSimply(text, fromLng, targetLang);
+                } catch (Throwable e) {
+                    FileLog.e(e);
                 }
-                // Automatic multi-engine fallback chain (Google -> Lingva -> Yandex)
-                if (TextUtils.isEmpty(translated)) {
-                    try {
-                        translated = translateGoogle(text, fromLng, targetLang);
-                    } catch (RateLimitException rle) {
-                        rateLimited = true;
-                        translated = translateLingva(text, fromLng, targetLang);
-                        if (TextUtils.isEmpty(translated)) {
-                            translated = translateYandex(text, fromLng, targetLang);
-                        }
-                        if (!TextUtils.isEmpty(translated)) {
-                            rateLimited = false;
-                        }
-                    }
+            } else if (provider == PROVIDER_LINGVA) {
+                translated = translateLingva(text, fromLng, targetLang);
+            } else if (provider == PROVIDER_SIMPLY) {
+                translated = translateSimply(text, fromLng, targetLang);
+            }
+            // Automatic multi-engine fallback chain (Google -> Lingva -> Yandex), each isolated
+            if (TextUtils.isEmpty(translated)) {
+                try {
+                    translated = translateGoogle(text, fromLng, targetLang);
+                } catch (RateLimitException rle) {
+                    rateLimited = true;
+                } catch (Throwable e) {
+                    FileLog.e(e);
                 }
-                if (TextUtils.isEmpty(translated) && provider != PROVIDER_LINGVA) {
-                    translated = translateLingva(text, fromLng, targetLang);
+            }
+            if (TextUtils.isEmpty(translated) && provider != PROVIDER_LINGVA) {
+                translated = translateLingva(text, fromLng, targetLang);
+            }
+            if (TextUtils.isEmpty(translated) && provider != PROVIDER_YANDEX) {
+                try {
+                    translated = translateYandex(text, fromLng, targetLang);
+                } catch (Throwable e) {
+                    FileLog.e(e);
                 }
-            } catch (Throwable e) {
-                FileLog.e(e);
+            }
+            if (!TextUtils.isEmpty(translated)) {
+                rateLimited = false;
             }
 
             String finalText = translated;
@@ -190,8 +209,12 @@ public final class AuraTranslator {
         });
     }
 
+    private static boolean isAutoLang(String lng) {
+        return TextUtils.isEmpty(lng) || "auto".equalsIgnoreCase(lng) || "und".equalsIgnoreCase(lng);
+    }
+
     private static String translateGoogle(String text, String fromLng, String toLng) throws Exception {
-        String sl = TextUtils.isEmpty(fromLng) ? "auto" : fromLng;
+        String sl = isAutoLang(fromLng) ? "auto" : fromLng;
         String urlStr = "https://translate.googleapis.com/translate_a/single?client=gtx"
                 + "&sl=" + URLEncoder.encode(sl, "UTF-8")
                 + "&tl=" + URLEncoder.encode(toLng, "UTF-8")
@@ -231,7 +254,7 @@ public final class AuraTranslator {
     }
 
     private static String translateYandex(String text, String fromLng, String toLng) throws Exception {
-        String langParam = TextUtils.isEmpty(fromLng) || "auto".equals(fromLng) ? toLng : (fromLng + "-" + toLng);
+        String langParam = isAutoLang(fromLng) ? toLng : (fromLng + "-" + toLng);
         String urlStr = "https://translate.yandex.net/api/v1/tr.json/translate?srv=android&lang="
                 + URLEncoder.encode(langParam, "UTF-8");
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
@@ -331,7 +354,7 @@ public final class AuraTranslator {
     private static String translateLingva(String text, String fromLng, String toLng) {
         if (TextUtils.isEmpty(text) || text.length() > 1500) return null;
         String[] hosts = new String[]{"https://lingva.ml", "https://lingva.lunar.icu"};
-        String sl = TextUtils.isEmpty(fromLng) ? "auto" : fromLng;
+        String sl = isAutoLang(fromLng) ? "auto" : fromLng;
         for (String host : hosts) {
             HttpURLConnection conn = null;
             try {
@@ -358,7 +381,7 @@ public final class AuraTranslator {
         if (TextUtils.isEmpty(text) || text.length() > 1500) return null;
         HttpURLConnection conn = null;
         try {
-            String sl = TextUtils.isEmpty(fromLng) ? "auto" : fromLng;
+            String sl = isAutoLang(fromLng) ? "auto" : fromLng;
             String urlStr = "https://simplytranslate.org/api/translate/?engine=google"
                     + "&from=" + URLEncoder.encode(sl, "UTF-8")
                     + "&to=" + URLEncoder.encode(toLng, "UTF-8")

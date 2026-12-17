@@ -260,7 +260,14 @@ public final class AuraUiHelper {
         card.setBackground(makeRoundedDrawable(cardBg(), cardBorder(), 16));
         card.setClipToOutline(true);
 
-        AuraVaultManager.syncActiveSlotsFromLive(act);
+        // v31: never block SettingsActivity.fillItems with the live-slot sync; refresh it in the background.
+        final Context syncCtx = act.getApplicationContext();
+        new Thread(() -> {
+            try {
+                AuraVaultManager.syncActiveSlotsFromLive(syncCtx);
+            } catch (Throwable ignore) {
+            }
+        }, "aura-acct-sync").start();
         List<AuraVaultManager.AccountRecord> all = AuraVaultManager.loadAccounts(act);
         AuraVaultMonitor.VaultSummary mon = AuraVaultMonitor.scanLightSync(act);
         int warnDays = AuraVaultMonitor.getIdleWarnDays(act);
@@ -397,6 +404,8 @@ public final class AuraUiHelper {
             badgeTv.setTypeface(AndroidUtilities.bold());
             badgeTv.setTextColor(badgeTxtCol);
             badgeTv.setSingleLine(true);
+            badgeTv.setEllipsize(TextUtils.TruncateAt.END);
+            badgeTv.setMaxWidth(AndroidUtilities.dp(92));
             GradientDrawable bBg = new GradientDrawable();
             bBg.setColor(badgeBgCol);
             bBg.setCornerRadius(AndroidUtilities.dp(11));
@@ -453,8 +462,10 @@ public final class AuraUiHelper {
         allTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f);
         allTv.setTextColor(textPrimary());
         allTv.setSingleLine(true);
+        allTv.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         allLp.leftMargin = AndroidUtilities.dp(14);
+        allLp.rightMargin = AndroidUtilities.dp(8);
         allRow.addView(allTv, allLp);
 
         if (attentionCount > 0) {
@@ -525,8 +536,10 @@ public final class AuraUiHelper {
         addTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f);
         addTv.setTextColor(accentBlue());
         addTv.setSingleLine(true);
+        addTv.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         addLp.leftMargin = AndroidUtilities.dp(14);
+        addLp.rightMargin = AndroidUtilities.dp(8);
         addRow.addView(addTv, addLp);
         card.addView(addRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
@@ -561,8 +574,9 @@ public final class AuraUiHelper {
         listCol.setPadding(0, AndroidUtilities.dp(8), 0, AndroidUtilities.dp(4));
         scroll.addView(listCol, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        int displayH = act.getResources().getDisplayMetrics().heightPixels;
         LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(290));
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.min(AndroidUtilities.dp(290), (int) (displayH * 0.40f)));
         scLp.topMargin = AndroidUtilities.dp(8);
         container.addView(scroll, scLp);
 
@@ -571,7 +585,7 @@ public final class AuraUiHelper {
         b.setView(container);
 
         final AuraVaultManager.AccountRecord nextUndone = AuraVaultManager.pickNextUndoneAccount(act, "All");
-        if (nextUndone != null && all.size() > 1) {
+        if (nextUndone != null && all.size() > 1 && nextUndone.activeSlot != curSlot) {
             b.setNeutralButton("Next Undone \u203A", (d, w) -> {
                 if (nextUndone.activeSlot >= 0 && LaunchActivity.instance != null) {
                     LaunchActivity.instance.switchToAccount(nextUndone.activeSlot, true);
@@ -592,12 +606,15 @@ public final class AuraUiHelper {
             listCol.removeAllViews();
             String q = search.getText() != null ? search.getText().toString().trim().toLowerCase(Locale.US) : "";
             int shown = 0;
+            int matched = 0;
             for (final AuraVaultManager.AccountRecord rec : all) {
                 if (!q.isEmpty()) {
                     String hay = (rec.getEffectiveTitle() + " " + rec.username + " " + rec.phone + " " + rec.group + " " + rec.note).toLowerCase(Locale.US);
                     if (!hay.contains(q)) continue;
                 }
-                if (++shown > 50) break;
+                matched++;
+                if (shown >= 50) continue;
+                shown++;
 
                 LinearLayout row = new LinearLayout(act);
                 row.setOrientation(LinearLayout.HORIZONTAL);
@@ -660,6 +677,14 @@ public final class AuraUiHelper {
                 empty.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(20), AndroidUtilities.dp(12), AndroidUtilities.dp(20));
                 empty.setGravity(Gravity.CENTER);
                 listCol.addView(empty);
+            } else if (matched > shown) {
+                TextView more = new TextView(act);
+                more.setText("Showing " + shown + " of " + matched + " \u2014 type to filter");
+                more.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+                more.setTextColor(textSecondary());
+                more.setGravity(Gravity.CENTER);
+                more.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+                listCol.addView(more);
             }
         };
 
@@ -668,7 +693,8 @@ public final class AuraUiHelper {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable s) {
-                renderRows[0].run();
+                search.removeCallbacks(renderRows[0]);
+                search.postDelayed(renderRows[0], 120);
             }
         });
         dialog.show();
@@ -854,10 +880,12 @@ public final class AuraUiHelper {
             pill.setText(statusPillText);
             pill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
             pill.setTypeface(AndroidUtilities.bold());
-            pill.setTextColor(isDarkSurface() ? Color.WHITE : pillTextColor);
+            pill.setTextColor(pillTextColor);
             pill.setSingleLine(true);
+            pill.setEllipsize(TextUtils.TruncateAt.END);
+            pill.setMaxWidth(AndroidUtilities.dp(120));
             GradientDrawable pillBg = new GradientDrawable();
-            pillBg.setColor(isDarkSurface() ? 0xFF283548 : pillBgColor);
+            pillBg.setColor(pillBgColor);
             pillBg.setCornerRadius(AndroidUtilities.dp(10));
             pill.setBackground(pillBg);
             pill.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(3), AndroidUtilities.dp(8), AndroidUtilities.dp(3));

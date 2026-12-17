@@ -348,30 +348,49 @@ public class AuraSettingsActivity extends AuraBaseFragment {
     }
 
     private void shareBackupZip(Activity act, File out) {
-        try {
+        if (act == null || out == null) return;
+        final Context app = act.getApplicationContext();
+        // v31: copy the ZIP off the UI thread (large backups used to freeze the screen), then open the chooser.
+        IO_EXEC.execute(() -> {
             File target = out;
-            File extDl = act.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-            if (extDl != null && !out.getAbsolutePath().startsWith(extDl.getAbsolutePath())) {
-                if (!extDl.exists()) extDl.mkdirs();
-                File copy = new File(extDl, out.getName());
-                try (java.io.InputStream in = new java.io.FileInputStream(out);
-                     java.io.OutputStream os = new java.io.FileOutputStream(copy)) {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+            Throwable err = null;
+            try {
+                File extDl = app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                if (extDl != null && !out.getAbsolutePath().startsWith(extDl.getAbsolutePath())) {
+                    if (!extDl.exists()) extDl.mkdirs();
+                    File copy = new File(extDl, out.getName());
+                    try (java.io.InputStream in = new java.io.FileInputStream(out);
+                         java.io.OutputStream os = new java.io.FileOutputStream(copy)) {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                    }
+                    target = copy;
                 }
-                target = copy;
+            } catch (Throwable e) {
+                err = e;
             }
-            Uri uri = FileProvider.getUriForFile(act, ApplicationLoader.getApplicationId() + ".provider", target);
-            Intent i = new Intent(Intent.ACTION_SEND);
-            i.setType("application/zip");
-            i.putExtra(Intent.EXTRA_STREAM, uri);
-            i.putExtra(Intent.EXTRA_SUBJECT, target.getName());
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            act.startActivity(Intent.createChooser(i, "Share " + target.getName()));
-        } catch (Throwable e) {
-            Toast.makeText(act, "Share failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-        }
+            final File finalTarget = target;
+            final Throwable finalErr = err;
+            AndroidUtilities.runOnUIThread(() -> {
+                if (act.isFinishing()) return;
+                if (finalErr != null) {
+                    Toast.makeText(act, "Share failed: " + finalErr.getMessage(), Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                try {
+                    Uri uri = FileProvider.getUriForFile(act, ApplicationLoader.getApplicationId() + ".provider", finalTarget);
+                    Intent i = new Intent(Intent.ACTION_SEND);
+                    i.setType("application/zip");
+                    i.putExtra(Intent.EXTRA_STREAM, uri);
+                    i.putExtra(Intent.EXTRA_SUBJECT, finalTarget.getName());
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    act.startActivity(Intent.createChooser(i, "Share " + finalTarget.getName()));
+                } catch (Throwable e) {
+                    Toast.makeText(act, "Share failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                }
+            });
+        });
     }
 
     @Override

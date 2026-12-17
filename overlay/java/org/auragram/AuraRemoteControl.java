@@ -42,7 +42,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * AuraGram Remote AI Control Engine (v32.0.0):
+ * AuraGram Remote AI Control Engine (v33.0.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -59,9 +59,11 @@ public final class AuraRemoteControl {
     private static final String KEY_ENABLE_CF = "remote_enable_cf";
     private static final String KEY_AUTO_OFF_MIN = "remote_auto_off_min";
     private static final String KEY_RESUME_AFTER_SWAP = "resume_after_swap";
+    private static final String KEY_DEVICE_ID = "remote_device_id";
+    private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "32.0.0";
+    public static final String SERVER_VERSION = "33.0.0";
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
 
     private static volatile boolean running = false;
@@ -103,6 +105,46 @@ public final class AuraRemoteControl {
         addLog("System", "Regenerated secret Bearer token");
         restartIfRunning(ctx);
         return tok;
+    }
+
+    public static synchronized String setTokenReturn(Context ctx, String token) {
+        setToken(ctx, token);
+        return getOrCreateToken(ctx);
+    }
+
+    public static synchronized String getOrCreateDeviceId(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        if (p == null) return "dev_local";
+        String id = p.getString(KEY_DEVICE_ID, "");
+        if (TextUtils.isEmpty(id) || id.length() < 8) {
+            byte[] b = new byte[6];
+            new SecureRandom().nextBytes(b);
+            StringBuilder sb = new StringBuilder("dev_");
+            for (byte x : b) sb.append(String.format(Locale.US, "%02x", x & 0xff));
+            id = sb.toString();
+            p.edit().putString(KEY_DEVICE_ID, id).apply();
+        }
+        return id;
+    }
+
+    public static synchronized String getDeviceName(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        String name = p != null ? p.getString(KEY_DEVICE_NAME, "") : "";
+        if (!TextUtils.isEmpty(name)) return name.trim();
+        String fallback = ((Build.MANUFACTURER != null ? Build.MANUFACTURER : "") + " " + (Build.MODEL != null ? Build.MODEL : "")).trim();
+        return TextUtils.isEmpty(fallback) ? "AuraGram Phone" : fallback;
+    }
+
+    public static synchronized void setDeviceName(Context ctx, String name) {
+        SharedPreferences p = prefs(ctx);
+        if (p == null) return;
+        String clean = name != null ? name.trim() : "";
+        if (clean.length() > 32) clean = clean.substring(0, 32).trim();
+        if (clean.isEmpty()) {
+            p.edit().remove(KEY_DEVICE_NAME).apply();
+        } else {
+            p.edit().putString(KEY_DEVICE_NAME, clean).apply();
+        }
     }
 
     public static synchronized void setToken(Context ctx, String token) {
@@ -294,13 +336,17 @@ public final class AuraRemoteControl {
                 ? (getCloudflareUrl(ctx) + "/mcp")
                 : ("http://" + getLocalIpAddress() + ":" + LOCAL_PORT + "/mcp");
         String tok = getOrCreateToken(ctx);
+        String slug = getDeviceName(ctx).toLowerCase(Locale.US).replaceAll("[^a-z0-9]+", "-").replaceAll("^-+|-+$", "");
+        if (TextUtils.isEmpty(slug)) slug = "phone";
+        if (slug.length() > 20) slug = slug.substring(0, 20).replaceAll("-+$", "");
+        String serverKey = "auragram-" + slug;
         try {
             JSONObject headers = new JSONObject().put("Authorization", "Bearer " + tok);
             JSONObject server = new JSONObject().put("url", url).put("headers", headers);
-            JSONObject servers = new JSONObject().put("auragram-phone", server);
+            JSONObject servers = new JSONObject().put(serverKey, server);
             return new JSONObject().put("mcpServers", servers).toString(2);
         } catch (Throwable e) {
-            return "{\"mcpServers\":{\"auragram-phone\":{\"url\":\"" + url + "\"}}}";
+            return "{\"mcpServers\":{\"" + serverKey + "\":{\"url\":\"" + url + "\"}}}";
         }
     }
 
@@ -949,9 +995,9 @@ public final class AuraRemoteControl {
         out.flush();
     }
 
-    // ---- Mode 2: Cloudflare Worker Global MCP Relay Poller (Smart Adaptive Polling -> 85% fewer D1 writes) ----
+    // ---- Mode 2: Cloudflare Worker Global MCP Relay Long-Poller (20-30+ device fleet safe) ----
     private static void runCloudflarePoller(Context ctx, final long myGen) {
-        String device = Build.MANUFACTURER + " " + Build.MODEL;
+        final String deviceId = getOrCreateDeviceId(ctx);
         addLog("Cloudflare", "Connected to " + getCloudflareUrl(ctx));
         long lastActivityMs = System.currentTimeMillis();
         long lastHeartbeatWriteMs = 0L;
@@ -961,9 +1007,12 @@ public final class AuraRemoteControl {
                 AuraAiAgent.runDueLoopsIfNeeded(ctx);
                 final String baseUrl = getCloudflareUrl(ctx);
                 final String tok = getOrCreateToken(ctx);
+                final String device = getDeviceName(ctx);
                 long now = System.currentTimeMillis();
-                boolean needHb = (now - lastHeartbeatWriteMs) > 15000L;
+                boolean needHb = (now - lastHeartbeatWriteMs) > 60000L;
                 String pollUrl = baseUrl + "/phone/poll?device=" + URLEncoder.encode(device, "UTF-8")
+                        + "&deviceId=" + URLEncoder.encode(deviceId, "UTF-8")
+                        + "&wait=18"
                         + (needHb ? "&hb=1" : "&hb=0");
 
                 HttpURLConnection conn = null;
@@ -972,7 +1021,7 @@ public final class AuraRemoteControl {
                     activePollConn = conn;
                     conn.setRequestMethod("GET");
                     conn.setConnectTimeout(8000);
-                    conn.setReadTimeout(10000);
+                    conn.setReadTimeout(26000);
                     conn.setRequestProperty("Authorization", "Bearer " + tok);
 
                     int code = conn.getResponseCode();
@@ -1019,9 +1068,9 @@ public final class AuraRemoteControl {
                 }
             }
             if (!running || myGen != POLLER_GEN.get()) break;
-            // Adaptive backoff: 1.5s while active, 3.0s when idle (>45s since last command)
+            // Jittered pause prevents 20-30+ phones from synchronizing poll spikes
             long idleMs = System.currentTimeMillis() - lastActivityMs;
-            long delayMs = idleMs < 45_000L ? 1500L : 3000L;
+            long delayMs = idleMs < 45_000L ? 400L : (2500L + (long) (Math.random() * 1500.0));
             try {
                 Thread.sleep(delayMs);
             } catch (InterruptedException ie) {

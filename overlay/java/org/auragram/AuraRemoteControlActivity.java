@@ -41,6 +41,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
     private static final int ID_REGEN_TOKEN = 10;
     private static final int ID_VIEW_LOG = 11;
     private static final int ID_TEST_CF = 12;
+    private static final int ID_DEVICE_NAME = 13;
 
     private static final ExecutorService TEST_EXEC = Executors.newSingleThreadExecutor();
     private boolean testingCf = false;
@@ -90,6 +91,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
         // 2. MCP Setup & Testing (uniform monochrome icons on all rows)
         items.add(UItem.asHeader("MCP Setup & Testing"));
         items.add(UItem.asButton(ID_PERMISSION, R.drawable.aura_ic_shield, "Access Level", AuraRemoteControl.isFullControl(ctx) ? "Full Control" : "Read-Only"));
+        items.add(UItem.asButton(ID_DEVICE_NAME, R.drawable.aura_ic_general, "Device Name", AuraRemoteControl.getDeviceName(ctx)));
         int mins = AuraRemoteControl.getAutoOffMinutes(ctx);
         items.add(UItem.asButton(ID_AUTO_OFF, R.drawable.aura_ic_timer, "Auto-Off Timer", mins == 0 ? "Never" : (mins + " min")));
         items.add(UItem.asButton(ID_COPY_CF_CONFIG, R.drawable.msg_copy, "Copy Cloudflare MCP", "JSON").accent());
@@ -104,7 +106,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
         items.add(UItem.asButton(ID_REGEN_TOKEN, R.drawable.msg_retry, "Regenerate Secret Token"));
         List<String> logs = AuraRemoteControl.getActivityLog();
         items.add(UItem.asButton(ID_VIEW_LOG, R.drawable.aura_ic_terminal, "Remote Activity Log", logs.size() + " event(s)"));
-        items.add(UItem.asShadow("Every remote MCP request requires your secret Bearer Token."));
+        items.add(UItem.asShadow("Each device keeps its own unique Bearer Token (never overwritten by Cloud Restore across multiple phones)."));
     }
 
     @Override
@@ -122,6 +124,21 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 }
                 listView.adapter.update(true);
                 break;
+            case ID_DEVICE_NAME: {
+                EditText et = AuraUiHelper.createStyledInput(ctx, "e.g. Phone-01", AuraRemoteControl.getDeviceName(ctx), false);
+                AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+                b.setTitle("Device Name");
+                b.setMessage("Labels this phone in MCP Client Config & Cloudflare status (helpful when running 20\u201330+ devices).");
+                b.setView(AuraUiHelper.wrapDialogField(ctx, et));
+                b.setPositiveButton("Save", (d, w) -> {
+                    AuraRemoteControl.setDeviceName(ctx, et.getText() != null ? et.getText().toString() : "");
+                    AuraRemoteControl.restartIfRunning(ctx);
+                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                });
+                b.setNegativeButton("Cancel", null);
+                showDialog(b.create());
+                break;
+            }
             case ID_PERMISSION: {
                 ItemOptions o = ItemOptions.makeOptions(this, view);
                 boolean full = AuraRemoteControl.isFullControl(ctx);

@@ -165,8 +165,8 @@
         <p>Real-time RAM, heap, and storage meter with 1-tap sleeping cache trim, live Cloudflare/Registry/Translate health probes, and strict AI Workspace Auto-Clean protection.</p>
       </div>
       <div class="card">
-        <h2>83-Tool Remote MCP &amp; Full Control</h2>
-        <p>Control Telegram chats, inline bot buttons, Mini App WebViews, Vault accounts, UI screens, and headless background /loop tasks from Antigravity or OpenCode over Cloudflare Global Relay or local Wi-Fi.</p>
+        <h2>83-Tool Remote MCP &amp; Fleet Isolation</h2>
+        <p>Dedicated <code>auragram-ai</code> AI Gateway separates AI inference from Telegram &amp; Remote MCP, while long-poll <code>auragram-mcp</code> + unique per-device tokens cleanly isolate 20–30+ devices.</p>
       </div>
     </section>
 
@@ -177,27 +177,39 @@
   </div>
 
   <script>
-    fetch('https://api.github.com/repos/cozgams/AuraGram/releases/latest')
+    function renderReleaseMeta(rel) {
+      if (!rel) return;
+      const apk = (rel.assets || []).find(a => a.name && a.name.endsWith('.apk'));
+      const metaEl = document.getElementById('releaseMeta');
+      if (apk) {
+        document.getElementById('apkBtn').href = apk.browser_download_url;
+        const mb = (apk.size / (1024 * 1024)).toFixed(1);
+        const date = rel.published_at ? (' · ' + rel.published_at.slice(0, 10)) : '';
+        metaEl.textContent = `Latest: ${rel.tag_name} · ${apk.name} (${mb} MB)${date}`;
+      } else {
+        metaEl.textContent = `Latest release: ${rel.tag_name}`;
+      }
+    }
+    fetch('./latest.json')
       .then(r => {
         if (!r.ok) throw new Error(r.status);
         return r.json();
       })
       .then(rel => {
-        if (!rel) return;
-        const apk = (rel.assets || []).find(a => a.name && a.name.endsWith('.apk'));
-        const metaEl = document.getElementById('releaseMeta');
-        if (apk) {
-          document.getElementById('apkBtn').href = apk.browser_download_url;
-          const mb = (apk.size / (1024 * 1024)).toFixed(1);
-          const date = rel.published_at ? (' · ' + rel.published_at.slice(0, 10)) : '';
-          metaEl.textContent = `Latest: ${rel.tag_name} · ${apk.name} (${mb} MB)${date}`;
-        } else {
-          metaEl.textContent = `Latest release: ${rel.tag_name}`;
-        }
+        if (!rel || !rel.tag_name) throw new Error('invalid manifest');
+        renderReleaseMeta(rel);
       })
-      .catch(() => {
-        document.getElementById('releaseMeta').textContent = 'Direct APK available on GitHub Releases.';
-      });
+      .catch(() =>
+        fetch('https://api.github.com/repos/cozgams/AuraGram/releases/latest')
+          .then(r => {
+            if (!r.ok) throw new Error(r.status);
+            return r.json();
+          })
+          .then(renderReleaseMeta)
+          .catch(() => {
+            document.getElementById('releaseMeta').textContent = 'Direct APK available on GitHub Releases.';
+          })
+      );
   </script>
 </body>
 </html>

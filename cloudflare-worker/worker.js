@@ -1,5 +1,5 @@
 /**
- * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v32.0.0)
+ * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v33.0.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + Workers AI 10,000 free neurons/day).
  *
  * Endpoints:
@@ -189,6 +189,60 @@ function sleep(ms) {
   return new Promise(r => setTimeout(r, ms));
 }
 
+async function claimPendingCommands(db, tokenHash, now) {
+  const rows = await db.prepare(
+    `SELECT id, tool, args_json FROM commands WHERE token_hash = ? AND status = 'pending' ORDER BY created_ms ASC LIMIT 5`
+  ).bind(tokenHash).all();
+  const cmds = rows.results || [];
+  const claimed = [];
+  for (const c of cmds) {
+    const upd = await db.prepare(
+      `UPDATE commands SET status = 'running', updated_ms = ? WHERE id = ? AND status = 'pending'`
+    ).bind(now, c.id).run();
+    if (upd && upd.meta && upd.meta.changes > 0) {
+      claimed.push(c);
+    }
+  }
+  return claimed;
+}
+
+async function handlePhonePoll(request, env, url, tokenHash) {
+  const rawDevice = url.searchParams.get("device") || "AuraGram Android";
+  const deviceId = (url.searchParams.get("deviceId") || "").trim().slice(0, 24);
+  const deviceLabel = deviceId ? (rawDevice.slice(0, 48) + " [" + deviceId + "]") : rawDevice.slice(0, 64);
+  const writeHb = url.searchParams.get("hb") !== "0";
+  const waitSec = Math.min(20, Math.max(0, Number(url.searchParams.get("wait")) || 0));
+  const now = Date.now();
+
+  if (writeHb) {
+    await env.DB.prepare(
+      `INSERT INTO heartbeats (token_hash, last_seen_ms, device_info) VALUES (?, ?, ?)
+       ON CONFLICT(token_hash) DO UPDATE SET last_seen_ms = excluded.last_seen_ms, device_info = excluded.device_info`
+    ).bind(tokenHash, now, deviceLabel).run();
+  }
+
+  if (now - lastPurgeMs > 60000) {
+    lastPurgeMs = now;
+    await env.DB.prepare(`DELETE FROM commands WHERE created_ms < ?`).bind(now - 300000).run();
+    await env.DB.prepare(`DELETE FROM heartbeats WHERE last_seen_ms < ?`).bind(now - 30 * 86400000).run();
+    await env.DB.prepare(`UPDATE commands SET status = 'done', result_text = 'Timed out waiting for AuraGram phone response (stale running task).', updated_ms = ? WHERE status = 'running' AND updated_ms < ?`).bind(now, now - 45000).run();
+  }
+
+  let claimed = await claimPendingCommands(env.DB, tokenHash, now);
+  if (claimed.length === 0 && waitSec > 0) {
+    const deadline = now + waitSec * 1000;
+    const pollSteps = [600, 1000, 1500, 2000, 2500];
+    let step = 0;
+    while (Date.now() < deadline) {
+      const waitMs = Math.min(step < pollSteps.length ? pollSteps[step++] : 3000, Math.max(150, deadline - Date.now()));
+      await sleep(waitMs);
+      claimed = await claimPendingCommands(env.DB, tokenHash, Date.now());
+      if (claimed.length > 0) break;
+    }
+  }
+  return jsonResp({ ok: true, commands: claimed, serverTimeMs: Date.now() });
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
@@ -201,7 +255,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "32.0.0",
+        version: "33.0.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -441,40 +495,9 @@ export default {
     await ensureSchemaOnce(env.DB);
     const now = Date.now();
 
-    // ---- Phone Relay: Poll pending commands (D1-write-optimized) ----
+    // ---- Phone Relay: Poll pending commands (long-poll + D1-write-optimized for 20-30+ devices) ----
     if (path === "/phone/poll" && request.method === "GET") {
-      const deviceInfo = url.searchParams.get("device") || "AuraGram Android";
-      const writeHb = url.searchParams.get("hb") !== "0";
-
-      if (writeHb) {
-        await env.DB.prepare(
-          `INSERT INTO heartbeats (token_hash, last_seen_ms, device_info) VALUES (?, ?, ?)
-           ON CONFLICT(token_hash) DO UPDATE SET last_seen_ms = excluded.last_seen_ms, device_info = excluded.device_info`
-        ).bind(tokenHash, now, deviceInfo).run();
-      }
-
-      if (now - lastPurgeMs > 60000) {
-        lastPurgeMs = now;
-        await env.DB.prepare(`DELETE FROM commands WHERE created_ms < ?`).bind(now - 300000).run();
-        await env.DB.prepare(`DELETE FROM heartbeats WHERE last_seen_ms < ?`).bind(now - 30 * 86400000).run();
-        await env.DB.prepare(`UPDATE commands SET status = 'done', result_text = 'Timed out waiting for AuraGram phone response (stale running task).', updated_ms = ? WHERE status = 'running' AND updated_ms < ?`).bind(now, now - 30000).run();
-      }
-
-      const rows = await env.DB.prepare(
-        `SELECT id, tool, args_json FROM commands WHERE token_hash = ? AND status = 'pending' ORDER BY created_ms ASC LIMIT 5`
-      ).bind(tokenHash).all();
-
-      const cmds = rows.results || [];
-      const claimed = [];
-      for (const c of cmds) {
-        const upd = await env.DB.prepare(
-          `UPDATE commands SET status = 'running', updated_ms = ? WHERE id = ? AND status = 'pending'`
-        ).bind(now, c.id).run();
-        if (upd && upd.meta && upd.meta.changes > 0) {
-          claimed.push(c);
-        }
-      }
-      return jsonResp({ ok: true, commands: claimed, serverTimeMs: now });
+      return await handlePhonePoll(request, env, url, tokenHash);
     }
 
     // ---- Phone Relay: Deliver tool execution result ----
@@ -501,7 +524,7 @@ export default {
       const ageMs = hb ? (Date.now() - hb.last_seen_ms) : -1;
       return jsonResp({
         ok: true,
-        phoneOnline: hb != null && ageMs < 45000,
+        phoneOnline: hb != null && ageMs < 135000,
         lastSeenSecAgo: hb ? Math.round(ageMs / 1000) : null,
         device: hb ? hb.device_info : null,
         toolsCount: TOOLS.length,
@@ -576,7 +599,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "32.0.0" }
+        serverInfo: { name: "auragram-mcp", version: "33.0.0" }
       }
     };
   }
@@ -598,7 +621,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash) {
     const argsObj = params.arguments || {};
 
     const hb = await env.DB.prepare(`SELECT last_seen_ms FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).first();
-    if (!hb || (Date.now() - hb.last_seen_ms) > 45000) {
+    if (!hb || (Date.now() - hb.last_seen_ms) > 135000) {
       return {
         jsonrpc: "2.0",
         id,

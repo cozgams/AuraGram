@@ -49,6 +49,7 @@ import java.util.regex.Pattern;
  */
 public final class AuraUpdateChecker {
 
+    private static final String CDN_MANIFEST_URL = "https://auragram-dl.pages.dev/latest.json";
     private static final String LATEST_RELEASE_API = "https://api.github.com/repos/cozgams/AuraGram/releases/latest";
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
     private static final Pattern CI_NUM_RE = Pattern.compile("-ci-(\\d+)");
@@ -72,27 +73,17 @@ public final class AuraUpdateChecker {
         if (activity == null) return;
         Toast.makeText(activity, "Checking GitHub Releases for updates...", Toast.LENGTH_SHORT).show();
         EXEC.execute(() -> {
-            HttpURLConnection conn = null;
             try {
-                conn = (HttpURLConnection) new URL(LATEST_RELEASE_API).openConnection();
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(10000);
-                conn.setRequestProperty("Accept", "application/vnd.github+json");
-                conn.setRequestProperty("User-Agent", "AuraGram-Android/" + BuildVars.BUILD_VERSION_STRING);
-                int code = conn.getResponseCode();
-                if (code != 200) {
-                    showToast(activity, "Could not reach GitHub (" + code + ")");
+                String jsonBody = fetchReleaseManifestJson(CDN_MANIFEST_URL, false);
+                if (TextUtils.isEmpty(jsonBody)) {
+                    jsonBody = fetchReleaseManifestJson(LATEST_RELEASE_API, true);
+                }
+                if (TextUtils.isEmpty(jsonBody)) {
+                    showToast(activity, "Could not reach AuraGram release mirror or GitHub");
                     return;
                 }
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
-                }
-                conn.disconnect();
-                conn = null;
 
-                JSONObject rel = new JSONObject(sb.toString());
+                JSONObject rel = new JSONObject(jsonBody);
                 String tag = rel.optString("tag_name", "");
                 String title = rel.optString("name", tag);
                 String notes = rel.optString("body", "")
@@ -166,10 +157,38 @@ public final class AuraUpdateChecker {
             } catch (Throwable e) {
                 FileLog.e(e);
                 showToast(activity, "Update check failed: " + e.getMessage());
-            } finally {
-                if (conn != null) conn.disconnect();
             }
         });
+    }
+
+    private static String fetchReleaseManifestJson(String urlStr, boolean isGitHubApi) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(8000);
+            conn.setRequestProperty("Accept", isGitHubApi ? "application/vnd.github+json" : "application/json");
+            conn.setRequestProperty("User-Agent", "AuraGram-Android/" + BuildVars.BUILD_VERSION_STRING);
+            int code = conn.getResponseCode();
+            if (code != 200) {
+                return null;
+            }
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null && sb.length() < 262_144) {
+                    sb.append(line);
+                }
+            }
+            String txt = sb.toString().trim();
+            if (txt.isEmpty()) return null;
+            JSONObject probe = new JSONObject(txt);
+            return !TextUtils.isEmpty(probe.optString("tag_name", "")) ? txt : null;
+        } catch (Throwable ignore) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     public static void downloadAndInstallApk(Activity activity, String apkUrl, String tag, long expectedSize) {

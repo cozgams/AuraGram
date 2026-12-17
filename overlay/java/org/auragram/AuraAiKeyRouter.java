@@ -20,6 +20,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -46,6 +47,9 @@ public final class AuraAiKeyRouter {
     private static final String PREFS_KEYS = "auragram_ai_keys";
     private static final String KEY_ENTRIES_JSON = "entries_json_v1";
     private static final String KEY_ROUTING_MODE = "routing_mode";
+    public static final String DEFAULT_AI_GATEWAY_URL = "https://auragram-ai.aaateam2.workers.dev";
+    private static final String KEY_AI_GATEWAY_URL = "ai_gateway_url";
+    private static final String KEY_AI_GATEWAY_TOKEN = "ai_gateway_token";
     private static final ScheduledExecutorService CANCEL_WATCH = Executors.newSingleThreadScheduledExecutor();
 
     private static ScheduledFuture<?> watchCancel(HttpURLConnection conn, AtomicBoolean cancelled) {
@@ -93,7 +97,7 @@ public final class AuraAiKeyRouter {
 
     public static final ProviderPreset[] PRESETS = new ProviderPreset[]{
             new ProviderPreset("opencode", "OpenCode Free", "https://opencode.ai/inference/openai/v1/chat/completions", "", false, "0-key · live free models"),
-            new ProviderPreset("cloudflare", "Cloudflare Free AI", "https://auragram-mcp.aaateam2.workers.dev/v1/chat/completions", "@cf/meta/llama-3.3-70b-instruct-fp8-fast", false, "0-key · 10k free neurons/day"),
+            new ProviderPreset("cloudflare", "Cloudflare Free AI", "https://auragram-ai.aaateam2.workers.dev/v1/chat/completions", "@cf/meta/llama-3.3-70b-instruct-fp8-fast", false, "0-key · dedicated AI gateway"),
             new ProviderPreset("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash", true, "Free API key · aistudio.google.com"),
             new ProviderPreset("groq", "Groq", "https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile", false, "Free fast key · console.groq.com"),
             new ProviderPreset("openrouter", "OpenRouter", "https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct:free", false, "Free :free models · openrouter.ai"),
@@ -283,10 +287,10 @@ public final class AuraAiKeyRouter {
                 String cleanUrl = baseUrl != null ? baseUrl.trim() : "";
                 String cleanKey = apiKey != null ? apiKey.trim() : "";
                 if ("cloudflare".equals(providerId) && TextUtils.isEmpty(cleanKey)) {
-                    cleanKey = AuraRemoteControl.getOrCreateToken(ctx);
+                    cleanKey = getOrCreateAiGatewayToken(ctx);
                 }
                 if ("cloudflare".equals(providerId) && TextUtils.isEmpty(cleanUrl)) {
-                    cleanUrl = AuraRemoteControl.getCloudflareUrl(ctx) + "/v1/chat/completions";
+                    cleanUrl = getAiGatewayUrl(ctx) + "/v1/chat/completions";
                 }
                 List<String> models;
                 if (isGemini || "gemini".equals(providerId)) {
@@ -675,13 +679,60 @@ public final class AuraAiKeyRouter {
         return buildBuiltInCloudflareModel(ctx, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "Cloudflare Free AI");
     }
 
+    public static synchronized String getAiGatewayUrl(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        String u = p != null ? p.getString(KEY_AI_GATEWAY_URL, DEFAULT_AI_GATEWAY_URL) : DEFAULT_AI_GATEWAY_URL;
+        if (TextUtils.isEmpty(u)) return DEFAULT_AI_GATEWAY_URL;
+        return u.trim().replaceAll("/+$", "");
+    }
+
+    public static synchronized void setAiGatewayUrl(Context ctx, String url) {
+        SharedPreferences p = prefs(ctx);
+        if (p == null) return;
+        String clean = url != null ? url.trim().replaceAll("/+$", "") : "";
+        if (clean.isEmpty()) {
+            p.edit().putString(KEY_AI_GATEWAY_URL, DEFAULT_AI_GATEWAY_URL).apply();
+            return;
+        }
+        if (!clean.startsWith("http://") && !clean.startsWith("https://")) return;
+        p.edit().putString(KEY_AI_GATEWAY_URL, clean).apply();
+    }
+
+    public static synchronized String getOrCreateAiGatewayToken(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        if (p == null) return "aura_ai_default_token";
+        String tok = p.getString(KEY_AI_GATEWAY_TOKEN, "");
+        if (TextUtils.isEmpty(tok) || tok.trim().length() < 12) {
+            byte[] buf = new byte[16];
+            new SecureRandom().nextBytes(buf);
+            StringBuilder sb = new StringBuilder("aura_ai_");
+            for (byte b : buf) {
+                sb.append(String.format("%02x", b));
+            }
+            tok = sb.toString();
+            p.edit().putString(KEY_AI_GATEWAY_TOKEN, tok).apply();
+        }
+        return tok.trim();
+    }
+
+    public static synchronized void setAiGatewayToken(Context ctx, String token) {
+        SharedPreferences p = prefs(ctx);
+        if (p == null) return;
+        String clean = token != null ? token.trim() : "";
+        if (clean.isEmpty()) {
+            p.edit().remove(KEY_AI_GATEWAY_TOKEN).apply();
+        } else if (clean.length() >= 12) {
+            p.edit().putString(KEY_AI_GATEWAY_TOKEN, clean).apply();
+        }
+    }
+
     public static KeyEntry buildBuiltInCloudflareModel(Context ctx, String model, String label) {
         KeyEntry e = new KeyEntry();
         e.id = "builtin_cloudflare_" + (model != null ? model.hashCode() : 0);
         e.label = !TextUtils.isEmpty(label) ? label : "Cloudflare Free AI";
         e.providerId = "cloudflare";
-        e.apiKey = AuraRemoteControl.getOrCreateToken(ctx);
-        e.baseUrl = AuraRemoteControl.getCloudflareUrl(ctx) + "/v1/chat/completions";
+        e.apiKey = getOrCreateAiGatewayToken(ctx);
+        e.baseUrl = getAiGatewayUrl(ctx) + "/v1/chat/completions";
         e.model = !TextUtils.isEmpty(model) ? model : "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
         e.isGemini = false;
         e.enabled = true;
@@ -935,14 +986,14 @@ public final class AuraAiKeyRouter {
         if (TextUtils.isEmpty(prompt)) return "ERROR: Prompt is required.";
         HttpURLConnection conn = null;
         try {
-            String urlStr = AuraRemoteControl.getCloudflareUrl(ctx) + "/v1/images/generations";
+            String urlStr = getAiGatewayUrl(ctx) + "/v1/images/generations";
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(60000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("Authorization", "Bearer " + AuraRemoteControl.getOrCreateToken(ctx));
+            conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
 
             JSONObject body = new JSONObject();
             body.put("prompt", prompt.trim());

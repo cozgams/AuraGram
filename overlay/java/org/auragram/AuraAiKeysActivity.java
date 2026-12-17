@@ -43,6 +43,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
     private static final int ID_ROUTING_MODE = 1;
     private static final int ID_ADD_KEY = 2;
     private static final int ID_TEST_ALL = 3;
+    private static final int ID_AI_GATEWAY = 4;
     private static final int ID_KEY_BASE = 100;
 
     private List<AuraAiKeyRouter.KeyEntry> cachedKeys = new ArrayList<>();
@@ -90,6 +91,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         items.add(UItem.asButton(ID_ROUTING_MODE, R.drawable.aura_ic_sync, "Routing mode", AuraAiKeyRouter.ROUTING_LABELS[mode]));
         items.add(UItem.asButton(ID_ADD_KEY, R.drawable.msg_add, "Add API Key", AuraAiKeyRouter.PRESETS.length + " providers").accent());
         items.add(UItem.asButton(ID_TEST_ALL, R.drawable.aura_ic_sparkle, "Test All Keys", cachedKeys.size() + " total"));
+        items.add(UItem.asButton(ID_AI_GATEWAY, R.drawable.aura_ic_globe, "AI Gateway", shortHost(AuraAiKeyRouter.getAiGatewayUrl(ctx))));
         items.add(UItem.asShadow("Add API keys from " + AuraAiKeyRouter.PRESETS.length + " providers or any custom Base URL (OpenAI proxy, Ollama, vLLM). Live models auto-fetch when you paste a key or URL."));
 
         items.add(UItem.asHeader("Configured Keys (" + cachedKeys.size() + ")"));
@@ -153,6 +155,8 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                             Toast.makeText(getParentActivity(), "All key tests completed", Toast.LENGTH_SHORT).show();
                         }
                     });
+        } else if (item.id == ID_AI_GATEWAY) {
+            showAiGatewayDialog(ctx);
         } else if (item.id >= ID_KEY_BASE && item.id < ID_KEY_BASE + cachedKeys.size()) {
             AuraAiKeyRouter.KeyEntry entry = cachedKeys.get(item.id - ID_KEY_BASE);
             showKeyActionsMenu(ctx, view, entry);
@@ -262,8 +266,8 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             AuraAiKeyRouter.KeyEntry fresh = new AuraAiKeyRouter.KeyEntry();
             fresh.providerId = p.id;
             if ("cloudflare".equals(p.id)) {
-                fresh.baseUrl = AuraRemoteControl.getCloudflareUrl(ctx) + "/v1/chat/completions";
-                fresh.apiKey = AuraRemoteControl.getOrCreateToken(ctx);
+                fresh.baseUrl = AuraAiKeyRouter.getAiGatewayUrl(ctx) + "/v1/chat/completions";
+                fresh.apiKey = AuraAiKeyRouter.getOrCreateAiGatewayToken(ctx);
             } else if ("custom".equals(p.id)) {
                 fresh.baseUrl = "";
             } else {
@@ -278,6 +282,44 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             showEditKeyDialog(ctx, fresh, true);
         });
         showDialog(dlg);
+    }
+
+    private static String shortHost(String url) {
+        if (TextUtils.isEmpty(url)) return "auragram-ai";
+        String clean = url.trim().replaceFirst("^https?://", "");
+        int slash = clean.indexOf('/');
+        if (slash > 0) clean = clean.substring(0, slash);
+        return clean.length() > 26 ? clean.substring(0, 26) : clean;
+    }
+
+    private void showAiGatewayDialog(Context ctx) {
+        EditText urlEt = AuraUiHelper.createStyledInput(ctx, AuraAiKeyRouter.DEFAULT_AI_GATEWAY_URL, AuraAiKeyRouter.getAiGatewayUrl(ctx), false);
+        EditText tokEt = AuraUiHelper.createStyledInput(ctx, "Auto per-device token active (optional override)", "", false);
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Dedicated AI Gateway");
+        b.setMessage("Runs AI chat & Flux image generation independently of Telegram Remote MCP so 20\u201330+ devices stay isolated.");
+        b.setView(AuraUiHelper.wrapDialogField(ctx, urlEt, tokEt));
+        b.setNeutralButton("Reset Default", (d, w) -> {
+            AuraAiKeyRouter.setAiGatewayUrl(ctx, "");
+            AuraAiKeyRouter.setAiGatewayToken(ctx, "");
+            Toast.makeText(ctx, "Reset AI Gateway & regenerated per-device token", Toast.LENGTH_SHORT).show();
+            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+        });
+        b.setPositiveButton("Save", (d, w) -> {
+            AuraAiKeyRouter.setAiGatewayUrl(ctx, urlEt.getText().toString());
+            String customTok = tokEt.getText() != null ? tokEt.getText().toString().trim() : "";
+            if (!customTok.isEmpty()) {
+                if (customTok.length() < 12) {
+                    Toast.makeText(ctx, "Custom AI token must be at least 12 chars (keeping auto token)", Toast.LENGTH_LONG).show();
+                } else {
+                    AuraAiKeyRouter.setAiGatewayToken(ctx, customTok);
+                }
+            }
+            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            Toast.makeText(ctx, "Saved AI Gateway", Toast.LENGTH_SHORT).show();
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
     }
 
     private int countProviderKeys(String providerId) {

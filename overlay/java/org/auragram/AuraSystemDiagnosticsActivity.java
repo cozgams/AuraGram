@@ -49,6 +49,8 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
 
     private volatile long managedCacheBytes = 0L;
     private volatile long workspaceBytes = 0L;
+    private volatile String aiGatewayStatus = "Not tested";
+    private volatile String aiGatewayVersion = "";
     private volatile String cfStatus = "Not tested";
     private volatile String cfWorkerVersion = "";
     private volatile String registryStatus = "Not tested";
@@ -171,6 +173,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         items.add(UItem.asHeader("Live Network & Endpoint Self-Test"));
         items.add(UItem.asButton(ID_RUN_PROBE, R.drawable.aura_ic_sync,
                 probing ? "Probing Live Endpoints..." : "Run Live Health Check").accent());
+        items.add(UItem.asButton(9400, R.drawable.aura_ic_sparkle, "AI Gateway", aiGatewayStatus));
         items.add(UItem.asButton(9401, R.drawable.aura_ic_remote, "Cloudflare MCP", cfStatus));
         items.add(UItem.asButton(9402, R.drawable.aura_ic_mcp, "MCP Registry", registryStatus));
         items.add(UItem.asButton(9403, R.drawable.aura_ic_globe, "Google Translate", translateStatus));
@@ -238,6 +241,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
     private void runLiveProbes(Context ctx) {
         if (probing) return;
         probing = true;
+        aiGatewayStatus = "Checking...";
         cfStatus = "Checking...";
         registryStatus = "Checking...";
         translateStatus = "Checking...";
@@ -248,8 +252,17 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         EXEC.execute(() -> {
             try {
                 AuraVaultManager.syncActiveSlotsFromLive(app);
-                CountDownLatch latch = new CountDownLatch(2);
+                CountDownLatch latch = new CountDownLatch(3);
 
+                EXEC.execute(() -> {
+                    try {
+                        String[] res = probeWorkerHealth(AuraAiKeyRouter.getAiGatewayUrl(app) + "/health");
+                        aiGatewayStatus = res[0];
+                        aiGatewayVersion = res[1];
+                    } finally {
+                        latch.countDown();
+                    }
+                });
                 EXEC.execute(() -> {
                     try {
                         String[] res = probeWorkerHealth(AuraRemoteControl.getCloudflareUrl(app) + "/health");
@@ -309,7 +322,14 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 JSONObject o = new JSONObject(sb.toString());
                 String ver = o.optString("version", "");
                 int tools = o.optInt("toolsCount", 0);
-                return new String[]{tools + " tools · " + ms + " ms", ver};
+                if (tools > 0) {
+                    return new String[]{tools + " tools · " + ms + " ms", ver};
+                }
+                org.json.JSONArray models = o.optJSONArray("freeModels");
+                if (models != null) {
+                    return new String[]{models.length() + " models · " + ms + " ms", ver};
+                }
+                return new String[]{"Online · " + ms + " ms", ver};
             }
             return new String[]{"HTTP " + code + " (" + ms + " ms)", ""};
         } catch (Throwable e) {
@@ -359,6 +379,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         sb.append("Keep-Alive Service: ").append(AuraBackgroundService.isServiceRunning() ? "Running" : "Idle").append("\n");
         sb.append("Translator: ").append(AuraTranslator.getProviderName(AuraConfig.translatorProvider))
                 .append(" (cache ").append(AuraTranslator.getCacheCount()).append(")\n");
+        sb.append("AI Gateway: ").append(TextUtils.isEmpty(aiGatewayVersion) ? "" : ("v" + aiGatewayVersion + " · ")).append(aiGatewayStatus).append("\n");
         sb.append("Cloudflare MCP: ").append(TextUtils.isEmpty(cfWorkerVersion) ? "" : ("v" + cfWorkerVersion + " · ")).append(cfStatus).append("\n");
         sb.append("MCP Registry: ").append(registryStatus).append("\n");
         sb.append("Translate API: ").append(translateStatus).append("\n");

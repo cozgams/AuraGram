@@ -612,10 +612,10 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             String nextApiKey = (isOpenCode && TextUtils.isEmpty(rawKey)) ? "public"
                     : (isCloudflare && TextUtils.isEmpty(rawKey) ? AuraAiKeyRouter.getOrCreateAiGatewayToken(ctx) : rawKey);
             String nextModel = modelEt.getText().toString().trim();
-            String nextBaseUrl = urlEt.getText().toString().trim();
-            if (isCloudflare && TextUtils.isEmpty(nextBaseUrl)) {
-                nextBaseUrl = AuraAiKeyRouter.getAiGatewayUrl(ctx) + "/v1/chat/completions";
-            }
+            String rawBaseUrl = urlEt.getText().toString().trim();
+            final String nextBaseUrl = (isCloudflare && TextUtils.isEmpty(rawBaseUrl))
+                    ? (AuraAiKeyRouter.getAiGatewayUrl(ctx) + "/v1/chat/completions")
+                    : rawBaseUrl;
             int nextTier = selectedTier[0];
             if (TextUtils.isEmpty(nextBaseUrl) && !entry.isGemini && !isOpenCode) {
                 Toast.makeText(ctx, "Base URL is required", Toast.LENGTH_SHORT).show();

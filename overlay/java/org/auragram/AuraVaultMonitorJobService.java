@@ -19,7 +19,7 @@ public class AuraVaultMonitorJobService extends JobService {
     public boolean onStartJob(JobParameters params) {
         EXEC.execute(() -> {
             try {
-                AuraConfig.load(getApplicationContext());
+                AuraVaultManager.ensureUserConfigsLoaded();
                 AuraVaultMonitor.runScheduledAuditSync(getApplicationContext());
             } catch (Throwable ignore) {
             } finally {

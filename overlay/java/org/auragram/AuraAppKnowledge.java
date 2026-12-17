@@ -5,35 +5,43 @@ import android.content.Context;
 import android.os.StatFs;
 import android.text.TextUtils;
 
-import org.telegram.messenger.BuildVars;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.TLRPC;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
 /**
- * Full AuraGram Self-Awareness & Personal Knowledge Base Engine (v20):
- * - Gives Aura AI and Remote Antigravity a live compact snapshot of AuraGram's features,
- *   active account, 100+ Vault groups, phone RAM/storage, Mini App bookmarks, MCP servers,
- *   and configured AI Team models.
- * - Searches personal notes/docs/chat exports inside aura_workspace/knowledge/.
+ * Full AuraGram Self-Awareness & Personal Knowledge Base Engine (v30):
+ * - Gives Aura AI and Remote Antigravity a live snapshot of AuraGram's exact build,
+ *   active account, 100+ Vault, phone RAM/storage, Daily Bot Routine, AI modes,
+ *   24 providers + OpenCode Free + Cloudflare Free AI, scheduled /loop automations, and 83 tools.
+ * - Recursively searches personal notes/docs/chat exports inside aura_workspace/knowledge/.
  */
 public final class AuraAppKnowledge {
 
     private AuraAppKnowledge() {
     }
 
+    private static Context resolveCtx(Context ctx) {
+        return ctx != null ? ctx : ApplicationLoader.applicationContext;
+    }
+
     /**
-     * Compact (~280 token) live context injected automatically into Aura AI's system prompt.
+     * Compact (~340 token) live context injected automatically into Aura AI's system prompt.
      */
     public static String buildCompactSystemSnapshot(Context ctx) {
+        ctx = resolveCtx(ctx);
         StringBuilder sb = new StringBuilder();
         sb.append("[AuraGram Live Context]\n");
-        sb.append("App: AuraGram ").append(BuildVars.BUILD_VERSION_STRING).append(" (official Telegram 13.4.6 base, 4/64 low-RAM tuned)\n");
+        sb.append("App: AuraGram ").append(AuraConfig.getVersionSummary())
+                .append(" (Telegram 13.4.6 base, 4/64 low-RAM tuned)\n");
+        if (ctx == null) return sb.toString();
 
         // Active account
         int slot = UserConfig.selectedAccount;
@@ -58,27 +66,46 @@ public final class AuraAppKnowledge {
         if (!groups.isEmpty()) sb.append(", groups=").append(TextUtils.join(",", groups));
         sb.append("\n");
 
-        // Features & flags
-        sb.append("Features: Mini App Keep-Alive=").append(AuraConfig.miniAppBackgroundKeepAlive ? "ON" : "OFF")
-                .append(", Mute Mini App Audio=").append(AuraConfig.miniAppMuteAudio ? "ON" : "OFF")
-                .append(", Remote MCP=").append(AuraRemoteControl.isRunning() ? "ON" : "OFF")
-                .append(", AI Team=").append(AuraAiTeam.getModeLabel(ctx))
-                .append(", Cloud=").append(AuraFirebaseCloud.isSignedIn(ctx) ? "Connected" : "Signed out")
+        // Features & AI flags
+        sb.append("Features: MiniAppKeepAlive=").append(AuraConfig.miniAppBackgroundKeepAlive ? "ON" : "OFF")
+                .append(", MuteAudio=").append(AuraConfig.miniAppMuteAudio ? "ON" : "OFF")
+                .append(", StopContactSync=").append(AuraConfig.disableAutoContactSync ? "ON" : "OFF")
+                .append(", TrimSleepingDB=").append(AuraConfig.trimSleepingDb ? "ON" : "OFF")
+                .append(", RemoteMCP=").append(AuraRemoteControl.isRunning() ? "ON" : "OFF")
+                .append(", Cloud=").append(AuraFirebaseCloud.isSignedIn(ctx) ? "Connected" : "SignedOut")
                 .append("\n");
 
-        // Mini Apps & MCP
+        int enabledLoops = 0;
+        List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
+        for (AuraAiWorkspace.LoopTask lt : loops) {
+            if (lt.enabled) enabledLoops++;
+        }
+        sb.append("AI State: Mode=").append(AuraAiAgent.MODE_NAMES[AuraAiAgent.getMode(ctx)])
+                .append(", Team=").append(AuraAiTeam.getModeLabel(ctx))
+                .append(", ActiveModel=").append(AuraAiKeyRouter.getActiveSummary(ctx))
+                .append(", FullAccess=").append(AuraAiAgent.isFullAccess(ctx) ? "ON" : "OFF")
+                .append(", AutoCompact=").append(AuraAiAgent.isAutoCompact(ctx) ? "ON" : "OFF")
+                .append(", Loops=").append(enabledLoops).append("/").append(loops.size())
+                .append(", RoutineBots=").append(AuraWebAppHelper.loadRoutineBots(ctx).size())
+                .append("\n");
+
+        // Mini Apps & Store
         String lastWa = AuraWebAppHelper.getLastCapturedUrl();
         if (!TextUtils.isEmpty(lastWa)) {
             sb.append("Last Mini App URL: ").append(lastWa.length() > 90 ? (lastWa.substring(0, 90) + "...") : lastWa).append("\n");
         }
         int bmCount = AuraWebAppHelper.loadBookmarks(ctx).size();
         int mcpTools = AuraMcpClient.countActiveTools(ctx);
-        int storePlugins = AuraBuiltInPlugins.countEnabled(ctx) + AuraAiWorkspace.loadCustomPlugins(ctx).size();
-        sb.append("Mini App Bookmarks: ").append(bmCount)
-                .append(" | Aura Store: ").append(mcpTools).append(" MCP tools, ").append(storePlugins).append(" plugins")
-                .append(" | Configured External Keys: ").append(AuraAiKeyRouter.getEnabledCount(ctx))
-                .append(" (+ 3 built-in free Cloudflare specialists)\n");
-        sb.append("Knowledge: You know all AuraGram features (100+ Vault, :swap, Auto Monitor & Keep-Alive Queue, Auto-Clean Firewall protecting aura_workspace/, Firebase AES-256 Cloud, Mini App Keep-Alive & Mute Audio, Live Preview Studio, Aura Store MCP/Plugins/Skills, and Multi-Model AI Team).\n");
+        int enabledCustom = 0;
+        for (AuraAiWorkspace.CustomPlugin cp : AuraAiWorkspace.loadCustomPlugins(ctx)) {
+            if (cp.enabled) enabledCustom++;
+        }
+        int storePlugins = AuraBuiltInPlugins.countEnabled(ctx) + enabledCustom;
+        sb.append("Store & Providers: ").append(bmCount).append(" bookmark(s) | ")
+                .append(mcpTools).append(" MCP tools, ").append(storePlugins).append(" enabled plugins | ")
+                .append(AuraAiKeyRouter.getEnabledCount(ctx)).append(" external key(s) across ")
+                .append(AuraAiKeyRouter.PRESETS.length).append(" live providers (+ OpenCode Free & 7 Cloudflare models + Flux)\n");
+        sb.append("Knowledge: You control 83 native/Telegram/MiniApp/Vault tools. Features include: 100+ Account Vault, :swap, Auto Monitor, Keep-Alive Queue, Auto-Clean Firewall protecting aura_workspace/, Firebase AES-256 Vault & Workspace Sync, Nagram Chat Tools (Inline/Popup Translate, Message Details, Repeat +1, Export Chat to knowledge/), Ghost Read, Hide Typing, Anti-Delete, Edit History, Mini App DOM Inspect/Interact, Live Preview Studio, Daily Bot Routine, Aura Store, and Background /loop Automations.\n");
         return sb.toString();
     }
 
@@ -86,7 +113,9 @@ public final class AuraAppKnowledge {
      * Detailed live report returned by aura_app_context MCP tool.
      */
     public static String buildFullReport(Context ctx) {
+        ctx = resolveCtx(ctx);
         StringBuilder sb = new StringBuilder(buildCompactSystemSnapshot(ctx));
+        if (ctx == null) return sb.toString().trim();
         try {
             ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
             if (am != null) {
@@ -108,42 +137,71 @@ public final class AuraAppKnowledge {
                 .append(" (").append(AuraCacheManager.formatBytes(AuraAiWorkspace.computeWorkspaceSize(ctx))).append(")\n");
         sb.append("Vault Auto Monitor: ").append(AuraVaultMonitor.buildHealthReport(ctx)).append("\n");
         sb.append("AI Team Roster: ").append(AuraAiTeam.describeRoster(ctx)).append("\n");
-        sb.append("Mini App Open Live: ").append(AuraWebAppHelper.hasActiveWebView() ? "YES (tg_webapp_eval_js ready)" : "No").append("\n");
+        sb.append("Mini App Open Live: ").append(AuraWebAppHelper.hasActiveWebView() ? "YES (tg_webapp_inspect & tg_webapp_eval_js ready)" : "No").append("\n");
         sb.append("Knowledge Files: ").append(countKnowledgeFiles(ctx));
         return sb.toString().trim();
     }
 
     public static File getKnowledgeDir(Context ctx) {
-        File d = new File(AuraAiWorkspace.getRoot(ctx), "knowledge");
+        File d = new File(AuraAiWorkspace.getRoot(resolveCtx(ctx)), "knowledge");
         if (!d.exists()) d.mkdirs();
         return d;
     }
 
+    private static void collectFilesRecursive(File dir, int depth, List<File> out) {
+        if (dir == null || !dir.isDirectory() || depth > 3) return;
+        File[] arr = dir.listFiles();
+        if (arr == null) return;
+        for (File f : arr) {
+            if (f.getName().startsWith(".")) continue;
+            if (f.isDirectory()) {
+                collectFilesRecursive(f, depth + 1, out);
+            } else if (f.isFile()) {
+                out.add(f);
+            }
+        }
+    }
+
     public static int countKnowledgeFiles(Context ctx) {
-        File[] arr = getKnowledgeDir(ctx).listFiles();
-        return arr != null ? arr.length : 0;
+        List<File> all = new ArrayList<>();
+        collectFilesRecursive(getKnowledgeDir(ctx), 0, all);
+        return all.size();
     }
 
     public static String searchKnowledge(Context ctx, String query) {
         if (TextUtils.isEmpty(query)) return "Provide a search keyword.";
-        String q = query.toLowerCase(Locale.US).trim();
-        File[] files = getKnowledgeDir(ctx).listFiles();
-        if (files == null || files.length == 0) {
-            return "No files in aura_workspace/knowledge/ yet. Save notes or export chats there so Aura AI can search them.";
+        ctx = resolveCtx(ctx);
+        List<File> files = new ArrayList<>();
+        collectFilesRecursive(getKnowledgeDir(ctx), 0, files);
+        if (files.isEmpty()) {
+            return "No files in aura_workspace/knowledge/ yet. Export any chat via Export Chat (.txt) or save notes there so Aura AI can search them.";
         }
+        String[] tokens = query.toLowerCase(Locale.US).trim().split("\\s+");
+        File root = getKnowledgeDir(ctx);
         StringBuilder sb = new StringBuilder();
         int hits = 0;
         for (File f : files) {
-            if (f.isDirectory()) continue;
-            String txt = AuraAiWorkspace.readTextRaw(f, 24000);
+            String txt = AuraAiWorkspace.readTextRaw(f, 49_152);
             String lower = txt.toLowerCase(Locale.US);
-            int idx = lower.indexOf(q);
-            if (idx >= 0 || f.getName().toLowerCase(Locale.US).contains(q)) {
+            String rel = f.getAbsolutePath().startsWith(root.getAbsolutePath() + "/")
+                    ? f.getAbsolutePath().substring(root.getAbsolutePath().length() + 1)
+                    : f.getName();
+            int firstHit = lower.indexOf(query.toLowerCase(Locale.US).trim());
+            int matchedTokens = 0;
+            for (String tok : tokens) {
+                if (tok.isEmpty()) continue;
+                int p = lower.indexOf(tok);
+                if (p >= 0 || rel.toLowerCase(Locale.US).contains(tok)) {
+                    matchedTokens++;
+                    if (firstHit < 0 && p >= 0) firstHit = p;
+                }
+            }
+            if (matchedTokens > 0) {
                 hits++;
-                int start = Math.max(0, idx - 120);
-                int end = Math.min(txt.length(), Math.max(idx + 240, 260));
-                String snippet = idx >= 0 ? txt.substring(start, end).replace('\n', ' ') : txt.substring(0, Math.min(200, txt.length())).replace('\n', ' ');
-                sb.append("- ").append(f.getName()).append(": ").append(snippet).append("\n");
+                int start = firstHit >= 0 ? Math.max(0, firstHit - 100) : 0;
+                int end = firstHit >= 0 ? Math.min(txt.length(), firstHit + 240) : Math.min(220, txt.length());
+                String snippet = txt.substring(start, end).replace('\n', ' ');
+                sb.append("- ").append(rel).append(": ").append(snippet).append("\n");
                 if (hits >= 8) break;
             }
         }

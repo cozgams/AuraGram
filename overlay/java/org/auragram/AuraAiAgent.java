@@ -1,9 +1,15 @@
 package org.auragram;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -18,6 +24,7 @@ import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
+import org.telegram.messenger.R;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.browser.Browser;
@@ -25,14 +32,26 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.NativeByteBuffer;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_account;
+import org.telegram.tgnet.tl.TL_keyboard;
+import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.INavigationLayout;
+import org.telegram.ui.ChatActivity;
+import org.telegram.ui.Components.ViewPagerFixed;
 import org.telegram.ui.LaunchActivity;
+import org.telegram.ui.MainTabsActivity;
+import org.telegram.ui.ViewPagerActivity;
 
 import java.io.File;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -46,9 +65,9 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 25+ native Telegram, AuraGram, Shell, File, Web, Preview, Memory, Skill, Loop, MCP & Plugin tools
- * - Real-time streaming, live step trace, file diffs & 1-tap undo, smart context compaction, multi-session storage
- * - 0 MB background RAM when idle (single lazy thread, zero background daemon)
+ * - 83 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, MCP & Plugin tools
+ * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
+ * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
 public final class AuraAiAgent {
 
@@ -153,6 +172,10 @@ public final class AuraAiAgent {
     private static final Pattern TOOL_PATTERN = Pattern.compile("<tool_call>\\s*(?:```(?:json)?\\s*)?(\\{.*?\\})(?:\\s*```)?\\s*</tool_call>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
     private static final Pattern FILE_MENTION_PATTERN = Pattern.compile("@([a-zA-Z0-9_./-]+\\.[a-zA-Z0-9]{1,8})");
     public static final int AUTO_COMPRESS_TOKEN_THRESHOLD = 9000;
+    private static final Object LOOP_LOCK = new Object();
+    private static final ThreadLocal<Boolean> IN_LOOP_EXEC = new ThreadLocal<>();
+    private static final String LOOP_CHANNEL_ID = "auragram_ai_loops";
+    private static final int LOOP_NOTIFY_ID = 9431;
 
     private AuraAiAgent() {
     }
@@ -292,7 +315,7 @@ public final class AuraAiAgent {
         File f = new File(AuraAiWorkspace.getWorkspaceSessionsDir(ctx, ws), sessionId + ".json");
         if (!f.exists()) return list;
         try {
-            JSONArray arr = new JSONArray(AuraAiWorkspace.readTextRaw(f, 524_288));
+            JSONArray arr = new JSONArray(AuraAiWorkspace.readTextRaw(f, 2_097_152));
             for (int i = 0; i < arr.length(); i++) {
                 list.add(UiMessage.fromJson(arr.getJSONObject(i)));
             }
@@ -367,6 +390,10 @@ public final class AuraAiAgent {
      * while preserving the latest turns verbatim — slashing token usage by ~75% without losing memory!
      */
     public static String compactSessionNow(Context ctx, String sessionId, int keepRecentTurns, RunCallback cb) {
+        return compactSessionNow(ctx, sessionId, keepRecentTurns, cb, null);
+    }
+
+    public static String compactSessionNow(Context ctx, String sessionId, int keepRecentTurns, RunCallback cb, AtomicBoolean cancelled) {
         List<UiMessage> history = loadMessages(ctx, sessionId);
         int keep = Math.max(2, keepRecentTurns);
         if (history.size() <= keep) {
@@ -396,9 +423,11 @@ public final class AuraAiAgent {
                             + "4. Current State & Next Steps\n"
                             + "Preserve exact file paths, IDs, usernames, and technical details. Output plain text only."));
             req.add(new AuraAiKeyRouter.ChatMsg("user", transcript.toString()));
-            AuraAiKeyRouter.CompletionResult res = AuraAiKeyRouter.complete(ctx, req, AuraAiKeyRouter.TIER_FAST, false, null, null);
-            if (res.ok && !TextUtils.isEmpty(res.text)) {
-                compressedSummary = res.text.trim();
+            if (cancelled == null || !cancelled.get()) {
+                AuraAiKeyRouter.CompletionResult res = AuraAiKeyRouter.complete(ctx, req, AuraAiKeyRouter.TIER_FAST, false, null, cancelled);
+                if (res.ok && !TextUtils.isEmpty(res.text)) {
+                    compressedSummary = res.text.trim();
+                }
             }
         } catch (Throwable ignore) {
         }
@@ -483,10 +512,17 @@ public final class AuraAiAgent {
             UiMessage reply = new UiMessage();
             reply.role = "assistant";
             try {
+                if (cancelled.get()) {
+                    reply.text = "Stopped.";
+                    reply.meta = "Stopped";
+                    finish(cb, reply);
+                    return;
+                }
+                final int turnAccount = currentAccount >= 0 ? currentAccount : UserConfig.selectedAccount;
                 // 1. Instant local & OpenCode slash commands
                 String trimmed = userText != null ? userText.trim() : "";
                 if (trimmed.equalsIgnoreCase("/compact")) {
-                    String summary = compactSessionNow(ctx, sessionId, 4, cb);
+                    String summary = compactSessionNow(ctx, sessionId, 4, cb, cancelled);
                     reply.text = summary;
                     reply.meta = "Context Compressor";
                     finish(cb, reply);
@@ -500,15 +536,18 @@ public final class AuraAiAgent {
                         reply.text = imgRes;
                         reply.meta = "Flux Image Error";
                     } else {
+                        String previewHtml = imgRes.endsWith(".jpg")
+                                ? (imgRes.substring(0, imgRes.length() - 4) + ".html")
+                                : "projects/images/index.html";
                         reply.text = "Generated image saved to `" + imgRes + "`.\nTap Open Live Preview below to view it.";
-                        reply.previewRelPath = "projects/images/index.html";
+                        reply.previewRelPath = previewHtml;
                         reply.meta = "Flux 1 Schnell · Free";
                     }
                     finish(cb, reply);
                     return;
                 }
                 if (trimmed.startsWith("/")) {
-                    String localRes = handleSlashCommand(ctx, currentAccount, sessionId, trimmed);
+                    String localRes = handleSlashCommand(ctx, turnAccount, sessionId, trimmed, cancelled);
                     if (localRes != null) {
                         reply.text = localRes;
                         reply.meta = "Local Engine · Offline";
@@ -522,7 +561,7 @@ public final class AuraAiAgent {
                 if (isAutoCompact(ctx)) {
                     List<UiMessage> curHist = loadMessages(ctx, sessionId);
                     if (curHist.size() > 14 || estimateHistoryTokens(curHist) > AUTO_COMPRESS_TOKEN_THRESHOLD) {
-                        compactSessionNow(ctx, sessionId, 6, cb);
+                        compactSessionNow(ctx, sessionId, 6, cb, cancelled);
                     }
                 }
                 String effectivePrompt = expandFileMentions(ctx, userText);
@@ -549,7 +588,8 @@ public final class AuraAiAgent {
                 long totalLatency = 0;
                 String lastKeyUsed = "";
                 String lastModelUsed = "";
-                String lastToolSignature = "";
+                Map<String, Integer> sigCounts = new HashMap<>();
+                String lastToolSummary = "";
 
                 for (int step = 1; step <= maxSteps; step++) {
                     if (cancelled.get()) {
@@ -566,14 +606,7 @@ public final class AuraAiAgent {
                             preferredTier,
                             shouldStream,
                             (delta, acc) -> {
-                                if (acc == null) return;
-                                String trimmedAcc = acc.trim();
-                                if (trimmedAcc.isEmpty()) return;
-                                int tagIdx = acc.indexOf("<tool_call");
-                                if (tagIdx == 0 || (trimmedAcc.startsWith("<") && trimmedAcc.length() < 16)) {
-                                    return;
-                                }
-                                String visible = tagIdx > 0 ? acc.substring(0, tagIdx).trim() : acc;
+                                String visible = visibleStreamingPrefix(acc);
                                 if (!visible.isEmpty()) {
                                     postStream(cb, visible);
                                 }
@@ -592,77 +625,96 @@ public final class AuraAiAgent {
                     totalLatency += res.latencyMs;
                     lastKeyUsed = res.usedKeyLabel;
                     lastModelUsed = res.usedModel;
-                    String raw = res.text;
+                    String raw = res.text != null ? res.text : "";
 
-                    // Check if model requested a tool call (skip in pure Chat mode)
+                    // Check if model requested 1..4 tool calls (skip in pure Chat mode)
                     Matcher m = (mode == MODE_CHAT) ? null : TOOL_PATTERN.matcher(raw);
-                    if (m != null && m.find()) {
-                        String jsonStr = m.group(1);
-                        JSONObject callObj;
-                        try {
-                            callObj = new JSONObject(jsonStr);
-                        } catch (Throwable parseErr) {
-                            convo.add(new AuraAiKeyRouter.ChatMsg("assistant", raw));
-                            convo.add(new AuraAiKeyRouter.ChatMsg("user", "Tool JSON parse error: " + parseErr.getMessage() + ". Please output valid JSON inside <tool_call>...</tool_call> or give your final answer."));
-                            continue;
-                        }
-                        String toolName = callObj.optString("name", "").trim();
-                        JSONObject toolArgs = callObj.optJSONObject("args");
-                        if (toolArgs == null) toolArgs = new JSONObject();
-
-                        // Plan Mode strict read-only guardrail
-                        if (mode == MODE_PLAN && isMutatingTool(toolName)) {
-                            convo.add(new AuraAiKeyRouter.ChatMsg("assistant", raw));
-                            convo.add(new AuraAiKeyRouter.ChatMsg("user", "[PLAN MODE] Tool '" + toolName + "' is write/send blocked in Plan Mode. Summarize your plan for the user to approve instead."));
-                            traceBuf.append("Step ").append(step).append(" [blocked in Plan Mode]: ").append(toolName).append("\n");
-                            continue;
-                        }
-
-                        // Duplicate tool-call loop breaker (protects free API quotas)
-                        String sig = toolName + "::" + toolArgs.toString();
-                        if (sig.equals(lastToolSignature)) {
-                            convo.add(new AuraAiKeyRouter.ChatMsg("assistant", raw));
-                            convo.add(new AuraAiKeyRouter.ChatMsg("user", "[LOOP GUARD] You already called '" + toolName + "' with identical arguments. Give your final answer to the user now."));
-                            traceBuf.append("Step ").append(step).append(" [loop guard]: skipped duplicate ").append(toolName).append("\n");
-                            continue;
-                        }
-                        lastToolSignature = sig;
-
-                        // Ask-before-sending / deleting guardrail when Full Access is OFF
-                        if (!isFullAccess(ctx) && isApprovalRequiredTool(toolName)) {
-                            String summary = describePendingAction(toolName, toolArgs);
-                            reply.text = stripToolTags(raw);
-                            if (reply.text.isEmpty()) {
-                                reply.text = "Ready to execute action. Tap Confirm below to proceed:";
+                    List<JSONObject> calls = new ArrayList<>();
+                    Throwable firstParseErr = null;
+                    if (m != null) {
+                        while (m.find() && calls.size() < 4) {
+                            String jsonStr = m.group(1);
+                            try {
+                                calls.add(new JSONObject(jsonStr));
+                            } catch (Throwable parseErr) {
+                                if (firstParseErr == null) firstParseErr = parseErr;
                             }
-                            reply.pendingActionJson = callObj.toString();
-                            reply.pendingActionSummary = summary;
-                            reply.pendingAccountUserId = UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId();
-                            reply.trace = traceBuf.toString().trim();
-                            reply.meta = AuraAiKeyRouter.prettyModelName(lastModelUsed) + " · Awaiting Confirmation";
-                            finish(cb, reply);
-                            return;
                         }
+                    }
 
-                        toolCount++;
-                        postStatus(cb, "Step " + step + " · Running " + toolName + "...");
-                        int activeAcc = UserConfig.selectedAccount;
-                        ToolOutcome out = executeTool(ctx, activeAcc, toolName, toolArgs, cancelled);
-                        if (!TextUtils.isEmpty(out.previewRelPath)) {
-                            reply.previewRelPath = out.previewRelPath;
-                        }
-                        // Strict 8 KB per-step output cap (protects 4 GB RAM & free token context!)
-                        String boundedOut = out.output.length() > 8192 ? (out.output.substring(0, 8192) + "\n... [output capped at 8 KB]") : out.output;
-                        traceBuf.append("Step ").append(step).append(" · ").append(toolName).append("\n");
-                        if (!TextUtils.isEmpty(out.diff)) {
-                            traceBuf.append(out.diff).append("\n");
-                        } else {
-                            String previewOut = boundedOut.length() > 240 ? boundedOut.substring(0, 240) + "..." : boundedOut;
-                            traceBuf.append("  -> ").append(previewOut.replace('\n', ' ')).append("\n");
-                        }
-
+                    if (mode != MODE_CHAT && calls.isEmpty() && firstParseErr != null) {
                         convo.add(new AuraAiKeyRouter.ChatMsg("assistant", raw));
-                        convo.add(new AuraAiKeyRouter.ChatMsg("user", "[Tool Result: " + toolName + "]\n" + boundedOut));
+                        convo.add(new AuraAiKeyRouter.ChatMsg("user", "Tool JSON parse error: " + firstParseErr.getMessage() + ". Please output valid JSON inside <tool_call>...</tool_call> or give your final answer."));
+                        continue;
+                    }
+
+                    if (!calls.isEmpty()) {
+                        StringBuilder batchResults = new StringBuilder();
+                        for (int ci = 0; ci < calls.size(); ci++) {
+                            if (cancelled.get()) {
+                                reply.text = "Stopped.";
+                                break;
+                            }
+                            JSONObject callObj = calls.get(ci);
+                            String toolName = callObj.optString("name", "").trim();
+                            JSONObject toolArgs = callObj.optJSONObject("args");
+                            if (toolArgs == null) toolArgs = callObj.optJSONObject("arguments");
+                            if (toolArgs == null) toolArgs = new JSONObject();
+
+                            // Plan Mode strict read-only guardrail
+                            if (mode == MODE_PLAN && isMutatingTool(toolName)) {
+                                batchResults.append("[PLAN MODE] Tool '").append(toolName).append("' is write/send blocked in Plan Mode. Summarize your plan for the user to approve instead.\n\n");
+                                traceBuf.append("Step ").append(step).append(" [blocked in Plan Mode]: ").append(toolName).append("\n");
+                                continue;
+                            }
+
+                            // Duplicate & A->B->A->B oscillation loop guard
+                            String sig = toolName + "::" + toolArgs.toString();
+                            int seenCount = (sigCounts.containsKey(sig) ? sigCounts.get(sig) : 0) + 1;
+                            sigCounts.put(sig, seenCount);
+                            if (seenCount >= 2) {
+                                batchResults.append("[LOOP GUARD] You already called '").append(toolName).append("' with identical arguments earlier. Stop repeating tools and give your final answer based on what was already observed.\n\n");
+                                traceBuf.append("Step ").append(step).append(" [loop guard]: skipped repeated ").append(toolName).append("\n");
+                                continue;
+                            }
+
+                            // Ask-before-sending / deleting guardrail when Full Access is OFF
+                            if (!isFullAccess(ctx) && isApprovalRequiredTool(toolName)) {
+                                String summary = describePendingAction(toolName, toolArgs);
+                                reply.text = stripToolTags(raw);
+                                if (reply.text.isEmpty()) {
+                                    reply.text = "Ready to execute action. Tap Confirm below to proceed:";
+                                }
+                                reply.pendingActionJson = callObj.toString();
+                                reply.pendingActionSummary = summary;
+                                reply.pendingAccountUserId = UserConfig.getInstance(turnAccount).getClientUserId();
+                                reply.trace = traceBuf.toString().trim();
+                                reply.meta = AuraAiKeyRouter.prettyModelName(lastModelUsed) + " · Awaiting Confirmation";
+                                finish(cb, reply);
+                                return;
+                            }
+
+                            toolCount++;
+                            postStatus(cb, "Step " + step + " · Running " + toolName + (calls.size() > 1 ? (" (" + (ci + 1) + "/" + calls.size() + ")") : "") + "...");
+                            ToolOutcome out = executeTool(ctx, turnAccount, toolName, toolArgs, cancelled);
+                            if (!TextUtils.isEmpty(out.previewRelPath)) {
+                                reply.previewRelPath = out.previewRelPath;
+                            }
+                            int perToolCap = calls.size() > 1 ? 4096 : 8192;
+                            String boundedOut = out.output.length() > perToolCap ? (out.output.substring(0, perToolCap) + "\n... [output capped]") : out.output;
+                            lastToolSummary = boundedOut;
+                            traceBuf.append("Step ").append(step).append(" · ").append(toolName).append("\n");
+                            if (!TextUtils.isEmpty(out.diff)) {
+                                traceBuf.append(out.diff).append("\n");
+                            } else {
+                                String previewOut = boundedOut.length() > 240 ? boundedOut.substring(0, 240) + "..." : boundedOut;
+                                traceBuf.append("  -> ").append(previewOut.replace('\n', ' ')).append("\n");
+                            }
+                            batchResults.append("[Tool Result: ").append(toolName).append("]\n").append(boundedOut).append("\n\n");
+                        }
+                        if (cancelled.get()) break;
+                        convo.add(new AuraAiKeyRouter.ChatMsg("assistant", raw));
+                        convo.add(new AuraAiKeyRouter.ChatMsg("user", batchResults.toString().trim()));
                     } else {
                         // Final natural answer!
                         reply.text = stripToolTags(raw);
@@ -671,6 +723,21 @@ public final class AuraAiAgent {
                         reply.meta = AuraAiKeyRouter.prettyModelName(lastModelUsed) + " · " + sec + (toolCount > 0 ? (" · " + toolCount + " tool" + (toolCount == 1 ? "" : "s")) : "");
                         finish(cb, reply);
                         return;
+                    }
+                }
+
+                // Preserve progress when step == maxSteps finishes right after tool calls
+                if (TextUtils.isEmpty(reply.text) && !cancelled.get() && toolCount > 0) {
+                    postStatus(cb, "Summarizing tool results...");
+                    List<AuraAiKeyRouter.ChatMsg> finalConvo = new ArrayList<>(convo);
+                    finalConvo.add(new AuraAiKeyRouter.ChatMsg("user",
+                            "Max steps reached. Summarize the final results and state clearly what succeeded or failed based ONLY on the tool results above. Do NOT output <tool_call>."));
+                    AuraAiKeyRouter.CompletionResult finRes = AuraAiKeyRouter.complete(ctx, finalConvo, preferredTier, false, null, cancelled);
+                    if (finRes.ok && !TextUtils.isEmpty(finRes.text)) {
+                        reply.text = stripToolTags(finRes.text);
+                        totalLatency += finRes.latencyMs;
+                    } else if (!TextUtils.isEmpty(lastToolSummary)) {
+                        reply.text = "Completed " + toolCount + " tool call(s) (step limit " + maxSteps + "):\n\n" + lastToolSummary;
                     }
                 }
 
@@ -689,6 +756,22 @@ public final class AuraAiAgent {
         return cancelled;
     }
 
+    private static String visibleStreamingPrefix(String acc) {
+        if (acc == null) return "";
+        String lower = acc.toLowerCase(Locale.US);
+        int tagIdx = lower.indexOf("<tool_call");
+        if (tagIdx == 0) return "";
+        if (tagIdx > 0) return acc.substring(0, tagIdx).trim();
+        int lastLt = acc.lastIndexOf('<');
+        if (lastLt >= 0) {
+            String tail = lower.substring(lastLt);
+            if ("<tool_call>".startsWith(tail)) {
+                return lastLt == 0 ? "" : acc.substring(0, lastLt).trim();
+            }
+        }
+        return acc;
+    }
+
     /**
      * Executes a previously paused confirmation action when user taps "Confirm".
      */
@@ -700,8 +783,9 @@ public final class AuraAiAgent {
                 JSONObject call = new JSONObject(actionJson);
                 String name = call.optString("name", "");
                 JSONObject args = call.optJSONObject("args");
+                if (args == null) args = call.optJSONObject("arguments");
                 if (args == null) args = new JSONObject();
-                ToolOutcome out = executeTool(ctx, currentAccount, name, args);
+                ToolOutcome out = executeTool(ctx, currentAccount >= 0 ? currentAccount : UserConfig.selectedAccount, name, args);
                 reply.text = out.output;
                 reply.previewRelPath = out.previewRelPath;
                 reply.trace = "Confirmed action: " + name + (TextUtils.isEmpty(out.diff) ? "" : ("\n" + out.diff));
@@ -782,55 +866,51 @@ public final class AuraAiAgent {
                 sb.append("AUTO MODE: For simple requests answer or run tools directly. For complex multi-file builds or major actions, plan briefly and execute cleanly step-by-step.\n");
             }
 
-            sb.append("\nAvailable Native Tools:\n");
+            sb.append("\nAvailable Native Tools (83):\n");
             sb.append("- tg_list_chats {limit?:number, unreadOnly?:boolean}\n");
-            sb.append("- tg_read_messages {dialogId:number, limit?:number}\n");
-            sb.append("- tg_search_messages {query:string}\n");
-            sb.append("- tg_send_message {dialogId:number, text:string}\n");
-            sb.append("- tg_edit_message {dialogId:number, messageId:number, text:string}\n");
-            sb.append("- tg_delete_message {dialogId:number, messageId:number, forEveryone?:boolean}\n");
+            sb.append("- tg_resolve_username {username:string}\n");
+            sb.append("- tg_read_messages {dialogId?:number, username?:string, limit?:number}\n");
+            sb.append("- tg_search_messages {query:string, dialogId?:number, username?:string, limit?:number, remote?:boolean}\n");
+            sb.append("- tg_send_message {dialogId?:number, username?:string, text:string, replyToMsgId?:number}\n");
+            sb.append("- tg_click_button {dialogId?:number, username?:string, msgId?:number, buttonText?:string, row?:number, col?:number, open?:boolean}\n");
+            sb.append("- tg_edit_message {dialogId?:number, username?:string, messageId:number, text:string}\n");
+            sb.append("- tg_delete_message {dialogId?:number, username?:string, messageId:number, forEveryone?:boolean}\n");
             sb.append("- tg_forward_message {fromDialogId:number, toDialogId:number, messageId:number, noQuote?:boolean}\n");
-            sb.append("- tg_pin_message {dialogId:number, messageId:number, unpin?:boolean, silent?:boolean}\n");
-            sb.append("- tg_react_message {dialogId:number, messageId:number, emoticon:string}\n");
-            sb.append("- tg_mark_all_read {}\n");
+            sb.append("- tg_pin_message {dialogId?:number, username?:string, messageId:number, unpin?:boolean, silent?:boolean}\n");
+            sb.append("- tg_react_message {dialogId?:number, username?:string, messageId:number, emoticon:string}\n");
+            sb.append("- tg_join_chat {target:string}, tg_leave_chat {dialogId?:number, username?:string}\n");
+            sb.append("- tg_mute_chat {dialogId?:number, username?:string, mute?:boolean, muteSeconds?:number}, tg_archive_chat {dialogId?:number, username?:string, archive?:boolean}\n");
+            sb.append("- tg_mark_chat_read {dialogId?:number, username?:string, maxId?:number, force?:boolean}, tg_mark_all_read {force?:boolean}\n");
             sb.append("- tg_get_profile {}\n");
             sb.append("- tg_login_status {}, tg_login_send_code {phoneNumber:string, slot?:number}, tg_login_verify_code {phoneNumber:string, phoneCodeHash:string, code:string, slot?:number}, tg_login_2fa_password {password:string, slot?:number}\n");
             sb.append("- tg_last_webapp_url {} (returns recent opened Mini App URLs & tgWebAppData)\n");
             sb.append("- tg_open_webapp {botUsernameOrUrl:string}\n");
-            sb.append("- tg_webapp_eval_js {script:string} (runs JS inside currently open Mini App WebView)\n");
-            sb.append("- aura_app_context {} (live report of active account, Vault, phone RAM/storage, Mini Apps, AI Team)\n");
+            sb.append("- tg_webapp_inspect {} (returns active Mini App URL, title, forms, buttons, inputs, snippet)\n");
+            sb.append("- tg_webapp_interact {action:\"click\"|\"fill\"|\"scroll\"|\"select\"|\"wait\", selector?:string, text?:string, value?:string, waitMs?:number}\n");
+            sb.append("- tg_webapp_eval_js {script:string} (runs JS/Promises inside active Mini App WebView)\n");
+            sb.append("- aura_app_context {}, aura_ui_state {} (inspect active account, fragment stack, visible tab, open Mini Apps)\n");
+            sb.append("- aura_navigate {screen:\"chats\"|\"ai\"|\"settings\"|\"profile\"|\"chat\"|\"vault\"|\"aura_settings\"|\"ai_settings\"|\"ai_keys\"|\"ai_store\"|\"mini_apps\"|\"cloud\"|\"cache\"|\"privacy\"|\"general\"|\"remote_control\"|\"diagnostics\"|\"workspace\"|\"preview\"|\"back\", dialogId?:number, username?:string, path?:string}\n");
             sb.append("- aura_team_run {task:string} (run Architect + Builder + Reviewer multi-model AI Team)\n");
-            sb.append("- aura_get_settings {}\n");
-            sb.append("- aura_set_setting {key:string, value:boolean|number|string}\n");
-            sb.append("- aura_vault_list {group?:string}\n");
-            sb.append("- aura_vault_switch {accountId:string, targetSlot?:number}\n");
-            sb.append("- aura_vault_next {group?:string} (cycle to next account in 100+ Vault)\n");
-            sb.append("- aura_vault_prepare_new_slot {label?:string, group?:string, targetSlot?:number}\n");
-            sb.append("- aura_vault_note {accountId:string, note:string, group?:string}\n");
-            sb.append("- aura_vault_health {} (Auto Monitor idle/session/sync/storage health report)\n");
-            sb.append("- aura_vault_mark_done {accountId:string, done?:boolean}\n");
-            sb.append("- aura_vault_next_undone {group?:string}\n");
-            sb.append("- aura_vault_clean_sleeping {} (clean bloated caches on sleeping accounts)\n");
-            sb.append("- aura_vault_batch_group {accountIds:string[], group:string}\n");
-            sb.append("- aura_clean_cache {cleanNow?:boolean}\n");
-            sb.append("- aura_cloud_sync {}, aura_cloud_restore {}\n");
-            sb.append("- knowledge_search {query:string} (search personal notes in aura_workspace/knowledge/)\n");
-            sb.append("- image_generate {prompt:string} (generate free image via Cloudflare Flux 1 Schnell)\n");
-            sb.append("- workspace_switch {name:string} (switch Antigravity/OpenCode project workspace)\n");
-            sb.append("- shell_exec {cmd:string, remote?:boolean} (local Android sh or temporary Colab/Cloud Shell bridge)\n");
-            sb.append("- file_list {path?:string}, file_read {path:string}, file_write {path:string, content:string}, file_edit {path:string, target:string, replacement:string}, file_delete {path:string}, file_undo {}\n");
-            sb.append("- preview_open {path:string} (launches Live Mini App / Website Preview Studio for projects/<name>/index.html)\n");
-            if (AuraAiWorkspace.isWebSearchEnabled(ctx)) sb.append("- web_search {query:string}\n");
-            if (AuraAiWorkspace.isWebFetchEnabled(ctx)) sb.append("- web_fetch {url:string}\n");
-            if (AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_YOUTUBE)) sb.append("- youtube_research {urlOrQuery:string}\n");
-            if (AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_PAPERS)) sb.append("- research_papers {query:string, source?:\"arxiv\"|\"pubmed\"|\"both\"}\n");
-            if (AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_CRYPTO)) sb.append("- crypto_prices {coins:string}\n");
-            if (AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_WEATHER)) sb.append("- weather_forecast {city:string}\n");
-            if (AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_GITHUB)) sb.append("- github_public {query?:string, repo?:string}\n");
+            sb.append("- aura_get_settings {}, aura_set_setting {key:string, value:boolean|number|string}\n");
+            sb.append("- aura_vault_list {group?:string}, aura_vault_switch {accountId:string, targetSlot?:number}, aura_vault_next {group?:string}, aura_vault_prepare_new_slot {label?:string, group?:string, targetSlot?:number}\n");
+            sb.append("- aura_vault_note {accountId:string, note:string, group?:string}, aura_vault_health {}, aura_vault_mark_done {accountId:string, done?:boolean}, aura_vault_next_undone {group?:string}, aura_vault_clean_sleeping {}, aura_vault_batch_group {accountIds:string[], group:string}, aura_vault_export_csv {}\n");
+            sb.append("- aura_clean_cache {cleanNow?:boolean}, aura_cloud_sync {}, aura_cloud_restore {}\n");
+            sb.append("- aura_routine_list {accountId?:string}, aura_routine_manage {action:\"add\"|\"remove\"|\"mark_done\"|\"reset_today\", title?:string, url?:string, accountId?:string}, aura_routine_run {accountId?:string, url?:string, resetToday?:boolean}\n");
+            sb.append("- aura_workspace_backup {action:\"export_zip\"|\"cloud_backup\"|\"cloud_restore\"}\n");
+            sb.append("- knowledge_search {query:string}, image_generate {prompt:string}, workspace_switch {name:string}, shell_exec {cmd:string, remote?:boolean}\n");
+            sb.append("- file_list {path?:string}, file_read {path:string}, file_write {path:string, content:string}, file_edit {path:string, target:string, replacement:string}, file_delete {path:string}, file_undo {}, preview_open {path:string}\n");
+            sb.append("- web_search {query:string}").append(AuraAiWorkspace.isWebSearchEnabled(ctx) ? "" : " (disabled in Store)").append("\n");
+            sb.append("- web_fetch {url:string}").append(AuraAiWorkspace.isWebFetchEnabled(ctx) ? "" : " (disabled in Store)").append("\n");
+            sb.append("- youtube_research {urlOrQuery:string}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_YOUTUBE) ? "" : " (disabled in Store)").append("\n");
+            sb.append("- research_papers {query:string, source?:\"arxiv\"|\"pubmed\"|\"both\"}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_PAPERS) ? "" : " (disabled in Store)").append("\n");
+            sb.append("- crypto_prices {coins:string}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_CRYPTO) ? "" : " (disabled in Store)").append("\n");
+            sb.append("- weather_forecast {city:string}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_WEATHER) ? "" : " (disabled in Store)").append("\n");
+            sb.append("- github_public {query?:string, repo?:string}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_GITHUB) ? "" : " (disabled in Store)").append("\n");
             sb.append("- app_open {target:\"youtube\"|\"chrome\"|\"colab\"|\"cloudshell\"|\"drive\"|\"url\", queryOrUrl:string}\n");
             sb.append("- memory_read {}, memory_save {note:string, file?:\"MEMORY.md\"|\"USER.md\"}, memory_forget {keyword:string}\n");
             sb.append("- skill_list {}, skill_read {name:string}, skill_save {name:string, content:string}, skill_delete {name:string}\n");
-            sb.append("- loop_list {}, loop_create {prompt:string, intervalMinutes:number}, loop_run {id?:string}, loop_delete {id:string}\n");
+            sb.append("- loop_list {}, loop_create {prompt:string, intervalMinutes:number, workspace?:string, notifyOnComplete?:boolean}, loop_run {id?:string}, loop_delete {id:string}\n");
+            sb.append("- mcp_call {server:string, tool:string, args?:object}, plugin_call {name:string, args?:object}\n");
 
             // Dynamic MCP tools (with parameter schema hints)
             List<AuraMcpClient.McpServer> mcps = AuraMcpClient.loadServers(ctx);
@@ -875,10 +955,12 @@ public final class AuraAiAgent {
      * Public entry point for AuraRemoteControl (Local MCP Server & Cloudflare Worker MCP Relay).
      */
     public static String executeRemoteTool(Context ctx, String name, JSONObject args, boolean fullControl) {
-        if (TextUtils.isEmpty(name)) return "Missing tool name.";
+        if (TextUtils.isEmpty(name)) return "ERROR: Missing tool name.";
         if (!fullControl && isMutatingTool(name)) {
             return "Blocked: Remote AI Control is set to Read-Only mode. Switch to Full Control in Aura AI Settings -> Remote AI Control.";
         }
+        AuraVaultManager.ensureUserConfigsLoaded();
+        AuraConfig.ensureLoaded();
         int activeAcc = UserConfig.selectedAccount;
         ToolOutcome out = executeTool(ctx, activeAcc, name, args != null ? args : new JSONObject());
         String txt = out.output;
@@ -895,43 +977,72 @@ public final class AuraAiAgent {
         return "tg_send_message".equals(name) || "tg_edit_message".equals(name)
                 || "tg_delete_message".equals(name) || "tg_forward_message".equals(name)
                 || "tg_pin_message".equals(name) || "tg_react_message".equals(name)
-                || "tg_mark_all_read".equals(name) || "tg_open_webapp".equals(name)
-                || "tg_webapp_eval_js".equals(name) || "aura_vault_next".equals(name)
+                || "tg_mark_all_read".equals(name) || "tg_mark_chat_read".equals(name)
+                || "tg_click_button".equals(name) || "tg_join_chat".equals(name)
+                || "tg_leave_chat".equals(name) || "tg_mute_chat".equals(name)
+                || "tg_archive_chat".equals(name) || "tg_open_webapp".equals(name)
+                || "tg_webapp_interact".equals(name) || "tg_webapp_eval_js".equals(name)
                 || "tg_login_send_code".equals(name) || "tg_login_verify_code".equals(name)
-                || "tg_login_2fa_password".equals(name) || "aura_vault_prepare_new_slot".equals(name)
+                || "tg_login_2fa_password".equals(name)
+                || "aura_navigate".equals(name) || "aura_team_run".equals(name)
                 || "aura_set_setting".equals(name) || "aura_clean_cache".equals(name)
-                || "aura_vault_switch".equals(name) || "aura_vault_note".equals(name)
+                || "aura_vault_switch".equals(name) || "aura_vault_next".equals(name)
+                || "aura_vault_prepare_new_slot".equals(name) || "aura_vault_note".equals(name)
                 || "aura_vault_mark_done".equals(name) || "aura_vault_next_undone".equals(name)
                 || "aura_vault_clean_sleeping".equals(name) || "aura_vault_batch_group".equals(name)
                 || "aura_cloud_sync".equals(name) || "aura_cloud_restore".equals(name)
-                || "file_write".equals(name) || "file_edit".equals(name) || "file_delete".equals(name)
-                || "shell_exec".equals(name) || "skill_save".equals(name) || "skill_delete".equals(name)
-                || "loop_create".equals(name) || "loop_run".equals(name) || "loop_delete".equals(name);
+                || "aura_routine_manage".equals(name) || "aura_routine_run".equals(name)
+                || "aura_workspace_backup".equals(name)
+                || "image_generate".equals(name) || "workspace_switch".equals(name)
+                || "file_write".equals(name) || "file_edit".equals(name)
+                || "file_delete".equals(name) || "file_undo".equals(name)
+                || "shell_exec".equals(name) || "app_open".equals(name)
+                || "memory_save".equals(name) || "memory_forget".equals(name)
+                || "skill_save".equals(name) || "skill_delete".equals(name)
+                || "loop_create".equals(name) || "loop_run".equals(name) || "loop_delete".equals(name)
+                || "mcp_call".equals(name) || "plugin_call".equals(name);
     }
 
     private static boolean isApprovalRequiredTool(String name) {
         return "tg_send_message".equals(name)
                 || "tg_delete_message".equals(name)
                 || "tg_forward_message".equals(name)
+                || "tg_join_chat".equals(name)
+                || "tg_leave_chat".equals(name)
+                || "tg_click_button".equals(name)
                 || "file_delete".equals(name)
-                || "tg_mark_all_read".equals(name);
+                || "tg_mark_all_read".equals(name)
+                || "aura_cloud_restore".equals(name);
     }
 
     private static String describePendingAction(String name, JSONObject args) {
+        String target = !TextUtils.isEmpty(optStr(args, "username", "")) ? ("@" + optStr(args, "username", "")) : ("ID " + args.optLong("dialogId"));
         if ("tg_send_message".equals(name)) {
-            return "Send Telegram message to ID " + args.optLong("dialogId") + ":\n\"" + optStr(args, "text", "") + "\"";
+            return "Send Telegram message to " + target + ":\n\"" + optStr(args, "text", "") + "\"";
         }
         if ("tg_delete_message".equals(name)) {
-            return "Delete Telegram message #" + args.optInt("messageId") + " in chat ID " + args.optLong("dialogId");
+            return "Delete Telegram message #" + args.optInt("messageId", args.optInt("msgId")) + " in " + target;
         }
         if ("tg_forward_message".equals(name)) {
-            return "Forward message #" + args.optInt("messageId") + " from " + args.optLong("fromDialogId") + " to " + args.optLong("toDialogId");
+            return "Forward message #" + args.optInt("messageId", args.optInt("msgId")) + " from " + args.optLong("fromDialogId") + " to " + args.optLong("toDialogId");
+        }
+        if ("tg_join_chat".equals(name)) {
+            return "Join chat / channel: " + optStr(args, "target", "");
+        }
+        if ("tg_leave_chat".equals(name)) {
+            return "Leave chat / channel: " + target;
+        }
+        if ("tg_click_button".equals(name)) {
+            return "Click bot button '" + optStr(args, "buttonText", optStr(args, "row", "0") + "," + optStr(args, "col", "0")) + "' on msg #" + args.optInt("msgId", args.optInt("messageId")) + " in " + target;
         }
         if ("file_delete".equals(name)) {
             return "Delete workspace file: " + optStr(args, "path", "");
         }
         if ("tg_mark_all_read".equals(name)) {
             return "Mark all unread Telegram chats as read";
+        }
+        if ("aura_cloud_restore".equals(name)) {
+            return "Restore settings & vault metadata from AuraGram Cloud";
         }
         return "Run " + name + " " + args.toString();
     }
@@ -961,24 +1072,38 @@ public final class AuraAiAgent {
             switch (name) {
                 case "tg_list_chats":
                     return new ToolOutcome(toolListChats(ctx, account, args.optInt("limit", 15), args.optBoolean("unreadOnly", false)), "", "");
+                case "tg_resolve_username":
+                    return new ToolOutcome(toolResolveUsername(account, optStr(args, "username", "")), "", "");
                 case "tg_read_messages":
-                    return new ToolOutcome(toolReadMessages(ctx, account, args.optLong("dialogId", 0), args.optInt("limit", 12)), "", "");
+                    return new ToolOutcome(toolReadMessages(ctx, account, args.optLong("dialogId", 0), optStr(args, "username", ""), args.optInt("limit", 12)), "", "");
                 case "tg_search_messages":
-                    return new ToolOutcome(toolSearchDialogs(ctx, account, optStr(args, "query", "")), "", "");
+                    return new ToolOutcome(toolSearchMessages(ctx, account, optStr(args, "query", ""), args.optLong("dialogId", 0), optStr(args, "username", ""), args.optInt("limit", 15), args.optBoolean("remote", false)), "", "");
                 case "tg_send_message":
-                    return new ToolOutcome(toolSendMessage(ctx, account, args.optLong("dialogId", 0), optStr(args, "text", "")), "", "");
+                    return new ToolOutcome(toolSendMessage(ctx, account, args.optLong("dialogId", 0), optStr(args, "username", ""), optStr(args, "text", ""), args.optInt("replyToMsgId", args.optInt("reply_to_msg_id", 0))), "", "");
+                case "tg_click_button":
+                    return new ToolOutcome(toolClickButton(ctx, account, args.optLong("dialogId", 0), optStr(args, "username", ""), args.optInt("msgId", args.optInt("messageId", 0)), optStr(args, "buttonText", ""), args.optInt("row", -1), args.optInt("col", -1), args.optBoolean("open", false)), "", "");
                 case "tg_edit_message":
-                    return new ToolOutcome(toolEditMessage(ctx, account, args.optLong("dialogId", 0), args.optInt("messageId", 0), optStr(args, "text", "")), "", "");
+                    return new ToolOutcome(toolEditMessage(ctx, account, args.optLong("dialogId", 0), optStr(args, "username", ""), args.optInt("messageId", args.optInt("msgId", 0)), optStr(args, "text", "")), "", "");
                 case "tg_delete_message":
-                    return new ToolOutcome(toolDeleteMessage(ctx, account, args.optLong("dialogId", 0), args.optInt("messageId", 0), args.optBoolean("forEveryone", true)), "", "");
+                    return new ToolOutcome(toolDeleteMessage(ctx, account, args.optLong("dialogId", 0), optStr(args, "username", ""), args.optInt("messageId", args.optInt("msgId", 0)), args.optBoolean("forEveryone", true)), "", "");
                 case "tg_forward_message":
-                    return new ToolOutcome(toolForwardMessage(ctx, account, args.optLong("fromDialogId", 0), args.optLong("toDialogId", 0), args.optInt("messageId", 0), args.optBoolean("noQuote", false)), "", "");
+                    return new ToolOutcome(toolForwardMessage(ctx, account, args.optLong("fromDialogId", 0), args.optLong("toDialogId", 0), args.optInt("messageId", args.optInt("msgId", 0)), args.optBoolean("noQuote", false)), "", "");
                 case "tg_pin_message":
-                    return new ToolOutcome(toolPinMessage(ctx, account, args.optLong("dialogId", 0), args.optInt("messageId", 0), args.optBoolean("unpin", false), args.optBoolean("silent", true)), "", "");
+                    return new ToolOutcome(toolPinMessage(ctx, account, args.optLong("dialogId", 0), optStr(args, "username", ""), args.optInt("messageId", args.optInt("msgId", 0)), args.optBoolean("unpin", false), args.optBoolean("silent", true)), "", "");
                 case "tg_react_message":
-                    return new ToolOutcome(toolReactMessage(ctx, account, args.optLong("dialogId", 0), args.optInt("messageId", 0), optStr(args, "emoticon", "")), "", "");
+                    return new ToolOutcome(toolReactMessage(ctx, account, args.optLong("dialogId", 0), optStr(args, "username", ""), args.optInt("messageId", args.optInt("msgId", 0)), optStr(args, "emoticon", "")), "", "");
+                case "tg_join_chat":
+                    return new ToolOutcome(toolJoinChat(account, optStr(args, "target", "")), "", "");
+                case "tg_leave_chat":
+                    return new ToolOutcome(toolLeaveChat(ctx, account, args.optLong("dialogId", 0), optStr(args, "username", "")), "", "");
+                case "tg_mute_chat":
+                    return new ToolOutcome(toolMuteChat(ctx, account, args.optLong("dialogId", 0), optStr(args, "username", ""), args.optBoolean("mute", true), args.optInt("muteSeconds", 0)), "", "");
+                case "tg_archive_chat":
+                    return new ToolOutcome(toolArchiveChat(ctx, account, args.optLong("dialogId", 0), optStr(args, "username", ""), args.optBoolean("archive", true)), "", "");
+                case "tg_mark_chat_read":
+                    return new ToolOutcome(toolMarkChatRead(ctx, account, args.optLong("dialogId", 0), optStr(args, "username", ""), args.optInt("maxId", 0), args.optBoolean("force", false)), "", "");
                 case "tg_mark_all_read":
-                    return new ToolOutcome(markAllDialogsRead(account), "", "");
+                    return new ToolOutcome(markAllDialogsRead(account, args.optBoolean("force", false)), "", "");
                 case "tg_get_profile":
                     return new ToolOutcome(toolGetProfile(account), "", "");
                 case "tg_login_status":
@@ -993,10 +1118,23 @@ public final class AuraAiAgent {
                     return new ToolOutcome(toolLastWebAppUrls(), "", "");
                 case "tg_open_webapp":
                     return new ToolOutcome(toolOpenWebApp(ctx, optStr(args, "botUsernameOrUrl", "")), "", "");
+                case "tg_webapp_inspect":
+                    return new ToolOutcome(AuraWebAppHelper.inspectActiveWebView(), "", "");
+                case "tg_webapp_interact":
+                    return new ToolOutcome(AuraWebAppHelper.interactActiveWebView(
+                            optStr(args, "action", "click"),
+                            optStr(args, "selector", ""),
+                            optStr(args, "text", ""),
+                            optStr(args, "value", ""),
+                            args.optInt("waitMs", 600)), "", "");
                 case "tg_webapp_eval_js":
                     return new ToolOutcome(AuraWebAppHelper.evalActiveWebViewJs(optStr(args, "script", "")), "", "");
                 case "aura_app_context":
                     return new ToolOutcome(AuraAppKnowledge.buildFullReport(ctx), "", "");
+                case "aura_navigate":
+                    return new ToolOutcome(toolAuraNavigate(ctx, account, optStr(args, "screen", ""), args.optLong("dialogId", 0), optStr(args, "username", ""), optStr(args, "path", "")), "", "");
+                case "aura_ui_state":
+                    return new ToolOutcome(toolAuraUiState(ctx, account), "", "");
                 case "aura_team_run": {
                     AuraAiTeam.TeamResult tr = AuraAiTeam.runTeamTask(ctx, optStr(args, "task", ""), null, cancelled);
                     return new ToolOutcome(tr.finalAnswer + (TextUtils.isEmpty(tr.teamTrace) ? "" : ("\n\n[Team Trace]\n" + tr.teamTrace)), "", tr.previewRelPath);
@@ -1010,7 +1148,10 @@ public final class AuraAiAgent {
                     if (imgRes.startsWith("ERROR:")) {
                         return new ToolOutcome(imgRes, "", "");
                     }
-                    return new ToolOutcome("Generated free image via Cloudflare Flux 1 Schnell -> " + imgRes, "", "projects/images/index.html");
+                    String previewHtml = imgRes.endsWith(".jpg")
+                            ? (imgRes.substring(0, imgRes.length() - 4) + ".html")
+                            : "projects/images/index.html";
+                    return new ToolOutcome("Generated free image via Cloudflare Flux 1 Schnell -> " + imgRes, "", previewHtml);
                 }
                 case "workspace_switch": {
                     String n = args.optString("name", AuraAiWorkspace.DEFAULT_WORKSPACE);
@@ -1018,13 +1159,13 @@ public final class AuraAiAgent {
                     return new ToolOutcome("Switched active project workspace to: " + AuraAiWorkspace.getActiveWorkspace(ctx), "", "");
                 }
                 case "aura_get_settings":
-                    return new ToolOutcome(toolGetSettings(), "", "");
+                    return new ToolOutcome(toolGetSettings(ctx), "", "");
                 case "aura_set_setting":
                     return new ToolOutcome(toolSetSetting(ctx, optStr(args, "key", ""), args.opt("value")), "", "");
                 case "aura_vault_list":
                     return new ToolOutcome(toolVaultList(ctx, args.optString("group", args.optString("tag", ""))), "", "");
                 case "aura_vault_switch":
-                    return new ToolOutcome(toolVaultSwitch(ctx, args.optString("accountId", ""), args.optInt("targetSlot", 0)), "", "");
+                    return new ToolOutcome(toolVaultSwitch(ctx, args.optString("accountId", ""), args.optInt("targetSlot", -1)), "", "");
                 case "aura_vault_prepare_new_slot":
                     return new ToolOutcome(AuraRemoteLogin.prepareNewSlot(ctx, args.optString("label", ""), args.optString("group", AuraVaultManager.DEFAULT_GROUP), args.optInt("targetSlot", -1)), "", "");
                 case "aura_vault_note":
@@ -1049,7 +1190,7 @@ public final class AuraAiAgent {
                 case "aura_cloud_restore":
                     return new ToolOutcome(toolCloudSync(ctx, true), "", "");
                 case "shell_exec":
-                    return new ToolOutcome(AuraAiWorkspace.execShell(ctx, args.optString("cmd", ""), args.optBoolean("remote", false)), "", "");
+                    return new ToolOutcome(AuraAiWorkspace.execShell(ctx, args.optString("cmd", ""), args.optBoolean("remote", false), cancelled), "", "");
                 case "file_list":
                     return new ToolOutcome(AuraAiWorkspace.listFiles(ctx, args.optString("path", "")), "", "");
                 case "file_read":
@@ -1057,13 +1198,13 @@ public final class AuraAiAgent {
                 case "file_write": {
                     String p = optStr(args, "path", "");
                     AuraAiWorkspace.EditResult r = AuraAiWorkspace.writeFile(ctx, p, optStr(args, "content", ""));
-                    String prev = (r.ok && p.endsWith(".html")) ? p : "";
+                    String prev = (r.ok && isPreviewablePath(p)) ? p : "";
                     return new ToolOutcome(r.message, r.diff, prev);
                 }
                 case "file_edit": {
                     String p = optStr(args, "path", "");
                     AuraAiWorkspace.EditResult r = AuraAiWorkspace.editFile(ctx, p, optStr(args, "target", ""), optStr(args, "replacement", ""));
-                    String prev = (r.ok && p.endsWith(".html")) ? p : "";
+                    String prev = (r.ok && isPreviewablePath(p)) ? p : "";
                     return new ToolOutcome(r.message, r.diff, prev);
                 }
                 case "file_delete":
@@ -1075,23 +1216,23 @@ public final class AuraAiAgent {
                     File f = AuraAiWorkspace.resolveSafe(ctx, p);
                     if (f.isDirectory()) f = new File(f, "index.html");
                     if (!f.exists()) return new ToolOutcome("Preview file not found: " + p, "", "");
-                    String rel = p.endsWith(".html") ? p : (p.replaceAll("/+$", "") + "/index.html");
+                    String rel = isPreviewablePath(p) ? p : (p.replaceAll("/+$", "") + "/index.html");
                     return new ToolOutcome("Live Preview ready for " + rel + ". User can tap Open Live Preview.", "", rel);
                 }
                 case "web_search":
-                    return new ToolOutcome(AuraAiWorkspace.isWebSearchEnabled(ctx) ? AuraAiWorkspace.webSearch(optStr(args, "query", "")) : "Web Search plugin is disabled.", "", "");
+                    return new ToolOutcome(AuraAiWorkspace.isWebSearchEnabled(ctx) ? AuraAiWorkspace.webSearch(optStr(args, "query", "")) : "ERROR: Web Search plugin is disabled in Aura Store.", "", "");
                 case "web_fetch":
-                    return new ToolOutcome(AuraAiWorkspace.isWebFetchEnabled(ctx) ? AuraAiWorkspace.webFetch(optStr(args, "url", "")) : "Web Fetch plugin is disabled.", "", "");
+                    return new ToolOutcome(AuraAiWorkspace.isWebFetchEnabled(ctx) ? AuraAiWorkspace.webFetch(optStr(args, "url", "")) : "ERROR: Web Fetch plugin is disabled in Aura Store.", "", "");
                 case "youtube_research":
-                    return new ToolOutcome(AuraBuiltInPlugins.youtubeResearch(optStr(args, "urlOrQuery", "")), "", "");
+                    return new ToolOutcome(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_YOUTUBE) ? AuraBuiltInPlugins.youtubeResearch(optStr(args, "urlOrQuery", "")) : "ERROR: YouTube Research plugin is disabled in Aura Store.", "", "");
                 case "research_papers":
-                    return new ToolOutcome(AuraBuiltInPlugins.researchPapers(optStr(args, "query", ""), optStr(args, "source", "both")), "", "");
+                    return new ToolOutcome(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_PAPERS) ? AuraBuiltInPlugins.researchPapers(optStr(args, "query", ""), optStr(args, "source", "both")) : "ERROR: Research Papers plugin is disabled in Aura Store.", "", "");
                 case "crypto_prices":
-                    return new ToolOutcome(AuraBuiltInPlugins.cryptoPrices(optStr(args, "coins", "")), "", "");
+                    return new ToolOutcome(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_CRYPTO) ? AuraBuiltInPlugins.cryptoPrices(optStr(args, "coins", "")) : "ERROR: Crypto Prices plugin is disabled in Aura Store.", "", "");
                 case "weather_forecast":
-                    return new ToolOutcome(AuraBuiltInPlugins.weatherForecast(optStr(args, "city", "")), "", "");
+                    return new ToolOutcome(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_WEATHER) ? AuraBuiltInPlugins.weatherForecast(optStr(args, "city", "")) : "ERROR: Weather Forecast plugin is disabled in Aura Store.", "", "");
                 case "github_public":
-                    return new ToolOutcome(AuraBuiltInPlugins.githubPublic(ctx, optStr(args, "query", ""), optStr(args, "repo", "")), "", "");
+                    return new ToolOutcome(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_GITHUB) ? AuraBuiltInPlugins.githubPublic(ctx, optStr(args, "query", ""), optStr(args, "repo", "")) : "ERROR: GitHub Public plugin is disabled in Aura Store.", "", "");
                 case "app_open":
                     return new ToolOutcome(toolOpenApp(ctx, optStr(args, "target", "url"), optStr(args, "queryOrUrl", "")), "", "");
                 case "memory_read":
@@ -1124,32 +1265,44 @@ public final class AuraAiAgent {
                 case "loop_list": {
                     List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
                     if (loops.isEmpty()) return new ToolOutcome("No scheduled automations.", "", "");
-                    StringBuilder sb = new StringBuilder();
+                    StringBuilder sb = new StringBuilder("Scheduled Automations (" + loops.size() + "):\n");
                     for (AuraAiWorkspace.LoopTask t : loops) {
-                        sb.append("- [").append(t.id).append("] every ").append(t.intervalMinutes).append("m: ").append(t.prompt).append("\n");
+                        sb.append("- [").append(t.id).append("] every ").append(t.intervalMinutes).append("m")
+                                .append(t.enabled ? " · ON" : " · OFF")
+                                .append(" · runs=").append(t.runCount)
+                                .append(!TextUtils.isEmpty(t.lastRunStatus) ? (" (" + t.lastRunStatus + ")") : "")
+                                .append(": ").append(t.prompt).append("\n");
                     }
                     return new ToolOutcome(sb.toString().trim(), "", "");
                 }
                 case "loop_create": {
+                    String prompt = optStr(args, "prompt", "").trim();
+                    if (TextUtils.isEmpty(prompt)) return new ToolOutcome("ERROR: Provide non-empty prompt for loop_create.", "", "");
                     List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
                     AuraAiWorkspace.LoopTask t = new AuraAiWorkspace.LoopTask();
                     t.id = "loop_" + System.currentTimeMillis();
-                    t.prompt = args.optString("prompt", "");
+                    t.prompt = prompt;
                     t.intervalMinutes = Math.max(5, args.optInt("intervalMinutes", 60));
+                    t.workspace = optStr(args, "workspace", AuraAiWorkspace.getActiveWorkspace(ctx));
+                    t.notifyOnComplete = args.optBoolean("notifyOnComplete", true);
                     loops.add(t);
                     AuraAiWorkspace.saveLoops(ctx, loops);
-                    return new ToolOutcome("Created automation " + t.id + " (every " + t.intervalMinutes + " min).", "", "");
+                    return new ToolOutcome("Created automation " + t.id + " (every " + t.intervalMinutes + " min, workspace=" + t.workspace + ").", "", "");
                 }
                 case "loop_run":
                     return new ToolOutcome(toolRunLoopNow(ctx, args.optString("id", "")), "", "");
                 case "loop_delete": {
-                    String id = args.optString("id", "");
+                    String id = args.optString("id", "").trim();
                     List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
+                    int removed = 0;
                     for (int i = loops.size() - 1; i >= 0; i--) {
-                        if (id.equals(loops.get(i).id)) loops.remove(i);
+                        if (id.equalsIgnoreCase(loops.get(i).id)) {
+                            loops.remove(i);
+                            removed++;
+                        }
                     }
                     AuraAiWorkspace.saveLoops(ctx, loops);
-                    return new ToolOutcome("Removed automation " + id, "", "");
+                    return new ToolOutcome(removed > 0 ? ("Removed automation " + id) : ("ERROR: Automation not found: " + id), "", "");
                 }
                 case "mcp_call": {
                     JSONObject ma = args.optJSONObject("args");
@@ -1158,6 +1311,7 @@ public final class AuraAiAgent {
                 }
                 case "plugin_call": {
                     JSONObject pa = args.optJSONObject("args");
+                    if (pa == null) pa = args.optJSONObject("arguments");
                     if (pa == null && args.has("input")) {
                         pa = new JSONObject().put("query", args.optString("input", ""));
                     }
@@ -1171,6 +1325,11 @@ public final class AuraAiAgent {
                             optStr(args, "title", "Mini App Bot"),
                             optStr(args, "url", ""),
                             optStr(args, "accountId", "")), "", "");
+                case "aura_routine_run":
+                    return new ToolOutcome(toolRoutineRun(ctx,
+                            optStr(args, "accountId", ""),
+                            optStr(args, "url", ""),
+                            args.optBoolean("resetToday", false)), "", "");
                 case "aura_vault_export_csv":
                     return new ToolOutcome(toolExportVaultCsv(ctx), "", "");
                 case "aura_workspace_backup":
@@ -1184,9 +1343,191 @@ public final class AuraAiAgent {
     }
 
     // ---- Native Telegram & AuraGram Tool Implementations ----
+    private static boolean isPreviewablePath(String p) {
+        if (p == null) return false;
+        String l = p.toLowerCase(Locale.US);
+        return l.endsWith(".html") || l.endsWith(".htm") || l.endsWith(".svg");
+    }
+
     private static boolean isProtectedDialog(Context ctx, long did) {
         if (!isProtectSecrets(ctx)) return false;
-        return DialogObject.isEncryptedDialog(did) || did == 777000L || did == 42777L;
+        long norm = normalizeDialogId(did);
+        return DialogObject.isEncryptedDialog(did) || DialogObject.isEncryptedDialog(norm)
+                || norm == 777000L || norm == 42777L;
+    }
+
+    private static long normalizeDialogId(long rawId) {
+        if (rawId <= -1000000000000L) {
+            return -(Math.abs(rawId) - 1000000000000L);
+        }
+        return rawId;
+    }
+
+    private static String cleanUsernameInput(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.startsWith("https://")) s = s.substring(8);
+        else if (s.startsWith("http://")) s = s.substring(7);
+        if (s.startsWith("t.me/")) s = s.substring(5);
+        else if (s.startsWith("telegram.me/")) s = s.substring(12);
+        if (s.startsWith("@")) s = s.substring(1);
+        int qIdx = s.indexOf('?');
+        if (qIdx >= 0) s = s.substring(0, qIdx);
+        int slashIdx = s.indexOf('/');
+        if (slashIdx >= 0) s = s.substring(0, slashIdx);
+        return s.trim();
+    }
+
+    private static TLRPC.InputPeer resolveInputPeerSync(int account, long rawDialogId) {
+        long did = normalizeDialogId(rawDialogId);
+        if (did == 0) return null;
+        MessagesController mc = MessagesController.getInstance(account);
+        TLRPC.InputPeer peer = mc.getInputPeer(did);
+        if (peer == null || peer instanceof TLRPC.TL_inputPeerEmpty) {
+            CountDownLatch latch = new CountDownLatch(1);
+            try {
+                MessagesStorage ms = MessagesStorage.getInstance(account);
+                ms.getStorageQueue().postRunnable(() -> {
+                    try {
+                        if (did > 0) {
+                            TLRPC.User u = ms.getUser(did);
+                            if (u != null) mc.putUsers(new ArrayList<>(Collections.singletonList(u)), true);
+                        } else {
+                            TLRPC.Chat c = ms.getChat(-did);
+                            if (c != null) mc.putChats(new ArrayList<>(Collections.singletonList(c)), true);
+                        }
+                    } catch (Throwable ignore) {
+                    } finally {
+                        latch.countDown();
+                    }
+                });
+                latch.await(3, TimeUnit.SECONDS);
+            } catch (Throwable ignore) {
+            }
+            peer = mc.getInputPeer(did);
+        }
+        return (peer == null || peer instanceof TLRPC.TL_inputPeerEmpty) ? null : peer;
+    }
+
+    private static TLObject sendRpcRawSync(int account, TLObject req, int timeoutSec, String[] errOut) {
+        AtomicReference<TLObject> respRef = new AtomicReference<>();
+        CountDownLatch latch = new CountDownLatch(1);
+        ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
+            if (error != null) {
+                if (errOut != null && errOut.length > 0) {
+                    errOut[0] = "TELEGRAM_ERROR (" + error.code + "): " + error.text;
+                }
+            } else {
+                respRef.set(response);
+            }
+            latch.countDown();
+        });
+        try {
+            if (!latch.await(Math.max(3, timeoutSec), TimeUnit.SECONDS)) {
+                if (errOut != null && errOut.length > 0 && TextUtils.isEmpty(errOut[0])) {
+                    errOut[0] = "Timed out waiting for Telegram server response (" + timeoutSec + "s).";
+                }
+            }
+        } catch (InterruptedException ie) {
+            if (errOut != null && errOut.length > 0 && TextUtils.isEmpty(errOut[0])) {
+                errOut[0] = "Interrupted waiting for Telegram response.";
+            }
+        }
+        return respRef.get();
+    }
+
+    private static String sendRpcSync(int account, TLObject req, String okMessage) {
+        String[] err = new String[1];
+        TLObject res = sendRpcRawSync(account, req, 12, err);
+        if (!TextUtils.isEmpty(err[0])) return err[0];
+        return res != null ? okMessage : "TELEGRAM_ERROR: Empty response.";
+    }
+
+    private static TLRPC.TL_contacts_resolvedPeer resolveUsernameRpc(int account, String rawUsername, String[] errOut) {
+        String u = cleanUsernameInput(rawUsername);
+        if (TextUtils.isEmpty(u)) {
+            if (errOut != null && errOut.length > 0) errOut[0] = "ERROR: Provide a valid @username.";
+            return null;
+        }
+        TLRPC.TL_contacts_resolveUsername req = new TLRPC.TL_contacts_resolveUsername();
+        req.username = u;
+        TLObject res = sendRpcRawSync(account, req, 12, errOut);
+        if (res instanceof TLRPC.TL_contacts_resolvedPeer) {
+            TLRPC.TL_contacts_resolvedPeer rp = (TLRPC.TL_contacts_resolvedPeer) res;
+            MessagesController mc = MessagesController.getInstance(account);
+            if (rp.users != null && !rp.users.isEmpty()) mc.putUsers(rp.users, false);
+            if (rp.chats != null && !rp.chats.isEmpty()) mc.putChats(rp.chats, false);
+            return rp;
+        }
+        if (errOut != null && errOut.length > 0 && TextUtils.isEmpty(errOut[0])) {
+            errOut[0] = "ERROR: Username not found: @" + u;
+        }
+        return null;
+    }
+
+    private static long resolveDialogOrUsername(int account, long rawDialogId, String username, String[] errOut) {
+        if (rawDialogId != 0) return normalizeDialogId(rawDialogId);
+        if (TextUtils.isEmpty(username)) {
+            if (errOut != null && errOut.length > 0) errOut[0] = "ERROR: Provide dialogId or username.";
+            return 0L;
+        }
+        String rawLower = username.trim().toLowerCase(Locale.US);
+        if ("me".equals(rawLower) || "self".equals(rawLower) || "@me".equals(rawLower)) {
+            return UserConfig.getInstance(account).getClientUserId();
+        }
+        String clean = cleanUsernameInput(username).toLowerCase(Locale.US);
+        if (clean.isEmpty()) {
+            if (errOut != null && errOut.length > 0) errOut[0] = "ERROR: Invalid username: " + username;
+            return 0L;
+        }
+        MessagesController mc = MessagesController.getInstance(account);
+        for (int folder = 0; folder <= 1; folder++) {
+            for (TLRPC.Dialog d : new ArrayList<>(mc.getDialogs(folder))) {
+                if (d.id > 0) {
+                    TLRPC.User u = mc.getUser(d.id);
+                    if (u != null && u.username != null && u.username.equalsIgnoreCase(clean)) return d.id;
+                } else {
+                    TLRPC.Chat c = mc.getChat(-d.id);
+                    if (c != null && c.username != null && c.username.equalsIgnoreCase(clean)) return d.id;
+                }
+            }
+        }
+        TLRPC.TL_contacts_resolvedPeer rp = resolveUsernameRpc(account, clean, errOut);
+        if (rp != null && rp.peer != null) {
+            return normalizeDialogId(DialogObject.getPeerDialogId(rp.peer));
+        }
+        return 0L;
+    }
+
+    private static String toolResolveUsername(int account, String username) {
+        String[] err = new String[1];
+        TLRPC.TL_contacts_resolvedPeer rp = resolveUsernameRpc(account, username, err);
+        if (rp == null) return !TextUtils.isEmpty(err[0]) ? err[0] : "ERROR: Failed to resolve username.";
+        long did = rp.peer != null ? normalizeDialogId(DialogObject.getPeerDialogId(rp.peer)) : 0L;
+        String type = "unknown";
+        String title = "";
+        String uname = cleanUsernameInput(username);
+        if (rp.peer instanceof TLRPC.TL_peerUser && rp.users != null) {
+            for (TLRPC.User u : rp.users) {
+                if (u.id == rp.peer.user_id) {
+                    type = u.bot ? "bot" : "user";
+                    title = ((u.first_name != null ? u.first_name : "") + " " + (u.last_name != null ? u.last_name : "")).trim();
+                    if (!TextUtils.isEmpty(u.username)) uname = u.username;
+                    break;
+                }
+            }
+        } else if (rp.chats != null && !rp.chats.isEmpty()) {
+            long cid = rp.peer instanceof TLRPC.TL_peerChannel ? rp.peer.channel_id : (rp.peer instanceof TLRPC.TL_peerChat ? rp.peer.chat_id : 0);
+            for (TLRPC.Chat c : rp.chats) {
+                if (cid == 0 || c.id == cid) {
+                    type = ChatObject.isChannel(c) && !c.megagroup ? "channel" : "group";
+                    title = c.title != null ? c.title : "";
+                    if (!TextUtils.isEmpty(c.username)) uname = c.username;
+                    break;
+                }
+            }
+        }
+        return "Resolved @" + uname + "\n- dialogId: " + did + "\n- type: " + type + "\n- title: " + title;
     }
 
     private static String resolveDialogName(MessagesController mc, long did) {
@@ -1197,7 +1538,7 @@ public final class AuraAiAgent {
                 if (!n.isEmpty()) return n;
                 if (!TextUtils.isEmpty(u.username)) return "@" + u.username;
             }
-        } else {
+        } else if (did < 0) {
             TLRPC.Chat c = mc.getChat(-did);
             if (c != null && !TextUtils.isEmpty(c.title)) return c.title;
         }
@@ -1211,37 +1552,121 @@ public final class AuraAiAgent {
 
     private static String toolListChats(Context ctx, int account, int limit, boolean unreadOnly) {
         MessagesController mc = MessagesController.getInstance(account);
-        ArrayList<TLRPC.Dialog> dialogs = new ArrayList<>(mc.getDialogs(0));
+        int cap = Math.max(1, Math.min(40, limit));
         StringBuilder sb = new StringBuilder();
         int count = 0;
-        for (TLRPC.Dialog d : dialogs) {
-            if (isProtectedDialog(ctx, d.id)) continue;
-            int unread = mc.getDialogUnreadCount(d);
-            if (unreadOnly && unread <= 0 && !d.unread_mark) continue;
-            count++;
-            String name = resolveDialogName(mc, d.id);
-            MessageObject last = firstMessage(mc, d.id);
-            String snippet = (last != null && last.messageText != null) ? last.messageText.toString().replace('\n', ' ') : "";
-            if (snippet.length() > 90) snippet = snippet.substring(0, 90) + "...";
-            sb.append(count).append(". ").append(name)
-                    .append(" [id=").append(d.id).append("]")
-                    .append(unread > 0 ? (" · " + unread + " unread") : "")
-                    .append(snippet.isEmpty() ? "" : (" — " + snippet))
-                    .append("\n");
-            if (count >= Math.max(1, Math.min(40, limit))) break;
+        for (int folder = 0; folder <= 1; folder++) {
+            ArrayList<TLRPC.Dialog> dialogs = new ArrayList<>(mc.getDialogs(folder));
+            for (TLRPC.Dialog d : dialogs) {
+                if (isProtectedDialog(ctx, d.id)) continue;
+                int unread = mc.getDialogUnreadCount(d);
+                if (unreadOnly && unread <= 0 && !d.unread_mark) continue;
+                count++;
+                String name = resolveDialogName(mc, d.id);
+                MessageObject last = firstMessage(mc, d.id);
+                String snippet = (last != null && last.messageText != null) ? last.messageText.toString().replace('\n', ' ') : "";
+                if (snippet.length() > 90) snippet = snippet.substring(0, 90) + "...";
+                sb.append(count).append(". ")
+                        .append(folder == 1 ? "[ARCHIVED] " : "")
+                        .append(name)
+                        .append(" [id=").append(d.id).append("]")
+                        .append(unread > 0 ? (" · " + unread + " unread") : "")
+                        .append(snippet.isEmpty() ? "" : (" — " + snippet))
+                        .append("\n");
+                if (count >= cap) break;
+            }
+            if (count >= cap) break;
+        }
+        if (count == 0) {
+            // Cold-start SQLite fallback
+            CountDownLatch latch = new CountDownLatch(1);
+            try {
+                MessagesStorage ms = MessagesStorage.getInstance(account);
+                int[] dbCount = new int[]{0};
+                ms.getStorageQueue().postRunnable(() -> {
+                    SQLiteCursor cursor = null;
+                    try {
+                        SQLiteDatabase db = ms.getDatabase();
+                        if (db != null) {
+                            String sql = unreadOnly
+                                    ? "SELECT did, unread_count, folder_id FROM dialogs WHERE unread_count > 0 ORDER BY date DESC LIMIT ?"
+                                    : "SELECT did, unread_count, folder_id FROM dialogs ORDER BY date DESC LIMIT ?";
+                            cursor = db.queryFinalized(sql, cap);
+                            while (cursor.next()) {
+                                long did = cursor.longValue(0);
+                                int unread = cursor.intValue(1);
+                                int fld = cursor.intValue(2);
+                                if (isProtectedDialog(ctx, did)) continue;
+                                dbCount[0]++;
+                                sb.append(dbCount[0]).append(". ")
+                                        .append(fld == 1 ? "[ARCHIVED] " : "")
+                                        .append("Dialog [id=").append(did).append("]")
+                                        .append(unread > 0 ? (" · " + unread + " unread") : "")
+                                        .append("\n");
+                            }
+                        }
+                    } catch (Throwable ignore) {
+                    } finally {
+                        if (cursor != null) cursor.dispose();
+                        latch.countDown();
+                    }
+                });
+                latch.await(3, TimeUnit.SECONDS);
+                count = dbCount[0];
+            } catch (Throwable ignore) {
+            }
         }
         return count > 0 ? sb.toString().trim() : (unreadOnly ? "No unread chats found." : "No loaded chats yet (sign in to Telegram first).");
     }
 
-    private static String toolReadMessages(Context ctx, int account, long dialogId, int limit) {
-        if (dialogId == 0) return "Provide a valid dialogId.";
+    private static String formatButtonsForMessage(TLRPC.Message msg) {
+        if (msg == null || msg.reply_markup == null) return "";
+        StringBuilder out = new StringBuilder();
+        if (msg.reply_markup instanceof TLRPC.TL_replyInlineMarkup) {
+            TLRPC.TL_replyInlineMarkup rm = (TLRPC.TL_replyInlineMarkup) msg.reply_markup;
+            for (int r = 0; r < rm.rows.size(); r++) {
+                TL_keyboard.KeyboardInlineButtonRow row = rm.rows.get(r);
+                for (int c = 0; c < row.buttons.size(); c++) {
+                    TL_keyboard.KeyboardInlineButton b = row.buttons.get(c);
+                    String kind = "inline";
+                    if (b.type instanceof TL_keyboard.TL_inlineButtonTypeCallback) kind = "callback";
+                    else if (b.type instanceof TL_keyboard.TL_inlineButtonTypeWebView) kind = "webapp:" + ((TL_keyboard.TL_inlineButtonTypeWebView) b.type).url;
+                    else if (b.type instanceof TL_keyboard.TL_inlineButtonTypeUrl) kind = "url:" + ((TL_keyboard.TL_inlineButtonTypeUrl) b.type).url;
+                    else if (b.type instanceof TL_keyboard.TL_inlineButtonTypeUrlAuth) kind = "urlauth:" + ((TL_keyboard.TL_inlineButtonTypeUrlAuth) b.type).url;
+                    else if (b.type instanceof TL_keyboard.TL_inlineButtonTypeCopy) kind = "copy:" + ((TL_keyboard.TL_inlineButtonTypeCopy) b.type).copy_text;
+                    else if (b.type instanceof TL_keyboard.TL_inlineButtonTypeSwitchInline) kind = "switch";
+                    out.append("[").append(r).append(",").append(c).append(" \"")
+                            .append(b.text != null ? b.text : "").append("\" (").append(kind).append(")] ");
+                }
+            }
+        } else if (msg.reply_markup instanceof TLRPC.TL_replyKeyboardMarkup) {
+            TLRPC.TL_replyKeyboardMarkup km = (TLRPC.TL_replyKeyboardMarkup) msg.reply_markup;
+            for (int r = 0; r < km.rows.size(); r++) {
+                TL_keyboard.KeyboardButtonRow row = km.rows.get(r);
+                for (int c = 0; c < row.buttons.size(); c++) {
+                    TL_keyboard.KeyboardButton b = row.buttons.get(c);
+                    String kind = (b.type instanceof TL_keyboard.TL_buttonTypeSimpleWebView)
+                            ? ("webapp:" + ((TL_keyboard.TL_buttonTypeSimpleWebView) b.type).url)
+                            : "reply";
+                    out.append("[").append(r).append(",").append(c).append(" \"")
+                            .append(b.text != null ? b.text : "").append("\" (").append(kind).append(")] ");
+                }
+            }
+        }
+        return out.toString().trim();
+    }
+
+    private static String toolReadMessages(Context ctx, int account, long rawDialogId, String username, int limit) {
+        String[] err = new String[1];
+        long dialogId = resolveDialogOrUsername(account, rawDialogId, username, err);
+        if (dialogId == 0) return !TextUtils.isEmpty(err[0]) ? err[0] : "ERROR: Provide a valid dialogId or username.";
         if (isProtectedDialog(ctx, dialogId)) return "Blocked by Secret/Login-Code protection in AI Settings.";
         MessagesController mc = MessagesController.getInstance(account);
         String name = resolveDialogName(mc, dialogId);
         int max = Math.max(1, Math.min(30, limit));
 
-        // 1. Query real local Telegram SQLite history (messages_v2) on MessagesStorage queue
-        List<String> lines = new ArrayList<>();
+        // 1. Query local Telegram SQLite history (messages_v2) on MessagesStorage queue
+        List<String> lines = Collections.synchronizedList(new ArrayList<>());
         CountDownLatch dbLatch = new CountDownLatch(1);
         try {
             MessagesStorage ms = MessagesStorage.getInstance(account);
@@ -1259,11 +1684,15 @@ public final class AuraAiAgent {
                             boolean isOut = cursor.intValue(2) != 0;
                             NativeByteBuffer data = cursor.byteBufferValue(1);
                             String body = "(media/non-text)";
+                            String btns = "";
                             if (data != null) {
                                 try {
                                     TLRPC.Message msg = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
-                                    if (msg != null && !TextUtils.isEmpty(msg.message)) {
-                                        body = msg.message.replace('\n', ' ');
+                                    if (msg != null) {
+                                        if (!TextUtils.isEmpty(msg.message)) {
+                                            body = msg.message.replace('\n', ' ');
+                                        }
+                                        btns = formatButtonsForMessage(msg);
                                     }
                                 } catch (Throwable ignore) {
                                 } finally {
@@ -1271,7 +1700,7 @@ public final class AuraAiAgent {
                                 }
                             }
                             if (body.length() > 260) body = body.substring(0, 260) + "...";
-                            lines.add("[id=" + mid + "] " + (isOut ? "Me: " : "") + body);
+                            lines.add("[id=" + mid + "] " + (isOut ? "Me: " : "") + body + (btns.isEmpty() ? "" : ("\n     Buttons: " + btns)));
                         }
                     }
                 } catch (Throwable ignore) {
@@ -1294,67 +1723,201 @@ public final class AuraAiAgent {
 
         // 2. Fallback to RAM dialog cache
         ArrayList<MessageObject> arr = mc.dialogMessage.get(dialogId);
-        if (arr == null || arr.isEmpty()) return "No local messages stored for " + name + " yet.";
-        StringBuilder sb = new StringBuilder("Recent messages in " + name + " [dialogId=" + dialogId + "]:\n");
-        int cap = Math.min(arr.size(), max);
-        for (int i = 0; i < cap; i++) {
-            MessageObject mo = arr.get(i);
-            String txt = (mo != null && mo.messageText != null) ? mo.messageText.toString() : "(media/non-text)";
-            int mid = mo != null ? mo.getId() : 0;
-            sb.append("- [id=").append(mid).append("] ").append(txt).append("\n");
+        if (arr != null && !arr.isEmpty()) {
+            StringBuilder sb = new StringBuilder("Recent messages in " + name + " [dialogId=" + dialogId + "]:\n");
+            int cap = Math.min(arr.size(), max);
+            for (int i = 0; i < cap; i++) {
+                MessageObject mo = arr.get(i);
+                String txt = (mo != null && mo.messageText != null) ? mo.messageText.toString() : "(media/non-text)";
+                int mid = mo != null ? mo.getId() : 0;
+                String btns = (mo != null && mo.messageOwner != null) ? formatButtonsForMessage(mo.messageOwner) : "";
+                sb.append("- [id=").append(mid).append("] ").append(txt)
+                        .append(btns.isEmpty() ? "" : ("\n     Buttons: " + btns)).append("\n");
+            }
+            return sb.toString().trim();
         }
-        return sb.toString().trim();
+
+        // 3. Live MTProto fallback
+        TLRPC.InputPeer peer = resolveInputPeerSync(account, dialogId);
+        if (peer != null) {
+            TLRPC.TL_messages_getHistory req = new TLRPC.TL_messages_getHistory();
+            req.peer = peer;
+            req.limit = max;
+            String[] rpcErr = new String[1];
+            TLObject resp = sendRpcRawSync(account, req, 12, rpcErr);
+            if (resp instanceof TLRPC.messages_Messages) {
+                TLRPC.messages_Messages mm = (TLRPC.messages_Messages) resp;
+                if (mm.users != null && !mm.users.isEmpty()) mc.putUsers(mm.users, false);
+                if (mm.chats != null && !mm.chats.isEmpty()) mc.putChats(mm.chats, false);
+                if (!mm.messages.isEmpty()) {
+                    StringBuilder sb = new StringBuilder("Remote history (" + mm.messages.size() + ") in " + resolveDialogName(mc, dialogId) + " [dialogId=" + dialogId + "]:\n");
+                    for (int i = mm.messages.size() - 1; i >= 0; i--) {
+                        TLRPC.Message msg = mm.messages.get(i);
+                        String body = !TextUtils.isEmpty(msg.message) ? msg.message.replace('\n', ' ') : "(media/non-text)";
+                        if (body.length() > 260) body = body.substring(0, 260) + "...";
+                        String btns = formatButtonsForMessage(msg);
+                        sb.append("- [id=").append(msg.id).append("] ").append(msg.out ? "Me: " : "").append(body)
+                                .append(btns.isEmpty() ? "" : ("\n     Buttons: " + btns)).append("\n");
+                    }
+                    return sb.toString().trim();
+                }
+            }
+        }
+        return "No messages found for " + name + " [dialogId=" + dialogId + "].";
     }
 
-    private static String toolSearchDialogs(Context ctx, int account, String query) {
-        if (TextUtils.isEmpty(query)) return "Provide a search query.";
-        String q = query.toLowerCase(Locale.US);
+    private static String toolSearchMessages(Context ctx, int account, String query, long rawDialogId, String username, int limit, boolean remoteOnly) {
+        if (TextUtils.isEmpty(query)) return "ERROR: Provide a search query.";
+        String[] err = new String[1];
+        long targetDid = (rawDialogId != 0 || !TextUtils.isEmpty(username))
+                ? resolveDialogOrUsername(account, rawDialogId, username, err)
+                : 0L;
+        if ((rawDialogId != 0 || !TextUtils.isEmpty(username)) && targetDid == 0) {
+            return !TextUtils.isEmpty(err[0]) ? err[0] : "ERROR: Could not resolve peer.";
+        }
+        if (targetDid != 0 && isProtectedDialog(ctx, targetDid)) {
+            return "Blocked by Secret/Login-Code protection in AI Settings.";
+        }
+        int cap = Math.max(1, Math.min(30, limit));
+        String q = query.trim().toLowerCase(Locale.US);
         MessagesController mc = MessagesController.getInstance(account);
         StringBuilder sb = new StringBuilder();
         int hits = 0;
-        for (TLRPC.Dialog d : new ArrayList<>(mc.getDialogs(0))) {
-            if (isProtectedDialog(ctx, d.id)) continue;
-            String name = resolveDialogName(mc, d.id);
-            MessageObject last = firstMessage(mc, d.id);
-            String txt = (last != null && last.messageText != null) ? last.messageText.toString() : "";
-            if (name.toLowerCase(Locale.US).contains(q) || txt.toLowerCase(Locale.US).contains(q)) {
-                hits++;
-                sb.append("- ").append(name).append(" [id=").append(d.id).append("]: ")
-                        .append(txt.length() > 100 ? txt.substring(0, 100) + "..." : txt).append("\n");
-                if (hits >= 15) break;
+
+        if (!remoteOnly) {
+            if (targetDid == 0) {
+                for (int folder = 0; folder <= 1; folder++) {
+                    for (TLRPC.Dialog d : new ArrayList<>(mc.getDialogs(folder))) {
+                        if (isProtectedDialog(ctx, d.id)) continue;
+                        String name = resolveDialogName(mc, d.id);
+                        MessageObject last = firstMessage(mc, d.id);
+                        String txt = (last != null && last.messageText != null) ? last.messageText.toString() : "";
+                        if (name.toLowerCase(Locale.US).contains(q) || txt.toLowerCase(Locale.US).contains(q)) {
+                            hits++;
+                            sb.append("- [dialog=").append(d.id).append("] ").append(name).append(": ")
+                                    .append(txt.length() > 100 ? txt.substring(0, 100) + "..." : txt).append("\n");
+                            if (hits >= cap) break;
+                        }
+                    }
+                    if (hits >= cap) break;
+                }
+            }
+            if (hits < cap) {
+                List<String> dbHits = Collections.synchronizedList(new ArrayList<>());
+                CountDownLatch latch = new CountDownLatch(1);
+                int need = cap - hits;
+                try {
+                    MessagesStorage ms = MessagesStorage.getInstance(account);
+                    ms.getStorageQueue().postRunnable(() -> {
+                        SQLiteCursor cursor = null;
+                        try {
+                            SQLiteDatabase db = ms.getDatabase();
+                            if (db != null) {
+                                cursor = targetDid != 0
+                                        ? db.queryFinalized("SELECT mid, uid, data FROM messages_v2 WHERE uid = ? ORDER BY date DESC, mid DESC LIMIT 120", targetDid)
+                                        : db.queryFinalized("SELECT mid, uid, data FROM messages_v2 ORDER BY date DESC LIMIT 200");
+                                while (cursor.next() && dbHits.size() < need) {
+                                    int mid = cursor.intValue(0);
+                                    long uid = cursor.longValue(1);
+                                    if (isProtectedDialog(ctx, uid)) continue;
+                                    NativeByteBuffer data = cursor.byteBufferValue(2);
+                                    if (data != null) {
+                                        try {
+                                            TLRPC.Message msg = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+                                            if (msg != null && !TextUtils.isEmpty(msg.message) && msg.message.toLowerCase(Locale.US).contains(q)) {
+                                                String b = msg.message.replace('\n', ' ');
+                                                if (b.length() > 160) b = b.substring(0, 160) + "...";
+                                                dbHits.add("- [dialog=" + uid + " msg=" + mid + "] " + b);
+                                            }
+                                        } catch (Throwable ignore) {
+                                        } finally {
+                                            data.reuse();
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignore) {
+                        } finally {
+                            if (cursor != null) cursor.dispose();
+                            latch.countDown();
+                        }
+                    });
+                    latch.await(4, TimeUnit.SECONDS);
+                } catch (Throwable ignore) {
+                }
+                for (String h : dbHits) {
+                    sb.append(h).append("\n");
+                    hits++;
+                }
             }
         }
-        return hits > 0 ? sb.toString().trim() : "No matching chats found for '" + query + "'.";
-    }
 
-    private static String sendRpcSync(int account, TLObject req, String okMessage) {
-        AtomicReference<String> resRef = new AtomicReference<>("");
-        CountDownLatch latch = new CountDownLatch(1);
-        ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
-            if (error != null) {
-                resRef.set("TELEGRAM_ERROR (" + error.code + "): " + error.text);
+        if (hits == 0 || remoteOnly) {
+            TLObject req;
+            if (targetDid != 0) {
+                TLRPC.InputPeer peer = resolveInputPeerSync(account, targetDid);
+                if (peer == null) return "ERROR: Could not resolve peer for dialog " + targetDid;
+                TLRPC.TL_messages_search s = new TLRPC.TL_messages_search();
+                s.peer = peer;
+                s.q = query.trim();
+                s.filter = new TLRPC.TL_inputMessagesFilterEmpty();
+                s.limit = cap;
+                req = s;
             } else {
-                resRef.set(okMessage);
+                TLRPC.TL_messages_searchGlobal sg = new TLRPC.TL_messages_searchGlobal();
+                sg.q = query.trim();
+                sg.filter = new TLRPC.TL_inputMessagesFilterEmpty();
+                sg.offset_peer = new TLRPC.TL_inputPeerEmpty();
+                sg.limit = cap;
+                req = sg;
             }
-            latch.countDown();
-        });
-        try {
-            if (!latch.await(10, TimeUnit.SECONDS)) {
-                return "Timed out waiting for Telegram server response (10s).";
+            String[] rpcErr = new String[1];
+            TLObject resp = sendRpcRawSync(account, req, 12, rpcErr);
+            if (resp instanceof TLRPC.messages_Messages) {
+                TLRPC.messages_Messages mm = (TLRPC.messages_Messages) resp;
+                if (mm.users != null && !mm.users.isEmpty()) mc.putUsers(mm.users, false);
+                if (mm.chats != null && !mm.chats.isEmpty()) mc.putChats(mm.chats, false);
+                for (TLRPC.Message msg : mm.messages) {
+                    long did = msg.peer_id != null ? normalizeDialogId(DialogObject.getPeerDialogId(msg.peer_id)) : targetDid;
+                    if (isProtectedDialog(ctx, did)) continue;
+                    String b = !TextUtils.isEmpty(msg.message) ? msg.message.replace('\n', ' ') : "(media/non-text)";
+                    if (b.length() > 160) b = b.substring(0, 160) + "...";
+                    sb.append("- [dialog=").append(did).append(" msg=").append(msg.id).append("] ").append(b).append("\n");
+                    hits++;
+                    if (hits >= cap) break;
+                }
+            } else if (!TextUtils.isEmpty(rpcErr[0]) && hits == 0) {
+                return rpcErr[0];
             }
-        } catch (InterruptedException ie) {
-            return "Interrupted waiting for Telegram response.";
         }
-        return resRef.get();
+        return hits > 0 ? sb.toString().trim() : "No matching chats or messages found for '" + query + "'.";
     }
 
-    private static String toolSendMessage(Context ctx, int account, long dialogId, String text) {
-        if (dialogId == 0 || TextUtils.isEmpty(text)) return "Missing dialogId or message text.";
+    private static String toolSendMessage(Context ctx, int account, long rawDialogId, String username, String text, int replyToMsgId) {
+        if (TextUtils.isEmpty(text)) return "ERROR: Missing message text.";
+        String[] err = new String[1];
+        long dialogId = resolveDialogOrUsername(account, rawDialogId, username, err);
+        if (dialogId == 0) return !TextUtils.isEmpty(err[0]) ? err[0] : "ERROR: Provide dialogId or username.";
         if (isProtectedDialog(ctx, dialogId)) return "Blocked by Secret/Login-Code protection in AI Settings.";
         UserConfig uc = UserConfig.getInstance(account);
         if (uc == null || !uc.isClientActivated()) {
             return "ERROR: Active account slot " + account + " is not logged in.";
         }
+        TLRPC.InputPeer peer = resolveInputPeerSync(account, dialogId);
+        if (peer == null) return "ERROR: Could not resolve peer for dialog " + dialogId;
+
+        if (replyToMsgId > 0) {
+            TLRPC.TL_messages_sendMessage req = new TLRPC.TL_messages_sendMessage();
+            req.peer = peer;
+            req.message = text;
+            req.random_id = Math.abs(UUID.randomUUID().getMostSignificantBits());
+            TLRPC.TL_inputReplyToMessage rep = new TLRPC.TL_inputReplyToMessage();
+            rep.reply_to_msg_id = replyToMsgId;
+            req.reply_to = rep;
+            req.flags |= 1;
+            return sendRpcSync(account, req, "Sent reply (to #" + replyToMsgId + ") in dialog " + dialogId + ".");
+        }
+
         AtomicReference<String> errRef = new AtomicReference<>("");
         CountDownLatch latch = new CountDownLatch(1);
         MAIN.post(() -> {
@@ -1379,12 +1942,166 @@ public final class AuraAiAgent {
         return "Sent message to dialog " + dialogId + ".";
     }
 
-    private static String toolEditMessage(Context ctx, int account, long dialogId, int msgId, String text) {
-        if (dialogId == 0 || msgId <= 0 || TextUtils.isEmpty(text)) return "Missing dialogId, messageId, or text.";
+    private static String toolClickButton(Context ctx, int account, long rawDialogId, String username, int msgId, String buttonText, int row, int col, boolean openUrl) {
+        String[] err = new String[1];
+        long dialogId = resolveDialogOrUsername(account, rawDialogId, username, err);
+        if (dialogId == 0) return !TextUtils.isEmpty(err[0]) ? err[0] : "ERROR: Provide dialogId or username.";
         if (isProtectedDialog(ctx, dialogId)) return "Blocked by Secret/Login-Code protection in AI Settings.";
-        MessagesController mc = MessagesController.getInstance(account);
-        TLRPC.InputPeer peer = mc.getInputPeer(dialogId);
-        if (peer == null) return "Could not resolve peer for dialog " + dialogId;
+        TLRPC.InputPeer peer = resolveInputPeerSync(account, dialogId);
+        if (peer == null) return "ERROR: Could not resolve peer for dialog " + dialogId;
+
+        AtomicReference<TLRPC.Message> foundMsg = new AtomicReference<>();
+        CountDownLatch dbLatch = new CountDownLatch(1);
+        try {
+            MessagesStorage ms = MessagesStorage.getInstance(account);
+            ms.getStorageQueue().postRunnable(() -> {
+                SQLiteCursor cursor = null;
+                try {
+                    SQLiteDatabase db = ms.getDatabase();
+                    if (db != null) {
+                        cursor = msgId > 0
+                                ? db.queryFinalized("SELECT data FROM messages_v2 WHERE uid = ? AND mid = ? LIMIT 1", dialogId, msgId)
+                                : db.queryFinalized("SELECT data FROM messages_v2 WHERE uid = ? ORDER BY date DESC, mid DESC LIMIT 5", dialogId);
+                        while (cursor.next()) {
+                            NativeByteBuffer data = cursor.byteBufferValue(0);
+                            if (data != null) {
+                                try {
+                                    TLRPC.Message m = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+                                    if (m != null && (msgId > 0 || m.reply_markup != null)) {
+                                        foundMsg.set(m);
+                                        break;
+                                    }
+                                } catch (Throwable ignore) {
+                                } finally {
+                                    data.reuse();
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable ignore) {
+                } finally {
+                    if (cursor != null) cursor.dispose();
+                    dbLatch.countDown();
+                }
+            });
+            dbLatch.await(3, TimeUnit.SECONDS);
+        } catch (Throwable ignore) {
+        }
+
+        if (foundMsg.get() == null) {
+            TLRPC.TL_messages_getHistory hist = new TLRPC.TL_messages_getHistory();
+            hist.peer = peer;
+            hist.offset_id = msgId > 0 ? (msgId + 1) : 0;
+            hist.limit = msgId > 0 ? 5 : 10;
+            TLObject resp = sendRpcRawSync(account, hist, 12, err);
+            if (resp instanceof TLRPC.messages_Messages) {
+                TLRPC.messages_Messages mm = (TLRPC.messages_Messages) resp;
+                for (TLRPC.Message m : mm.messages) {
+                    if (msgId > 0 && m.id == msgId) { foundMsg.set(m); break; }
+                    if (msgId <= 0 && m.reply_markup != null) { foundMsg.set(m); break; }
+                }
+            }
+        }
+        TLRPC.Message target = foundMsg.get();
+        if (target == null) return !TextUtils.isEmpty(err[0]) ? err[0] : "ERROR: Target message not found.";
+        if (target.reply_markup == null) return "ERROR: Message #" + target.id + " has no buttons.";
+
+        String matchQ = buttonText != null ? buttonText.trim().toLowerCase(Locale.US) : "";
+        if (target.reply_markup instanceof TLRPC.TL_replyInlineMarkup) {
+            TLRPC.TL_replyInlineMarkup rm = (TLRPC.TL_replyInlineMarkup) target.reply_markup;
+            TL_keyboard.KeyboardInlineButton chosen = null;
+            if (!matchQ.isEmpty()) {
+                for (TL_keyboard.KeyboardInlineButtonRow rObj : rm.rows) {
+                    for (TL_keyboard.KeyboardInlineButton b : rObj.buttons) {
+                        if (b.text != null && b.text.trim().toLowerCase(Locale.US).equals(matchQ)) { chosen = b; break; }
+                    }
+                    if (chosen != null) break;
+                }
+                if (chosen == null) {
+                    for (TL_keyboard.KeyboardInlineButtonRow rObj : rm.rows) {
+                        for (TL_keyboard.KeyboardInlineButton b : rObj.buttons) {
+                            if (b.text != null && b.text.toLowerCase(Locale.US).contains(matchQ)) { chosen = b; break; }
+                        }
+                        if (chosen != null) break;
+                    }
+                }
+            } else if (row >= 0 && row < rm.rows.size()) {
+                TL_keyboard.KeyboardInlineButtonRow rObj = rm.rows.get(row);
+                int c = col >= 0 ? col : 0;
+                if (c < rObj.buttons.size()) chosen = rObj.buttons.get(c);
+            }
+            if (chosen == null) return "ERROR: Matching inline button not found on message #" + target.id + ". Available: " + formatButtonsForMessage(target);
+            if (chosen.type instanceof TL_keyboard.TL_inlineButtonTypeCallback) {
+                TL_keyboard.TL_inlineButtonTypeCallback cbType = (TL_keyboard.TL_inlineButtonTypeCallback) chosen.type;
+                TLRPC.TL_messages_getBotCallbackAnswer req = new TLRPC.TL_messages_getBotCallbackAnswer();
+                req.peer = peer;
+                req.msg_id = target.id;
+                if (cbType.data != null) {
+                    req.data = cbType.data;
+                    req.flags |= 1;
+                }
+                String[] rpcErr = new String[1];
+                TLObject resp = sendRpcRawSync(account, req, 12, rpcErr);
+                if (!TextUtils.isEmpty(rpcErr[0])) return rpcErr[0];
+                if (resp instanceof TLRPC.TL_messages_botCallbackAnswer) {
+                    TLRPC.TL_messages_botCallbackAnswer ans = (TLRPC.TL_messages_botCallbackAnswer) resp;
+                    StringBuilder out = new StringBuilder("Clicked \"" + chosen.text + "\" (#" + target.id + ")");
+                    if (!TextUtils.isEmpty(ans.message)) out.append("\n- message: ").append(ans.message);
+                    if (ans.alert) out.append(" [ALERT]");
+                    if (!TextUtils.isEmpty(ans.url)) {
+                        out.append("\n- url: ").append(ans.url);
+                        if (openUrl) toolOpenWebApp(ctx, ans.url);
+                    }
+                    return out.toString();
+                }
+                return "Clicked callback button \"" + chosen.text + "\".";
+            } else if (chosen.type instanceof TL_keyboard.TL_inlineButtonTypeWebView) {
+                String u = ((TL_keyboard.TL_inlineButtonTypeWebView) chosen.type).url;
+                toolOpenWebApp(ctx, u);
+                return "Opened WebView button \"" + chosen.text + "\" -> " + u;
+            } else if (chosen.type instanceof TL_keyboard.TL_inlineButtonTypeUrl) {
+                String u = ((TL_keyboard.TL_inlineButtonTypeUrl) chosen.type).url;
+                if (openUrl) toolOpenWebApp(ctx, u);
+                return "URL button \"" + chosen.text + "\" -> " + u;
+            } else if (chosen.type instanceof TL_keyboard.TL_inlineButtonTypeUrlAuth) {
+                String u = ((TL_keyboard.TL_inlineButtonTypeUrlAuth) chosen.type).url;
+                if (openUrl) toolOpenWebApp(ctx, u);
+                return "URL Auth button \"" + chosen.text + "\" -> " + u;
+            } else if (chosen.type instanceof TL_keyboard.TL_inlineButtonTypeCopy) {
+                return "Copy button \"" + chosen.text + "\": " + ((TL_keyboard.TL_inlineButtonTypeCopy) chosen.type).copy_text;
+            }
+            return "Unsupported inline button type for \"" + chosen.text + "\".";
+        } else if (target.reply_markup instanceof TLRPC.TL_replyKeyboardMarkup) {
+            TLRPC.TL_replyKeyboardMarkup km = (TLRPC.TL_replyKeyboardMarkup) target.reply_markup;
+            TL_keyboard.KeyboardButton chosen = null;
+            if (!matchQ.isEmpty()) {
+                for (TL_keyboard.KeyboardButtonRow rObj : km.rows) {
+                    for (TL_keyboard.KeyboardButton b : rObj.buttons) {
+                        if (b.text != null && b.text.toLowerCase(Locale.US).contains(matchQ)) { chosen = b; break; }
+                    }
+                    if (chosen != null) break;
+                }
+            } else if (row >= 0 && row < km.rows.size() && col >= 0 && col < km.rows.get(row).buttons.size()) {
+                chosen = km.rows.get(row).buttons.get(col);
+            }
+            if (chosen == null) return "ERROR: Matching reply button not found.";
+            if (chosen.type instanceof TL_keyboard.TL_buttonTypeSimpleWebView) {
+                String u = ((TL_keyboard.TL_buttonTypeSimpleWebView) chosen.type).url;
+                toolOpenWebApp(ctx, u);
+                return "Opened keyboard WebView \"" + chosen.text + "\" -> " + u;
+            }
+            return toolSendMessage(ctx, account, dialogId, "", chosen.text, 0);
+        }
+        return "ERROR: Unsupported reply markup type.";
+    }
+
+    private static String toolEditMessage(Context ctx, int account, long rawDialogId, String username, int msgId, String text) {
+        String[] err = new String[1];
+        long dialogId = resolveDialogOrUsername(account, rawDialogId, username, err);
+        if (dialogId == 0 || msgId <= 0 || TextUtils.isEmpty(text)) return "ERROR: Missing dialogId/username, messageId, or text.";
+        if (isProtectedDialog(ctx, dialogId)) return "Blocked by Secret/Login-Code protection in AI Settings.";
+        TLRPC.InputPeer peer = resolveInputPeerSync(account, dialogId);
+        if (peer == null) return "ERROR: Could not resolve peer for dialog " + dialogId;
         TLRPC.TL_messages_editMessage req = new TLRPC.TL_messages_editMessage();
         req.peer = peer;
         req.id = msgId;
@@ -1393,9 +2110,12 @@ public final class AuraAiAgent {
         return sendRpcSync(account, req, "Edited message #" + msgId + " in dialog " + dialogId + ".");
     }
 
-    private static String toolDeleteMessage(Context ctx, int account, long dialogId, int msgId, boolean forEveryone) {
-        if (dialogId == 0 || msgId <= 0) return "Missing dialogId or messageId.";
+    private static String toolDeleteMessage(Context ctx, int account, long rawDialogId, String username, int msgId, boolean forEveryone) {
+        String[] err = new String[1];
+        long dialogId = resolveDialogOrUsername(account, rawDialogId, username, err);
+        if (dialogId == 0 || msgId <= 0) return "ERROR: Missing dialogId/username or messageId.";
         if (isProtectedDialog(ctx, dialogId)) return "Blocked by Secret/Login-Code protection in AI Settings.";
+        resolveInputPeerSync(account, dialogId);
         MessagesController mc = MessagesController.getInstance(account);
         if (dialogId < 0) {
             TLRPC.Chat chat = mc.getChat(-dialogId);
@@ -1412,15 +2132,16 @@ public final class AuraAiAgent {
         return sendRpcSync(account, req, "Deleted message #" + msgId + " in dialog " + dialogId + ".");
     }
 
-    private static String toolForwardMessage(Context ctx, int account, long fromDialogId, long toDialogId, int msgId, boolean noQuote) {
-        if (fromDialogId == 0 || toDialogId == 0 || msgId <= 0) return "Missing fromDialogId, toDialogId, or messageId.";
+    private static String toolForwardMessage(Context ctx, int account, long rawFrom, long rawTo, int msgId, boolean noQuote) {
+        long fromDialogId = normalizeDialogId(rawFrom);
+        long toDialogId = normalizeDialogId(rawTo);
+        if (fromDialogId == 0 || toDialogId == 0 || msgId <= 0) return "ERROR: Missing fromDialogId, toDialogId, or messageId.";
         if (isProtectedDialog(ctx, fromDialogId) || isProtectedDialog(ctx, toDialogId)) {
             return "Blocked by Secret/Login-Code protection in AI Settings.";
         }
-        MessagesController mc = MessagesController.getInstance(account);
-        TLRPC.InputPeer fromPeer = mc.getInputPeer(fromDialogId);
-        TLRPC.InputPeer toPeer = mc.getInputPeer(toDialogId);
-        if (fromPeer == null || toPeer == null) return "Could not resolve source or target peer.";
+        TLRPC.InputPeer fromPeer = resolveInputPeerSync(account, fromDialogId);
+        TLRPC.InputPeer toPeer = resolveInputPeerSync(account, toDialogId);
+        if (fromPeer == null || toPeer == null) return "ERROR: Could not resolve source or target peer.";
         TLRPC.TL_messages_forwardMessages req = new TLRPC.TL_messages_forwardMessages();
         req.from_peer = fromPeer;
         req.to_peer = toPeer;
@@ -1430,11 +2151,13 @@ public final class AuraAiAgent {
         return sendRpcSync(account, req, "Forwarded message #" + msgId + " from " + fromDialogId + " to " + toDialogId + (req.drop_author ? " (no-quote)." : "."));
     }
 
-    private static String toolPinMessage(Context ctx, int account, long dialogId, int msgId, boolean unpin, boolean silent) {
-        if (dialogId == 0 || msgId <= 0) return "Missing dialogId or messageId.";
+    private static String toolPinMessage(Context ctx, int account, long rawDialogId, String username, int msgId, boolean unpin, boolean silent) {
+        String[] err = new String[1];
+        long dialogId = resolveDialogOrUsername(account, rawDialogId, username, err);
+        if (dialogId == 0 || msgId <= 0) return "ERROR: Missing dialogId/username or messageId.";
         if (isProtectedDialog(ctx, dialogId)) return "Blocked by Secret/Login-Code protection in AI Settings.";
-        TLRPC.InputPeer peer = MessagesController.getInstance(account).getInputPeer(dialogId);
-        if (peer == null) return "Could not resolve peer for dialog " + dialogId;
+        TLRPC.InputPeer peer = resolveInputPeerSync(account, dialogId);
+        if (peer == null) return "ERROR: Could not resolve peer for dialog " + dialogId;
         TLRPC.TL_messages_updatePinnedMessage req = new TLRPC.TL_messages_updatePinnedMessage();
         req.peer = peer;
         req.id = msgId;
@@ -1443,11 +2166,13 @@ public final class AuraAiAgent {
         return sendRpcSync(account, req, (unpin ? "Unpinned" : "Pinned") + " message #" + msgId + " in dialog " + dialogId + ".");
     }
 
-    private static String toolReactMessage(Context ctx, int account, long dialogId, int msgId, String emoticon) {
-        if (dialogId == 0 || msgId <= 0 || TextUtils.isEmpty(emoticon)) return "Missing dialogId, messageId, or emoticon.";
+    private static String toolReactMessage(Context ctx, int account, long rawDialogId, String username, int msgId, String emoticon) {
+        String[] err = new String[1];
+        long dialogId = resolveDialogOrUsername(account, rawDialogId, username, err);
+        if (dialogId == 0 || msgId <= 0 || TextUtils.isEmpty(emoticon)) return "ERROR: Missing dialogId/username, messageId, or emoticon.";
         if (isProtectedDialog(ctx, dialogId)) return "Blocked by Secret/Login-Code protection in AI Settings.";
-        TLRPC.InputPeer peer = MessagesController.getInstance(account).getInputPeer(dialogId);
-        if (peer == null) return "Could not resolve peer for dialog " + dialogId;
+        TLRPC.InputPeer peer = resolveInputPeerSync(account, dialogId);
+        if (peer == null) return "ERROR: Could not resolve peer for dialog " + dialogId;
         TLRPC.TL_messages_sendReaction req = new TLRPC.TL_messages_sendReaction();
         req.peer = peer;
         req.msg_id = msgId;
@@ -1456,6 +2181,377 @@ public final class AuraAiAgent {
         emoji.emoticon = emoticon.trim();
         req.reaction.add(emoji);
         return sendRpcSync(account, req, "Sent reaction " + emoji.emoticon + " on message #" + msgId + ".");
+    }
+
+    private static String toolJoinChat(int account, String target) {
+        if (TextUtils.isEmpty(target)) return "ERROR: Provide @username or t.me/+inviteLink.";
+        String s = target.trim();
+        String inviteHash = "";
+        int plusIdx = s.indexOf("t.me/+");
+        int jcIdx = s.indexOf("joinchat/");
+        if (plusIdx >= 0) {
+            inviteHash = s.substring(plusIdx + 6);
+        } else if (jcIdx >= 0) {
+            inviteHash = s.substring(jcIdx + 9);
+        } else if (s.startsWith("+") && !s.contains(" ")) {
+            inviteHash = s.substring(1);
+        }
+        if (!inviteHash.isEmpty()) {
+            int q = inviteHash.indexOf('?');
+            if (q >= 0) inviteHash = inviteHash.substring(0, q);
+            TLRPC.TL_messages_importChatInvite req = new TLRPC.TL_messages_importChatInvite();
+            req.hash = inviteHash.trim();
+            return sendRpcSync(account, req, "Joined invite chat/group (" + req.hash + ").");
+        }
+        String[] err = new String[1];
+        TLRPC.TL_contacts_resolvedPeer rp = resolveUsernameRpc(account, s, err);
+        if (rp == null) return !TextUtils.isEmpty(err[0]) ? err[0] : "ERROR: Target not found.";
+        if (rp.chats == null || rp.chats.isEmpty()) {
+            return "ERROR: @" + cleanUsernameInput(s) + " is a user/bot, not a joinable channel or group.";
+        }
+        TLRPC.Chat chat = rp.chats.get(0);
+        TLRPC.TL_channels_joinChannel req = new TLRPC.TL_channels_joinChannel();
+        req.channel = MessagesController.getInstance(account).getInputChannel(chat.id);
+        return sendRpcSync(account, req, "Joined " + (chat.title != null ? chat.title : ("@" + cleanUsernameInput(s))) + " [id=" + (-chat.id) + "].");
+    }
+
+    private static String toolLeaveChat(Context ctx, int account, long rawDialogId, String username) {
+        String[] err = new String[1];
+        long dialogId = resolveDialogOrUsername(account, rawDialogId, username, err);
+        if (dialogId == 0) return !TextUtils.isEmpty(err[0]) ? err[0] : "ERROR: Provide dialogId or username.";
+        if (dialogId > 0) return "ERROR: Dialog " + dialogId + " is a private user chat, not a group or channel.";
+        resolveInputPeerSync(account, dialogId);
+        MessagesController mc = MessagesController.getInstance(account);
+        TLRPC.Chat chat = mc.getChat(-dialogId);
+        if (chat != null && ChatObject.isChannel(chat)) {
+            TLRPC.TL_channels_leaveChannel req = new TLRPC.TL_channels_leaveChannel();
+            req.channel = mc.getInputChannel(-dialogId);
+            return sendRpcSync(account, req, "Left channel/supergroup " + dialogId + ".");
+        }
+        TLRPC.TL_messages_deleteChatUser req = new TLRPC.TL_messages_deleteChatUser();
+        req.chat_id = -dialogId;
+        req.user_id = new TLRPC.TL_inputUserSelf();
+        return sendRpcSync(account, req, "Left group " + dialogId + ".");
+    }
+
+    private static String toolMuteChat(Context ctx, int account, long rawDialogId, String username, boolean mute, int muteSeconds) {
+        String[] err = new String[1];
+        long dialogId = resolveDialogOrUsername(account, rawDialogId, username, err);
+        if (dialogId == 0) return !TextUtils.isEmpty(err[0]) ? err[0] : "ERROR: Provide dialogId or username.";
+        TLRPC.InputPeer peer = resolveInputPeerSync(account, dialogId);
+        if (peer == null) return "ERROR: Could not resolve peer for dialog " + dialogId;
+        TL_account.updateNotifySettings req = new TL_account.updateNotifySettings();
+        TLRPC.TL_inputNotifyPeer notifyPeer = new TLRPC.TL_inputNotifyPeer();
+        notifyPeer.peer = peer;
+        req.peer = notifyPeer;
+        req.settings = new TLRPC.TL_inputPeerNotifySettings();
+        req.settings.flags |= 4;
+        if (!mute) {
+            req.settings.mute_until = 0;
+        } else if (muteSeconds > 0) {
+            req.settings.mute_until = (int) (System.currentTimeMillis() / 1000L) + muteSeconds;
+        } else {
+            req.settings.mute_until = Integer.MAX_VALUE;
+        }
+        return sendRpcSync(account, req, (mute ? "Muted" : "Unmuted") + " notifications for dialog " + dialogId + ".");
+    }
+
+    private static String toolArchiveChat(Context ctx, int account, long rawDialogId, String username, boolean archive) {
+        String[] err = new String[1];
+        long dialogId = resolveDialogOrUsername(account, rawDialogId, username, err);
+        if (dialogId == 0) return !TextUtils.isEmpty(err[0]) ? err[0] : "ERROR: Provide dialogId or username.";
+        TLRPC.InputPeer peer = resolveInputPeerSync(account, dialogId);
+        if (peer == null) return "ERROR: Could not resolve peer for dialog " + dialogId;
+        TLRPC.TL_folders_editPeerFolders req = new TLRPC.TL_folders_editPeerFolders();
+        TLRPC.TL_inputFolderPeer fp = new TLRPC.TL_inputFolderPeer();
+        fp.peer = peer;
+        fp.folder_id = archive ? 1 : 0;
+        req.folder_peers.add(fp);
+        return sendRpcSync(account, req, (archive ? "Archived" : "Unarchived") + " dialog " + dialogId + ".");
+    }
+
+    private static String toolMarkChatRead(Context ctx, int account, long rawDialogId, String username, int maxId, boolean force) {
+        AuraConfig.ensureLoaded();
+        if (AuraConfig.ghostReadMode && !force) {
+            return "Blocked: Ghost Read Mode is enabled in Privacy & Performance. Pass force=true to override.";
+        }
+        String[] err = new String[1];
+        long dialogId = resolveDialogOrUsername(account, rawDialogId, username, err);
+        if (dialogId == 0) return !TextUtils.isEmpty(err[0]) ? err[0] : "ERROR: Provide dialogId or username.";
+        if (isProtectedDialog(ctx, dialogId)) return "Blocked by Secret/Login-Code protection in AI Settings.";
+        TLRPC.InputPeer peer = resolveInputPeerSync(account, dialogId);
+        if (peer == null) return "ERROR: Could not resolve peer for dialog " + dialogId;
+
+        MessagesController mc = MessagesController.getInstance(account);
+        int readUpTo = maxId;
+        if (readUpTo <= 0) {
+            MessageObject last = firstMessage(mc, dialogId);
+            if (last != null) readUpTo = last.getId();
+        }
+        String rpcOut;
+        if (dialogId < 0 && mc.getChat(-dialogId) != null && ChatObject.isChannel(mc.getChat(-dialogId))) {
+            TLRPC.TL_channels_readHistory req = new TLRPC.TL_channels_readHistory();
+            req.channel = mc.getInputChannel(-dialogId);
+            req.max_id = Math.max(0, readUpTo);
+            rpcOut = sendRpcSync(account, req, "Marked dialog " + dialogId + " read.");
+        } else {
+            TLRPC.TL_messages_readHistory req = new TLRPC.TL_messages_readHistory();
+            req.peer = peer;
+            req.max_id = Math.max(0, readUpTo);
+            rpcOut = sendRpcSync(account, req, "Marked dialog " + dialogId + " read.");
+        }
+        final int topId = Math.max(0, readUpTo);
+        MAIN.post(() -> {
+            try { mc.markDialogAsRead(dialogId, topId, topId, 0, false, 0, 0, true, 0); } catch (Throwable ignore) {}
+        });
+        return rpcOut;
+    }
+
+    private static String toolAuraNavigate(Context ctx, int account, String screen, long rawDialogId, String username, String path) {
+        if (TextUtils.isEmpty(screen)) return "ERROR: Provide screen name.";
+        String target = screen.trim().toLowerCase(Locale.US);
+        long resolvedChatId = 0;
+        if ("chat".equals(target)) {
+            String[] err = new String[1];
+            resolvedChatId = resolveDialogOrUsername(account, rawDialogId, username, err);
+            if (resolvedChatId == 0) return !TextUtils.isEmpty(err[0]) ? err[0] : "ERROR: Provide dialogId or username for screen=chat.";
+        }
+        final long chatDid = resolvedChatId;
+        AtomicReference<String> resRef = new AtomicReference<>("Timed out navigating UI.");
+        CountDownLatch latch = new CountDownLatch(1);
+        MAIN.post(() -> {
+            try {
+                LaunchActivity act = LaunchActivity.instance;
+                if (act == null || act.isFinishing()) {
+                    resRef.set("ERROR: App UI is not attached. Open AuraGram in foreground first.");
+                    return;
+                }
+                INavigationLayout nav = act.getActionBarLayout();
+                switch (target) {
+                    case "back":
+                        if (nav != null && nav.getFragmentStack().size() > 1) {
+                            nav.closeLastFragment(true, false);
+                            resRef.set("Navigated back to previous screen.");
+                        } else {
+                            resRef.set("Already at root screen.");
+                        }
+                        break;
+                    case "chats":
+                    case "ai":
+                    case "contacts":
+                    case "settings":
+                    case "profile": {
+                        if ("ai".equals(target) && !AuraConfig.showAiBottomTab) {
+                            act.presentFragment(new AuraAiChatFragment());
+                            resRef.set("Opened Aura AI screen.");
+                            break;
+                        }
+                        if (nav != null) {
+                            List<BaseFragment> st = new ArrayList<>(nav.getFragmentStack());
+                            int rootMta = -1;
+                            for (int i = st.size() - 1; i >= 0; i--) {
+                                if (st.get(i) instanceof MainTabsActivity) { rootMta = i; break; }
+                            }
+                            if (rootMta >= 0) {
+                                for (int j = st.size() - 2; j > rootMta; j--) {
+                                    nav.removeFragmentFromStack(st.get(j), true);
+                                }
+                                if (st.size() - 1 > rootMta) {
+                                    nav.closeLastFragment(false, true);
+                                }
+                            }
+                        }
+                        BaseFragment last = nav != null ? nav.getLastFragment() : null;
+                        if (!(last instanceof MainTabsActivity)) {
+                            resRef.set("ERROR: Root MainTabsActivity is not active (login screen?).");
+                            break;
+                        }
+                        MainTabsActivity mta = (MainTabsActivity) last;
+                        int pos = 0;
+                        if ("chats".equals(target)) {
+                            try {
+                                Method pm = MainTabsActivity.class.getDeclaredMethod("positionChats");
+                                pm.setAccessible(true);
+                                pos = (Integer) pm.invoke(mta);
+                            } catch (Throwable ignore) { pos = 0; }
+                        } else if ("ai".equals(target) || "contacts".equals(target)) {
+                            try {
+                                Method pm = MainTabsActivity.class.getDeclaredMethod("positionNewsOrContacts");
+                                pm.setAccessible(true);
+                                pos = (Integer) pm.invoke(mta);
+                            } catch (Throwable ignore) { pos = 1; }
+                        } else if ("settings".equals(target)) {
+                            pos = 2;
+                        } else {
+                            pos = 3;
+                        }
+                        mta.selectTab(pos, false);
+                        Field vpField = ViewPagerActivity.class.getDeclaredField("viewPager");
+                        vpField.setAccessible(true);
+                        ViewPagerFixed vp = (ViewPagerFixed) vpField.get(mta);
+                        if (vp != null) vp.setPosition(pos);
+                        resRef.set("Switched main tab to '" + target + "' (pos=" + pos + ").");
+                        break;
+                    }
+                    case "chat": {
+                        Bundle b = new Bundle();
+                        if (chatDid > 0) b.putLong("user_id", chatDid);
+                        else b.putLong("chat_id", -chatDid);
+                        act.presentFragment(new ChatActivity(b));
+                        resRef.set("Opened chat dialog " + chatDid + ".");
+                        break;
+                    }
+                    case "vault":
+                        act.presentFragment(new AuraAccountVaultActivity());
+                        resRef.set("Opened Account Vault.");
+                        break;
+                    case "aura_settings":
+                        act.presentFragment(new AuraSettingsActivity());
+                        resRef.set("Opened AuraGram Settings.");
+                        break;
+                    case "ai_settings":
+                        act.presentFragment(new AuraAiSettingsActivity());
+                        resRef.set("Opened Aura AI Settings.");
+                        break;
+                    case "ai_keys":
+                        act.presentFragment(new AuraAiKeysActivity());
+                        resRef.set("Opened Providers & API Keys.");
+                        break;
+                    case "ai_store":
+                        act.presentFragment(new AuraAiStoreActivity());
+                        resRef.set("Opened Unified Aura Store.");
+                        break;
+                    case "mini_apps":
+                        act.presentFragment(new AuraMiniAppsActivity());
+                        resRef.set("Opened Mini App Hub.");
+                        break;
+                    case "cloud":
+                        act.presentFragment(new AuraCloudActivity());
+                        resRef.set("Opened AuraGram Cloud.");
+                        break;
+                    case "cache":
+                        act.presentFragment(new AuraCacheManagerActivity());
+                        resRef.set("Opened Cache & Auto-Clean.");
+                        break;
+                    case "privacy":
+                        act.presentFragment(new AuraPrivacyPerfActivity());
+                        resRef.set("Opened Privacy & Performance.");
+                        break;
+                    case "general":
+                        act.presentFragment(new AuraGeneralSettingsActivity());
+                        resRef.set("Opened General & Nagram Tweaks.");
+                        break;
+                    case "remote_control":
+                        act.presentFragment(new AuraRemoteControlActivity());
+                        resRef.set("Opened Remote AI Control.");
+                        break;
+                    case "diagnostics":
+                        act.presentFragment(new AuraSystemDiagnosticsActivity());
+                        resRef.set("Opened System Diagnostics.");
+                        break;
+                    case "workspace":
+                        act.presentFragment(new AuraWorkspaceBrowserActivity(path != null ? path : ""));
+                        resRef.set("Opened Workspace File Browser.");
+                        break;
+                    case "preview": {
+                        String p = !TextUtils.isEmpty(path) ? path : "projects/general/index.html";
+                        act.presentFragment(new AuraPreviewActivity(p));
+                        resRef.set("Opened Live Preview for " + p + ".");
+                        break;
+                    }
+                    default:
+                        resRef.set("ERROR: Unknown screen '" + target + "'. Use chats, ai, settings, profile, chat, vault, aura_settings, ai_settings, ai_keys, ai_store, mini_apps, cloud, cache, privacy, general, remote_control, diagnostics, workspace, preview, or back.");
+                        break;
+                }
+            } catch (Throwable e) {
+                resRef.set("ERROR navigating to '" + target + "': " + e.getMessage());
+            } finally {
+                latch.countDown();
+            }
+        });
+        try { latch.await(4, TimeUnit.SECONDS); } catch (InterruptedException ignore) {}
+        return resRef.get();
+    }
+
+    private static String toolAuraUiState(Context ctx, int account) {
+        AtomicReference<String> resRef = new AtomicReference<>("Timed out reading UI state.");
+        CountDownLatch latch = new CountDownLatch(1);
+        MAIN.post(() -> {
+            try {
+                LaunchActivity act = LaunchActivity.instance;
+                StringBuilder sb = new StringBuilder();
+                UserConfig uc = UserConfig.getInstance(account);
+                TLRPC.User me = uc != null ? uc.getCurrentUser() : null;
+                sb.append("Active Slot: ").append(account)
+                        .append(me != null ? (" · User " + me.id + (!TextUtils.isEmpty(me.username) ? (" (@" + me.username + ")") : "")) : " · Signed Out")
+                        .append("\n");
+                if (act == null || act.isFinishing()) {
+                    sb.append("Foreground Activity: (detached / background)\n");
+                } else {
+                    sb.append("Foreground Activity: LaunchActivity\n");
+                    INavigationLayout nav = act.getActionBarLayout();
+                    if (nav != null) {
+                        List<BaseFragment> stack = nav.getFragmentStack();
+                        sb.append("Fragment Stack (").append(stack.size()).append("): ");
+                        for (int i = 0; i < stack.size(); i++) {
+                            if (i > 0) sb.append(" -> ");
+                            sb.append(stack.get(i).getClass().getSimpleName());
+                        }
+                        sb.append("\n");
+                        BaseFragment last = nav.getLastFragment();
+                        sb.append("Top Fragment: ").append(last != null ? last.getClass().getSimpleName() : "(none)").append("\n");
+                        if (last instanceof MainTabsActivity) {
+                            BaseFragment vis = ((MainTabsActivity) last).getCurrentVisibleFragment();
+                            sb.append("Visible Tab Fragment: ").append(vis != null ? vis.getClass().getSimpleName() : "(none)").append("\n");
+                        }
+                    }
+                }
+                int wvCount = AuraWebAppHelper.snapshotOpenWebViews().size();
+                String lastUrl = AuraWebAppHelper.getLastCapturedUrl();
+                sb.append("Open Mini App WebViews: ").append(wvCount);
+                if (!TextUtils.isEmpty(lastUrl)) sb.append("\nLast WebApp URL: ").append(lastUrl);
+                sb.append("\nBackground Keep-Alive Service: ").append(AuraBackgroundService.isServiceRunning() ? "RUNNING" : "IDLE");
+                sb.append("\nRemote Control: ").append(AuraRemoteControl.isRunning() ? "RUNNING" : "STOPPED");
+                resRef.set(sb.toString().trim());
+            } catch (Throwable e) {
+                resRef.set("ERROR inspecting UI state: " + e.getMessage());
+            } finally {
+                latch.countDown();
+            }
+        });
+        try { latch.await(3, TimeUnit.SECONDS); } catch (InterruptedException ignore) {}
+        return resRef.get();
+    }
+
+    private static String toolRoutineRun(Context ctx, String accountId, String targetUrl, boolean resetToday) {
+        Context app = ctx.getApplicationContext();
+        String accId = !TextUtils.isEmpty(accountId) ? accountId.trim() : resolveActiveAccountId(app);
+        if (TextUtils.isEmpty(accId)) return "ERROR: No active Vault account found for routine.";
+        if (resetToday) AuraWebAppHelper.resetRoutineTodayForAccount(app, accId);
+        List<AuraWebAppHelper.RoutineBot> bots = AuraWebAppHelper.loadRoutineBots(app);
+        if (bots.isEmpty()) return "Daily Bot Routine is empty. Add bots with aura_routine_manage first.";
+        AuraWebAppHelper.RoutineBot chosen = null;
+        for (AuraWebAppHelper.RoutineBot rb : bots) {
+            if (!TextUtils.isEmpty(targetUrl)) {
+                if (rb.url.equalsIgnoreCase(targetUrl.trim()) || rb.title.equalsIgnoreCase(targetUrl.trim())) {
+                    chosen = rb;
+                    break;
+                }
+            } else if (!AuraWebAppHelper.isRoutineBotDoneToday(app, accId, rb.url)) {
+                chosen = rb;
+                break;
+            }
+        }
+        if (chosen == null) {
+            return !TextUtils.isEmpty(targetUrl)
+                    ? ("ERROR: Routine bot not found: " + targetUrl)
+                    : "All " + bots.size() + " Daily Routine bots are already done today for account " + accId + ".";
+        }
+        String openRes = toolOpenWebApp(app, chosen.url);
+        if (openRes.startsWith("ERROR:")) return openRes;
+        AuraWebAppHelper.setRoutineBotDoneToday(app, accId, chosen.url, true);
+        int doneCount = AuraWebAppHelper.countRoutineDoneToday(app, accId);
+        return "Opened Routine Bot '" + chosen.title + "' (" + chosen.url + ") and marked DONE today (" + doneCount + "/" + bots.size() + ").";
     }
 
     private static String toolCloudSync(Context ctx, boolean isRestore) {
@@ -1483,68 +2579,210 @@ public final class AuraAiAgent {
     private static volatile long lastLoopSweepMs = 0L;
 
     public static void runDueLoopsIfNeeded(Context ctx) {
+        if (ctx == null) return;
         long now = System.currentTimeMillis();
         if (now - lastLoopSweepMs < 60_000L) return;
         lastLoopSweepMs = now;
-        List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
-        if (loops.isEmpty()) return;
-        for (AuraAiWorkspace.LoopTask t : loops) {
-            if (!t.enabled || TextUtils.isEmpty(t.prompt)) continue;
-            long dueMs = Math.max(5, t.intervalMinutes) * 60_000L;
-            if (now - t.lastRunMs >= dueMs) {
-                t.lastRunMs = now;
-                AuraAiWorkspace.saveLoops(ctx, loops);
-                runTurnOnExecutor(LOOP_EXEC, ctx, UserConfig.selectedAccount, "loop_" + t.id, t.prompt, null, null, new RunCallback() {
-                    @Override public void onStatus(String status) {}
-                    @Override public void onStreamText(String partialText) {}
-                    @Override public void onFinished(UiMessage assistantReply) {
-                        String log = "[" + t.id + "] " + t.prompt + " => " + (assistantReply != null ? assistantReply.text : "");
-                        AuraAiWorkspace.appendWorkspaceMemory(ctx, AuraAiWorkspace.getActiveWorkspace(ctx), "MEMORY.md", log);
-                    }
-                });
-                break; // run at most 1 due loop per minute to keep 4 GB RAM light
+        Context app = ctx.getApplicationContext();
+        LOOP_EXEC.execute(() -> {
+            try {
+                runDueLoopsSync(app, null);
+            } catch (Throwable ignore) {
             }
+        });
+    }
+
+    /**
+     * Headless multi-step tool-enabled automation runner used by scheduled /loop tasks.
+     * Forces tool-enabled Auto execution, bypasses Team multi-agent chatter, and isolates workspace if specified.
+     */
+    public static String runHeadlessAutomationSync(Context ctx, String prompt, String workspace, AtomicBoolean cancelled) {
+        Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        if (app == null || TextUtils.isEmpty(prompt)) return "ERROR: Missing context or loop prompt.";
+        AuraVaultManager.ensureUserConfigsLoaded();
+        AuraConfig.ensureLoaded();
+
+        String prevWs = AuraAiWorkspace.getActiveWorkspace(app);
+        boolean switchedWs = !TextUtils.isEmpty(workspace) && !workspace.trim().equals(prevWs);
+        try {
+            if (switchedWs) {
+                AuraAiWorkspace.setActiveWorkspace(app, workspace.trim());
+            }
+            int turnAccount = UserConfig.selectedAccount;
+            int maxSteps = Math.max(2, Math.min(getMaxSteps(app), 10));
+            List<AuraAiKeyRouter.ChatMsg> convo = new ArrayList<>();
+            String sys = buildSystemPrompt(app, MODE_AUTO)
+                    + "\n\n[HEADLESS AUTOMATION MODE]\n"
+                    + "You are running autonomously in the background inside a scheduled /loop task.\n"
+                    + "Execute needed tools directly without asking questions or requesting manual confirmation, then return a crisp plain-text summary (under 150 words).";
+            convo.add(new AuraAiKeyRouter.ChatMsg("system", sys));
+            convo.add(new AuraAiKeyRouter.ChatMsg("user", prompt.trim()));
+
+            Map<String, Integer> sigCounts = new HashMap<>();
+            StringBuilder toolSummary = new StringBuilder();
+            for (int step = 1; step <= maxSteps; step++) {
+                if (cancelled != null && cancelled.get()) return "Cancelled.";
+                AuraAiKeyRouter.CompletionResult res = AuraAiKeyRouter.complete(app, convo, AuraAiKeyRouter.TIER_ANY, false, null, cancelled);
+                if (!res.ok) return "ERROR: " + res.error;
+                String raw = res.text != null ? res.text : "";
+
+                Matcher m = TOOL_PATTERN.matcher(raw);
+                List<JSONObject> calls = new ArrayList<>();
+                while (m.find() && calls.size() < 4) {
+                    try { calls.add(new JSONObject(m.group(1))); } catch (Throwable ignore) {}
+                }
+                if (calls.isEmpty()) {
+                    String clean = stripToolTags(raw);
+                    return clean.isEmpty() ? "(no output)" : clean;
+                }
+
+                StringBuilder batchResults = new StringBuilder();
+                for (JSONObject callObj : calls) {
+                    if (cancelled != null && cancelled.get()) return "Cancelled.";
+                    String toolName = callObj.optString("name", "").trim();
+                    JSONObject toolArgs = callObj.optJSONObject("args");
+                    if (toolArgs == null) toolArgs = callObj.optJSONObject("arguments");
+                    if (toolArgs == null) toolArgs = new JSONObject();
+                    String sig = toolName + "::" + toolArgs.toString();
+                    int seen = (sigCounts.containsKey(sig) ? sigCounts.get(sig) : 0) + 1;
+                    sigCounts.put(sig, seen);
+                    if (seen >= 2) {
+                        batchResults.append("[LOOP GUARD] Repeated tool skipped: ").append(toolName).append("\n\n");
+                        continue;
+                    }
+                    ToolOutcome out = executeTool(app, turnAccount, toolName, toolArgs, cancelled);
+                    String bounded = out.output.length() > 3072 ? (out.output.substring(0, 3072) + "... [capped]") : out.output;
+                    batchResults.append("[Tool Result: ").append(toolName).append("]\n").append(bounded).append("\n\n");
+                    if (toolSummary.length() < 600) {
+                        toolSummary.append(toolName).append(" -> ").append(bounded.replace('\n', ' ')).append("; ");
+                    }
+                }
+                convo.add(new AuraAiKeyRouter.ChatMsg("assistant", raw));
+                convo.add(new AuraAiKeyRouter.ChatMsg("user", batchResults.toString().trim()));
+            }
+            return toolSummary.length() > 0 ? ("Completed tools: " + toolSummary.toString().trim()) : "Reached max headless steps (" + maxSteps + ").";
+        } catch (Throwable e) {
+            return "ERROR: " + e.getMessage();
+        } finally {
+            if (switchedWs) {
+                try { AuraAiWorkspace.setActiveWorkspace(app, prevWs); } catch (Throwable ignore) {}
+            }
+        }
+    }
+
+    private static void postLoopNotification(Context app, AuraAiWorkspace.LoopTask task, String resultText) {
+        try {
+            NotificationManager nm = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel ch = new NotificationChannel(LOOP_CHANNEL_ID, "Aura AI Loops", NotificationManager.IMPORTANCE_LOW);
+                ch.setDescription("Background results from scheduled /loop automations");
+                nm.createNotificationChannel(ch);
+            }
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) piFlags |= PendingIntent.FLAG_IMMUTABLE;
+            Intent openIntent = new Intent(app, LaunchActivity.class);
+            openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent pi = PendingIntent.getActivity(app, 94, openIntent, piFlags);
+
+            String title = "Loop [" + task.id + "] " + task.lastRunStatus;
+            String body = resultText != null ? resultText.replace('\n', ' ').trim() : "(no output)";
+            if (body.length() > 160) body = body.substring(0, 160) + "...";
+
+            Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Notification.Builder(app, LOOP_CHANNEL_ID)
+                    : new Notification.Builder(app);
+            b.setSmallIcon(R.drawable.aura_ic_ai)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi);
+            nm.notify(LOOP_NOTIFY_ID, b.build());
+        } catch (Throwable ignore) {
         }
     }
 
     /**
      * Synchronous entry point called by AuraLoopJobService (Job ID 9430).
-     * Runs at most 1 due enabled /loop task and records its output in MEMORY.md.
      */
     public static int runDueLoopsSync(Context ctx) {
+        return runDueLoopsSync(ctx, null);
+    }
+
+    public static int runDueLoopsSync(Context ctx, AtomicBoolean cancelled) {
         if (ctx == null) return 0;
         Context app = ctx.getApplicationContext();
-        long now = System.currentTimeMillis();
-        List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(app);
-        if (loops.isEmpty()) return 0;
-        for (AuraAiWorkspace.LoopTask t : loops) {
-            if (!t.enabled || TextUtils.isEmpty(t.prompt)) continue;
-            long dueMs = Math.max(5, t.intervalMinutes) * 60_000L;
-            if (now - t.lastRunMs >= dueMs) {
-                t.lastRunMs = now;
-                AuraAiWorkspace.saveLoops(app, loops);
-                CountDownLatch latch = new CountDownLatch(1);
-                runTurnOnExecutor(LOOP_EXEC, app, UserConfig.selectedAccount, "loop_" + t.id, t.prompt, null, null, new RunCallback() {
-                    @Override public void onStatus(String status) {}
-                    @Override public void onStreamText(String partialText) {}
-                    @Override public void onFinished(UiMessage assistantReply) {
-                        try {
-                            String log = "[" + t.id + "] " + t.prompt + " => " + (assistantReply != null ? assistantReply.text : "");
-                            AuraAiWorkspace.appendWorkspaceMemory(app, AuraAiWorkspace.getActiveWorkspace(app), "MEMORY.md", log);
-                        } catch (Throwable ignore) {
-                        } finally {
-                            latch.countDown();
-                        }
+        synchronized (LOOP_LOCK) {
+            AuraVaultManager.ensureUserConfigsLoaded();
+            AuraConfig.ensureLoaded();
+            List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(app);
+            if (loops.isEmpty()) return 0;
+            int ran = 0;
+            for (AuraAiWorkspace.LoopTask t : loops) {
+                if (cancelled != null && cancelled.get()) break;
+                if (!t.enabled || TextUtils.isEmpty(t.prompt)) continue;
+                long dueMs = Math.max(5, t.intervalMinutes) * 60_000L;
+                long now = System.currentTimeMillis();
+                if (now - t.lastRunMs >= dueMs) {
+                    t.lastRunMs = now;
+                    AuraAiWorkspace.saveLoops(app, loops);
+                    String res = runHeadlessAutomationSync(app, t.prompt, t.workspace, cancelled);
+                    boolean isErr = res.startsWith("ERROR") || res.startsWith("Cancelled");
+                    t.lastRunMs = System.currentTimeMillis();
+                    t.runCount++;
+                    t.lastRunStatus = isErr ? "ERROR" : "OK";
+                    t.lastRunOutput = res.length() > 600 ? (res.substring(0, 600) + "...") : res;
+                    AuraAiWorkspace.saveLoops(app, loops);
+                    AuraAiWorkspace.appendLoopLog(app, "[" + t.id + "] (" + t.lastRunStatus + " #" + t.runCount + ") " + t.prompt + " => " + t.lastRunOutput.replace('\n', ' '));
+                    if (t.notifyOnComplete && !isErr) {
+                        postLoopNotification(app, t, t.lastRunOutput);
                     }
-                });
-                try {
-                    latch.await(25, TimeUnit.SECONDS);
-                } catch (InterruptedException ignore) {
+                    ran++;
+                    if (ran >= 3) break; // keep background sweep responsive on mobile
                 }
-                return 1;
+            }
+            return ran;
+        }
+    }
+
+    public static String runSpecificLoopSync(Context ctx, String loopId) {
+        if (ctx == null) return "ERROR: Missing context.";
+        if (Boolean.TRUE.equals(IN_LOOP_EXEC.get())) {
+            return "ERROR: Nested loop_run blocked to prevent infinite recursion.";
+        }
+        Context app = ctx.getApplicationContext();
+        synchronized (LOOP_LOCK) {
+            List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(app);
+            if (loops.isEmpty()) return "No /loop automations configured.";
+            AuraAiWorkspace.LoopTask target = null;
+            String q = loopId != null ? loopId.trim() : "";
+            for (AuraAiWorkspace.LoopTask t : loops) {
+                if (q.isEmpty() || q.equalsIgnoreCase(t.id) || (t.prompt != null && t.prompt.toLowerCase(Locale.US).startsWith(q.toLowerCase(Locale.US)))) {
+                    target = t;
+                    break;
+                }
+            }
+            if (target == null) return "ERROR: Loop not found: " + loopId;
+            IN_LOOP_EXEC.set(Boolean.TRUE);
+            try {
+                target.lastRunMs = System.currentTimeMillis();
+                AuraAiWorkspace.saveLoops(app, loops);
+                String res = runHeadlessAutomationSync(app, target.prompt, target.workspace, null);
+                boolean isErr = res.startsWith("ERROR");
+                target.lastRunMs = System.currentTimeMillis();
+                target.runCount++;
+                target.lastRunStatus = isErr ? "ERROR" : "OK";
+                target.lastRunOutput = res.length() > 600 ? (res.substring(0, 600) + "...") : res;
+                AuraAiWorkspace.saveLoops(app, loops);
+                AuraAiWorkspace.appendLoopLog(app, "[" + target.id + "] (MANUAL " + target.lastRunStatus + " #" + target.runCount + ") " + target.prompt + " => " + target.lastRunOutput.replace('\n', ' '));
+                if (target.notifyOnComplete && !isErr) {
+                    postLoopNotification(app, target, target.lastRunOutput);
+                }
+                return "Executed [" + target.id + "] (" + target.lastRunStatus + ", run #" + target.runCount + "):\n" + res;
+            } finally {
+                IN_LOOP_EXEC.remove();
             }
         }
-        return 0;
     }
 
     public static File exportSessionMarkdown(Context ctx, String sessionId) throws Exception {
@@ -1636,58 +2874,45 @@ public final class AuraAiAgent {
     }
 
     private static String toolRunLoopNow(Context ctx, String id) {
-        List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
-        if (loops.isEmpty()) return "No /loop automations configured.";
-        AuraAiWorkspace.LoopTask target = null;
-        for (AuraAiWorkspace.LoopTask t : loops) {
-            if (TextUtils.isEmpty(id) || id.equalsIgnoreCase(t.id)) {
-                target = t;
-                break;
-            }
-        }
-        if (target == null) return "Loop not found: " + id;
-        target.lastRunMs = System.currentTimeMillis();
-        AuraAiWorkspace.saveLoops(ctx, loops);
-        AtomicReference<String> outRef = new AtomicReference<>("Timed out running loop (20s).");
-        CountDownLatch latch = new CountDownLatch(1);
-        runTurnOnExecutor(LOOP_EXEC, ctx, UserConfig.selectedAccount, "loop_" + target.id, target.prompt, null, null, new RunCallback() {
-            @Override public void onStatus(String status) {}
-            @Override public void onStreamText(String partialText) {}
-            @Override public void onFinished(UiMessage assistantReply) {
-                outRef.set(assistantReply != null ? assistantReply.text : "(empty)");
-                latch.countDown();
-            }
-        });
-        try { latch.await(20, TimeUnit.SECONDS); } catch (InterruptedException ignore) {}
-        return "Executed [" + target.id + "]: " + outRef.get();
+        return runSpecificLoopSync(ctx, id);
     }
 
     private static String toolOpenWebApp(Context ctx, String target) {
-        if (TextUtils.isEmpty(target)) return "Provide botUsernameOrUrl (e.g. t.me/mybot/app).";
+        if (TextUtils.isEmpty(target)) return "ERROR: Provide botUsernameOrUrl (e.g. t.me/mybot/app).";
         String u = target.trim();
         if (!u.startsWith("http://") && !u.startsWith("https://") && !u.startsWith("tg://")) {
             if (u.startsWith("@")) u = u.substring(1);
             u = u.startsWith("t.me/") ? ("https://" + u) : ("https://t.me/" + u);
         }
         final String finalUrl = u;
+        AtomicReference<String> errRef = new AtomicReference<>("");
+        CountDownLatch latch = new CountDownLatch(1);
         MAIN.post(() -> {
             try {
-                if (LaunchActivity.instance != null) {
+                if (LaunchActivity.instance != null && !LaunchActivity.instance.isFinishing()) {
                     Browser.openUrl(LaunchActivity.instance, finalUrl);
                 } else {
+                    Context app = ctx.getApplicationContext();
                     Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(finalUrl));
+                    i.setPackage(app.getPackageName());
                     i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    ctx.startActivity(i);
+                    app.startActivity(i);
                 }
-            } catch (Throwable ignore) {
+            } catch (Throwable e) {
+                errRef.set(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+            } finally {
+                latch.countDown();
             }
         });
+        try { latch.await(3, TimeUnit.SECONDS); } catch (InterruptedException ignore) {}
+        if (!TextUtils.isEmpty(errRef.get())) {
+            return "ERROR opening Mini App / URL: " + errRef.get();
+        }
         return "Opening Telegram link / Mini App: " + finalUrl;
     }
 
     private static String toolVaultSwitch(Context ctx, String accountId, int targetSlot) {
-        if (TextUtils.isEmpty(accountId)) return "Provide Vault accountId (call aura_vault_list first).";
-        if (LaunchActivity.instance == null) return "Open AuraGram in foreground once before triggering a Vault process swap.";
+        if (TextUtils.isEmpty(accountId)) return "ERROR: Provide Vault accountId (call aura_vault_list first).";
         String cleanId = accountId.trim();
         AuraVaultManager.AccountRecord found = null;
         for (AuraVaultManager.AccountRecord r : AuraVaultManager.loadAccounts(ctx)) {
@@ -1697,10 +2922,26 @@ public final class AuraAiAgent {
             }
         }
         if (found == null) {
-            return "Account not found in Vault: " + cleanId;
+            return "ERROR: Account not found in Vault: " + cleanId;
         }
-        int slot = Math.max(0, Math.min(1, targetSlot));
-        MAIN.postDelayed(() -> AuraVaultManager.requestActivateAccount(LaunchActivity.instance, cleanId, slot), 450L);
+        if (found.activeSlot >= 0) {
+            final int liveSlot = found.activeSlot;
+            MAIN.post(() -> {
+                if (LaunchActivity.instance != null && !LaunchActivity.instance.isFinishing()) {
+                    LaunchActivity.instance.switchToAccount(liveSlot, true);
+                } else {
+                    UserConfig.selectedAccount = liveSlot;
+                    UserConfig.getInstance(0).saveConfig(false);
+                }
+            });
+            return "Switched live focus to " + found.getEffectiveTitle() + " (Slot " + (liveSlot + 1) + ").";
+        }
+        if (LaunchActivity.instance == null || LaunchActivity.instance.isFinishing()) {
+            return "ERROR: Open AuraGram in foreground once before triggering a Vault process swap.";
+        }
+        int slot = targetSlot < 0 ? AuraVaultManager.pickTargetSlot(ctx) : Math.max(0, Math.min(1, targetSlot));
+        AuraRemoteControl.markResumeAfterSwapIfRunning(ctx);
+        MAIN.postDelayed(() -> AuraVaultManager.requestActivateAccount(LaunchActivity.instance, cleanId, slot), 1200L);
         return "Triggered atomic Vault switch to account " + found.getEffectiveTitle() + " (" + cleanId + ") on slot " + slot + ".";
     }
 
@@ -1739,16 +2980,37 @@ public final class AuraAiAgent {
     }
 
     public static String markAllDialogsRead(int account) {
+        return markAllDialogsRead(account, false);
+    }
+
+    public static String markAllDialogsRead(int account, boolean force) {
+        AuraConfig.ensureLoaded();
+        if (AuraConfig.ghostReadMode && !force) {
+            return "Blocked: Ghost Read Mode is enabled in Privacy & Performance. Pass force=true to override.";
+        }
+        Context app = ApplicationLoader.applicationContext;
         MessagesController mc = MessagesController.getInstance(account);
-        ArrayList<TLRPC.Dialog> dialogs = new ArrayList<>(mc.getDialogs(0));
-        int count = 0;
-        for (TLRPC.Dialog d : dialogs) {
+        ArrayList<TLRPC.Dialog> toMark = new ArrayList<>();
+        for (TLRPC.Dialog d : new ArrayList<>(mc.getDialogs(0))) {
+            if (app != null && isProtectedDialog(app, d.id)) continue;
             if (d.unread_count > 0 || d.unread_mark) {
-                mc.markDialogAsRead(d.id, d.top_message, d.top_message, 0, false, 0, 0, true, 0);
-                count++;
+                toMark.add(d);
             }
         }
-        return "Marked " + count + " chat(s) as read.";
+        if (toMark.isEmpty()) return "Marked 0 chat(s) as read.";
+        CountDownLatch latch = new CountDownLatch(1);
+        MAIN.post(() -> {
+            try {
+                for (TLRPC.Dialog d : toMark) {
+                    mc.markDialogAsRead(d.id, d.top_message, d.top_message, 0, false, 0, 0, true, 0);
+                }
+            } catch (Throwable ignore) {
+            } finally {
+                latch.countDown();
+            }
+        });
+        try { latch.await(4, TimeUnit.SECONDS); } catch (InterruptedException ignore) {}
+        return "Marked " + toMark.size() + " chat(s) as read.";
     }
 
     private static String toolGetProfile(int account) {
@@ -1761,38 +3023,105 @@ public final class AuraAiAgent {
                 + "\nUser ID: " + me.id;
     }
 
-    private static String toolGetSettings() {
+    private static String toolGetSettings(Context ctx) {
+        AuraConfig.ensureLoaded();
         return "lowRamMode=" + AuraConfig.lowRamMode
                 + ", maxActiveSlots=" + AuraConfig.maxActiveSlots
+                + ", autoCleanOnSwitch=" + AuraConfig.autoCleanOnSwitch
+                + ", perAccountCacheLimitMb=" + AuraConfig.perAccountCacheLimitMb
+                + ", globalCacheLimitMb=" + AuraConfig.globalCacheLimitMb
+                + ", autoCleanMaxAgeDays=" + AuraConfig.autoCleanMaxAgeDays
                 + ", ghostReadMode=" + AuraConfig.ghostReadMode
                 + ", hideTypingStatus=" + AuraConfig.hideTypingStatus
                 + ", anonymousStories=" + AuraConfig.anonymousStories
                 + ", keepDeletedMessages=" + AuraConfig.keepDeletedMessages
                 + ", keepEditHistory=" + AuraConfig.keepEditHistory
+                + ", forwardNoQuote=" + AuraConfig.forwardNoQuote
                 + ", blockSponsoredAds=" + AuraConfig.blockSponsoredAds
+                + ", hidePremiumUpsells=" + AuraConfig.hidePremiumUpsells
+                + ", downloadSpeedBoost=" + AuraConfig.downloadSpeedBoost
+                + ", freeTranslation=" + AuraConfig.freeTranslation
+                + ", forceLightTheme=" + AuraConfig.forceLightTheme
+                + ", confirmBeforeCalls=" + AuraConfig.confirmBeforeCalls
+                + ", hidePhoneNumber=" + AuraConfig.hidePhoneNumber
+                + ", showIdAndDc=" + AuraConfig.showIdAndDc
+                + ", hideStoriesBar=" + AuraConfig.hideStoriesBar
+                + ", disableAttachCamera=" + AuraConfig.disableAttachCamera
+                + ", disableNextChannelSwipe=" + AuraConfig.disableNextChannelSwipe
+                + ", exactTimestampsSeconds=" + AuraConfig.exactTimestampsSeconds
+                + ", disableTrendingStickers=" + AuraConfig.disableTrendingStickers
+                + ", skipUndoDelay=" + AuraConfig.skipUndoDelay
+                + ", disableAutoPlayMedia=" + AuraConfig.disableAutoPlayMedia
+                + ", disableHeavyAnimations=" + AuraConfig.disableHeavyAnimations
+                + ", silenceNonContacts=" + AuraConfig.silenceNonContacts
+                + ", hideJoinLeaveMessages=" + AuraConfig.hideJoinLeaveMessages
+                + ", hideBlockedMessages=" + AuraConfig.hideBlockedMessages
+                + ", openArchiveOnPulldown=" + AuraConfig.openArchiveOnPulldown
                 + ", allowSaveRestrictedMedia=" + AuraConfig.allowSaveRestrictedMedia
                 + ", unlockLocalStt=" + AuraConfig.unlockLocalStt
                 + ", showAiBottomTab=" + AuraConfig.showAiBottomTab
                 + ", miniAppBackgroundKeepAlive=" + AuraConfig.miniAppBackgroundKeepAlive
                 + ", miniAppMuteAudio=" + AuraConfig.miniAppMuteAudio
+                + ", miniAppPlatformMode=" + AuraConfig.miniAppPlatformMode
+                + ", skipMiniAppCloseConfirm=" + AuraConfig.skipMiniAppCloseConfirm
+                + ", autoCleanWebView=" + AuraConfig.autoCleanWebView
                 + ", disableAutoContactSync=" + AuraConfig.disableAutoContactSync
                 + ", trimSleepingDb=" + AuraConfig.trimSleepingDb
-                + ", globalCacheLimitMb=" + AuraConfig.globalCacheLimitMb;
+                + ", translatorProvider=" + AuraConfig.translatorProvider
+                + ", translatorTargetLang=" + AuraConfig.translatorTargetLang
+                + ", translatorAutoTranslate=" + AuraConfig.translatorAutoTranslate
+                + ", preferIpv6=" + AuraConfig.preferIpv6
+                + ", aiMode=" + MODE_NAMES[getMode(ctx)]
+                + ", aiFullAccess=" + isFullAccess(ctx)
+                + ", aiProtectSecrets=" + isProtectSecrets(ctx)
+                + ", aiAutoCompact=" + isAutoCompact(ctx)
+                + ", aiMaxSteps=" + getMaxSteps(ctx);
+    }
+
+    private static int parseIntSafe(Object val, int fallback) {
+        if (val instanceof Number) return ((Number) val).intValue();
+        try { return Integer.parseInt(String.valueOf(val).trim()); } catch (Throwable e) { return fallback; }
     }
 
     private static String toolSetSetting(Context ctx, String key, Object val) {
-        if (TextUtils.isEmpty(key) || val == null) return "Provide key and value.";
-        boolean b = Boolean.parseBoolean(String.valueOf(val));
+        AuraConfig.ensureLoaded();
+        if (TextUtils.isEmpty(key) || val == null) return "ERROR: Provide key and value.";
+        String s = String.valueOf(val).trim();
+        boolean b = Boolean.parseBoolean(s) || "1".equals(s) || "on".equalsIgnoreCase(s);
         switch (key) {
             case "ghostReadMode": AuraConfig.setBoolean(AuraConfig.KEY_GHOST_READ_MODE, b); return "ghostReadMode set to " + b;
             case "hideTypingStatus": AuraConfig.setBoolean(AuraConfig.KEY_HIDE_TYPING_STATUS, b); return "hideTypingStatus set to " + b;
             case "anonymousStories": AuraConfig.setBoolean(AuraConfig.KEY_ANONYMOUS_STORIES, b); return "anonymousStories set to " + b;
             case "keepDeletedMessages": AuraConfig.setBoolean(AuraConfig.KEY_KEEP_DELETED_MESSAGES, b); return "keepDeletedMessages set to " + b;
             case "keepEditHistory": AuraConfig.setBoolean(AuraConfig.KEY_KEEP_EDIT_HISTORY, b); return "keepEditHistory set to " + b;
+            case "forwardNoQuote": AuraConfig.setBoolean(AuraConfig.KEY_FORWARD_NO_QUOTE, b); return "forwardNoQuote set to " + b;
+            case "blockSponsoredAds": AuraConfig.setBoolean(AuraConfig.KEY_BLOCK_SPONSORED_ADS, b); return "blockSponsoredAds set to " + b;
+            case "hidePremiumUpsells": AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PREMIUM_UPSELLS, b); return "hidePremiumUpsells set to " + b;
+            case "downloadSpeedBoost": AuraConfig.setBoolean(AuraConfig.KEY_DOWNLOAD_SPEED_BOOST, b); return "downloadSpeedBoost set to " + b;
+            case "freeTranslation": AuraConfig.setBoolean(AuraConfig.KEY_FREE_TRANSLATION, b); return "freeTranslation set to " + b;
+            case "forceLightTheme": AuraConfig.setBoolean(AuraConfig.KEY_FORCE_LIGHT_THEME, b); return "forceLightTheme set to " + b;
+            case "confirmBeforeCalls": AuraConfig.setBoolean(AuraConfig.KEY_CONFIRM_BEFORE_CALLS, b); return "confirmBeforeCalls set to " + b;
+            case "hidePhoneNumber": AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PHONE_NUMBER, b); return "hidePhoneNumber set to " + b;
+            case "showIdAndDc": AuraConfig.setBoolean(AuraConfig.KEY_SHOW_ID_AND_DC, b); return "showIdAndDc set to " + b;
+            case "hideStoriesBar": AuraConfig.setBoolean(AuraConfig.KEY_HIDE_STORIES_BAR, b); return "hideStoriesBar set to " + b;
+            case "disableAttachCamera": AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_ATTACH_CAMERA, b); return "disableAttachCamera set to " + b;
+            case "disableNextChannelSwipe": AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_NEXT_CHANNEL, b); return "disableNextChannelSwipe set to " + b;
+            case "exactTimestampsSeconds": AuraConfig.setBoolean(AuraConfig.KEY_EXACT_TIMESTAMPS, b); return "exactTimestampsSeconds set to " + b;
+            case "disableTrendingStickers": AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_TRENDING_STICKERS, b); return "disableTrendingStickers set to " + b;
+            case "skipUndoDelay": AuraConfig.setBoolean(AuraConfig.KEY_SKIP_UNDO_DELAY, b); return "skipUndoDelay set to " + b;
             case "allowSaveRestrictedMedia": AuraConfig.setBoolean(AuraConfig.KEY_ALLOW_SAVE_RESTRICTED, b); return "allowSaveRestrictedMedia set to " + b;
             case "unlockLocalStt": AuraConfig.setBoolean(AuraConfig.KEY_UNLOCK_LOCAL_STT, b); return "unlockLocalStt set to " + b;
             case "disableAutoPlayMedia": AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTOPLAY_MEDIA, b); return "disableAutoPlayMedia set to " + b;
+            case "disableHeavyAnimations": AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_HEAVY_ANIMATIONS, b); return "disableHeavyAnimations set to " + b;
             case "silenceNonContacts": AuraConfig.setBoolean(AuraConfig.KEY_SILENCE_NON_CONTACTS, b); return "silenceNonContacts set to " + b;
+            case "hideJoinLeaveMessages": AuraConfig.setBoolean(AuraConfig.KEY_HIDE_JOIN_LEAVE, b); return "hideJoinLeaveMessages set to " + b;
+            case "hideBlockedMessages": AuraConfig.setBoolean(AuraConfig.KEY_HIDE_BLOCKED_MSGS, b); return "hideBlockedMessages set to " + b;
+            case "openArchiveOnPulldown": AuraConfig.setBoolean(AuraConfig.KEY_OPEN_ARCHIVE_PULLDOWN, b); return "openArchiveOnPulldown set to " + b;
+            case "showAiBottomTab": AuraConfig.setBoolean(AuraConfig.KEY_SHOW_AI_BOTTOM_TAB, b); return "showAiBottomTab set to " + b;
+            case "lowRamMode": AuraConfig.setBoolean(AuraConfig.KEY_LOW_RAM_MODE, b); return "lowRamMode set to " + b;
+            case "autoCleanOnSwitch": AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_ON_SWITCH, b); return "autoCleanOnSwitch set to " + b;
+            case "autoCleanWebView": AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_WEBVIEW, b); return "autoCleanWebView set to " + b;
+            case "skipMiniAppCloseConfirm": AuraConfig.setBoolean(AuraConfig.KEY_SKIP_MINIAPP_CLOSE_CONFIRM, b); return "skipMiniAppCloseConfirm set to " + b;
             case "miniAppBackgroundKeepAlive":
                 AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, b);
                 AuraBackgroundService.syncServiceState(ctx);
@@ -1807,7 +3136,75 @@ public final class AuraAiAgent {
             case "trimSleepingDb":
                 AuraConfig.setBoolean(AuraConfig.KEY_TRIM_SLEEPING_DB, b);
                 return "trimSleepingDb set to " + b;
-            default: return "Unknown or protected setting key: " + key;
+            case "translatorAutoTranslate":
+                AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_AUTO, b);
+                return "translatorAutoTranslate set to " + b;
+            case "preferIpv6":
+                AuraConfig.setBoolean(AuraConfig.KEY_PREFER_IPV6, b);
+                return "preferIpv6 set to " + b;
+            case "maxActiveSlots": {
+                int v = parseIntSafe(val, AuraConfig.maxActiveSlots);
+                AuraConfig.setInt(AuraConfig.KEY_MAX_ACTIVE_SLOTS, v);
+                return "maxActiveSlots set to " + AuraConfig.maxActiveSlots;
+            }
+            case "perAccountCacheLimitMb":
+            case "perAccountCacheMb": {
+                int v = Math.max(20, parseIntSafe(val, AuraConfig.perAccountCacheLimitMb));
+                AuraConfig.setInt(AuraConfig.KEY_PER_ACCOUNT_CACHE_MB, v);
+                return "perAccountCacheLimitMb set to " + AuraConfig.perAccountCacheLimitMb;
+            }
+            case "globalCacheLimitMb":
+            case "globalCacheMb": {
+                int v = Math.max(50, parseIntSafe(val, AuraConfig.globalCacheLimitMb));
+                AuraConfig.setInt(AuraConfig.KEY_GLOBAL_CACHE_MB, v);
+                return "globalCacheLimitMb set to " + AuraConfig.globalCacheLimitMb;
+            }
+            case "autoCleanMaxAgeDays": {
+                int v = Math.max(1, parseIntSafe(val, AuraConfig.autoCleanMaxAgeDays));
+                AuraConfig.setInt(AuraConfig.KEY_AUTO_CLEAN_MAX_AGE_DAYS, v);
+                return "autoCleanMaxAgeDays set to " + AuraConfig.autoCleanMaxAgeDays;
+            }
+            case "miniAppPlatformMode": {
+                int v = parseIntSafe(val, AuraConfig.miniAppPlatformMode);
+                AuraConfig.setInt(AuraConfig.KEY_MINIAPP_PLATFORM_MODE, v);
+                return "miniAppPlatformMode set to " + AuraConfig.miniAppPlatformMode;
+            }
+            case "translatorProvider": {
+                int v = parseIntSafe(val, AuraConfig.translatorProvider);
+                AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_PROVIDER, v);
+                return "translatorProvider set to " + AuraConfig.translatorProvider;
+            }
+            case "chatIdDisplayMode": {
+                int v = parseIntSafe(val, AuraConfig.chatIdDisplayMode);
+                AuraConfig.setInt(AuraConfig.KEY_CHAT_ID_MODE, v);
+                return "chatIdDisplayMode set to " + AuraConfig.chatIdDisplayMode;
+            }
+            case "translatorTargetLang":
+                AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_TARGET_LANG, s);
+                return "translatorTargetLang set to " + s;
+            case "chatSpamKeywords":
+                AuraConfig.setString(AuraConfig.KEY_CHAT_SPAM_KEYWORDS, s);
+                return "chatSpamKeywords updated.";
+            case "aiMode": {
+                int m = parseIntSafe(val, -1);
+                if (m < 0) {
+                    for (int i = 0; i < MODE_NAMES.length; i++) {
+                        if (MODE_NAMES[i].equalsIgnoreCase(s)) { m = i; break; }
+                    }
+                }
+                if (m < 0 || m >= MODE_NAMES.length) return "ERROR: Invalid aiMode (use Auto, Plan, Build, Chat, Telegram, Research or 0..5).";
+                setMode(ctx, m);
+                return "aiMode set to " + MODE_NAMES[getMode(ctx)];
+            }
+            case "aiFullAccess": setFullAccess(ctx, b); return "aiFullAccess set to " + b;
+            case "aiProtectSecrets": setProtectSecrets(ctx, b); return "aiProtectSecrets set to " + b;
+            case "aiAutoCompact": setAutoCompact(ctx, b); return "aiAutoCompact set to " + b;
+            case "aiMaxSteps": {
+                int v = parseIntSafe(val, getMaxSteps(ctx));
+                setMaxSteps(ctx, v);
+                return "aiMaxSteps set to " + getMaxSteps(ctx);
+            }
+            default: return "ERROR: Unknown setting key: " + key;
         }
     }
 
@@ -1945,7 +3342,7 @@ public final class AuraAiAgent {
     }
 
     // ---- Instant Offline Slash Commands ----
-    private static String handleSlashCommand(Context ctx, int account, String sessionId, String cmd) {
+    private static String handleSlashCommand(Context ctx, int account, String sessionId, String cmd, AtomicBoolean cancelled) {
         String lower = cmd.toLowerCase(Locale.US);
         if (lower.equals("/help")) {
             return "Aura AI Commands (work offline too):\n"
@@ -1958,6 +3355,11 @@ public final class AuraAiAgent {
                     + "/forget <word> — forget memory item\n"
                     + "/skills — list installed skills\n"
                     + "/projects — list Mini App / Web projects\n"
+                    + "/loops — list scheduled /loop automations & recent logs\n"
+                    + "/loop add <mins> <name> | <prompt> — schedule headless AI task (min 5m)\n"
+                    + "/loop run <id_or_name> — execute a loop immediately\n"
+                    + "/loop del <id_or_name> — delete a loop\n"
+                    + "/loop logs — view loop execution logs\n"
                     + "/imagine <prompt> — generate free AI image (Flux)\n"
                     + "/compact — smart-compress AI context (saves ~75% tokens)\n"
                     + "/context — show live token usage & budget\n"
@@ -1968,6 +3370,77 @@ public final class AuraAiAgent {
                     + "/undo — undo last AI file edit\n"
                     + "/clear — clear current chat\n"
                     + "Tip: Type @projects/general/index.html to inject any workspace file!";
+        }
+        if (lower.equals("/loops") || lower.equals("/loop")) {
+            List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
+            StringBuilder sb = new StringBuilder();
+            if (loops.isEmpty()) {
+                sb.append("No scheduled /loop automations yet.\n");
+            } else {
+                sb.append("Scheduled Automations (").append(loops.size()).append("):\n");
+                for (AuraAiWorkspace.LoopTask t : loops) {
+                    sb.append("- [").append(t.id).append("] every ").append(t.intervalMinutes).append("m")
+                            .append(t.enabled ? " · ON" : " · OFF")
+                            .append(" · runs=").append(t.runCount)
+                            .append(!TextUtils.isEmpty(t.lastRunStatus) ? (" (" + t.lastRunStatus + ")") : "")
+                            .append(": ").append(t.prompt).append("\n");
+                }
+            }
+            sb.append("\nUsage:\n/loop add <mins> <prompt>\n/loop run <id_or_prefix>\n/loop del <id>\n/loop logs\n");
+            String logs = AuraAiWorkspace.readLoopLogs(ctx, 10);
+            if (!TextUtils.isEmpty(logs) && !logs.startsWith("No ")) {
+                sb.append("\nRecent Logs:\n").append(logs);
+            }
+            return sb.toString().trim();
+        }
+        if (lower.startsWith("/loop ")) {
+            String rest = cmd.substring(6).trim();
+            String restLower = rest.toLowerCase(Locale.US);
+            if (restLower.equals("logs")) {
+                return AuraAiWorkspace.readLoopLogs(ctx, 25);
+            }
+            if (restLower.startsWith("add ")) {
+                String spec = rest.substring(4).trim();
+                String[] parts = spec.split("\\s+", 2);
+                int mins = 60;
+                String promptPart = spec;
+                if (parts.length == 2 && parts[0].matches("\\d+")) {
+                    mins = Math.max(5, Integer.parseInt(parts[0]));
+                    promptPart = parts[1].trim();
+                }
+                int bar = promptPart.indexOf('|');
+                if (bar > 0 && bar + 1 < promptPart.length()) {
+                    promptPart = promptPart.substring(bar + 1).trim();
+                }
+                if (TextUtils.isEmpty(promptPart)) return "Usage: /loop add <mins> <name> | <prompt>";
+                List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
+                AuraAiWorkspace.LoopTask t = new AuraAiWorkspace.LoopTask();
+                t.id = "loop_" + System.currentTimeMillis();
+                t.prompt = promptPart;
+                t.intervalMinutes = mins;
+                t.workspace = AuraAiWorkspace.getActiveWorkspace(ctx);
+                loops.add(t);
+                AuraAiWorkspace.saveLoops(ctx, loops);
+                return "Scheduled " + t.id + " every " + t.intervalMinutes + " min (" + t.workspace + "): " + t.prompt;
+            }
+            if (restLower.startsWith("run ")) {
+                return runSpecificLoopSync(ctx, rest.substring(4).trim());
+            }
+            if (restLower.startsWith("del ") || restLower.startsWith("rm ") || restLower.startsWith("delete ")) {
+                String target = rest.substring(rest.indexOf(' ') + 1).trim();
+                List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
+                int removed = 0;
+                for (int i = loops.size() - 1; i >= 0; i--) {
+                    AuraAiWorkspace.LoopTask lt = loops.get(i);
+                    if (target.equalsIgnoreCase(lt.id) || (lt.prompt != null && lt.prompt.toLowerCase(Locale.US).startsWith(target.toLowerCase(Locale.US)))) {
+                        loops.remove(i);
+                        removed++;
+                    }
+                }
+                AuraAiWorkspace.saveLoops(ctx, loops);
+                return removed > 0 ? ("Deleted " + removed + " automation(s) matching '" + target + "'.") : ("Loop not found: " + target);
+            }
+            return "Usage: /loop [add <mins> <prompt> | run <id> | del <id> | logs]";
         }
         if (lower.equals("/context") || lower.equals("/cost")) return buildContextReport(ctx, sessionId);
         if (lower.equals("/fork")) {
@@ -2015,7 +3488,7 @@ public final class AuraAiAgent {
             return sb.toString().trim();
         }
         if (lower.startsWith("/shell ")) {
-            return AuraAiWorkspace.execShell(ctx, cmd.substring(7).trim(), false);
+            return AuraAiWorkspace.execShell(ctx, cmd.substring(7).trim(), false, cancelled);
         }
         return null; // Not a local slash command -> pass to AI model
     }

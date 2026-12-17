@@ -330,9 +330,11 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 AuraAiWorkspace.LoopTask t = loops.get(i);
                 String state = t.enabled ? "[ON] " : "[OFF] ";
                 String prompt = t.prompt != null ? t.prompt.replace('\n', ' ').trim() : "";
-                if (prompt.length() > 48) prompt = prompt.substring(0, 48) + "...";
-                String last = t.lastRunMs > 0 ? (" · last " + AuraVaultMonitor.formatRelativeTime(t.lastRunMs)) : "";
-                rows[i] = state + "every " + t.intervalMinutes + "m · " + prompt + last;
+                if (prompt.length() > 42) prompt = prompt.substring(0, 42) + "...";
+                String stat = !TextUtils.isEmpty(t.lastRunStatus) ? (" · " + t.lastRunStatus) : "";
+                String runs = t.runCount > 0 ? (" (" + t.runCount + "x)") : "";
+                String last = t.lastRunMs > 0 ? (" · " + AuraVaultMonitor.formatRelativeTime(t.lastRunMs)) : "";
+                rows[i] = state + "every " + t.intervalMinutes + "m" + runs + stat + last + " · " + prompt;
             }
             b.setItems(rows, (d, which) -> showLoopItemActionsDialog(ctx, loops.get(which).id));
         }
@@ -358,6 +360,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         CharSequence[] opts = new CharSequence[]{
                 task.enabled ? "Pause (Turn OFF)" : "Resume (Turn ON)",
                 "Run Now",
+                "View Last Result",
                 "Delete Automation"
         };
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
@@ -370,21 +373,32 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 showLoopsManagerDialog(ctx);
             } else if (which == 1) {
-                Toast.makeText(ctx, "Running automation in background...", Toast.LENGTH_SHORT).show();
+                Toast.makeText(ctx, "Running automation " + task.id + "...", Toast.LENGTH_SHORT).show();
                 new Thread(() -> {
-                    task.lastRunMs = 0L; // ensure runDueLoopsSync executes this task if enabled
-                    if (!task.enabled) task.enabled = true;
-                    AuraAiWorkspace.saveLoops(ctx, loops);
-                    int ran = AuraAiAgent.runDueLoopsSync(ctx.getApplicationContext());
+                    String runRes = AuraAiAgent.runSpecificLoopSync(ctx.getApplicationContext(), task.id);
                     AndroidUtilities.runOnUIThread(() -> {
                         Context act = getParentActivity();
                         if (act != null) {
-                            Toast.makeText(act, ran > 0 ? "Automation completed & logged to MEMORY.md" : "Queued automation execution", Toast.LENGTH_LONG).show();
+                            AlertDialog.Builder rb = new AlertDialog.Builder(act);
+                            rb.setTitle("Automation Result · " + task.id);
+                            rb.setMessage(runRes);
+                            rb.setPositiveButton("OK", null);
+                            showDialog(rb.create());
                         }
                         if (listView != null && listView.adapter != null) listView.adapter.update(true);
                     });
                 }).start();
             } else if (which == 2) {
+                String msg = "Status: " + (TextUtils.isEmpty(task.lastRunStatus) ? "Not run yet" : task.lastRunStatus)
+                        + "\nRuns: " + task.runCount
+                        + (task.lastRunMs > 0 ? ("\nLast run: " + AuraVaultMonitor.formatRelativeTime(task.lastRunMs)) : "")
+                        + "\n\nLast Output:\n" + (TextUtils.isEmpty(task.lastRunOutput) ? "(none)" : task.lastRunOutput);
+                AlertDialog.Builder rb = new AlertDialog.Builder(ctx);
+                rb.setTitle("Last Run · " + task.id);
+                rb.setMessage(msg);
+                rb.setPositiveButton("Close", null);
+                showDialog(rb.create());
+            } else if (which == 3) {
                 loops.remove(idx);
                 AuraAiWorkspace.saveLoops(ctx, loops);
                 Toast.makeText(ctx, "Deleted automation", Toast.LENGTH_SHORT).show();
@@ -398,7 +412,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
 
     private void promptCreateLoopDialog(Context ctx) {
         EditText promptEt = AuraUiHelper.createStyledInput(ctx, "Task prompt (e.g. Summarize unread chats)", "", true);
-        EditText intervalEt = AuraUiHelper.createStyledInput(ctx, "Interval minutes (min 15)", "60", false);
+        EditText intervalEt = AuraUiHelper.createStyledInput(ctx, "Interval minutes (min 5)", "60", false);
         intervalEt.setInputType(InputType.TYPE_CLASS_NUMBER);
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
@@ -412,7 +426,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             }
             int mins = 60;
             try {
-                mins = Math.max(15, Integer.parseInt(intervalEt.getText().toString().trim()));
+                mins = Math.max(5, Integer.parseInt(intervalEt.getText().toString().trim()));
             } catch (Throwable ignore) {
             }
             List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);

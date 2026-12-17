@@ -28,6 +28,8 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.RandomAccessFile;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -353,7 +355,7 @@ public final class AuraVaultManager {
                         changed = true;
                     }
                     int liveUnread = getActiveSlotUnreadCount(slot);
-                    if (existing.lastUnreadCount != liveUnread || existing.lastUnreadMs <= 0) {
+                    if (liveUnread >= 0 && (existing.lastUnreadCount != liveUnread || existing.lastUnreadMs <= 0)) {
                         existing.lastUnreadCount = liveUnread;
                         existing.lastUnreadMs = now;
                         changed = true;
@@ -371,10 +373,14 @@ public final class AuraVaultManager {
         // Clear activeSlot for records whose slot is no longer activated
         for (AccountRecord rec : accounts) {
             if (rec.activeSlot >= 0 && !liveActiveSlots.contains(rec.activeSlot)) {
-                // Only mark sleeping if its profile directory exists on disk
                 File pFiles = new File(getProfileDir(ctx, rec.id), "files");
+                rec.activeSlot = -1;
                 if (pFiles.exists() && pFiles.list() != null && pFiles.list().length > 0) {
-                    rec.activeSlot = -1;
+                    changed = true;
+                } else {
+                    if ("OK".equals(rec.lastHealthNote)) {
+                        rec.lastHealthNote = "Logged out";
+                    }
                     changed = true;
                 }
             }
@@ -403,6 +409,22 @@ public final class AuraVaultManager {
         return null;
     }
 
+    public static void ensureUserConfigsLoaded() {
+        try {
+            Context app = ApplicationLoader.applicationContext;
+            if (app != null) AuraConfig.load(app);
+            int max = Math.max(1, Math.min(2, AuraConfig.maxActiveSlots));
+            for (int slot = 0; slot < max; slot++) {
+                try {
+                    UserConfig uc = UserConfig.getInstance(slot);
+                    if (uc != null) uc.loadConfig();
+                } catch (Throwable ignore) {
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
     public static AccountRecord findByUserIdOrSlot(List<AccountRecord> accounts, long uid, int slot) {
         AccountRecord byUid = findByUserId(accounts, uid);
         if (byUid != null) {
@@ -410,7 +432,7 @@ public final class AuraVaultManager {
         }
         if (slot >= 0) {
             for (AccountRecord r : accounts) {
-                if (r.activeSlot == slot) {
+                if (r.activeSlot == slot && (r.userId == 0 || uid == 0 || r.userId == uid)) {
                     return r;
                 }
             }
@@ -510,12 +532,13 @@ public final class AuraVaultManager {
 
     public static int getActiveSlotUnreadCount(int slot) {
         try {
-            if (slot < 0 || slot >= UserConfig.MAX_ACCOUNT_COUNT) return 0;
+            if (slot < 0 || slot >= UserConfig.MAX_ACCOUNT_COUNT) return -1;
             UserConfig uc = UserConfig.getInstance(slot);
             if (uc == null || !uc.isClientActivated()) return 0;
             MessagesController mc = MessagesController.getInstance(slot);
-            if (mc == null) return 0;
+            if (mc == null) return -1;
             ArrayList<TLRPC.Dialog> dialogs = new ArrayList<>(mc.getDialogs(0));
+            if (dialogs.isEmpty()) return -1;
             int unreadDialogs = 0;
             for (TLRPC.Dialog d : dialogs) {
                 if (mc.getDialogUnreadCount(d) > 0 || d.unread_mark) {
@@ -524,7 +547,7 @@ public final class AuraVaultManager {
             }
             return unreadDialogs;
         } catch (Throwable ignore) {
-            return 0;
+            return -1;
         }
     }
 
@@ -985,12 +1008,13 @@ public final class AuraVaultManager {
                                     latch.countDown();
                                 }
                             });
-                            latch.await(350, TimeUnit.MILLISECONDS);
+                            latch.await(600, TimeUnit.MILLISECONDS);
                         }
                     }
                 } catch (Throwable ignore) {
                 }
             }
+            AuraRemoteControl.markResumeAfterSwapIfRunning(activity);
             Intent intent = new Intent(activity, AuraSwapActivity.class);
             intent.putExtra(AuraSwapActivity.EXTRA_MAIN_PID, Process.myPid());
             intent.putExtra(AuraSwapActivity.EXTRA_STATUS_TEXT, statusMessage);
@@ -1023,10 +1047,15 @@ public final class AuraVaultManager {
         if (!pendingFile.exists()) {
             return false;
         }
-        try {
+        File lockFile = new File(getVaultRoot(ctx), "swap.lock");
+        try (RandomAccessFile raf = new RandomAccessFile(lockFile, "rw");
+             FileLock lock = raf.getChannel().lock()) {
+            if (!pendingFile.exists()) {
+                return false;
+            }
             String raw = readTextFile(pendingFile);
-            pendingFile.delete();
             if (TextUtils.isEmpty(raw)) {
+                pendingFile.delete();
                 return false;
             }
             JSONObject req = new JSONObject(raw);
@@ -1035,6 +1064,29 @@ public final class AuraVaultManager {
 
             AuraConfig.load(ctx);
             List<AccountRecord> accounts = loadAccounts(ctx);
+
+            if (ACTION_ACTIVATE.equals(action)) {
+                String targetVaultId = req.optString("vaultId", "");
+                AccountRecord incoming = findById(accounts, targetVaultId);
+                if (incoming == null) {
+                    pendingFile.delete();
+                    return false;
+                }
+                if (incoming.activeSlot >= 0) {
+                    JSONObject fastBoot = new JSONObject();
+                    fastBoot.put("selectSlot", incoming.activeSlot);
+                    fastBoot.put("openLoginSlot", -1);
+                    fastBoot.put("openVaultKeepAlive", req.optBoolean("openVaultKeepAlive", false));
+                    writeBootState(ctx, fastBoot);
+                    try {
+                        ctx.getSharedPreferences("userconfing", Context.MODE_PRIVATE)
+                                .edit().putInt("selectedAccount", incoming.activeSlot).commit();
+                    } catch (Throwable ignore) {
+                    }
+                    pendingFile.delete();
+                    return true;
+                }
+            }
 
             // 1. Park whoever is currently occupying targetSlot into the Vault
             AccountRecord occupant = findByActiveSlot(accounts, targetSlot);
@@ -1074,7 +1126,9 @@ public final class AuraVaultManager {
             } else if (ACTION_ADD_NEW.equals(action)) {
                 clearLiveSlot(ctx, targetSlot);
                 savePendingNewAccountMeta(ctx, targetSlot, req.optString("label", ""), req.optString("group", DEFAULT_GROUP));
-                bootState.put("selectSlot", targetSlot);
+                int otherSlot = targetSlot == 0 ? 1 : 0;
+                boolean otherHasAccount = findByActiveSlot(accounts, otherSlot) != null || slotHasLiveData(ctx, otherSlot);
+                bootState.put("selectSlot", otherHasAccount ? otherSlot : targetSlot);
                 bootState.put("openLoginSlot", targetSlot);
             } else if (ACTION_SLEEP_SLOT.equals(action)) {
                 clearLiveSlot(ctx, targetSlot);
@@ -1095,6 +1149,7 @@ public final class AuraVaultManager {
             }
             // Isolate Mini App WebView session cookies/storage across accounts before Chromium starts
             AuraWebAppHelper.resetWebViewStorageOnSwap(ctx);
+            pendingFile.delete();
             return true;
         } catch (Throwable e) {
             FileLog.e(e);
@@ -1267,17 +1322,22 @@ public final class AuraVaultManager {
                 ed.remove("2dialogsLoadOffsetChatId" + suffix);
                 ed.remove("2dialogsLoadOffsetChannelId" + suffix);
                 ed.remove("2dialogsLoadOffsetAccess" + suffix);
+                ed.remove("2pinnedDialogsLoaded" + suffix);
             }
             ed.remove("filtersLoaded");
-            ed.remove("6migrateOffsetId");
-            ed.remove("hasValidDialogLoadIds");
-            ed.apply();
+            ed.remove("unreadDialogsLoaded");
+            ed.remove("draftsLoaded");
+            ed.putInt("6migrateOffsetId", -1);
+            ed.putBoolean("hasValidDialogLoadIds", true);
+            ed.commit();
 
             UserConfig uc = UserConfig.getInstance(slot);
             if (uc != null) {
                 uc.filtersLoaded = false;
+                uc.unreadDialogsLoaded = false;
+                uc.draftsLoaded = false;
                 uc.migrateOffsetId = -1;
-                uc.hasValidDialogLoadIds = false;
+                uc.hasValidDialogLoadIds = true;
             }
         } catch (Throwable ignore) {
         }

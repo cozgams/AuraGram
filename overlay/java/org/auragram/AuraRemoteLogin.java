@@ -36,14 +36,17 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class AuraRemoteLogin {
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static volatile int pending2faSlot = -1;
 
     private AuraRemoteLogin() {
     }
 
     public static String getLoginStatus(Context ctx) {
+        AuraConfig.ensureLoaded();
         StringBuilder sb = new StringBuilder();
-        sb.append("Max Active Slots: ").append(AuraConfig.maxActiveSlots).append("\n");
-        for (int slot = 0; slot < Math.min(2, UserConfig.MAX_ACCOUNT_COUNT); slot++) {
+        int maxSlots = Math.max(1, Math.min(2, AuraConfig.maxActiveSlots));
+        sb.append("Max Active Slots: ").append(maxSlots).append("\n");
+        for (int slot = 0; slot < Math.min(maxSlots, UserConfig.MAX_ACCOUNT_COUNT); slot++) {
             UserConfig uc = UserConfig.getInstance(slot);
             if (uc != null && uc.isClientActivated() && uc.getCurrentUser() != null) {
                 TLRPC.User u = uc.getCurrentUser();
@@ -86,15 +89,32 @@ public final class AuraRemoteLogin {
         boolean timedOut;
     }
 
-    private static RpcResult sendAuthRpc(int slot, TLObject req, int timeoutSec) {
+    private static RpcResult sendAuthRpc(int slot, TLObject req, int timeoutSec, int dcId) {
         RpcResult out = new RpcResult();
         CountDownLatch latch = new CountDownLatch(1);
         int flags = ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin;
-        ConnectionsManager.getInstance(slot).sendRequest(req, (response, error) -> {
-            out.response = response;
-            out.error = error;
-            latch.countDown();
-        }, flags);
+        if (dcId > 0) {
+            ConnectionsManager.getInstance(slot).sendRequest(
+                    req,
+                    (response, error) -> {
+                        out.response = response;
+                        out.error = error;
+                        latch.countDown();
+                    },
+                    null,
+                    null,
+                    flags,
+                    dcId,
+                    ConnectionsManager.ConnectionTypeGeneric,
+                    true
+            );
+        } else {
+            ConnectionsManager.getInstance(slot).sendRequest(req, (response, error) -> {
+                out.response = response;
+                out.error = error;
+                latch.countDown();
+            }, flags);
+        }
         try {
             if (!latch.await(timeoutSec, TimeUnit.SECONDS)) {
                 out.timedOut = true;
@@ -103,6 +123,24 @@ public final class AuraRemoteLogin {
             out.timedOut = true;
         }
         return out;
+    }
+
+    private static RpcResult sendAuthRpcWithMigrate(int slot, TLObject req, int timeoutSec) {
+        RpcResult res = sendAuthRpc(slot, req, timeoutSec, 0);
+        if (res.error != null && !TextUtils.isEmpty(res.error.text)
+                && (res.error.text.startsWith("PHONE_MIGRATE_")
+                || res.error.text.startsWith("NETWORK_MIGRATE_")
+                || res.error.text.startsWith("USER_MIGRATE_"))) {
+            try {
+                int dc = Integer.parseInt(res.error.text.replaceAll("[^0-9]", ""));
+                if (dc >= 1 && dc <= 5) {
+                    ConnectionsManager.getInstance(slot).setDefaultDatacenterId(dc);
+                    res = sendAuthRpc(slot, req, timeoutSec, dc);
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+        return res;
     }
 
     public static String sendLoginCode(Context ctx, String phoneRaw, int requestedSlot) {
@@ -123,25 +161,19 @@ public final class AuraRemoteLogin {
         req.api_hash = BuildVars.APP_HASH;
         req.settings = new TLRPC.TL_codeSettings();
 
-        RpcResult res = sendAuthRpc(slot, req, 15);
-        // Handle automatic Telegram DC migration (PHONE_MIGRATE_X / NETWORK_MIGRATE_X)
-        if (res.error != null && !TextUtils.isEmpty(res.error.text)
-                && (res.error.text.startsWith("PHONE_MIGRATE_") || res.error.text.startsWith("NETWORK_MIGRATE_"))) {
-            try {
-                int dc = Integer.parseInt(res.error.text.replaceAll("[^0-9]", ""));
-                if (dc >= 1 && dc <= 5) {
-                    ConnectionsManager.getInstance(slot).setDefaultDatacenterId(dc);
-                    res = sendAuthRpc(slot, req, 15);
-                }
-            } catch (Throwable ignore) {
-            }
-        }
+        RpcResult res = sendAuthRpcWithMigrate(slot, req, 15);
 
         if (res.timedOut) {
             return "ERROR: Timed out contacting Telegram servers (15s). Check phone internet connection.";
         }
         if (res.error != null) {
             return "TELEGRAM_ERROR (" + res.error.code + "): " + res.error.text;
+        }
+        if (res.response instanceof TLRPC.TL_auth_sentCodeSuccess) {
+            TLRPC.TL_auth_sentCodeSuccess scs = (TLRPC.TL_auth_sentCodeSuccess) res.response;
+            if (scs.authorization instanceof TLRPC.TL_auth_authorization) {
+                return finalizeAuthorization(ctx, slot, (TLRPC.TL_auth_authorization) scs.authorization);
+            }
         }
         if (res.response instanceof TLRPC.auth_SentCode) {
             TLRPC.auth_SentCode sc = (TLRPC.auth_SentCode) res.response;
@@ -158,11 +190,14 @@ public final class AuraRemoteLogin {
     }
 
     public static String verifyLoginCode(Context ctx, String phoneRaw, String phoneCodeHash, String code, int requestedSlot) {
+        AuraConfig.ensureLoaded();
         if (TextUtils.isEmpty(phoneRaw) || TextUtils.isEmpty(phoneCodeHash) || TextUtils.isEmpty(code)) {
             return "ERROR: phoneNumber, phoneCodeHash, and code are all required.";
         }
         int slot = resolveTargetSlot(requestedSlot, true);
-        if (slot < 0) slot = Math.max(0, Math.min(1, requestedSlot >= 0 ? requestedSlot : 0));
+        if (slot < 0) {
+            return "ERROR: Requested or all active slot(s) are already logged in. Call aura_vault_prepare_new_slot first so you don't overwrite an active account.";
+        }
 
         String phone = phoneRaw.trim().replaceAll("[^0-9+]", "");
         if (!phone.startsWith("+")) phone = "+" + phone;
@@ -173,23 +208,13 @@ public final class AuraRemoteLogin {
         req.phone_code_hash = phoneCodeHash.trim();
         req.phone_code = code.trim();
 
-        RpcResult res = sendAuthRpc(slot, req, 15);
-        if (res.error != null && !TextUtils.isEmpty(res.error.text)
-                && (res.error.text.startsWith("PHONE_MIGRATE_") || res.error.text.startsWith("NETWORK_MIGRATE_"))) {
-            try {
-                int dc = Integer.parseInt(res.error.text.replaceAll("[^0-9]", ""));
-                if (dc >= 1 && dc <= 5) {
-                    ConnectionsManager.getInstance(slot).setDefaultDatacenterId(dc);
-                    res = sendAuthRpc(slot, req, 15);
-                }
-            } catch (Throwable ignore) {
-            }
-        }
+        RpcResult res = sendAuthRpcWithMigrate(slot, req, 15);
         if (res.timedOut) {
             return "ERROR: Timed out verifying login code with Telegram (15s).";
         }
         if (res.error != null) {
             if ("SESSION_PASSWORD_NEEDED".equals(res.error.text)) {
+                pending2faSlot = slot;
                 String hint = fetch2faHint(slot);
                 return "2FA_PASSWORD_REQUIRED\n"
                         + "slot: " + slot + "\n"
@@ -199,6 +224,7 @@ public final class AuraRemoteLogin {
             return "TELEGRAM_ERROR (" + res.error.code + "): " + res.error.text;
         }
         if (res.response instanceof TLRPC.TL_auth_authorization) {
+            pending2faSlot = -1;
             return finalizeAuthorization(ctx, slot, (TLRPC.TL_auth_authorization) res.response);
         }
         if (res.response instanceof TLRPC.TL_auth_authorizationSignUpRequired) {
@@ -208,7 +234,7 @@ public final class AuraRemoteLogin {
     }
 
     private static String fetch2faHint(int slot) {
-        RpcResult pwRes = sendAuthRpc(slot, new TL_account.getPassword(), 10);
+        RpcResult pwRes = sendAuthRpcWithMigrate(slot, new TL_account.getPassword(), 10);
         if (pwRes.response instanceof TL_account.Password) {
             String h = ((TL_account.Password) pwRes.response).hint;
             return TextUtils.isEmpty(h) ? "(no hint set)" : h;
@@ -222,7 +248,7 @@ public final class AuraRemoteLogin {
             return null;
         }
         int safeSlot = Math.max(0, Math.min(1, slot >= 0 ? slot : 0));
-        RpcResult pwRes = sendAuthRpc(safeSlot, new TL_account.getPassword(), 15);
+        RpcResult pwRes = sendAuthRpcWithMigrate(safeSlot, new TL_account.getPassword(), 15);
         if (pwRes.timedOut) {
             if (errorOut != null) errorOut.set("ERROR: Timed out fetching 2FA SRP parameters.");
             return null;
@@ -253,7 +279,7 @@ public final class AuraRemoteLogin {
 
         TLRPC.TL_auth_checkPassword checkReq = new TLRPC.TL_auth_checkPassword();
         checkReq.password = srp;
-        RpcResult authRes = sendAuthRpc(safeSlot, checkReq, 15);
+        RpcResult authRes = sendAuthRpcWithMigrate(safeSlot, checkReq, 15);
         if (authRes.timedOut) {
             if (errorOut != null) errorOut.set("ERROR: Timed out verifying 2FA password.");
             return null;
@@ -272,10 +298,16 @@ public final class AuraRemoteLogin {
     }
 
     public static String submit2faPassword(Context ctx, String password, int requestedSlot) {
-        int slot = Math.max(0, Math.min(1, requestedSlot >= 0 ? requestedSlot : 0));
+        AuraConfig.ensureLoaded();
+        int candidate = requestedSlot >= 0 ? requestedSlot : (pending2faSlot >= 0 ? pending2faSlot : -1);
+        int slot = resolveTargetSlot(candidate, true);
+        if (slot < 0) {
+            return "ERROR: Target slot is already logged in or unavailable for 2FA.";
+        }
         AtomicReference<String> errRef = new AtomicReference<>("");
         TLRPC.TL_auth_authorization auth = check2faPasswordSync(slot, password, errRef);
         if (auth != null) {
+            pending2faSlot = -1;
             return finalizeAuthorization(ctx, slot, auth);
         }
         String err = errRef.get();
@@ -295,7 +327,7 @@ public final class AuraRemoteLogin {
                 UserConfig uc = UserConfig.getInstance(slot);
                 uc.clearConfig();
                 MessagesController.getInstance(slot).cleanup();
-                uc.syncContacts = false;
+                uc.syncContacts = !AuraConfig.disableAutoContactSync;
                 uc.setCurrentUser(user);
                 uc.saveConfig(true);
                 MessagesStorage.getInstance(slot).cleanup(true);
@@ -305,7 +337,7 @@ public final class AuraRemoteLogin {
                 MessagesController.getInstance(slot).putUser(user, false);
                 MessagesController.getInstance(slot).loadAppConfig();
                 UserConfig.selectedAccount = slot;
-                uc.saveConfig(false);
+                UserConfig.getInstance(0).saveConfig(false);
                 AuraVaultManager.syncActiveSlotsFromLive(ctx);
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.mainUserInfoChanged);
                 if (LaunchActivity.instance != null) {
@@ -339,7 +371,8 @@ public final class AuraRemoteLogin {
             return "ERROR: Open AuraGram in foreground once before parking an active slot to Vault.";
         }
         int targetSlot = (requestedSlot >= 0 && requestedSlot < 2) ? requestedSlot : AuraVaultManager.pickTargetSlot(ctx);
-        MAIN.postDelayed(() -> AuraVaultManager.requestAddNewAccount(LaunchActivity.instance, targetSlot, label, group), 450L);
-        return "Triggered atomic Vault park on slot " + targetSlot + ". Wait 3 seconds, then call tg_login_status to confirm the slot is empty and ready for tg_login_send_code.";
+        AuraRemoteControl.markResumeAfterSwapIfRunning(ctx);
+        MAIN.postDelayed(() -> AuraVaultManager.requestAddNewAccount(LaunchActivity.instance, targetSlot, label, group), 1200L);
+        return "Triggered atomic Vault park on slot " + targetSlot + ". Wait 4 seconds, then call tg_login_status to confirm the slot is empty and ready for tg_login_send_code.";
     }
 }

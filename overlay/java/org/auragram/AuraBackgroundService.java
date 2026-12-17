@@ -10,8 +10,11 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
+import android.webkit.WebView;
 
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.R;
@@ -42,6 +45,16 @@ public class AuraBackgroundService extends Service {
     private WifiManager.WifiLock wifiLock;
 
     private boolean foregroundStarted = false;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable wakeRefresher = new Runnable() {
+        @Override
+        public void run() {
+            if (serviceRunning) {
+                refreshWakeLock();
+                handler.postDelayed(this, 30L * 60L * 1000L);
+            }
+        }
+    };
 
     public static boolean isServiceRunning() {
         return serviceRunning;
@@ -77,6 +90,17 @@ public class AuraBackgroundService extends Service {
         syncServiceState(ctx);
     }
 
+    public static synchronized void syncOpenWebViewsKeepAlive(Context ctx) {
+        if (AuraConfig.miniAppBackgroundKeepAlive) {
+            for (WebView wv : AuraWebAppHelper.snapshotOpenWebViews()) {
+                if (wv != null) {
+                    MINI_APP_OWNERS.add(System.identityHashCode(wv));
+                }
+            }
+        }
+        syncServiceState(ctx);
+    }
+
     public static synchronized void syncServiceState(Context ctx) {
         Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
         if (app == null) return;
@@ -104,6 +128,7 @@ public class AuraBackgroundService extends Service {
         serviceRunning = true;
         ensureChannel();
         acquireLocks();
+        handler.postDelayed(wakeRefresher, 30L * 60L * 1000L);
     }
 
     private void promoteToForegroundSafe(Notification notif) {
@@ -118,8 +143,10 @@ public class AuraBackgroundService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP_ALL.equals(intent.getAction())) {
-            clearAllMiniApps(this);
-            remoteControlActive = false;
+            synchronized (AuraBackgroundService.class) {
+                MINI_APP_OWNERS.clear();
+                remoteControlActive = false;
+            }
             if (AuraRemoteControl.isRunning()) {
                 AuraRemoteControl.stop();
             }
@@ -181,6 +208,7 @@ public class AuraBackgroundService extends Service {
     public void onDestroy() {
         foregroundStarted = false;
         serviceRunning = false;
+        handler.removeCallbacks(wakeRefresher);
         releaseLocks();
         super.onDestroy();
     }

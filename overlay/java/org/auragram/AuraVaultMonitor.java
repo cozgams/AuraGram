@@ -262,7 +262,7 @@ public final class AuraVaultMonitor {
                     h.sessionValid = true;
                 }
                 int liveUnread = AuraVaultManager.getActiveSlotUnreadCount(rec.activeSlot);
-                h.unreadCount = liveUnread > 0 ? liveUnread : rec.lastUnreadCount;
+                h.unreadCount = liveUnread >= 0 ? liveUnread : rec.lastUnreadCount;
             } else {
                 summary.sleepingCount++;
                 h.unreadCount = rec.lastUnreadCount;
@@ -310,7 +310,8 @@ public final class AuraVaultMonitor {
 
             if (includeDiskSizes) {
                 h.cacheBytes = AuraCacheManager.getAccountCacheBytes(app, rec);
-                h.bloatedCache = h.cacheBytes > (80L * 1024L * 1024L) || h.dbBytes > (25L * 1024L * 1024L);
+                h.bloatedCache = h.cacheBytes > (80L * 1024L * 1024L)
+                        || (AuraConfig.trimSleepingDb && h.dbBytes > (25L * 1024L * 1024L));
                 if (h.bloatedCache) {
                     summary.bloatedCount++;
                 }
@@ -334,8 +335,12 @@ public final class AuraVaultMonitor {
             for (AuraVaultManager.AccountRecord rec : accounts) {
                 if (rec.activeSlot >= 0) continue;
                 AccountHealth h = s.byId.get(rec.id);
-                if (h != null && h.bloatedCache) {
-                    autoFreed += AuraCacheManager.cleanAccountCache(app, rec);
+                if (h != null && h.cacheBytes > (80L * 1024L * 1024L)) {
+                    File vCache = AuraCacheManager.getVaultCacheRoot(app, rec.id);
+                    long before = AuraCacheManager.getAccountCacheBytes(app, rec);
+                    AuraCacheManager.cleanHeavyMediaOnSwitch(vCache);
+                    long after = AuraCacheManager.getAccountCacheBytes(app, rec);
+                    if (before > after) autoFreed += (before - after);
                 }
             }
             if (AuraConfig.trimSleepingDb) {
@@ -363,7 +368,7 @@ public final class AuraVaultMonitor {
             maybePostGroupedAlertSync(app, s);
         }
         if (AuraFirebaseCloud.isAutoVaultBackupEnabled(app) && AuraFirebaseCloud.isSignedIn(app)
-                && (now - AuraFirebaseCloud.getLastSyncMs(app)) > 20L * 3600L * 1000L) {
+                && (now - AuraFirebaseCloud.getLastVaultBackupMs(app)) > 20L * 3600L * 1000L) {
             boolean unmetered = false;
             try {
                 ConnectivityManager cm = (ConnectivityManager) app.getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -503,6 +508,12 @@ public final class AuraVaultMonitor {
             JobScheduler js = (JobScheduler) app.getSystemService(Context.JOB_SCHEDULER_SERVICE);
             if (js == null) return;
             long intervalMs = Math.max(12, getScanIntervalHours(app)) * 3600L * 1000L;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                JobInfo existing = js.getPendingJob(JOB_ID);
+                if (existing != null && existing.getIntervalMillis() == intervalMs) {
+                    return;
+                }
+            }
             ComponentName cn = new ComponentName(app, AuraVaultMonitorJobService.class);
             JobInfo.Builder b = new JobInfo.Builder(JOB_ID, cn)
                     .setPeriodic(intervalMs);
@@ -549,7 +560,7 @@ public final class AuraVaultMonitor {
                     .putInt(KEY_KA_INDEX, 0)
                     .putBoolean(KEY_KA_AUTO_CYCLE, autoCycle)
                     .putInt(KEY_KA_DELAY_SEC, Math.max(8, Math.min(30, delaySec)))
-                    .apply();
+                    .commit();
             appendLog(ctx, "Started Keep-Alive Queue (" + arr.length() + " accounts, " + (autoCycle ? "Auto" : "Manual") + ")");
         } catch (Throwable ignore) {
         }
@@ -625,7 +636,7 @@ public final class AuraVaultMonitor {
                 stopKeepAliveQueue(ctx, "Completed Keep-Alive Queue (" + arr.length() + " accounts refreshed)");
                 return "";
             }
-            p.edit().putInt(KEY_KA_INDEX, nextIdx).apply();
+            p.edit().putInt(KEY_KA_INDEX, nextIdx).commit();
             return arr.optString(nextIdx, "");
         } catch (Throwable ignore) {
             stopKeepAliveQueue(ctx, "Keep-Alive Queue stopped");
@@ -641,7 +652,7 @@ public final class AuraVaultMonitor {
         SharedPreferences p = prefs(ctx);
         if (p == null) return;
         boolean was = p.getBoolean(KEY_KA_ACTIVE, false);
-        p.edit().putBoolean(KEY_KA_ACTIVE, false).putInt(KEY_KA_INDEX, 0).apply();
+        p.edit().putBoolean(KEY_KA_ACTIVE, false).putInt(KEY_KA_INDEX, 0).commit();
         if (was && !TextUtils.isEmpty(reason)) {
             appendLog(ctx, reason);
         }

@@ -74,6 +74,9 @@ public final class AuraCacheManager {
 
     public static File getIsolatedDirectory(Context ctx, int account, int type) {
         if (ctx == null) return null;
+        if (type == FileLoader.MEDIA_DIR_IMAGE_PUBLIC || type == FileLoader.MEDIA_DIR_VIDEO_PUBLIC) {
+            return null;
+        }
         int slot = account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT ? account : Math.max(0, UserConfig.selectedAccount);
         SparseArray<File> dirs = getIsolatedMediaDirs(ctx, slot);
         File dir = dirs.get(type);

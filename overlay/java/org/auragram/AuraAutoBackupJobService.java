@@ -6,6 +6,7 @@ import android.content.Context;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Scheduled 24h Unmetered Wi-Fi JobService that runs an encrypted Firebase Cloud
@@ -14,22 +15,31 @@ import java.util.concurrent.Executors;
 public class AuraAutoBackupJobService extends JobService {
 
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean cancelled = new AtomicBoolean(false);
 
     @Override
     public boolean onStartJob(JobParameters params) {
+        cancelled.set(false);
         final Context app = getApplicationContext();
         EXEC.execute(() -> {
+            boolean needsRetry = false;
             try {
-                AuraConfig.load(app);
-                if (AuraFirebaseCloud.isAutoVaultBackupEnabled(app) && AuraFirebaseCloud.isSignedIn(app)) {
-                    String msg = AuraFirebaseCloud.syncAllToCloudSync(app);
-                    AuraVaultMonitor.appendLog(app, "Auto-Backup: " + msg);
+                AuraVaultManager.ensureUserConfigsLoaded();
+                if (!cancelled.get()
+                        && AuraFirebaseCloud.isAutoVaultBackupEnabled(app)
+                        && AuraFirebaseCloud.isSignedIn(app)) {
+                    long sinceLast = System.currentTimeMillis() - AuraFirebaseCloud.getLastVaultBackupMs(app);
+                    if (sinceLast > 12L * 3600L * 1000L) {
+                        String msg = AuraFirebaseCloud.syncAllToCloudSync(app);
+                        AuraVaultMonitor.appendLog(app, "Auto-Backup: " + msg);
+                    }
                 }
             } catch (Throwable e) {
                 AuraVaultMonitor.appendLog(app, "Auto-Backup skipped: " + e.getMessage());
+                needsRetry = !cancelled.get();
             } finally {
                 try {
-                    jobFinished(params, false);
+                    jobFinished(params, needsRetry);
                 } catch (Throwable ignore) {
                 }
             }
@@ -39,6 +49,7 @@ public class AuraAutoBackupJobService extends JobService {
 
     @Override
     public boolean onStopJob(JobParameters params) {
+        cancelled.set(true);
         return true;
     }
 }

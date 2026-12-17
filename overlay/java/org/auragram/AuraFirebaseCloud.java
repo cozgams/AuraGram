@@ -12,6 +12,7 @@ import android.util.Base64;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.UserConfig;
 
@@ -32,9 +33,12 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipEntry;
@@ -65,9 +69,11 @@ public final class AuraFirebaseCloud {
     private static final String KEY_CLOUD_COUNT = "cloud_account_count";
     private static final String KEY_AUTO_VAULT_BACKUP = "auto_vault_backup";
     private static final String KEY_AUTO_BACKUP_CHARGING = "auto_backup_charging_only";
+    private static final String KEY_LAST_VAULT_BACKUP_MS = "last_vault_backup_ms";
     public static final int JOB_ID_AUTO_BACKUP = 9429;
 
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
+    private static final AtomicBoolean FULL_SYNC_IN_PROGRESS = new AtomicBoolean(false);
     private static Runnable pendingAutoSyncRunnable;
 
     public interface CloudCallback {
@@ -78,7 +84,13 @@ public final class AuraFirebaseCloud {
     }
 
     private static SharedPreferences prefs(Context ctx) {
-        return ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        return app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    private static String capStr(String s, int maxLen) {
+        if (s == null) return "";
+        return s.length() <= maxLen ? s : s.substring(0, maxLen);
     }
 
     public static String getFirebaseApiKey(Context ctx) {
@@ -118,6 +130,10 @@ public final class AuraFirebaseCloud {
 
     public static long getLastSyncMs(Context ctx) {
         return prefs(ctx).getLong(KEY_LAST_SYNC_MS, 0L);
+    }
+
+    public static long getLastVaultBackupMs(Context ctx) {
+        return prefs(ctx).getLong(KEY_LAST_VAULT_BACKUP_MS, getLastSyncMs(ctx));
     }
 
     public static int getLastCloudAccountCount(Context ctx) {
@@ -169,6 +185,12 @@ public final class AuraFirebaseCloud {
             ComponentName cn = new ComponentName(app, AuraAutoBackupJobService.class);
             long intervalMs = 24L * 3600L * 1000L;
             boolean chargingOnly = isAutoBackupChargingOnly(app);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                JobInfo existing = js.getPendingJob(JOB_ID_AUTO_BACKUP);
+                if (existing != null && existing.isRequireCharging() == chargingOnly) {
+                    return;
+                }
+            }
             JobInfo.Builder b = new JobInfo.Builder(JOB_ID_AUTO_BACKUP, cn)
                     .setPeriodic(intervalMs)
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
@@ -220,6 +242,7 @@ public final class AuraFirebaseCloud {
                 .remove(KEY_REFRESH_TOKEN)
                 .remove(KEY_TOKEN_EXPIRY)
                 .remove(KEY_LAST_SYNC_MS)
+                .remove(KEY_LAST_VAULT_BACKUP_MS)
                 .remove(KEY_CLOUD_COUNT)
                 .apply();
         scheduleAutoBackupJob(ctx);
@@ -345,7 +368,7 @@ public final class AuraFirebaseCloud {
         scheduleAutoBackupJob(app);
     }
 
-    private static String ensureFreshIdToken(Context app) throws Exception {
+    private static synchronized String ensureFreshIdToken(Context app) throws Exception {
         SharedPreferences p = prefs(app);
         String idToken = p.getString(KEY_ID_TOKEN, "");
         long expiry = p.getLong(KEY_TOKEN_EXPIRY, 0L);
@@ -376,16 +399,23 @@ public final class AuraFirebaseCloud {
         } finally {
             conn.disconnect();
         }
+        if (code >= 500) {
+            throw new IllegalStateException("Temporary Firebase auth server error (HTTP " + code + ").");
+        }
         if (code < 200 || code >= 300) {
             throw new IllegalStateException("Session expired. Please sign in again.");
         }
         JSONObject o = new JSONObject(resp);
         String newToken = o.getString("id_token");
-        long expiresIn = Long.parseLong(o.optString("expires_in", "3600"));
+        long expiresIn = 3600L;
+        try {
+            expiresIn = Long.parseLong(o.optString("expires_in", "3600"));
+        } catch (Throwable ignore) {
+        }
         p.edit()
                 .putString(KEY_ID_TOKEN, newToken)
                 .putString(KEY_REFRESH_TOKEN, o.optString("refresh_token", refresh))
-                .putLong(KEY_TOKEN_EXPIRY, System.currentTimeMillis() + (expiresIn - 120L) * 1000L)
+                .putLong(KEY_TOKEN_EXPIRY, System.currentTimeMillis() + Math.max(60L, expiresIn - 120L) * 1000L)
                 .apply();
         return newToken;
     }
@@ -408,66 +438,92 @@ public final class AuraFirebaseCloud {
     }
 
     public static String syncAllToCloudSync(Context ctx) throws Exception {
-        Context app = ctx.getApplicationContext();
+        Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
         if (!isSignedIn(app)) {
             throw new Exception("Sign in to AuraGram Cloud first.");
         }
-        String token = ensureFreshIdToken(app);
-        String uid = getSignedInUid(app);
-        String projectId = getFirebaseProjectId(app);
-
-        AuraVaultManager.syncActiveSlotsFromLive(app);
-        List<AuraVaultManager.AccountRecord> accounts = AuraVaultManager.loadAccounts(app);
-        int synced = 0;
-
-        for (AuraVaultManager.AccountRecord rec : accounts) {
-            byte[] rawZip = packCompactSessionBytes(app, rec);
-            if (rawZip == null || rawZip.length == 0) continue;
-            EncryptedBlob enc = encryptAesGcm(rawZip, uid);
-            if (enc.cipherB64.length() > 750000) continue; // Respect 1 MB Firestore doc limit
-
-            JSONObject fields = new JSONObject();
-            fields.put("id", fsString(rec.id));
-            fields.put("label", fsString(rec.label != null ? rec.label : ""));
-            fields.put("group", fsString(!TextUtils.isEmpty(rec.group) ? rec.group : AuraVaultManager.DEFAULT_GROUP));
-            fields.put("displayName", fsString(rec.displayName != null ? rec.displayName : ""));
-            fields.put("username", fsString(rec.username != null ? rec.username : ""));
-            fields.put("phone", fsString(rec.phone != null ? rec.phone : ""));
-            fields.put("userId", fsInt(rec.userId));
-            fields.put("pinned", fsBool(rec.pinned));
-            fields.put("colorIndex", fsInt(rec.colorIndex));
-            fields.put("encryptedSession", fsString(enc.cipherB64));
-            fields.put("salt", fsString(enc.saltB64));
-            fields.put("iv", fsString(enc.ivB64));
-            fields.put("updatedAt", fsInt(System.currentTimeMillis()));
-            fields.put("version", fsInt(1));
-
-            JSONObject doc = new JSONObject();
-            doc.put("fields", fields);
-
-            String url = "https://firestore.googleapis.com/v1/projects/" + projectId
-                    + "/databases/(default)/documents/users/" + uid + "/vault_accounts/" + URLEncoder.encode(rec.id, "UTF-8");
-            HttpResult res = httpJson("PATCH", url, token, doc.toString());
-            if (res.code >= 200 && res.code < 300) {
-                rec.cloudSyncedMs = System.currentTimeMillis();
-                synced++;
-            }
+        if (!FULL_SYNC_IN_PROGRESS.compareAndSet(false, true)) {
+            throw new Exception("Cloud sync already in progress.");
         }
-        if (synced > 0) {
-            AuraVaultManager.saveAccounts(app, accounts);
-        }
-
-        // Also sync AuraGram Settings JSON + Encrypted AI Backup (keys, MCP, skills, memory)
-        syncSettingsInternal(app, token, uid, projectId);
         try {
-            syncAiBackupInternal(app, token, uid, projectId);
-        } catch (Throwable ignore) {
+            String token = ensureFreshIdToken(app);
+            String uid = getSignedInUid(app);
+            String projectId = getFirebaseProjectId(app);
+
+            AuraVaultManager.syncActiveSlotsFromLive(app);
+            List<AuraVaultManager.AccountRecord> accounts = AuraVaultManager.loadAccounts(app);
+            int synced = 0;
+            int failed = 0;
+            Set<String> syncedIds = new HashSet<>();
+            long nowMs = System.currentTimeMillis();
+
+            for (AuraVaultManager.AccountRecord rec : accounts) {
+                byte[] rawZip = packCompactSessionBytes(app, rec);
+                if (rawZip == null || rawZip.length == 0) continue;
+                EncryptedBlob enc = encryptAesGcm(rawZip, uid);
+                if (enc.cipherB64.length() > 750000) {
+                    failed++;
+                    continue; // Respect 1 MB Firestore doc limit
+                }
+
+                JSONObject fields = new JSONObject();
+                fields.put("id", fsString(capStr(rec.id, 64)));
+                fields.put("label", fsString(capStr(rec.label != null ? rec.label : "", 128)));
+                fields.put("group", fsString(capStr(!TextUtils.isEmpty(rec.group) ? rec.group : AuraVaultManager.DEFAULT_GROUP, 64)));
+                fields.put("displayName", fsString(capStr(rec.displayName != null ? rec.displayName : "", 128)));
+                fields.put("username", fsString(capStr(rec.username != null ? rec.username : "", 64)));
+                fields.put("phone", fsString(capStr(rec.phone != null ? rec.phone : "", 32)));
+                fields.put("userId", fsInt(rec.userId));
+                fields.put("pinned", fsBool(rec.pinned));
+                fields.put("colorIndex", fsInt(rec.colorIndex));
+                fields.put("encryptedSession", fsString(enc.cipherB64));
+                fields.put("salt", fsString(enc.saltB64));
+                fields.put("iv", fsString(enc.ivB64));
+                fields.put("updatedAt", fsInt(nowMs));
+                fields.put("version", fsInt(1));
+
+                JSONObject doc = new JSONObject();
+                doc.put("fields", fields);
+
+                String url = "https://firestore.googleapis.com/v1/projects/" + projectId
+                        + "/databases/(default)/documents/users/" + uid + "/vault_accounts/" + URLEncoder.encode(rec.id, "UTF-8");
+                HttpResult res = httpJson("PATCH", url, token, doc.toString());
+                if (res.code >= 200 && res.code < 300) {
+                    synced++;
+                    syncedIds.add(rec.id);
+                } else {
+                    failed++;
+                }
+            }
+            if (!syncedIds.isEmpty()) {
+                List<AuraVaultManager.AccountRecord> fresh = AuraVaultManager.loadAccounts(app);
+                for (AuraVaultManager.AccountRecord rec : fresh) {
+                    if (syncedIds.contains(rec.id)) {
+                        rec.cloudSyncedMs = nowMs;
+                    }
+                }
+                AuraVaultManager.saveAccounts(app, fresh);
+            }
+
+            syncSettingsInternal(app, token, uid, projectId);
+            String aiNote = "";
+            try {
+                syncAiBackupInternal(app, token, uid, projectId);
+            } catch (Throwable aiErr) {
+                aiNote = " (AI sync note: " + aiErr.getMessage() + ")";
+            }
+            SharedPreferences.Editor ed = prefs(app).edit()
+                    .putLong(KEY_LAST_SYNC_MS, nowMs)
+                    .putLong(KEY_LAST_VAULT_BACKUP_MS, nowMs);
+            if (!(synced == 0 && failed > 0)) {
+                ed.putInt(KEY_CLOUD_COUNT, synced);
+            }
+            ed.apply();
+            String extra = failed > 0 ? (" (" + failed + " failed/skipped)") : "";
+            return "Synced " + synced + " account(s)" + extra + ", settings & AI backup" + aiNote;
+        } finally {
+            FULL_SYNC_IN_PROGRESS.set(false);
         }
-        prefs(app).edit()
-                .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
-                .putInt(KEY_CLOUD_COUNT, synced)
-                .apply();
-        return "Synced " + synced + " account(s), settings & AI backup to Firebase Cloud";
     }
 
     /**
@@ -769,7 +825,7 @@ public final class AuraFirebaseCloud {
         if (bundle.has("remoteBridgeUrl")) {
             AuraAiWorkspace.setRemoteBridge(app, bundle.optString("remoteBridgeUrl", ""), bundle.optString("remoteBridgeToken", ""));
         }
-        if (bundle.has("remoteMcpToken")) {
+        if (bundle.has("remoteMcpToken") && !AuraRemoteControl.isRunning()) {
             AuraRemoteControl.setToken(app, bundle.optString("remoteMcpToken", ""));
         }
         if (bundle.has("remoteMcpCloudflareUrl")) {
@@ -798,7 +854,7 @@ public final class AuraFirebaseCloud {
         }
         JSONArray rtArr = bundle.optJSONArray("routineBots");
         if (rtArr != null) {
-            for (int i = rtArr.length() - 1; i >= 0; i--) {
+            for (int i = 0; i < rtArr.length(); i++) {
                 JSONObject r = rtArr.optJSONObject(i);
                 if (r != null) AuraWebAppHelper.addRoutineBot(app, r.optString("title", "Bot Routine"), r.optString("url", ""));
             }
@@ -869,11 +925,12 @@ public final class AuraFirebaseCloud {
         } else {
             int chunks = (enc.cipherB64.length() + chunkSize - 1) / chunkSize;
             manifest.put("chunks", chunks);
+            manifest.put("gen", now);
             for (int idx = 0; idx < chunks; idx++) {
                 int start = idx * chunkSize;
                 int end = Math.min(enc.cipherB64.length(), start + chunkSize);
                 String slice = enc.cipherB64.substring(start, end);
-                patchSettingsDoc(projectId, uid, token, "aura_workspace_c" + idx, slice, now, 2);
+                patchSettingsDoc(projectId, uid, token, "aura_workspace_g" + now + "_c" + idx, slice, now, 2);
             }
         }
         patchSettingsDoc(projectId, uid, token, "aura_workspace", manifest.toString(), now, 2);
@@ -910,9 +967,11 @@ public final class AuraFirebaseCloud {
         if (chunks == 1 && !TextUtils.isEmpty(manifest.optString("c", ""))) {
             cipherB64 = manifest.getString("c");
         } else {
+            long gen = manifest.optLong("gen", 0L);
             StringBuilder joined = new StringBuilder();
             for (int idx = 0; idx < chunks; idx++) {
-                String part = readSettingsDocPayload(projectId, uid, token, "aura_workspace_c" + idx);
+                String docKey = gen > 0 ? ("aura_workspace_g" + gen + "_c" + idx) : ("aura_workspace_c" + idx);
+                String part = readSettingsDocPayload(projectId, uid, token, docKey);
                 if (TextUtils.isEmpty(part)) {
                     throw new Exception("Missing workspace chunk " + idx);
                 }
@@ -1026,6 +1085,8 @@ public final class AuraFirebaseCloud {
         payload.put("disableHeavyAnimations", AuraConfig.disableHeavyAnimations);
         payload.put("chatSpamKeywords", AuraConfig.chatSpamKeywords != null ? AuraConfig.chatSpamKeywords : "");
         payload.put("disableAutoContactSync", AuraConfig.disableAutoContactSync);
+        payload.put("forceLightTheme", AuraConfig.forceLightTheme);
+        payload.put("freeTranslation", AuraConfig.freeTranslation);
 
         JSONObject fields = new JSONObject();
         fields.put("payload", fsString(payload.toString()));
@@ -1053,56 +1114,63 @@ public final class AuraFirebaseCloud {
                     String pStr = readFsString(fields, "payload");
                     if (!TextUtils.isEmpty(pStr)) {
                         JSONObject p = new JSONObject(pStr);
-                        AuraConfig.setInt(AuraConfig.KEY_MAX_ACTIVE_SLOTS, p.optInt("maxActiveSlots", 2));
-                        AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_ON_SWITCH, p.optBoolean("autoCleanOnSwitch", true));
-                        AuraConfig.setInt(AuraConfig.KEY_PER_ACCOUNT_CACHE_MB, p.optInt("perAccountCacheLimitMb", 100));
-                        AuraConfig.setInt(AuraConfig.KEY_GLOBAL_CACHE_MB, p.optInt("globalCacheLimitMb", 500));
-                        AuraConfig.setInt(AuraConfig.KEY_AUTO_CLEAN_MAX_AGE_DAYS, p.optInt("autoCleanMaxAgeDays", 3));
-                        AuraConfig.setBoolean(AuraConfig.KEY_LOW_RAM_MODE, p.optBoolean("lowRamMode", true));
-                        AuraConfig.setBoolean(AuraConfig.KEY_BLOCK_SPONSORED_ADS, p.optBoolean("blockSponsoredAds", true));
-                        AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PREMIUM_UPSELLS, p.optBoolean("hidePremiumUpsells", true));
-                        AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_PROVIDER, p.optInt("translatorProvider", 0));
-                        AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_WITH_ORIGINAL, p.optBoolean("translatorWithOriginal", true));
-                        AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_TARGET_LANG, p.optString("translatorTargetLang", "app"));
-                        AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_AUTO, p.optBoolean("translatorAutoTranslate", true));
-                        AuraConfig.setInt(AuraConfig.KEY_CHAT_ID_MODE, p.optInt("chatIdDisplayMode", 1));
-                        AuraConfig.setBoolean(AuraConfig.KEY_HIDE_STORIES_BAR, p.optBoolean("hideStoriesBar", false));
-                        AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_ATTACH_CAMERA, p.optBoolean("disableAttachCamera", true));
-                        AuraConfig.setBoolean(AuraConfig.KEY_KEEP_DELETED_MESSAGES, p.optBoolean("keepDeletedMessages", true));
-                        AuraConfig.setBoolean(AuraConfig.KEY_KEEP_EDIT_HISTORY, p.optBoolean("keepEditHistory", true));
-                        AuraConfig.setBoolean(AuraConfig.KEY_FORWARD_NO_QUOTE, p.optBoolean("forwardNoQuote", false));
-                        AuraConfig.setInt(AuraConfig.KEY_DOUBLE_TAP_ACTION, p.optInt("doubleTapAction", 0));
-                        AuraConfig.setBoolean(AuraConfig.KEY_HIDE_JOIN_LEAVE, p.optBoolean("hideJoinLeaveMessages", false));
-                        AuraConfig.setBoolean(AuraConfig.KEY_HIDE_BLOCKED_MSGS, p.optBoolean("hideBlockedMessages", false));
-                        AuraConfig.setBoolean(AuraConfig.KEY_OPEN_ARCHIVE_PULLDOWN, p.optBoolean("openArchiveOnPulldown", false));
-                        AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTOPLAY_MEDIA, p.optBoolean("disableAutoPlayMedia", true));
-                        if (p.has("autoCleanWebView")) AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_WEBVIEW, p.optBoolean("autoCleanWebView", true));
-                        if (p.has("trimSleepingDb")) AuraConfig.setBoolean(AuraConfig.KEY_TRIM_SLEEPING_DB, p.optBoolean("trimSleepingDb", false));
-                        if (p.has("showAiBottomTab")) AuraConfig.setBoolean(AuraConfig.KEY_SHOW_AI_BOTTOM_TAB, p.optBoolean("showAiBottomTab", true));
-                        if (p.has("unlockLocalStt")) AuraConfig.setBoolean(AuraConfig.KEY_UNLOCK_LOCAL_STT, p.optBoolean("unlockLocalStt", true));
-                        if (p.has("allowSaveRestrictedMedia")) AuraConfig.setBoolean(AuraConfig.KEY_ALLOW_SAVE_RESTRICTED, p.optBoolean("allowSaveRestrictedMedia", true));
-                        if (p.has("silenceNonContacts")) AuraConfig.setBoolean(AuraConfig.KEY_SILENCE_NON_CONTACTS, p.optBoolean("silenceNonContacts", false));
-                        if (p.has("miniAppPlatformMode")) AuraConfig.setInt(AuraConfig.KEY_MINIAPP_PLATFORM_MODE, p.optInt("miniAppPlatformMode", 0));
-                        if (p.has("miniAppBackgroundKeepAlive")) AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, p.optBoolean("miniAppBackgroundKeepAlive", true));
-                        if (p.has("miniAppMuteAudio")) AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_MUTE_AUDIO, p.optBoolean("miniAppMuteAudio", false));
-                        if (p.has("skipMiniAppCloseConfirm")) AuraConfig.setBoolean(AuraConfig.KEY_SKIP_MINIAPP_CLOSE_CONFIRM, p.optBoolean("skipMiniAppCloseConfirm", false));
-                        if (p.has("ghostReadMode")) AuraConfig.setBoolean(AuraConfig.KEY_GHOST_READ_MODE, p.optBoolean("ghostReadMode", false));
-                        if (p.has("hideTypingStatus")) AuraConfig.setBoolean(AuraConfig.KEY_HIDE_TYPING_STATUS, p.optBoolean("hideTypingStatus", false));
-                        if (p.has("anonymousStories")) AuraConfig.setBoolean(AuraConfig.KEY_ANONYMOUS_STORIES, p.optBoolean("anonymousStories", false));
-                        if (p.has("downloadSpeedBoost")) AuraConfig.setBoolean(AuraConfig.KEY_DOWNLOAD_SPEED_BOOST, p.optBoolean("downloadSpeedBoost", true));
-                        if (p.has("confirmBeforeCalls")) AuraConfig.setBoolean(AuraConfig.KEY_CONFIRM_BEFORE_CALLS, p.optBoolean("confirmBeforeCalls", true));
-                        if (p.has("hidePhoneNumber")) AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PHONE_NUMBER, p.optBoolean("hidePhoneNumber", false));
-                        if (p.has("disableNextChannelSwipe")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_NEXT_CHANNEL, p.optBoolean("disableNextChannelSwipe", true));
-                        if (p.has("exactTimestampsSeconds")) AuraConfig.setBoolean(AuraConfig.KEY_EXACT_TIMESTAMPS, p.optBoolean("exactTimestampsSeconds", false));
-                        if (p.has("disableTrendingStickers")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_TRENDING_STICKERS, p.optBoolean("disableTrendingStickers", true));
-                        if (p.has("skipUndoDelay")) AuraConfig.setBoolean(AuraConfig.KEY_SKIP_UNDO_DELAY, p.optBoolean("skipUndoDelay", false));
-                        if (p.has("translatorType")) AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_TYPE, p.optInt("translatorType", 0));
-                        if (p.has("translatorDoNotTranslate")) AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_DO_NOT_TRANSLATE, p.optString("translatorDoNotTranslate", "en"));
-                        if (p.has("preferIpv6")) AuraConfig.setBoolean(AuraConfig.KEY_PREFER_IPV6, p.optBoolean("preferIpv6", false));
-                        if (p.has("nameOrder")) AuraConfig.setInt(AuraConfig.KEY_NAME_ORDER, p.optInt("nameOrder", 1));
-                        if (p.has("disableHeavyAnimations")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_HEAVY_ANIMATIONS, p.optBoolean("disableHeavyAnimations", false));
-                        if (p.has("chatSpamKeywords")) AuraConfig.setString(AuraConfig.KEY_CHAT_SPAM_KEYWORDS, p.optString("chatSpamKeywords", ""));
-                        if (p.has("disableAutoContactSync")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTO_CONTACT_SYNC, p.optBoolean("disableAutoContactSync", true));
+                        AuraConfig.setSuppressAutoSync(true);
+                        try {
+                            AuraConfig.setInt(AuraConfig.KEY_MAX_ACTIVE_SLOTS, p.optInt("maxActiveSlots", 2));
+                            AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_ON_SWITCH, p.optBoolean("autoCleanOnSwitch", true));
+                            AuraConfig.setInt(AuraConfig.KEY_PER_ACCOUNT_CACHE_MB, p.optInt("perAccountCacheLimitMb", 100));
+                            AuraConfig.setInt(AuraConfig.KEY_GLOBAL_CACHE_MB, p.optInt("globalCacheLimitMb", 500));
+                            AuraConfig.setInt(AuraConfig.KEY_AUTO_CLEAN_MAX_AGE_DAYS, p.optInt("autoCleanMaxAgeDays", 3));
+                            AuraConfig.setBoolean(AuraConfig.KEY_LOW_RAM_MODE, p.optBoolean("lowRamMode", true));
+                            AuraConfig.setBoolean(AuraConfig.KEY_BLOCK_SPONSORED_ADS, p.optBoolean("blockSponsoredAds", true));
+                            AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PREMIUM_UPSELLS, p.optBoolean("hidePremiumUpsells", true));
+                            AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_PROVIDER, p.optInt("translatorProvider", 0));
+                            AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_WITH_ORIGINAL, p.optBoolean("translatorWithOriginal", true));
+                            AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_TARGET_LANG, p.optString("translatorTargetLang", "app"));
+                            AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_AUTO, p.optBoolean("translatorAutoTranslate", true));
+                            AuraConfig.setInt(AuraConfig.KEY_CHAT_ID_MODE, p.optInt("chatIdDisplayMode", 1));
+                            AuraConfig.setBoolean(AuraConfig.KEY_HIDE_STORIES_BAR, p.optBoolean("hideStoriesBar", false));
+                            AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_ATTACH_CAMERA, p.optBoolean("disableAttachCamera", true));
+                            AuraConfig.setBoolean(AuraConfig.KEY_KEEP_DELETED_MESSAGES, p.optBoolean("keepDeletedMessages", true));
+                            AuraConfig.setBoolean(AuraConfig.KEY_KEEP_EDIT_HISTORY, p.optBoolean("keepEditHistory", true));
+                            AuraConfig.setBoolean(AuraConfig.KEY_FORWARD_NO_QUOTE, p.optBoolean("forwardNoQuote", false));
+                            AuraConfig.setInt(AuraConfig.KEY_DOUBLE_TAP_ACTION, p.optInt("doubleTapAction", 0));
+                            AuraConfig.setBoolean(AuraConfig.KEY_HIDE_JOIN_LEAVE, p.optBoolean("hideJoinLeaveMessages", false));
+                            AuraConfig.setBoolean(AuraConfig.KEY_HIDE_BLOCKED_MSGS, p.optBoolean("hideBlockedMessages", false));
+                            AuraConfig.setBoolean(AuraConfig.KEY_OPEN_ARCHIVE_PULLDOWN, p.optBoolean("openArchiveOnPulldown", false));
+                            AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTOPLAY_MEDIA, p.optBoolean("disableAutoPlayMedia", true));
+                            if (p.has("autoCleanWebView")) AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_WEBVIEW, p.optBoolean("autoCleanWebView", true));
+                            if (p.has("trimSleepingDb")) AuraConfig.setBoolean(AuraConfig.KEY_TRIM_SLEEPING_DB, p.optBoolean("trimSleepingDb", false));
+                            if (p.has("showAiBottomTab")) AuraConfig.setBoolean(AuraConfig.KEY_SHOW_AI_BOTTOM_TAB, p.optBoolean("showAiBottomTab", true));
+                            if (p.has("unlockLocalStt")) AuraConfig.setBoolean(AuraConfig.KEY_UNLOCK_LOCAL_STT, p.optBoolean("unlockLocalStt", true));
+                            if (p.has("allowSaveRestrictedMedia")) AuraConfig.setBoolean(AuraConfig.KEY_ALLOW_SAVE_RESTRICTED, p.optBoolean("allowSaveRestrictedMedia", true));
+                            if (p.has("silenceNonContacts")) AuraConfig.setBoolean(AuraConfig.KEY_SILENCE_NON_CONTACTS, p.optBoolean("silenceNonContacts", false));
+                            if (p.has("miniAppPlatformMode")) AuraConfig.setInt(AuraConfig.KEY_MINIAPP_PLATFORM_MODE, p.optInt("miniAppPlatformMode", 0));
+                            if (p.has("miniAppBackgroundKeepAlive")) AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, p.optBoolean("miniAppBackgroundKeepAlive", true));
+                            if (p.has("miniAppMuteAudio")) AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_MUTE_AUDIO, p.optBoolean("miniAppMuteAudio", false));
+                            if (p.has("skipMiniAppCloseConfirm")) AuraConfig.setBoolean(AuraConfig.KEY_SKIP_MINIAPP_CLOSE_CONFIRM, p.optBoolean("skipMiniAppCloseConfirm", false));
+                            if (p.has("ghostReadMode")) AuraConfig.setBoolean(AuraConfig.KEY_GHOST_READ_MODE, p.optBoolean("ghostReadMode", false));
+                            if (p.has("hideTypingStatus")) AuraConfig.setBoolean(AuraConfig.KEY_HIDE_TYPING_STATUS, p.optBoolean("hideTypingStatus", false));
+                            if (p.has("anonymousStories")) AuraConfig.setBoolean(AuraConfig.KEY_ANONYMOUS_STORIES, p.optBoolean("anonymousStories", false));
+                            if (p.has("downloadSpeedBoost")) AuraConfig.setBoolean(AuraConfig.KEY_DOWNLOAD_SPEED_BOOST, p.optBoolean("downloadSpeedBoost", true));
+                            if (p.has("confirmBeforeCalls")) AuraConfig.setBoolean(AuraConfig.KEY_CONFIRM_BEFORE_CALLS, p.optBoolean("confirmBeforeCalls", true));
+                            if (p.has("hidePhoneNumber")) AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PHONE_NUMBER, p.optBoolean("hidePhoneNumber", false));
+                            if (p.has("disableNextChannelSwipe")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_NEXT_CHANNEL, p.optBoolean("disableNextChannelSwipe", true));
+                            if (p.has("exactTimestampsSeconds")) AuraConfig.setBoolean(AuraConfig.KEY_EXACT_TIMESTAMPS, p.optBoolean("exactTimestampsSeconds", false));
+                            if (p.has("disableTrendingStickers")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_TRENDING_STICKERS, p.optBoolean("disableTrendingStickers", true));
+                            if (p.has("skipUndoDelay")) AuraConfig.setBoolean(AuraConfig.KEY_SKIP_UNDO_DELAY, p.optBoolean("skipUndoDelay", false));
+                            if (p.has("translatorType")) AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_TYPE, p.optInt("translatorType", 0));
+                            if (p.has("translatorDoNotTranslate")) AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_DO_NOT_TRANSLATE, p.optString("translatorDoNotTranslate", "en"));
+                            if (p.has("preferIpv6")) AuraConfig.setBoolean(AuraConfig.KEY_PREFER_IPV6, p.optBoolean("preferIpv6", false));
+                            if (p.has("nameOrder")) AuraConfig.setInt(AuraConfig.KEY_NAME_ORDER, p.optInt("nameOrder", 1));
+                            if (p.has("disableHeavyAnimations")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_HEAVY_ANIMATIONS, p.optBoolean("disableHeavyAnimations", false));
+                            if (p.has("chatSpamKeywords")) AuraConfig.setString(AuraConfig.KEY_CHAT_SPAM_KEYWORDS, p.optString("chatSpamKeywords", ""));
+                            if (p.has("disableAutoContactSync")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTO_CONTACT_SYNC, p.optBoolean("disableAutoContactSync", true));
+                            if (p.has("forceLightTheme")) AuraConfig.setBoolean(AuraConfig.KEY_FORCE_LIGHT_THEME, p.optBoolean("forceLightTheme", true));
+                            if (p.has("freeTranslation")) AuraConfig.setBoolean(AuraConfig.KEY_FREE_TRANSLATION, p.optBoolean("freeTranslation", true));
+                        } finally {
+                            AuraConfig.setSuppressAutoSync(false);
+                        }
                     }
                 }
             }

@@ -19,6 +19,8 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
 import org.telegram.messenger.R;
 import org.telegram.ui.LaunchActivity;
 
@@ -32,6 +34,7 @@ public class AuraSwapActivity extends Activity {
 
     public static final String EXTRA_MAIN_PID = "aura_main_pid";
     public static final String EXTRA_STATUS_TEXT = "aura_status_text";
+    private static final AtomicBoolean SWAP_STARTED = new AtomicBoolean(false);
 
     private boolean isDarkThemeSafe() {
         try {
@@ -122,19 +125,23 @@ public class AuraSwapActivity extends Activity {
 
         setContentView(root);
 
+        if (!SWAP_STARTED.compareAndSet(false, true)) {
+            return;
+        }
+
         final int mainPid = getIntent() != null ? getIntent().getIntExtra(EXTRA_MAIN_PID, -1) : -1;
 
         new Thread(() -> {
             try {
                 // Allow main Activity transition to settle, then cleanly terminate main process
-                Thread.sleep(50);
+                Thread.sleep(60);
                 if (mainPid > 0 && mainPid != Process.myPid()) {
                     try {
                         Process.killProcess(mainPid);
                     } catch (Throwable ignore) {
                     }
                     java.io.File procDir = new java.io.File("/proc/" + mainPid);
-                    for (int w = 0; w < 24 && procDir.exists(); w++) {
+                    for (int w = 0; w < 80 && procDir.exists(); w++) {
                         Thread.sleep(15);
                     }
                 }
@@ -153,6 +160,7 @@ public class AuraSwapActivity extends Activity {
                 } catch (Throwable ignore) {
                 }
                 finish();
+                SWAP_STARTED.set(false);
                 new Handler(Looper.getMainLooper()).postDelayed(() -> Process.killProcess(Process.myPid()), 300);
             });
         }, "AuraSwapWorker").start();

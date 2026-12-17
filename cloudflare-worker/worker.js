@@ -1,12 +1,12 @@
 /**
- * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v28.0.0)
+ * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v30.0.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + Workers AI 10,000 free neurons/day).
  *
  * Endpoints:
- *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (71 real tools)
+ *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (83 real tools)
  *   POST /v1/chat/completions  Free Cloudflare Text / Coder / Reasoner / Vision AI (zero extra API key!)
  *   POST /v1/images/generations Free Cloudflare Flux 1 Schnell Image Generator (zero extra API key!)
- *   GET  /phone/poll           Phone relay heartbeat + pending tool queue (D1-optimized)
+ *   GET  /phone/poll           Phone relay heartbeat + atomic pending tool queue (D1-optimized)
  *   POST /phone/result         Phone delivers tool execution output
  *   GET  /phone/status         Check phone online state + Worker capabilities
  *   GET  /health               Public liveness check
@@ -16,30 +16,41 @@
  */
 
 const TOOLS = [
-  { name: "tg_list_chats", description: "List recent or unread Telegram chats on active account", inputSchema: { type: "object", properties: { limit: { type: "integer" }, unreadOnly: { type: "boolean" } } } },
-  { name: "tg_read_messages", description: "Read real recent messages (with message IDs) from local Telegram SQLite history", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, limit: { type: "integer" } }, required: ["dialogId"] } },
-  { name: "tg_search_messages", description: "Search loaded Telegram chats and messages by keyword", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
-  { name: "tg_send_message", description: "Send a Telegram text message to dialogId (requires Full Control)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, text: { type: "string" } }, required: ["dialogId", "text"] } },
-  { name: "tg_edit_message", description: "Edit an existing Telegram message in dialogId (returns real Telegram RPC result)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, messageId: { type: "integer" }, text: { type: "string" } }, required: ["dialogId", "messageId", "text"] } },
-  { name: "tg_delete_message", description: "Delete a message by messageId in dialogId (returns real Telegram RPC result)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, messageId: { type: "integer" }, forEveryone: { type: "boolean" } }, required: ["dialogId", "messageId"] } },
+  { name: "tg_list_chats", description: "List recent or unread Telegram chats (main + archived) on active account", inputSchema: { type: "object", properties: { limit: { type: "integer" }, unreadOnly: { type: "boolean" } } } },
+  { name: "tg_resolve_username", description: "Resolve @username to Telegram dialogId, peer type, and title", inputSchema: { type: "object", properties: { username: { type: "string" } }, required: ["username"] } },
+  { name: "tg_read_messages", description: "Read recent messages and bot buttons by dialogId or username (SQLite + MTProto fallback)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, username: { type: "string" }, limit: { type: "integer" } } } },
+  { name: "tg_search_messages", description: "Search local chats/messages and Telegram remote history by keyword", inputSchema: { type: "object", properties: { query: { type: "string" }, dialogId: { type: "integer" }, username: { type: "string" }, limit: { type: "integer" }, remote: { type: "boolean" } }, required: ["query"] } },
+  { name: "tg_send_message", description: "Send a Telegram text message (or reply) to dialogId or username (requires Full Control)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, username: { type: "string" }, text: { type: "string" }, replyToMsgId: { type: "integer" } }, required: ["text"] } },
+  { name: "tg_click_button", description: "Click an inline callback/URL/WebView button or reply keyboard button on a message", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, username: { type: "string" }, msgId: { type: "integer" }, buttonText: { type: "string" }, row: { type: "integer" }, col: { type: "integer" }, open: { type: "boolean" } } } },
+  { name: "tg_edit_message", description: "Edit an existing Telegram message in dialogId or username (returns real Telegram RPC result)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, username: { type: "string" }, messageId: { type: "integer" }, text: { type: "string" } }, required: ["messageId", "text"] } },
+  { name: "tg_delete_message", description: "Delete a message by messageId in dialogId or username (returns real Telegram RPC result)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, username: { type: "string" }, messageId: { type: "integer" }, forEveryone: { type: "boolean" } }, required: ["messageId"] } },
   { name: "tg_forward_message", description: "Forward a message from fromDialogId to toDialogId (optional noQuote)", inputSchema: { type: "object", properties: { fromDialogId: { type: "integer" }, toDialogId: { type: "integer" }, messageId: { type: "integer" }, noQuote: { type: "boolean" } }, required: ["fromDialogId", "toDialogId", "messageId"] } },
-  { name: "tg_pin_message", description: "Pin or unpin a message in dialogId", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, messageId: { type: "integer" }, unpin: { type: "boolean" }, silent: { type: "boolean" } }, required: ["dialogId", "messageId"] } },
-  { name: "tg_react_message", description: "Send an emoji reaction to a Telegram message", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, messageId: { type: "integer" }, emoticon: { type: "string" } }, required: ["dialogId", "messageId", "emoticon"] } },
-  { name: "tg_mark_all_read", description: "Mark all unread Telegram chats as read", inputSchema: { type: "object", properties: {} } },
+  { name: "tg_pin_message", description: "Pin or unpin a message in dialogId or username", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, username: { type: "string" }, messageId: { type: "integer" }, unpin: { type: "boolean" }, silent: { type: "boolean" } }, required: ["messageId"] } },
+  { name: "tg_react_message", description: "Send an emoji reaction to a Telegram message", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, username: { type: "string" }, messageId: { type: "integer" }, emoticon: { type: "string" } }, required: ["messageId", "emoticon"] } },
+  { name: "tg_join_chat", description: "Join a public @username channel/group or t.me/+ invite link", inputSchema: { type: "object", properties: { target: { type: "string" } }, required: ["target"] } },
+  { name: "tg_leave_chat", description: "Leave a Telegram group or channel", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, username: { type: "string" } } } },
+  { name: "tg_mute_chat", description: "Mute or unmute notifications for a dialog", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, username: { type: "string" }, mute: { type: "boolean" }, muteSeconds: { type: "integer" } } } },
+  { name: "tg_archive_chat", description: "Move a chat to or from Archive", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, username: { type: "string" }, archive: { type: "boolean" } } } },
+  { name: "tg_mark_chat_read", description: "Mark a single dialog as read (respects Ghost Read Mode unless force=true)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, username: { type: "string" }, maxId: { type: "integer" }, force: { type: "boolean" } } } },
+  { name: "tg_mark_all_read", description: "Mark all unread Telegram chats as read (respects Ghost Read Mode unless force=true)", inputSchema: { type: "object", properties: { force: { type: "boolean" } } } },
   { name: "tg_get_profile", description: "Get currently active Telegram account profile, ID, and username", inputSchema: { type: "object", properties: {} } },
   { name: "tg_login_status", description: "Check live login status of active slots 0 & 1, Vault count, and Firebase Cloud", inputSchema: { type: "object", properties: {} } },
   { name: "tg_login_send_code", description: "Send real Telegram MTProto login OTP code to phoneNumber (auto-handles DC migration)", inputSchema: { type: "object", properties: { phoneNumber: { type: "string" }, slot: { type: "integer" } }, required: ["phoneNumber"] } },
   { name: "tg_login_verify_code", description: "Verify Telegram OTP code via real TL_auth_signIn and complete remote login", inputSchema: { type: "object", properties: { phoneNumber: { type: "string" }, phoneCodeHash: { type: "string" }, code: { type: "string" }, slot: { type: "integer" } }, required: ["phoneNumber", "phoneCodeHash", "code"] } },
   { name: "tg_login_2fa_password", description: "Submit Telegram 2FA Cloud Password via official SRP math to complete remote login", inputSchema: { type: "object", properties: { password: { type: "string" }, slot: { type: "integer" } }, required: ["password"] } },
-  { name: "tg_last_webapp_url", description: "Get recently opened Telegram Mini App URLs, bookmarks, and extracted tgWebAppData", inputSchema: { type: "object", properties: {} } },
+  { name: "tg_last_webapp_url", description: "Get recently opened Telegram Mini App URLs and extracted tgWebAppData", inputSchema: { type: "object", properties: {} } },
   { name: "tg_open_webapp", description: "Open a Telegram bot or Mini App deep link (t.me/bot/app) on the phone", inputSchema: { type: "object", properties: { botUsernameOrUrl: { type: "string" } }, required: ["botUsernameOrUrl"] } },
-  { name: "tg_webapp_eval_js", description: "Execute JavaScript inside the currently open Telegram Mini App WebView and return the result", inputSchema: { type: "object", properties: { script: { type: "string" } }, required: ["script"] } },
+  { name: "tg_webapp_inspect", description: "Inspect structured DOM state of the active Mini App WebView", inputSchema: { type: "object", properties: {} } },
+  { name: "tg_webapp_interact", description: "Click, fill, scroll, select, or wait inside the active Mini App WebView", inputSchema: { type: "object", properties: { action: { type: "string" }, selector: { type: "string" }, text: { type: "string" }, value: { type: "string" }, waitMs: { type: "integer" } }, required: ["action"] } },
+  { name: "tg_webapp_eval_js", description: "Execute JavaScript/Promises inside the currently open Telegram Mini App WebView", inputSchema: { type: "object", properties: { script: { type: "string" } }, required: ["script"] } },
   { name: "aura_app_context", description: "Get full live AuraGram app & phone snapshot (active user, Vault, RAM, storage, Mini Apps, workspace, MCP, AI Team)", inputSchema: { type: "object", properties: {} } },
+  { name: "aura_navigate", description: "Navigate app UI to a main tab (chats, ai, settings, profile), chat, or any AuraGram screen", inputSchema: { type: "object", properties: { screen: { type: "string" }, dialogId: { type: "integer" }, username: { type: "string" }, path: { type: "string" } }, required: ["screen"] } },
+  { name: "aura_ui_state", description: "Inspect active account, fragment stack, visible tab, open Mini Apps, and running services", inputSchema: { type: "object", properties: {} } },
   { name: "aura_team_run", description: "Run AuraGram's multi-model AI Team (Architect + Builder + Cross-Model Reviewer) on a complex goal", inputSchema: { type: "object", properties: { task: { type: "string" } }, required: ["task"] } },
-  { name: "aura_get_settings", description: "Read all AuraGram settings and performance flags", inputSchema: { type: "object", properties: {} } },
-  { name: "aura_set_setting", description: "Toggle or update an AuraGram setting (including miniAppBackgroundKeepAlive, miniAppMuteAudio)", inputSchema: { type: "object", properties: { key: { type: "string" }, value: {} }, required: ["key", "value"] } },
+  { name: "aura_get_settings", description: "Read all AuraGram and Aura AI settings and performance flags", inputSchema: { type: "object", properties: {} } },
+  { name: "aura_set_setting", description: "Toggle or update an AuraGram or AI setting", inputSchema: { type: "object", properties: { key: { type: "string" }, value: {} }, required: ["key", "value"] } },
   { name: "aura_vault_list", description: "List accounts in AuraGram 100+ Account Vault (optionally filter by group)", inputSchema: { type: "object", properties: { group: { type: "string" } } } },
-  { name: "aura_vault_switch", description: "Switch active Telegram account to a Vault accountId cleanly via :swap", inputSchema: { type: "object", properties: { accountId: { type: "string" }, targetSlot: { type: "integer" } }, required: ["accountId"] } },
+  { name: "aura_vault_switch", description: "Switch active Telegram account to a Vault accountId cleanly", inputSchema: { type: "object", properties: { accountId: { type: "string" }, targetSlot: { type: "integer" } }, required: ["accountId"] } },
   { name: "aura_vault_next", description: "Cycle immediately to the next Telegram account in the 100+ Account Vault", inputSchema: { type: "object", properties: { group: { type: "string" } } } },
   { name: "aura_vault_prepare_new_slot", description: "Park an active slot into the 0 MB Vault to open an empty slot for logging in another Telegram account remotely", inputSchema: { type: "object", properties: { label: { type: "string" }, group: { type: "string" }, targetSlot: { type: "integer" } } } },
   { name: "aura_vault_note", description: "Update note or group on a Vault account", inputSchema: { type: "object", properties: { accountId: { type: "string" }, note: { type: "string" }, group: { type: "string" } }, required: ["accountId"] } },
@@ -61,7 +72,7 @@ const TOOLS = [
   { name: "file_edit", description: "Replace target text inside a workspace file (records 1-tap Undo snapshot)", inputSchema: { type: "object", properties: { path: { type: "string" }, target: { type: "string" }, replacement: { type: "string" } }, required: ["path", "target", "replacement"] } },
   { name: "file_delete", description: "Delete a file in AuraGram AI workspace", inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
   { name: "file_undo", description: "Undo the last workspace file edit", inputSchema: { type: "object", properties: {} } },
-  { name: "preview_open", description: "Verify and prepare a built Mini App / HTML project for Live Preview Studio", inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
+  { name: "preview_open", description: "Verify and prepare a built HTML/SVG Mini App for Live Preview Studio", inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
   { name: "web_search", description: "Run free live web search from AuraGram", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
   { name: "web_fetch", description: "Fetch and extract clean text from a URL", inputSchema: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } },
   { name: "youtube_research", description: "Lookup YouTube video metadata, channel, and description", inputSchema: { type: "object", properties: { urlOrQuery: { type: "string" } }, required: ["urlOrQuery"] } },
@@ -78,13 +89,14 @@ const TOOLS = [
   { name: "skill_save", description: "Create or update a Hermes skill file", inputSchema: { type: "object", properties: { name: { type: "string" }, content: { type: "string" } }, required: ["name", "content"] } },
   { name: "skill_delete", description: "Delete a Hermes skill file", inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } },
   { name: "loop_list", description: "List saved /loop automations", inputSchema: { type: "object", properties: {} } },
-  { name: "loop_create", description: "Create a repeating /loop automation", inputSchema: { type: "object", properties: { prompt: { type: "string" }, intervalMinutes: { type: "integer" } }, required: ["prompt"] } },
+  { name: "loop_create", description: "Create a repeating /loop automation", inputSchema: { type: "object", properties: { prompt: { type: "string" }, intervalMinutes: { type: "integer" }, workspace: { type: "string" }, notifyOnComplete: { type: "boolean" } }, required: ["prompt"] } },
   { name: "loop_run", description: "Execute a saved /loop automation immediately", inputSchema: { type: "object", properties: { id: { type: "string" } } } },
-  { name: "loop_delete", description: "Delete a /loop automation by id", inputSchema: { type: "object", properties: { id: { type: "string" } } } },
-  { name: "mcp_call", description: "Invoke a tool on an external MCP server registered in AuraGram", inputSchema: { type: "object", properties: { server: { type: "string" }, tool: { type: "string" }, arguments: { type: "object" } }, required: ["server", "tool"] } },
-  { name: "plugin_call", description: "Invoke a custom HTTP plugin registered in AuraGram", inputSchema: { type: "object", properties: { name: { type: "string" }, input: { type: "string" } }, required: ["name"] } },
+  { name: "loop_delete", description: "Delete a /loop automation by id", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+  { name: "mcp_call", description: "Invoke a tool on an external MCP server registered in AuraGram", inputSchema: { type: "object", properties: { server: { type: "string" }, tool: { type: "string" }, args: { type: "object" } }, required: ["server", "tool"] } },
+  { name: "plugin_call", description: "Invoke a custom HTTP plugin registered in AuraGram", inputSchema: { type: "object", properties: { name: { type: "string" }, args: { type: "object" }, input: { type: "string" } }, required: ["name"] } },
   { name: "aura_routine_list", description: "List saved Daily Bot Routine Mini Apps and today's completion status", inputSchema: { type: "object", properties: { accountId: { type: "string" } } } },
   { name: "aura_routine_manage", description: "Add, remove, mark_done, or reset today's Daily Bot Routine", inputSchema: { type: "object", properties: { action: { type: "string" }, title: { type: "string" }, url: { type: "string" }, accountId: { type: "string" } }, required: ["action"] } },
+  { name: "aura_routine_run", description: "Launch the next undone (or specific) Daily Routine Mini App and mark it done today", inputSchema: { type: "object", properties: { accountId: { type: "string" }, url: { type: "string" }, resetToday: { type: "boolean" } } } },
   { name: "aura_vault_export_csv", description: "Export multi-account Fleet Summary CSV (metadata only, zero secrets)", inputSchema: { type: "object", properties: {} } },
   { name: "aura_workspace_backup", description: "Export AI Workspace ZIP or run encrypted Workspace Cloud Backup/Restore", inputSchema: { type: "object", properties: { action: { type: "string" } }, required: ["action"] } }
 ];
@@ -110,10 +122,22 @@ async function sha256Hex(str) {
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
+function isToolErrorText(out) {
+  if (!out) return false;
+  return out.startsWith("ERROR")
+    || out.startsWith("Blocked:")
+    || out.startsWith("TELEGRAM_ERROR")
+    || out.startsWith("Unknown tool:")
+    || out.startsWith("MCP_ERROR:")
+    || out.startsWith("Tool '")
+    || out.startsWith("Timed out");
+}
+
 async function getTokenHash(request) {
   const auth = request.headers.get("Authorization") || "";
   const url = new URL(request.url);
-  let raw = auth.startsWith("Bearer ") ? auth.slice(7).trim() : (url.searchParams.get("token") || "").trim();
+  const bearerMatch = auth.match(/^Bearer\s+(.+)$/i);
+  const raw = bearerMatch ? bearerMatch[1].trim() : (url.searchParams.get("token") || "").trim();
   if (!raw || raw.length < 12) return null;
   return await sha256Hex("auragram_mcp_v1:" + raw);
 }
@@ -157,7 +181,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "28.0.0",
+        version: "30.0.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -327,8 +351,11 @@ export default {
             ? String(res.response)
             : (m0 ? (m0.content || m0.reasoning_content || m0.reasoning || "") : ""));
         const msg = { role: "assistant", content: text || "" };
-        if (res && Array.isArray(res.tool_calls) && res.tool_calls.length > 0) {
-          msg.tool_calls = res.tool_calls.map((tc, idx) => ({
+        const rawToolCalls = (res && Array.isArray(res.tool_calls) && res.tool_calls.length > 0)
+          ? res.tool_calls
+          : (m0 && Array.isArray(m0.tool_calls) && m0.tool_calls.length > 0 ? m0.tool_calls : null);
+        if (rawToolCalls) {
+          msg.tool_calls = rawToolCalls.map((tc, idx) => ({
             id: tc.id || ("cf_call_" + idx),
             type: "function",
             function: {
@@ -374,13 +401,16 @@ export default {
       ).bind(tokenHash).all();
 
       const cmds = rows.results || [];
-      if (cmds.length > 0) {
-        const stmts = cmds.map(c =>
-          env.DB.prepare(`UPDATE commands SET status = 'running', updated_ms = ? WHERE id = ?`).bind(now, c.id)
-        );
-        await env.DB.batch(stmts);
+      const claimed = [];
+      for (const c of cmds) {
+        const upd = await env.DB.prepare(
+          `UPDATE commands SET status = 'running', updated_ms = ? WHERE id = ? AND status = 'pending'`
+        ).bind(now, c.id).run();
+        if (upd && upd.meta && upd.meta.changes > 0) {
+          claimed.push(c);
+        }
       }
-      return jsonResp({ ok: true, commands: cmds, serverTimeMs: now });
+      return jsonResp({ ok: true, commands: claimed, serverTimeMs: now });
     }
 
     // ---- Phone Relay: Deliver tool execution result ----
@@ -401,7 +431,7 @@ export default {
       const ageMs = hb ? (Date.now() - hb.last_seen_ms) : -1;
       return jsonResp({
         ok: true,
-        phoneOnline: hb != null && ageMs < 35000,
+        phoneOnline: hb != null && ageMs < 45000,
         lastSeenSecAgo: hb ? Math.round(ageMs / 1000) : null,
         device: hb ? hb.device_info : null,
         toolsCount: TOOLS.length,
@@ -410,6 +440,12 @@ export default {
     }
 
     // ---- Standard Streamable-HTTP MCP Endpoint (Antigravity / OpenCode / Claude / Cursor) ----
+    if (path === "/mcp" && (request.method === "GET" || request.method === "DELETE")) {
+      return new Response(JSON.stringify({ error: "Method Not Allowed. Use POST /mcp" }), {
+        status: 405,
+        headers: { "Content-Type": "application/json; charset=utf-8", "Allow": "POST, OPTIONS", ...CORS }
+      });
+    }
     if (path === "/mcp" && request.method === "POST") {
       const rpc = await request.json().catch(() => null);
       if (!rpc || !rpc.method) {
@@ -425,12 +461,12 @@ export default {
           result: {
             protocolVersion: "2025-03-26",
             capabilities: { tools: {} },
-            serverInfo: { name: "auragram-mcp", version: "28.0.0" }
+            serverInfo: { name: "auragram-mcp", version: "30.0.0" }
           }
         });
       }
 
-      if (method === "notifications/initialized") {
+      if (method.startsWith("notifications/")) {
         return new Response(null, { status: 202, headers: CORS });
       }
 
@@ -451,7 +487,7 @@ export default {
         }
 
         const hb = await env.DB.prepare(`SELECT last_seen_ms FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).first();
-        if (!hb || (Date.now() - hb.last_seen_ms) > 35000) {
+        if (!hb || (Date.now() - hb.last_seen_ms) > 45000) {
           return jsonResp({
             jsonrpc: "2.0",
             id,
@@ -468,17 +504,24 @@ export default {
           `INSERT INTO commands (id, token_hash, tool, args_json, status, created_ms, updated_ms) VALUES (?, ?, ?, ?, 'pending', ?, ?)`
         ).bind(cmdId, tokenHash, toolName, JSON.stringify(argsObj), t0, t0).run();
 
-        while (Date.now() - t0 < 25000) {
-          await sleep(450);
+        let checks = 0;
+        while (Date.now() - t0 < 28000) {
+          await sleep(checks < 5 ? 300 : 700);
+          checks++;
           const row = await env.DB.prepare(`SELECT status, result_text FROM commands WHERE id = ?`).bind(cmdId).first();
           if (row && row.status === "done") {
             await env.DB.prepare(`DELETE FROM commands WHERE id = ?`).bind(cmdId).run();
+            const outText = row.result_text || "(empty result)";
+            const resPayload = {
+              content: [{ type: "text", text: outText }]
+            };
+            if (isToolErrorText(outText)) {
+              resPayload.isError = true;
+            }
             return jsonResp({
               jsonrpc: "2.0",
               id,
-              result: {
-                content: [{ type: "text", text: row.result_text || "(empty result)" }]
-              }
+              result: resPayload
             });
           }
         }
@@ -489,7 +532,7 @@ export default {
           id,
           result: {
             isError: true,
-            content: [{ type: "text", text: "Timed out waiting for AuraGram phone response (25s)." }]
+            content: [{ type: "text", text: "Timed out waiting for AuraGram phone response (28s)." }]
           }
         });
       }

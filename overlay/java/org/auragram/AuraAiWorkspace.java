@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -70,7 +71,7 @@ public final class AuraAiWorkspace {
     private static final long MAX_WORKSPACE_ZIP_ENTRY_BYTES = 2L * 1024L * 1024L;
     private static final int MAX_CLOUD_BUNDLE_FILE_BYTES = 128 * 1024;
     private static final int MAX_CLOUD_BUNDLE_RAW_BYTES = 1_200_000;
-    private static final String[] EXPORTABLE_DIRS = new String[]{"projects", "skills", "memory", "sessions"};
+    private static final String[] EXPORTABLE_DIRS = new String[]{"projects", "skills", "memory", "sessions", "knowledge"};
 
     public static final class CustomPlugin {
         public String id;
@@ -115,6 +116,11 @@ public final class AuraAiWorkspace {
         public int intervalMinutes;
         public long lastRunMs;
         public boolean enabled = true;
+        public String lastRunStatus = "";
+        public String lastRunOutput = "";
+        public int runCount = 0;
+        public boolean notifyOnComplete = true;
+        public String workspace = "";
 
         public JSONObject toJson() throws Exception {
             JSONObject o = new JSONObject();
@@ -123,6 +129,11 @@ public final class AuraAiWorkspace {
             o.put("intervalMinutes", intervalMinutes);
             o.put("lastRunMs", lastRunMs);
             o.put("enabled", enabled);
+            o.put("lastRunStatus", lastRunStatus != null ? lastRunStatus : "");
+            o.put("lastRunOutput", lastRunOutput != null ? lastRunOutput : "");
+            o.put("runCount", runCount);
+            o.put("notifyOnComplete", notifyOnComplete);
+            o.put("workspace", workspace != null ? workspace : "");
             return o;
         }
 
@@ -130,9 +141,14 @@ public final class AuraAiWorkspace {
             LoopTask t = new LoopTask();
             t.id = o.optString("id", UUID.randomUUID().toString());
             t.prompt = o.optString("prompt", "");
-            t.intervalMinutes = Math.max(1, o.optInt("intervalMinutes", 60));
+            t.intervalMinutes = Math.max(5, o.optInt("intervalMinutes", 60));
             t.lastRunMs = o.optLong("lastRunMs", 0L);
             t.enabled = o.optBoolean("enabled", true);
+            t.lastRunStatus = o.optString("lastRunStatus", "");
+            t.lastRunOutput = o.optString("lastRunOutput", "");
+            t.runCount = o.optInt("runCount", 0);
+            t.notifyOnComplete = o.optBoolean("notifyOnComplete", true);
+            t.workspace = o.optString("workspace", "");
             return t;
         }
     }
@@ -255,10 +271,16 @@ public final class AuraAiWorkspace {
     }
 
     public static EditResult writeFile(Context ctx, String relPath, String content) {
+        return writeFileInternal(ctx, relPath, content, true);
+    }
+
+    public static EditResult writeFileInternal(Context ctx, String relPath, String content, boolean recordUndo) {
         try {
             File f = resolveSafe(ctx, relPath);
-            String oldText = f.exists() && f.isFile() ? readTextRaw(f, 262_144) : null;
-            saveUndoSnapshot(ctx, relPath, oldText);
+            String oldText = f.exists() && f.isFile() ? readTextRaw(f, 524_288) : null;
+            if (recordUndo) {
+                saveUndoSnapshot(ctx, relPath, oldText);
+            }
             if (f.getParentFile() != null) f.getParentFile().mkdirs();
             writeTextRaw(f, content != null ? content : "");
             String diff = buildSimpleDiff(relPath, oldText, content != null ? content : "");
@@ -345,7 +367,7 @@ public final class AuraAiWorkspace {
                 if (p != null) p.edit().remove(KEY_LAST_UNDO_PATH).apply();
                 return "Reverted (removed newly created file): " + rel;
             } else {
-                String prev = readTextRaw(snap, 262_144);
+                String prev = readTextRaw(snap, 524_288);
                 writeTextRaw(target, prev);
                 meta.delete();
                 if (p != null) p.edit().remove(KEY_LAST_UNDO_PATH).apply();
@@ -430,12 +452,16 @@ public final class AuraAiWorkspace {
     }
 
     public static String execShell(Context ctx, String cmd, boolean preferRemote) {
+        return execShell(ctx, cmd, preferRemote, null);
+    }
+
+    public static String execShell(Context ctx, String cmd, boolean preferRemote, AtomicBoolean cancelled) {
         if (TextUtils.isEmpty(cmd)) return "Empty command.";
         String remoteUrl = getRemoteBridgeUrl(ctx);
         if (preferRemote && !TextUtils.isEmpty(remoteUrl)) {
             return execRemoteBridge(remoteUrl, getRemoteBridgeToken(ctx), cmd);
         }
-        return execLocalShell(ctx, cmd);
+        return execLocalShell(ctx, cmd, cancelled);
     }
 
     private static String execRemoteBridge(String bridgeUrl, String token, String cmd) {
@@ -472,7 +498,7 @@ public final class AuraAiWorkspace {
         }
     }
 
-    private static String execLocalShell(Context ctx, String cmd) {
+    private static String execLocalShell(Context ctx, String cmd, AtomicBoolean cancelled) {
         Process proc = null;
         try {
             File root = getRoot(ctx);
@@ -500,7 +526,19 @@ public final class AuraAiWorkspace {
                 }
             });
             reader.start();
-            boolean finished = proc.waitFor(15, TimeUnit.SECONDS);
+            long deadline = System.currentTimeMillis() + 15_000L;
+            boolean finished = false;
+            boolean wasCancelled = false;
+            while (System.currentTimeMillis() < deadline) {
+                if (cancelled != null && cancelled.get()) {
+                    wasCancelled = true;
+                    break;
+                }
+                if (proc.waitFor(250, TimeUnit.MILLISECONDS)) {
+                    finished = true;
+                    break;
+                }
+            }
             if (!finished) {
                 proc.destroyForcibly();
                 reader.interrupt();
@@ -509,7 +547,7 @@ public final class AuraAiWorkspace {
                 synchronized (out) {
                     partial = out.toString();
                 }
-                return "[Local Shell timed out after 15s]\n" + partial;
+                return (wasCancelled ? "[Local Shell cancelled]\n" : "[Local Shell timed out after 15s]\n") + partial;
             }
             reader.join(1500);
             int code = proc.exitValue();
@@ -544,8 +582,38 @@ public final class AuraAiWorkspace {
             return "Already remembered in " + rel + ".";
         }
         String updated = current.trim() + "\n- " + clean + "\n";
-        writeFile(ctx, rel, updated);
+        writeFileInternal(ctx, rel, updated, false);
         return "Saved to " + rel + ": " + clean;
+    }
+
+    public static synchronized void appendLoopLog(Context ctx, String entry) {
+        if (ctx == null || TextUtils.isEmpty(entry)) return;
+        String rel = "memory/loops_log.txt";
+        String cur = readFile(ctx, rel);
+        if (cur.startsWith("File not found")) cur = "";
+        String[] lines = cur.isEmpty() ? new String[0] : cur.split("\n");
+        StringBuilder next = new StringBuilder();
+        String ts = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date());
+        next.append("[").append(ts).append("] ").append(entry.replace('\n', ' ').trim()).append("\n");
+        for (int i = 0; i < Math.min(49, lines.length); i++) {
+            if (!lines[i].trim().isEmpty()) {
+                next.append(lines[i]).append("\n");
+            }
+        }
+        writeFileInternal(ctx, rel, next.toString(), false);
+    }
+
+    public static synchronized String readLoopLogs(Context ctx, int maxLines) {
+        String txt = readFile(ctx, "memory/loops_log.txt");
+        if (txt.startsWith("File not found") || txt.trim().isEmpty()) return "(no loop runs recorded yet)";
+        String[] lines = txt.split("\n");
+        StringBuilder sb = new StringBuilder();
+        int cap = Math.min(lines.length, Math.max(1, maxLines));
+        for (int i = 0; i < cap; i++) {
+            if (i > 0) sb.append("\n");
+            sb.append(lines[i]);
+        }
+        return sb.toString();
     }
 
     public static String forgetMemory(Context ctx, String keyword) {
@@ -690,12 +758,26 @@ public final class AuraAiWorkspace {
         if (TextUtils.isEmpty(urlStr)) return "Empty URL.";
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) new URL(urlStr.trim()).openConnection();
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(15000);
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36");
-            int code = conn.getResponseCode();
+            String curUrl = urlStr.trim();
+            int code = 0;
+            for (int hop = 0; hop < 4; hop++) {
+                conn = (HttpURLConnection) new URL(curUrl).openConnection();
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36");
+                code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (TextUtils.isEmpty(loc)) break;
+                    curUrl = new URL(new URL(curUrl), loc).toString();
+                    continue;
+                }
+                break;
+            }
+            if (conn == null) return "Fetch failed: Empty redirect target";
             String raw = readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 98_304);
             String clean = stripHtml(raw);
             if (clean.length() > 10_000) clean = clean.substring(0, 10_000) + "\n... [truncated]";
@@ -769,14 +851,14 @@ public final class AuraAiWorkspace {
                 cp.name = "Webhook";
             }
         }
-        Matcher mM = Pattern.compile("(?i)(?:-X|--request)\\s+['\"]?(GET|POST|PUT|DELETE)['\"]?").matcher(rawCurl);
+        Matcher mM = Pattern.compile("(?i)(?:-X|--request)\\s+(['\"]?)(GET|POST|PUT|PATCH|DELETE)\\1").matcher(rawCurl);
         if (mM.find()) {
-            cp.method = mM.group(1).toUpperCase();
+            cp.method = mM.group(2).toUpperCase();
         }
         JSONObject headers = new JSONObject();
-        Matcher hM = Pattern.compile("(?:-H|--header)\\s+['\"]([^'\"]+)['\"]").matcher(rawCurl);
+        Matcher hM = Pattern.compile("(?:-H|--header)\\s+(['\"])([\\s\\S]*?)\\1").matcher(rawCurl);
         while (hM.find()) {
-            String line = hM.group(1);
+            String line = hM.group(2);
             int colon = line.indexOf(':');
             if (colon > 0) {
                 try {
@@ -788,9 +870,9 @@ public final class AuraAiWorkspace {
         if (headers.length() > 0) {
             cp.headersJson = headers.toString();
         }
-        Matcher dM = Pattern.compile("(?:--data-raw|--data|-d)\\s+['\"]([\\s\\S]*?)['\"]").matcher(rawCurl);
+        Matcher dM = Pattern.compile("(?:--data-raw|--data-binary|--data|-d)\\s+(['\"])([\\s\\S]*?)\\1").matcher(rawCurl);
         if (dM.find()) {
-            cp.bodyTemplate = dM.group(1);
+            cp.bodyTemplate = dM.group(2);
             if ("GET".equals(cp.method)) cp.method = "POST";
         }
         cp.description = cp.method + " HTTP Webhook Plugin";
@@ -927,7 +1009,7 @@ public final class AuraAiWorkspace {
         String trimmed = note != null ? note.trim() : "";
         if (trimmed.isEmpty()) return "Empty note.";
         if (current.toLowerCase().contains(trimmed.toLowerCase())) return "Already remembered in " + rel + ".";
-        writeFile(ctx, rel, current.trim() + "\n- " + trimmed + "\n");
+        writeFileInternal(ctx, rel, current.trim() + "\n- " + trimmed + "\n", false);
         return "Saved to " + rel + ": " + trimmed;
     }
 
@@ -956,7 +1038,7 @@ public final class AuraAiWorkspace {
                 }
             }
             if (fileChanged) {
-                writeFile(ctx, rel, out.toString().trim() + "\n");
+                writeFileInternal(ctx, rel, out.toString().trim() + "\n", false);
             }
         }
         return removed > 0 ? ("Forgot " + removed + " matching memory item(s).") : "No matching memory found.";
@@ -1021,6 +1103,9 @@ public final class AuraAiWorkspace {
             }
             if (enabledCount <= 0) {
                 js.cancel(JOB_ID_LOOPS);
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && js.getPendingJob(JOB_ID_LOOPS) != null) {
                 return;
             }
             ComponentName cn = new ComponentName(app, AuraLoopJobService.class);
@@ -1132,14 +1217,14 @@ public final class AuraAiWorkspace {
                     boolean skip = false;
                     while ((n = zis.read(buf)) > 0) {
                         entryBytes += n;
-                        totalBytes += n;
-                        if (entryBytes > MAX_WORKSPACE_ZIP_ENTRY_BYTES || totalBytes > MAX_WORKSPACE_EXPORT_BYTES) {
+                        if (entryBytes > MAX_WORKSPACE_ZIP_ENTRY_BYTES || (totalBytes + entryBytes) > MAX_WORKSPACE_EXPORT_BYTES) {
                             skip = true;
                             break;
                         }
                         baos.write(buf, 0, n);
                     }
                     if (skip) continue;
+                    totalBytes += entryBytes;
                     if (dest.getParentFile() != null) dest.getParentFile().mkdirs();
                     try (FileOutputStream fos = new FileOutputStream(dest)) {
                         fos.write(baos.toByteArray());

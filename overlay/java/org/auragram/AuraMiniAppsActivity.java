@@ -188,7 +188,12 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
         switch (item.id) {
             case ID_KEEP_ALIVE:
                 AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, !AuraConfig.miniAppBackgroundKeepAlive);
-                AuraBackgroundService.syncServiceState(ctx);
+                if (AuraConfig.miniAppBackgroundKeepAlive) {
+                    AuraBackgroundService.syncOpenWebViewsKeepAlive(ctx);
+                    AuraWebAppHelper.applyAntiPauseToActiveWebViews();
+                } else {
+                    AuraBackgroundService.syncServiceState(ctx);
+                }
                 listView.adapter.update(true);
                 break;
             case ID_MUTE_AUDIO:
@@ -213,10 +218,19 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                 break;
             }
             case ID_CLEAR_WEBVIEW: {
-                long freed = AuraWebAppHelper.clearWebViewCacheAndCookies(ctx, true);
-                if (freed > 0) AuraConfig.recordCleanup(ctx, freed);
-                Toast.makeText(ctx, "Cleared WebView cache & cookies (" + AuraCacheManager.formatBytes(freed) + ")", Toast.LENGTH_LONG).show();
-                refreshWebViewSize(ctx);
+                Toast.makeText(ctx, "Clearing WebView cache & cookies...", Toast.LENGTH_SHORT).show();
+                final Context appCtx = ctx.getApplicationContext();
+                IO_EXEC.execute(() -> {
+                    long freed = AuraWebAppHelper.clearWebViewCacheAndCookies(appCtx, true);
+                    if (freed > 0) AuraConfig.recordCleanup(appCtx, freed);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        Context act = getParentActivity();
+                        if (act != null) {
+                            Toast.makeText(act, "Cleared WebView cache & cookies (" + AuraCacheManager.formatBytes(freed) + ")", Toast.LENGTH_LONG).show();
+                            refreshWebViewSize(act);
+                        }
+                    });
+                });
                 break;
             }
             case ID_ADD_BOOKMARK:
@@ -316,13 +330,19 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
             return;
         }
         String accId = getActiveAccountRecordId(ctx);
-        AuraWebAppHelper.RoutineBot next = routineBots.get(0);
+        AuraWebAppHelper.RoutineBot next = null;
         for (AuraWebAppHelper.RoutineBot rb : routineBots) {
             if (TextUtils.isEmpty(accId) || !AuraWebAppHelper.isRoutineBotDoneToday(ctx, accId, rb.url)) {
                 next = rb;
                 break;
             }
         }
+        if (next == null) {
+            Toast.makeText(ctx, "All Daily Routine bots are already done today", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Context host = LaunchActivity.instance != null ? LaunchActivity.instance : ctx;
+        Browser.openUrl(host, next.url);
         if (!TextUtils.isEmpty(accId)) {
             AuraWebAppHelper.setRoutineBotDoneToday(ctx, accId, next.url, true);
             if (AuraWebAppHelper.countRoutineDoneToday(ctx, accId) >= routineBots.size()) {
@@ -330,8 +350,6 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
             }
         }
         listView.adapter.update(true);
-        Context host = LaunchActivity.instance != null ? LaunchActivity.instance : ctx;
-        Browser.openUrl(host, next.url);
     }
 
     private void showRoutineBotActions(Context ctx, View anchor, final int idx) {

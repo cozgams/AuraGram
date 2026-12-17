@@ -26,6 +26,9 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -41,7 +44,16 @@ public final class AuraAiKeyRouter {
     private static final String PREFS_KEYS = "auragram_ai_keys";
     private static final String KEY_ENTRIES_JSON = "entries_json_v1";
     private static final String KEY_ROUTING_MODE = "routing_mode";
-    private static final String KEY_RR_INDEX = "rr_index";
+    private static final ScheduledExecutorService CANCEL_WATCH = Executors.newSingleThreadScheduledExecutor();
+
+    private static ScheduledFuture<?> watchCancel(HttpURLConnection conn, AtomicBoolean cancelled) {
+        if (conn == null || cancelled == null) return null;
+        return CANCEL_WATCH.scheduleAtFixedRate(() -> {
+            if (cancelled.get()) {
+                try { conn.disconnect(); } catch (Throwable ignore) {}
+            }
+        }, 250L, 250L, TimeUnit.MILLISECONDS);
+    }
 
     public static final int ROUTE_PRIORITY = 0;
     public static final int ROUTE_ROUND_ROBIN = 1;
@@ -743,8 +755,9 @@ public final class AuraAiKeyRouter {
         }
 
         int mode = getRoutingMode(ctx);
-        sortCandidates(readyPreferred, mode);
-        sortCandidates(readyOther, mode);
+        int rrShift = mode == ROUTE_ROUND_ROBIN ? Math.abs(RR_COUNTER.getAndIncrement()) : 0;
+        sortCandidates(readyPreferred, mode, rrShift);
+        sortCandidates(readyOther, mode, rrShift);
         Collections.sort(cooling, (a, b) -> Long.compare(a.cooldownUntilMs, b.cooldownUntilMs));
 
         List<KeyEntry> ordered = new ArrayList<>();
@@ -756,17 +769,17 @@ public final class AuraAiKeyRouter {
         return ordered;
     }
 
-    private static void sortCandidates(List<KeyEntry> list, int mode) {
+    private static void sortCandidates(List<KeyEntry> list, int mode, int rrShift) {
         if (list.size() <= 1) return;
         if (mode == ROUTE_FASTEST) {
             Collections.sort(list, (a, b) -> {
-                long la = a.lastLatencyMs > 0 ? a.lastLatencyMs : 999999L;
-                long lb = b.lastLatencyMs > 0 ? b.lastLatencyMs : 999999L;
+                long la = a.lastLatencyMs > 0 ? a.lastLatencyMs : 1200L;
+                long lb = b.lastLatencyMs > 0 ? b.lastLatencyMs : 1200L;
                 return Long.compare(la, lb);
             });
         } else if (mode == ROUTE_ROUND_ROBIN) {
             Collections.sort(list, (a, b) -> Integer.compare(a.priority, b.priority));
-            int shift = Math.abs(RR_COUNTER.getAndIncrement()) % list.size();
+            int shift = Math.abs(rrShift) % list.size();
             if (shift > 0) {
                 Collections.rotate(list, -shift);
             }
@@ -816,6 +829,7 @@ public final class AuraAiKeyRouter {
                     cooldown = System.currentTimeMillis() + 30_000L;
                     statusTag = "HTTP " + out.httpCode + " Server Busy";
                 } else {
+                    cooldown = System.currentTimeMillis() + 15_000L;
                     statusTag = out.shortError;
                 }
                 updateKeyHealth(ctx, key.id, elapsed, statusTag, cooldown, false);
@@ -852,6 +866,14 @@ public final class AuraAiKeyRouter {
                 updateKeyModel(ctx, key.id, key.model);
             }
             return new CompletionResult(true, out.text, "", key.displayName(), key.model, elapsed, Math.max(1, out.text.length() / 4));
+        }
+        if (!key.id.startsWith("builtin_cloudflare_")) {
+            long cooldown = 15_000L;
+            if (out.httpCode == 429) cooldown = System.currentTimeMillis() + 65_000L;
+            else if (out.httpCode == 401 || out.httpCode == 403) cooldown = System.currentTimeMillis() + 300_000L;
+            else if (out.httpCode >= 500) cooldown = System.currentTimeMillis() + 30_000L;
+            else cooldown = System.currentTimeMillis() + 15_000L;
+            updateKeyHealth(ctx, key.id, elapsed, out.shortError, cooldown, false);
         }
         return new CompletionResult(false, "", out.shortError, key.displayName(), key.model, elapsed, 0);
     }
@@ -891,21 +913,23 @@ public final class AuraAiKeyRouter {
                 return "ERROR: Empty image returned by Cloudflare Flux.";
             }
             byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
-            String relPath = "projects/images/img_" + System.currentTimeMillis() + ".jpg";
+            long ts = System.currentTimeMillis();
+            String relPath = "projects/images/img_" + ts + ".jpg";
             File outFile = AuraAiWorkspace.resolveSafe(ctx, relPath);
             if (outFile.getParentFile() != null) outFile.getParentFile().mkdirs();
             try (FileOutputStream fos = new FileOutputStream(outFile)) {
                 fos.write(bytes);
             }
-            // Also write a sleek HTML viewer wrapper so Preview Studio can open the generated image with 1 tap!
-            String htmlRel = "projects/images/index.html";
+            // Write per-image HTML preview (and latest index.html) without clobbering user code Undo snapshot
+            String htmlRel = "projects/images/img_" + ts + ".html";
             String safePrompt = prompt.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
             String html = "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
                     + "<style>body{margin:0;padding:16px;font-family:system-ui,sans-serif;background:#F5F7FA;color:#111;text-align:center}"
                     + ".card{background:#fff;border-radius:16px;padding:14px;box-shadow:0 2px 12px rgba(0,0,0,.06);max-width:560px;margin:0 auto}"
                     + "img{width:100%;border-radius:12px;display:block}p{font-size:14px;color:#444;margin:12px 4px 4px}</style></head>"
                     + "<body><div class='card'><img src='" + outFile.getName() + "' alt='Generated'><p>" + safePrompt + "</p></div></body></html>";
-            AuraAiWorkspace.writeFile(ctx, htmlRel, html);
+            AuraAiWorkspace.writeFileInternal(ctx, htmlRel, html, false);
+            AuraAiWorkspace.writeFileInternal(ctx, "projects/images/index.html", html, false);
             return relPath;
         } catch (Throwable e) {
             return "ERROR: " + e.getMessage();
@@ -970,6 +994,9 @@ public final class AuraAiKeyRouter {
         List<KeyEntry> list = loadKeys(ctx);
         for (KeyEntry e : list) {
             if (id.equals(e.id) && !model.equals(e.model)) {
+                if ("opencode".equals(e.providerId) && TextUtils.isEmpty(e.model)) {
+                    return; // Preserve OpenCode auto-discover blank model
+                }
                 e.model = model;
                 saveKeys(ctx, list);
                 return;
@@ -1098,8 +1125,7 @@ public final class AuraAiKeyRouter {
                 sysBuf.append(m.text);
                 continue;
             }
-            JSONObject turn = new JSONObject();
-            turn.put("role", "assistant".equals(m.role) ? "model" : "user");
+            String role = "assistant".equals(m.role) ? "model" : "user";
             JSONArray parts = new JSONArray();
             if (!TextUtils.isEmpty(m.text)) {
                 parts.put(new JSONObject().put("text", m.text));
@@ -1113,8 +1139,37 @@ public final class AuraAiKeyRouter {
             if (parts.length() == 0) {
                 parts.put(new JSONObject().put("text", " "));
             }
+            if (contents.length() > 0) {
+                JSONObject prev = contents.getJSONObject(contents.length() - 1);
+                if (role.equals(prev.optString("role"))) {
+                    JSONArray prevParts = prev.getJSONArray("parts");
+                    for (int i = 0; i < parts.length(); i++) {
+                        prevParts.put(parts.get(i));
+                    }
+                    continue;
+                }
+            }
+            JSONObject turn = new JSONObject();
+            turn.put("role", role);
             turn.put("parts", parts);
             contents.put(turn);
+        }
+
+        if (contents.length() == 0) {
+            JSONObject firstUser = new JSONObject();
+            firstUser.put("role", "user");
+            firstUser.put("parts", new JSONArray().put(new JSONObject().put("text", "Hello")));
+            contents.put(firstUser);
+        } else if ("model".equals(contents.getJSONObject(0).optString("role"))) {
+            JSONArray fixed = new JSONArray();
+            JSONObject seedUser = new JSONObject();
+            seedUser.put("role", "user");
+            seedUser.put("parts", new JSONArray().put(new JSONObject().put("text", "Continue from the conversation checkpoint below.")));
+            fixed.put(seedUser);
+            for (int i = 0; i < contents.length(); i++) {
+                fixed.put(contents.get(i));
+            }
+            contents = fixed;
         }
 
         if (sysBuf.length() > 0) {
@@ -1125,6 +1180,7 @@ public final class AuraAiKeyRouter {
         body.put("contents", contents);
 
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        ScheduledFuture<?> cancelWatch = watchCancel(conn, cancelled);
         try {
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(15000);
@@ -1191,6 +1247,7 @@ public final class AuraAiKeyRouter {
                 return new CallOutcome(true, code, text, "");
             }
         } finally {
+            if (cancelWatch != null) cancelWatch.cancel(false);
             conn.disconnect();
         }
     }
@@ -1254,6 +1311,7 @@ public final class AuraAiKeyRouter {
         body.put("messages", msgs);
 
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        ScheduledFuture<?> cancelWatch2 = watchCancel(conn, cancelled);
         try {
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(15000);
@@ -1357,6 +1415,7 @@ public final class AuraAiKeyRouter {
                 return new CallOutcome(true, code, text, "");
             }
         } finally {
+            if (cancelWatch2 != null) cancelWatch2.cancel(false);
             conn.disconnect();
         }
     }
@@ -1369,8 +1428,25 @@ public final class AuraAiKeyRouter {
                 JSONObject msg = first.optJSONObject("message");
                 if (msg != null) {
                     if (!msg.isNull("content")) {
-                        String c = msg.optString("content", "");
-                        if (!TextUtils.isEmpty(c)) return c;
+                        Object rawC = msg.opt("content");
+                        if (rawC instanceof String) {
+                            String c = ((String) rawC);
+                            if (!TextUtils.isEmpty(c)) return c;
+                        } else if (rawC instanceof JSONArray) {
+                            JSONArray arr = (JSONArray) rawC;
+                            StringBuilder sb = new StringBuilder();
+                            for (int i = 0; i < arr.length(); i++) {
+                                JSONObject part = arr.optJSONObject(i);
+                                if (part != null && !TextUtils.isEmpty(part.optString("text", ""))) {
+                                    if (sb.length() > 0) sb.append("\n");
+                                    sb.append(part.optString("text", ""));
+                                }
+                            }
+                            if (sb.length() > 0) return sb.toString();
+                        } else if (rawC != null) {
+                            String c = String.valueOf(rawC);
+                            if (!TextUtils.isEmpty(c)) return c;
+                        }
                     }
                     if (!msg.isNull("reasoning_content")) {
                         String r = msg.optString("reasoning_content", "");

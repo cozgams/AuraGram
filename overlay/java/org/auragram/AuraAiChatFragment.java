@@ -584,7 +584,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         statusStrip.setVisibility(View.VISIBLE);
 
         final String turnSessionId = sessionId;
-        final String turnWorkspace = AuraAiWorkspace.getActiveWorkspace(ctx);
+        final String trimmedCmd = text != null ? text.trim() : "";
+        final boolean isClearCmd = trimmedCmd.equalsIgnoreCase("/clear") || trimmedCmd.equalsIgnoreCase("/new") || trimmedCmd.equalsIgnoreCase("/reset");
         final long thisTurnId = ++activeTurnId;
         lastStreamUiMs = 0L;
         activeCancelToken = AuraAiAgent.runTurnAsync(ctx, UserConfig.selectedAccount, turnSessionId, text, imgB64, imgMime, new AuraAiAgent.RunCallback() {
@@ -613,19 +614,21 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
             @Override
             public void onFinished(AuraAiAgent.UiMessage reply) {
-                if (thisTurnId != activeTurnId || !turnSessionId.equals(sessionId)
-                        || !turnWorkspace.equals(AuraAiWorkspace.getActiveWorkspace(ctx))) {
+                if (thisTurnId != activeTurnId || !turnSessionId.equals(sessionId)) {
                     return;
                 }
                 isRunning = false;
                 activeCancelToken = null;
-                // Sync with disk in case Auto-Compress, /compact, or /clear rewrote session history during this run!
+                // Sync with disk in case Auto-Compress, /compact, /fork, or /clear rewrote session history during this run!
                 List<AuraAiAgent.UiMessage> onDisk = AuraAiAgent.loadMessages(ctx, turnSessionId);
                 boolean wasCompressed = !onDisk.isEmpty() && onDisk.get(0).text != null
                         && onDisk.get(0).text.startsWith("[Compressed Context Checkpoint")
                         && onDisk.size() < messages.size();
-                boolean wasCleared = onDisk.isEmpty() && messages.size() > 2;
-                if (wasCompressed || wasCleared) {
+                boolean wasCleared = isClearCmd || (onDisk.isEmpty() && messages.size() > 2);
+                if (wasCleared) {
+                    messages.clear();
+                    messages.add(reply);
+                } else if (wasCompressed) {
                     messages.clear();
                     messages.addAll(onDisk);
                     messages.add(reply);
@@ -634,7 +637,16 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 } else {
                     messages.add(reply);
                 }
-                AuraAiAgent.saveMessages(ctx, turnSessionId, messages);
+                String saveTargetSid = turnSessionId;
+                String postSid = AuraAiAgent.getActiveSessionId(ctx);
+                if (!TextUtils.isEmpty(postSid) && !postSid.equals(sessionId) && trimmedCmd.equalsIgnoreCase("/fork")) {
+                    sessionId = postSid;
+                    saveTargetSid = postSid;
+                    messages.clear();
+                    messages.addAll(AuraAiAgent.loadMessages(ctx, postSid));
+                    messages.add(reply);
+                }
+                AuraAiAgent.saveMessages(ctx, saveTargetSid, messages);
                 if (getParentActivity() == null) {
                     return;
                 }
@@ -1035,6 +1047,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             refreshTopBarState(ctx);
             String activeId = AuraAiAgent.getActiveSessionId(ctx);
             if (!activeId.equals(sessionId)) {
+                cancelActiveTurnIfAny(ctx);
                 sessionId = activeId;
                 reloadSession(ctx);
             }
@@ -1058,6 +1071,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     @Override
     public void onFragmentDestroy() {
+        cancelActiveTurnIfAny(getParentActivity());
         super.onFragmentDestroy();
         if (fragmentView != null && keyboardListener != null) {
             fragmentView.getViewTreeObserver().removeOnGlobalLayoutListener(keyboardListener);
@@ -1308,7 +1322,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     int pos = h.getAdapterPosition();
                     if (pos < 0 || pos >= messages.size()) return;
                     long curUid = UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId();
-                    if (msg.pendingAccountUserId != 0 && curUid != 0 && msg.pendingAccountUserId != curUid) {
+                    if (msg.pendingAccountUserId != 0 && curUid != msg.pendingAccountUserId) {
                         Toast.makeText(ctx, "Blocked: Active Telegram account changed since this action was drafted.", Toast.LENGTH_LONG).show();
                         return;
                     }
@@ -1373,14 +1387,20 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     }
                     int curPos = h.getAdapterPosition();
                     String lastUserText = null;
+                    int userIdx = -1;
                     for (int k = Math.min(curPos, messages.size() - 1); k >= 0; k--) {
                         AuraAiAgent.UiMessage m = messages.get(k);
                         if ("user".equals(m.role) && !TextUtils.isEmpty(m.text)) {
                             lastUserText = m.text;
+                            userIdx = k;
                             break;
                         }
                     }
                     if (!TextUtils.isEmpty(lastUserText)) {
+                        if (curPos == messages.size() - 1 && userIdx == curPos - 1 && !messages.get(userIdx).hasImage) {
+                            messages.remove(curPos);
+                            messages.remove(userIdx);
+                        }
                         sendUserPrompt(ctx, lastUserText, null, null);
                     }
                 });

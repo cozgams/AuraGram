@@ -99,27 +99,34 @@ public final class AuraAiTeam {
         if (hasImage || TextUtils.isEmpty(userText)) return false;
         int tm = getTeamMode(ctx);
         if (tm == TEAM_SINGLE) return false;
-        if (aiMode == AuraAiAgent.MODE_CHAT) return false;
+        if (aiMode == AuraAiAgent.MODE_CHAT || aiMode == AuraAiAgent.MODE_PLAN || aiMode == AuraAiAgent.MODE_TELEGRAM) {
+            return false;
+        }
         if (tm == TEAM_ALWAYS) return true;
 
         String lower = userText.toLowerCase(Locale.US).trim();
         if (lower.startsWith("/") || lower.length() < 18) return false;
-        // Don't invoke team for simple direct Telegram actions that 1 agent tool loop handles best
-        if ((lower.startsWith("mark all") || lower.startsWith("send ") || lower.startsWith("reply ") || lower.startsWith("translate "))
-                && lower.length() < 60) {
-            return false;
+        // Never hijack Telegram, App Control, MCP, Vault, Loop, or Workspace tool workflows into tool-less Team mode!
+        String[] toolKeywords = new String[]{
+                "telegram", "chat", "message", "unread", "vault", "account", "slot", "switch ", "setting",
+                "/loop", "automation", "schedule", "routine", "cloud", "backup", "cache", "login",
+                "bot", "button", "click", "open ", "send ", "forward", "pin ", "react", "mcp",
+                "plugin", "skill", "shell", "termux", "inspect", "navigate", "mute", "archive",
+                "join ", "leave ", "resolve ", "read ", "edit ", "delete ", "translate", "mark all"
+        };
+        for (String tk : toolKeywords) {
+            if (lower.contains(tk)) return false;
         }
         String[] complexTriggers = new String[]{
-                "build ", "create ", "make a ", "make an ", "mini app", "miniapp", "website", "web app",
-                "landing page", "dashboard", "game", "calculator", "tracker", "app for", "html",
-                "architect", "design ", "plan ", "compare ", "analyze", "research ", "deep ",
-                "fix this", "debug", "refactor", "optimize", "write a script", "full code",
-                "council", "team", "models talk", "best way to"
+                "build a ", "build an ", "create a ", "create an ", "make a ", "make an ",
+                "mini app", "miniapp", "website", "web app", "landing page", "dashboard",
+                "game", "calculator", "tracker", "app for", "html",
+                "council", "models talk", "multi-model", "ai team"
         };
         for (String kw : complexTriggers) {
             if (lower.contains(kw)) return true;
         }
-        return aiMode == AuraAiAgent.MODE_BUILD || aiMode == AuraAiAgent.MODE_PLAN || lower.length() >= 140;
+        return false;
     }
 
     public static String describeRoster(Context ctx) {
@@ -157,6 +164,7 @@ public final class AuraAiTeam {
         for (AuraAiKeyRouter.KeyEntry k : keys) {
             if (k.enabled
                     && (!TextUtils.isEmpty(k.apiKey) || AuraAiKeyRouter.isKeylessAllowed(k.providerId, k.baseUrl))
+                    && (!TextUtils.isEmpty(k.model) || "opencode".equals(k.providerId))
                     && k.cooldownUntilMs <= now) {
                 active.add(k);
             }
@@ -241,14 +249,19 @@ public final class AuraAiTeam {
             if (progress != null) progress.onStatus("AI Team · Architect (" + archName + ") planning...");
             long s1 = System.currentTimeMillis();
 
+            final List<AuraAiKeyRouter.ChatMsg> archMsgs = new ArrayList<>();
+            archMsgs.add(new AuraAiKeyRouter.ChatMsg("system",
+                    "You are the Lead Architect on AuraGram's multi-model AI Team.\n" + appContext
+                            + "Give a crisp, actionable implementation plan (max 10 bullet points). "
+                            + (isBuildTask ? "Specify exact filename projects/" + activeWs + "/index.html, light professional Telegram UI (no dark default, no emojis), and Telegram.WebApp SDK hooks." : "Focus on key facts, steps, and edge cases.")));
+            archMsgs.add(new AuraAiKeyRouter.ChatMsg("user", userTask));
+
             Callable<AuraAiKeyRouter.CompletionResult> archCall = () -> {
-                List<AuraAiKeyRouter.ChatMsg> msgs = new ArrayList<>();
-                msgs.add(new AuraAiKeyRouter.ChatMsg("system",
-                        "You are the Lead Architect on AuraGram's multi-model AI Team.\n" + appContext
-                                + "Give a crisp, actionable implementation plan (max 10 bullet points). "
-                                + (isBuildTask ? "Specify exact filename projects/" + activeWs + "/index.html, light professional Telegram UI (no dark default, no emojis), and Telegram.WebApp SDK hooks." : "Focus on key facts, steps, and edge cases.")));
-                msgs.add(new AuraAiKeyRouter.ChatMsg("user", userTask));
-                return AuraAiKeyRouter.callSpecificKey(ctx, archKey, msgs, cancelled);
+                AuraAiKeyRouter.CompletionResult r = AuraAiKeyRouter.callSpecificKey(ctx, archKey, archMsgs, cancelled);
+                if (!r.ok && (cancelled == null || !cancelled.get())) {
+                    r = AuraAiKeyRouter.complete(ctx, archMsgs, AuraAiKeyRouter.TIER_SMART, false, null, cancelled);
+                }
+                return r;
             };
 
             Callable<String> researchCall = () -> {
@@ -333,16 +346,20 @@ public final class AuraAiTeam {
                         "Original Request: " + userTask + "\n\nBuilder Output:\n" + clip(draft, 5000)));
 
                 AuraAiKeyRouter.CompletionResult revRes = AuraAiKeyRouter.callSpecificKey(ctx, reviewerKey, revMsgs, cancelled);
+                if (!revRes.ok && (cancelled == null || !cancelled.get())) {
+                    revRes = AuraAiKeyRouter.complete(ctx, revMsgs, AuraAiKeyRouter.TIER_FAST, false, null, cancelled);
+                }
                 if (revRes.ok && !TextUtils.isEmpty(revRes.usedModel)) {
                     reviewerName = AuraAiKeyRouter.prettyModelName(revRes.usedModel);
                 }
-                String critique = revRes.ok ? stripThinkTags(revRes.text) : "PASS";
+                String critique = revRes.ok ? stripThinkTags(revRes.text) : ("Reviewer unavailable (" + revRes.error + ")");
                 long d3 = System.currentTimeMillis() - s3;
                 trace.append("[3. Reviewer · ").append(reviewerName).append(" · ").append(fmtSec(d3)).append("]\n")
                         .append(clip(critique, 320)).append("\n\n");
 
                 // Automatic 1-round Builder Patch if Reviewer caught real bugs!
-                if (critique.toUpperCase(Locale.US).startsWith("FIX") && (cancelled == null || !cancelled.get())) {
+                String normCritique = critique.replaceAll("^[#*`\\s]+", "").toUpperCase(Locale.US);
+                if (revRes.ok && normCritique.startsWith("FIX") && (cancelled == null || !cancelled.get())) {
                     if (progress != null) progress.onStatus("AI Team · Builder fixing reviewer feedback...");
                     long s4 = System.currentTimeMillis();
                     buildMsgs.add(new AuraAiKeyRouter.ChatMsg("assistant", draft));
@@ -351,6 +368,9 @@ public final class AuraAiTeam {
                                     + "\n\nApply every fix cleanly and output the complete corrected final version"
                                     + (isBuildTask ? " (keep the ```html file=projects/" + activeWs + "/index.html block intact)." : ".")));
                     AuraAiKeyRouter.CompletionResult fixRes = AuraAiKeyRouter.callSpecificKey(ctx, builderKey, buildMsgs, cancelled);
+                    if (!fixRes.ok && (cancelled == null || !cancelled.get())) {
+                        fixRes = AuraAiKeyRouter.complete(ctx, buildMsgs, AuraAiKeyRouter.TIER_ANY, false, null, cancelled);
+                    }
                     if (fixRes.ok && !TextUtils.isEmpty(fixRes.text)) {
                         draft = stripThinkTags(fixRes.text);
                         String fixModel = !TextUtils.isEmpty(fixRes.usedModel) ? AuraAiKeyRouter.prettyModelName(fixRes.usedModel) : builderName;

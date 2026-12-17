@@ -752,10 +752,10 @@ new_fl = """    public File getAccountDirectory(int type) {
     public static File getDirectory(int type) {"""
 assert old_fl in s, "FileLoader getDirectory hook not found"
 s = s.replace(old_fl, new_fl, 1)
-# Replace instance-level getDirectory(...) calls inside FileLoader (after static helpers)
-split_idx = s.find("public File getPathToMessage(")
-if split_idx > 0:
-    s = s[:split_idx] + s[split_idx:].replace("getDirectory(", "getAccountDirectory(")
+# Replace instance-level getDirectory(...) calls inside FileLoader (after static helpers, including getLocalFile & loadFileInternal)
+split_idx = s.find("public File getLocalFile(")
+assert split_idx > 0, "FileLoader getLocalFile split hook not found"
+s = s[:split_idx] + s[split_idx:].replace("getDirectory(", "getAccountDirectory(")
 with open(fl, "w", encoding="utf-8") as f:
     f.write(s)
 
@@ -768,12 +768,23 @@ old_bwc = """    public void loadUrl(int currentAccount, String url, boolean sam
 new_bwc = """    public void loadUrl(int currentAccount, String url, boolean sameOrigin) {
         this.currentAccount = currentAccount;
         url = org.auragram.AuraWebAppHelper.applyPlatformOverride(url);
-        org.auragram.AuraWebAppHelper.recordWebAppUrl(webView, botUser != null ? botUser.first_name : "Mini App", url);
         final String auraFinalUrl = url;"""
 assert old_bwc in s, "BotWebViewContainer loadUrl hook not found"
 s = s.replace(old_bwc, new_bwc, 1)
-s = s.replace("mUrl = url;\n            checkCreateWebView();\n            if (webView != null) {\n                webView.onResume();\n                webView.loadUrl(url);",
-              "mUrl = auraFinalUrl;\n            checkCreateWebView();\n            if (webView != null) {\n                org.auragram.AuraWebAppHelper.recordWebAppUrl(webView, botUser != null ? botUser.first_name : \"Mini App\", auraFinalUrl);\n                webView.onResume();\n                webView.loadUrl(auraFinalUrl);", 1)
+old_bwc_load = """            mUrl = url;
+            checkCreateWebView();
+            if (webView != null) {
+                webView.onResume();
+                webView.loadUrl(url);"""
+new_bwc_load = """            mUrl = auraFinalUrl;
+            checkCreateWebView();
+            if (webView != null) {
+                org.auragram.AuraWebAppHelper.setActiveWebView(webView);
+                org.auragram.AuraWebAppHelper.recordWebAppUrl(webView, botUser != null ? botUser.first_name : "Mini App", auraFinalUrl);
+                webView.onResume();
+                webView.loadUrl(auraFinalUrl);"""
+assert old_bwc_load in s, "BotWebViewContainer loadUrl inner hook not found"
+s = s.replace(old_bwc_load, new_bwc_load, 1)
 # 20a. Register AuraBackgroundService on Mini App attach/detach
 old_bwc_att = """    @Override
     protected void onAttachedToWindow() {
@@ -1206,6 +1217,12 @@ if "org.auragram.AuraBackgroundService" not in s:
     assert old_mf in s, "AndroidManifest NotificationsService hook not found"
     s = s.replace(old_mf, new_mf, 1)
 
+if "android:configChanges=\"orientation|screenSize|screenLayout|keyboardHidden\"" not in s:
+    old_swap_act = '        <activity\n            android:name="org.auragram.AuraSwapActivity"'
+    new_swap_act = '        <activity\n            android:name="org.auragram.AuraSwapActivity"\n            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"'
+    assert old_swap_act in s, "AndroidManifest AuraSwapActivity hook not found"
+    s = s.replace(old_swap_act, new_swap_act, 1)
+
 if "org.auragram.AuraMcpOAuthActivity" not in s:
     old_act_end = "    </application>"
     new_act_end = """        <activity
@@ -1248,6 +1265,11 @@ s = s.replace(old_laj, new_laj, 1)
 old_laj_post = """        currentAccount = UserConfig.selectedAccount;
         if (auraPendingLoginSlot >= 0 && auraPendingLoginSlot < UserConfig.MAX_ACCOUNT_COUNT) {"""
 new_laj_post = """        currentAccount = UserConfig.selectedAccount;
+        org.auragram.AuraRemoteControl.resumeAfterSwapIfNeeded(this);
+        org.telegram.messenger.Utilities.globalQueue.postRunnable(() -> {
+            org.auragram.AuraAiWorkspace.syncLoopSchedule(this);
+            org.auragram.AuraFirebaseCloud.scheduleAutoBackupJob(this);
+        });
         if (auraOpenKeepAlive) {
             AndroidUtilities.runOnUIThread(() -> {
                 try {
@@ -1294,9 +1316,19 @@ with open(cc_p, "r", encoding="utf-8") as f:
     s = f.read()
 for old_c, new_c, tag in [
     (
-        "    public void checkAppAccount() {\n        systemAccount = null;",
-        "    public void checkAppAccount() {\n        if (org.auragram.AuraConfig.disableAutoContactSync) {\n            return;\n        }\n        systemAccount = null;",
-        "ContactsController checkAppAccount",
+        "                if (systemAccount == null) {\n                    try {\n                        systemAccount = new Account(\"\" + getUserConfig().getClientUserId(), \"org.telegram.messenger\");\n                        am.addAccountExplicitly(systemAccount, \"\", null);",
+        "                if (systemAccount == null && !org.auragram.AuraConfig.disableAutoContactSync) {\n                    try {\n                        systemAccount = new Account(\"\" + getUserConfig().getClientUserId(), \"org.telegram.messenger\");\n                        am.addAccountExplicitly(systemAccount, \"\", null);",
+        "ContactsController checkAppAccount systemAccount",
+    ),
+    (
+        "                    getMessagesStorage().putCachedPhoneBook(new HashMap<>(), false, true);\n                    getMessagesStorage().putContacts(new ArrayList<>(), true);",
+        "                    getMessagesStorage().putCachedPhoneBook(new HashMap<>(), false, true);\n                    getMessagesStorage().putContacts(new ArrayList<>(), true);",
+        "ContactsController deleteAllContacts anchor check",
+    ),
+    (
+        "                synchronized (loadContactsSync) {\n                    if (force) {\n                        contactsLoaded = false;\n                    }\n                }",
+        "                synchronized (loadContactsSync) {\n                    if (force) {\n                        contactsLoaded = false;\n                    }\n                }",
+        "ContactsController noop check",
     ),
     (
         "    public void checkContacts() {\n        Utilities.globalQueue.postRunnable(() -> {",
@@ -1320,14 +1352,41 @@ for old_c, new_c, tag in [
     ),
     (
         "    protected void performSyncPhoneBook(final HashMap<String, Contact> contactHashMap, final boolean request, final boolean first, final boolean schedule, final boolean force, final boolean checkCount, final boolean canceled) {\n        if (!first && !contactsBookLoaded) {",
-        "    protected void performSyncPhoneBook(final HashMap<String, Contact> contactHashMap, final boolean request, final boolean first, final boolean schedule, final boolean force, final boolean checkCount, final boolean canceled) {\n        if (org.auragram.AuraConfig.disableAutoContactSync) {\n            return;\n        }\n        if (!first && !contactsBookLoaded) {",
+        "    protected void performSyncPhoneBook(final HashMap<String, Contact> contactHashMap, final boolean request, final boolean first, final boolean schedule, final boolean force, final boolean checkCount, final boolean canceled) {\n        if (org.auragram.AuraConfig.disableAutoContactSync) {\n            Utilities.stageQueue.postRunnable(() -> {\n                contactsBookSPhones = new HashMap<>();\n                contactsBook = new HashMap<>();\n                contactsSyncInProgress = false;\n                contactsBookLoaded = true;\n                if (first) {\n                    contactsLoaded = true;\n                }\n                if (!delayedContactsUpdate.isEmpty() && contactsLoaded) {\n                    applyContactsUpdates(delayedContactsUpdate, null, null, null);\n                    delayedContactsUpdate.clear();\n                }\n                AndroidUtilities.runOnUIThread(() -> {\n                    mergePhonebookAndTelegramContacts(new HashMap<>(), new ArrayList<>(), new HashMap<>());\n                    getNotificationCenter().postNotificationName(NotificationCenter.contactsDidLoad);\n                });\n            });\n            return;\n        }\n        if (!first && !contactsBookLoaded) {",
         "ContactsController performSyncPhoneBook",
     ),
 ]:
     assert old_c in s, f"{tag} hook not found"
     s = s.replace(old_c, new_c, 1)
+old_del_acc = """                    try {
+                        systemAccount = new Account("" + getUserConfig().getClientUserId(), "org.telegram.messenger");
+                        am.addAccountExplicitly(systemAccount, "", null);
+                    } catch (Exception ignore) {
+
+                    }
+                    getMessagesStorage().putCachedPhoneBook"""
+new_del_acc = """                    if (!org.auragram.AuraConfig.disableAutoContactSync) {
+                        try {
+                            systemAccount = new Account("" + getUserConfig().getClientUserId(), "org.telegram.messenger");
+                            am.addAccountExplicitly(systemAccount, "", null);
+                        } catch (Exception ignore) {
+
+                        }
+                    }
+                    getMessagesStorage().putCachedPhoneBook"""
+assert old_del_acc in s, "ContactsController deleteAllContacts systemAccount hook not found"
+s = s.replace(old_del_acc, new_del_acc, 1)
 with open(cc_p, "w", encoding="utf-8") as f:
     f.write(s)
+
+ca_p = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/ContactsActivity.java")
+with open(ca_p, "r", encoding="utf-8") as f:
+    s = f.read()
+old_ca = "        checkPermission = UserConfig.getInstance(currentAccount).syncContacts;"
+new_ca = "        checkPermission = !org.auragram.AuraConfig.disableAutoContactSync && UserConfig.getInstance(currentAccount).syncContacts;"
+assert old_ca in s, "ContactsActivity checkPermission hook not found"
+with open(ca_p, "w", encoding="utf-8") as f:
+    f.write(s.replace(old_ca, new_ca, 1))
 
 da_p = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java")
 with open(da_p, "r", encoding="utf-8") as f:

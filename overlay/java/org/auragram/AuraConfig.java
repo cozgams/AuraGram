@@ -146,6 +146,11 @@ public final class AuraConfig {
     private static volatile java.util.List<java.util.regex.Pattern> cachedSpamPatterns = java.util.Collections.emptyList();
 
     private static volatile boolean loaded = false;
+    private static volatile boolean suppressAutoSync = false;
+
+    public static void setSuppressAutoSync(boolean on) {
+        suppressAutoSync = on;
+    }
 
     private AuraConfig() {
     }
@@ -217,7 +222,7 @@ public final class AuraConfig {
         trimSleepingDb = p.getBoolean(KEY_TRIM_SLEEPING_DB, false);
         autoCleanWebView = p.getBoolean(KEY_AUTO_CLEAN_WEBVIEW, true);
         skipMiniAppCloseConfirm = p.getBoolean(KEY_SKIP_MINIAPP_CLOSE_CONFIRM, false);
-        miniAppPlatformMode = p.getInt(KEY_MINIAPP_PLATFORM_MODE, 0);
+        miniAppPlatformMode = Math.max(0, Math.min(3, p.getInt(KEY_MINIAPP_PLATFORM_MODE, 0)));
         miniAppBackgroundKeepAlive = p.getBoolean(KEY_MINIAPP_BG_KEEP_ALIVE, true);
         miniAppMuteAudio = p.getBoolean(KEY_MINIAPP_MUTE_AUDIO, false);
         customApiId = p.getInt(KEY_CUSTOM_API_ID, 0);
@@ -246,7 +251,8 @@ public final class AuraConfig {
         }
     }
 
-    public static void setCustomApi(Context ctx, int apiId, String apiHash) {
+    public static synchronized void setCustomApi(Context ctx, int apiId, String apiHash) {
+        ensureLoaded();
         customApiId = Math.max(0, apiId);
         customApiHash = apiHash != null ? apiHash.trim() : "";
         SharedPreferences p = getPrefs(ctx);
@@ -259,7 +265,8 @@ public final class AuraConfig {
         applyCustomApiToBuildVars();
     }
 
-    public static void setCustomBackendDc(Context ctx, int dcId, String ip, int port) {
+    public static synchronized void setCustomBackendDc(Context ctx, int dcId, String ip, int port) {
+        ensureLoaded();
         customDcId = Math.max(0, dcId);
         customDcIp = ip != null ? ip.trim() : "";
         customDcPort = port > 0 ? port : 443;
@@ -289,49 +296,59 @@ public final class AuraConfig {
         }
     }
 
-    public static void setInt(String key, int value) {
+    public static synchronized void setInt(String key, int value) {
+        ensureLoaded();
+        int clamped = value;
+        if (KEY_MAX_ACTIVE_SLOTS.equals(key)) {
+            clamped = Math.max(1, Math.min(2, value));
+        } else if (KEY_MINIAPP_PLATFORM_MODE.equals(key)) {
+            clamped = Math.max(0, Math.min(3, value));
+        }
         SharedPreferences p = getPrefs(null);
         if (p != null) {
-            p.edit().putInt(key, value).apply();
+            p.edit().putInt(key, clamped).apply();
         }
         switch (key) {
             case KEY_MAX_ACTIVE_SLOTS:
-                maxActiveSlots = Math.max(1, Math.min(2, value));
+                maxActiveSlots = clamped;
                 break;
             case KEY_PER_ACCOUNT_CACHE_MB:
-                perAccountCacheLimitMb = value;
+                perAccountCacheLimitMb = clamped;
                 break;
             case KEY_GLOBAL_CACHE_MB:
-                globalCacheLimitMb = value;
+                globalCacheLimitMb = clamped;
                 break;
             case KEY_AUTO_CLEAN_MAX_AGE_DAYS:
-                autoCleanMaxAgeDays = value;
+                autoCleanMaxAgeDays = clamped;
                 break;
             case KEY_TRANSLATOR_TYPE:
-                translatorType = value;
+                translatorType = clamped;
                 break;
             case KEY_TRANSLATOR_PROVIDER:
-                translatorProvider = value;
+                translatorProvider = clamped;
                 break;
             case KEY_NAME_ORDER:
-                nameOrder = value;
-                org.telegram.messenger.LocaleController.nameDisplayOrder = value;
+                nameOrder = clamped;
+                org.telegram.messenger.LocaleController.nameDisplayOrder = clamped;
                 break;
             case KEY_CHAT_ID_MODE:
-                chatIdDisplayMode = value;
-                showIdAndDc = value > 0;
+                chatIdDisplayMode = clamped;
+                showIdAndDc = clamped > 0;
                 break;
             case KEY_DOUBLE_TAP_ACTION:
-                doubleTapAction = value;
+                doubleTapAction = clamped;
                 break;
             case KEY_MINIAPP_PLATFORM_MODE:
-                miniAppPlatformMode = Math.max(0, Math.min(3, value));
+                miniAppPlatformMode = clamped;
                 break;
         }
-        AuraFirebaseCloud.scheduleAutoSyncSettings(ApplicationLoader.applicationContext);
+        if (!suppressAutoSync) {
+            AuraFirebaseCloud.scheduleAutoSyncSettings(ApplicationLoader.applicationContext);
+        }
     }
 
-    public static void setString(String key, String value) {
+    public static synchronized void setString(String key, String value) {
+        ensureLoaded();
         SharedPreferences p = getPrefs(null);
         if (p != null) {
             p.edit().putString(key, value).apply();
@@ -344,10 +361,13 @@ public final class AuraConfig {
             chatSpamKeywords = value != null ? value : "";
             rebuildSpamFilterCache();
         }
-        AuraFirebaseCloud.scheduleAutoSyncSettings(ApplicationLoader.applicationContext);
+        if (!suppressAutoSync) {
+            AuraFirebaseCloud.scheduleAutoSyncSettings(ApplicationLoader.applicationContext);
+        }
     }
 
-    public static void setBoolean(String key, boolean value) {
+    public static synchronized void setBoolean(String key, boolean value) {
+        ensureLoaded();
         SharedPreferences p = getPrefs(null);
         if (p != null) {
             p.edit().putBoolean(key, value).apply();
@@ -394,6 +414,8 @@ public final class AuraConfig {
                 break;
             case KEY_SHOW_ID_AND_DC:
                 showIdAndDc = value;
+                chatIdDisplayMode = value ? Math.max(1, chatIdDisplayMode) : 0;
+                if (p != null) p.edit().putInt(KEY_CHAT_ID_MODE, chatIdDisplayMode).apply();
                 break;
             case KEY_HIDE_STORIES_BAR:
                 hideStoriesBar = value;
@@ -475,9 +497,23 @@ public final class AuraConfig {
                 break;
             case KEY_DISABLE_AUTO_CONTACT_SYNC:
                 disableAutoContactSync = value;
+                if (value) {
+                    try {
+                        for (int s = 0; s < Math.max(1, Math.min(2, maxActiveSlots)); s++) {
+                            org.telegram.messenger.UserConfig uc = org.telegram.messenger.UserConfig.getInstance(s);
+                            if (uc != null && uc.syncContacts) {
+                                uc.syncContacts = false;
+                                uc.saveConfig(false);
+                            }
+                        }
+                    } catch (Throwable ignore) {
+                    }
+                }
                 break;
         }
-        AuraFirebaseCloud.scheduleAutoSyncSettings(ApplicationLoader.applicationContext);
+        if (!suppressAutoSync) {
+            AuraFirebaseCloud.scheduleAutoSyncSettings(ApplicationLoader.applicationContext);
+        }
     }
 
     public static long getLastAutoCleanMs(Context ctx) {
@@ -485,7 +521,7 @@ public final class AuraConfig {
         return p != null ? p.getLong(KEY_LAST_AUTO_CLEAN_MS, 0L) : 0L;
     }
 
-    public static void recordCleanup(Context ctx, long freedBytes) {
+    public static synchronized void recordCleanup(Context ctx, long freedBytes) {
         SharedPreferences p = getPrefs(ctx);
         if (p != null) {
             long prev = p.getLong(KEY_TOTAL_CLEANED_BYTES, 0L);

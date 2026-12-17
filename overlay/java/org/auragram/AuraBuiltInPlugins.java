@@ -68,6 +68,25 @@ public final class AuraBuiltInPlugins {
         COIN_ALIASES.put("bnb", "binancecoin");
         COIN_ALIASES.put("trx", "tron");
         COIN_ALIASES.put("doge", "dogecoin");
+        COIN_ALIASES.put("xrp", "ripple");
+        COIN_ALIASES.put("ada", "cardano");
+        COIN_ALIASES.put("avax", "avalanche-2");
+        COIN_ALIASES.put("ltc", "litecoin");
+        COIN_ALIASES.put("link", "chainlink");
+        COIN_ALIASES.put("sui", "sui");
+        COIN_ALIASES.put("pepe", "pepe");
+        COIN_ALIASES.put("shib", "shiba-inu");
+        COIN_ALIASES.put("dot", "polkadot");
+        COIN_ALIASES.put("pol", "matic-network");
+        COIN_ALIASES.put("matic", "matic-network");
+        COIN_ALIASES.put("uni", "uniswap");
+        COIN_ALIASES.put("near", "near");
+        COIN_ALIASES.put("apt", "aptos");
+        COIN_ALIASES.put("arb", "arbitrum");
+        COIN_ALIASES.put("op", "optimism");
+        COIN_ALIASES.put("xlm", "stellar");
+        COIN_ALIASES.put("hbar", "hedera-hashgraph");
+        COIN_ALIASES.put("bch", "bitcoin-cash");
     }
 
     public interface TestCallback {
@@ -261,7 +280,8 @@ public final class AuraBuiltInPlugins {
                 sb.append("PubMed error: ").append(e.getMessage()).append("\n");
             }
         }
-        return sb.toString().trim();
+        String res = sb.toString().trim();
+        return res.isEmpty() ? ("No " + src + " matches found for: " + query) : res;
     }
 
     // ---- 3. Crypto & Market Prices (CoinGecko) ----
@@ -323,17 +343,26 @@ public final class AuraBuiltInPlugins {
             JSONObject daily = fc.optJSONObject("daily");
             StringBuilder sb = new StringBuilder("Weather for " + place + ":\n");
             if (cur != null) {
-                sb.append("- Now: ").append(cur.optDouble("temperature")).append(" C · Wind ")
-                        .append(cur.optDouble("windspeed")).append(" km/h\n");
+                double temp = cur.optDouble("temperature", Double.NaN);
+                double wind = cur.optDouble("windspeed", Double.NaN);
+                int wcode = cur.optInt("weathercode", -1);
+                sb.append("- Now: ").append(Double.isNaN(temp) ? "N/A" : (temp + " C"))
+                        .append(" · ").append(describeWmoCode(wcode))
+                        .append(" · Wind ").append(Double.isNaN(wind) ? "N/A" : (wind + " km/h")).append("\n");
             }
             if (daily != null) {
                 JSONArray dates = daily.optJSONArray("time");
                 JSONArray highs = daily.optJSONArray("temperature_2m_max");
                 JSONArray lows = daily.optJSONArray("temperature_2m_min");
+                JSONArray rain = daily.optJSONArray("precipitation_sum");
                 if (dates != null && highs != null && lows != null) {
                     for (int i = 0; i < dates.length(); i++) {
+                        double lo = lows.optDouble(i, Double.NaN);
+                        double hi = highs.optDouble(i, Double.NaN);
+                        double pr = rain != null ? rain.optDouble(i, 0.0) : 0.0;
                         sb.append("- ").append(dates.optString(i)).append(": ")
-                                .append(lows.optDouble(i)).append("..").append(highs.optDouble(i)).append(" C\n");
+                                .append(Double.isNaN(lo) ? "?" : lo).append("..").append(Double.isNaN(hi) ? "?" : hi)
+                                .append(" C · Rain ").append(String.format(Locale.US, "%.1f", Double.isNaN(pr) ? 0.0 : pr)).append(" mm\n");
                     }
                 }
             }
@@ -343,12 +372,26 @@ public final class AuraBuiltInPlugins {
         }
     }
 
+    private static String describeWmoCode(int code) {
+        if (code == 0) return "Clear";
+        if (code >= 1 && code <= 3) return "Cloudy";
+        if (code == 45 || code == 48) return "Fog";
+        if (code >= 51 && code <= 67) return "Rain";
+        if (code >= 71 && code <= 77) return "Snow";
+        if (code >= 80 && code <= 82) return "Showers";
+        if (code >= 95) return "Thunderstorm";
+        return "Code " + code;
+    }
+
     // ---- 5. GitHub Public Explorer ----
     public static String githubPublic(Context ctx, String query, String repo) {
         try {
             String pat = getGitHubToken(ctx);
             if (!TextUtils.isEmpty(repo)) {
-                String cleanRepo = repo.trim().replaceAll("^/+|/+$", "");
+                String cleanRepo = repo.trim()
+                        .replaceFirst("(?i)^https?://(?:www\\.)?github\\.com/", "")
+                        .replaceFirst("(?i)\\.git$", "")
+                        .replaceAll("^/+|/+$", "");
                 JSONObject rObj = new JSONObject(httpGet("https://api.github.com/repos/" + cleanRepo, 65_536, pat));
                 StringBuilder sb = new StringBuilder();
                 sb.append("GitHub Repo: ").append(rObj.optString("full_name", cleanRepo)).append("\n");
@@ -428,7 +471,9 @@ public final class AuraBuiltInPlugins {
                 }
             }
             if (code < 200 || code >= 300) {
-                throw new Exception("HTTP " + code);
+                String detail = sb.toString().replaceAll("\\s+", " ").trim();
+                if (detail.length() > 140) detail = detail.substring(0, 140);
+                throw new Exception("HTTP " + code + (detail.isEmpty() ? "" : (": " + detail)));
             }
             return sb.toString();
         } finally {

@@ -49,6 +49,7 @@ public final class AuraChatTools {
 
     private static final int MAX_INLINE_KEYS = 512;
     private static final Set<String> INLINE_TRANSLATED_KEYS = Collections.synchronizedSet(new LinkedHashSet<>());
+    private static final Set<String> INLINE_HIDDEN_KEYS = Collections.synchronizedSet(new LinkedHashSet<>());
 
     private AuraChatTools() {
     }
@@ -60,7 +61,10 @@ public final class AuraChatTools {
 
     public static boolean isInlineTranslated(MessageObject msg) {
         if (msg == null) return false;
-        return INLINE_TRANSLATED_KEYS.contains(msgKey(msg));
+        String k = msgKey(msg);
+        if (INLINE_HIDDEN_KEYS.contains(k)) return false;
+        if (INLINE_TRANSLATED_KEYS.contains(k)) return true;
+        return AuraConfig.freeTranslation && msg.messageOwner != null && msg.messageOwner.translatedText != null;
     }
 
     /**
@@ -94,11 +98,12 @@ public final class AuraChatTools {
 
         if (AuraConfig.translatorType == 1) {
             ArrayList<TLRPC.MessageEntity> entities = msg.messageOwner != null ? msg.messageOwner.entities : null;
+            TLRPC.InputPeer peer = MessagesController.getInstance(currentAccount).getInputPeer(msg.getDialogId());
             TranslateAlert2 alert = TranslateAlert2.showAlert(
                     ctx,
                     chat,
                     currentAccount,
-                    null,
+                    peer,
                     msg.getId(),
                     msg.summarized,
                     "auto".equals(resolvedFrom) ? "und" : resolvedFrom,
@@ -116,8 +121,15 @@ public final class AuraChatTools {
         // In-message inline translation (toggle back to original if already inline-translated)
         final String key = msgKey(msg);
         if (msg.messageOwner == null) return false;
-        if (INLINE_TRANSLATED_KEYS.contains(key) && msg.translated) {
+        if (isInlineTranslated(msg) && msg.translated) {
             INLINE_TRANSLATED_KEYS.remove(key);
+            synchronized (INLINE_HIDDEN_KEYS) {
+                if (INLINE_HIDDEN_KEYS.size() >= MAX_INLINE_KEYS) {
+                    java.util.Iterator<String> it = INLINE_HIDDEN_KEYS.iterator();
+                    if (it.hasNext()) { it.next(); it.remove(); }
+                }
+                INLINE_HIDDEN_KEYS.add(key);
+            }
             msg.messageOwner.translatedText = null;
             msg.messageOwner.translatedToLanguage = null;
             msg.updateTranslation(true);
@@ -136,6 +148,7 @@ public final class AuraChatTools {
                 tw.text = translated;
                 msg.messageOwner.translatedText = tw;
                 msg.messageOwner.translatedToLanguage = resolvedTo;
+                INLINE_HIDDEN_KEYS.remove(key);
                 synchronized (INLINE_TRANSLATED_KEYS) {
                     if (INLINE_TRANSLATED_KEYS.size() >= MAX_INLINE_KEYS) {
                         java.util.Iterator<String> it = INLINE_TRANSLATED_KEYS.iterator();
@@ -324,25 +337,36 @@ public final class AuraChatTools {
             sb.append("[").append(ts).append("] ").append(sender).append(": ").append(body).append("\n");
         }
 
-        String safe = chatTitle.replaceAll("[^a-zA-Z0-9_-]+", "_");
-        if (safe.length() > 32) safe = safe.substring(0, 32);
-        File outFile = new File(ctx.getCacheDir(), "auragram_chat_" + safe + ".txt");
-        try (FileOutputStream fos = new FileOutputStream(outFile)) {
-            fos.write(sb.toString().getBytes(StandardCharsets.UTF_8));
-        } catch (Throwable e) {
-            Toast.makeText(ctx, "Export failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-            return;
-        }
-        try {
-            Uri uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", outFile);
-            Intent send = new Intent(Intent.ACTION_SEND);
-            send.setType("text/plain");
-            send.putExtra(Intent.EXTRA_STREAM, uri);
-            send.putExtra(Intent.EXTRA_SUBJECT, "AuraGram Chat Export · " + chatTitle);
-            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            ctx.startActivity(Intent.createChooser(send, "Share Chat Export"));
-        } catch (Throwable e) {
-            Toast.makeText(ctx, "Saved export: " + outFile.getAbsolutePath(), Toast.LENGTH_LONG).show();
-        }
+        final String exportText = sb.toString();
+        final String titleFinal = chatTitle;
+        new Thread(() -> {
+            try {
+                File outFile = new File(ctx.getCacheDir(), "auragram_chat_" + dialogId + "_" + System.currentTimeMillis() + ".txt");
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    fos.write(exportText.getBytes(StandardCharsets.UTF_8));
+                }
+                try {
+                    File kFile = new File(AuraAppKnowledge.getKnowledgeDir(ctx), "chat_" + dialogId + ".txt");
+                    AuraAiWorkspace.writeTextRaw(kFile, exportText);
+                } catch (Throwable ignore) {
+                }
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        Uri uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", outFile);
+                        Intent send = new Intent(Intent.ACTION_SEND);
+                        send.setType("text/plain");
+                        send.putExtra(Intent.EXTRA_STREAM, uri);
+                        send.putExtra(Intent.EXTRA_SUBJECT, "AuraGram Chat Export · " + titleFinal);
+                        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        ctx.startActivity(Intent.createChooser(send, "Share Chat Export"));
+                    } catch (Throwable e) {
+                        Toast.makeText(ctx, "Saved export: " + outFile.getAbsolutePath(), Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (Throwable e) {
+                AndroidUtilities.runOnUIThread(() ->
+                        Toast.makeText(ctx, "Export failed: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        }, "AuraChatExport").start();
     }
 }

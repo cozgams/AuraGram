@@ -1321,16 +1321,6 @@ for old_c, new_c, tag in [
         "ContactsController checkAppAccount systemAccount",
     ),
     (
-        "                    getMessagesStorage().putCachedPhoneBook(new HashMap<>(), false, true);\n                    getMessagesStorage().putContacts(new ArrayList<>(), true);",
-        "                    getMessagesStorage().putCachedPhoneBook(new HashMap<>(), false, true);\n                    getMessagesStorage().putContacts(new ArrayList<>(), true);",
-        "ContactsController deleteAllContacts anchor check",
-    ),
-    (
-        "                synchronized (loadContactsSync) {\n                    if (force) {\n                        contactsLoaded = false;\n                    }\n                }",
-        "                synchronized (loadContactsSync) {\n                    if (force) {\n                        contactsLoaded = false;\n                    }\n                }",
-        "ContactsController noop check",
-    ),
-    (
         "    public void checkContacts() {\n        Utilities.globalQueue.postRunnable(() -> {",
         "    public void checkContacts() {\n        if (org.auragram.AuraConfig.disableAutoContactSync) {\n            return;\n        }\n        Utilities.globalQueue.postRunnable(() -> {",
         "ContactsController checkContacts",

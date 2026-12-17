@@ -54,11 +54,12 @@ jobs:
           tag_name: v13.4.6-auragram-ci-${{ github.run_number }}
           name: "AuraGram v13.4.6 (Build #${{ github.run_number }})"
           body: |
-            Automated signed build of **AuraGram v33** based on official Telegram 13.4.6.
+            Automated signed build of **AuraGram v34 (Free-Power Upgrade)** based on official Telegram 13.4.6.
             - Package ID: `com.auragram.messenger` (Firebase `aaa-aura`)
-            - **Separated AI Gateway (`auragram-ai`) & 20–30+ Device Isolation:** AI inference runs on its own Worker & per-device token decoupled from Telegram/MCP, unique device MCP tokens are preserved across Cloud Restore, 18s long-poll relay cuts Cloudflare load 10x+, and CDN `latest.json` eliminates update rate limits
+            - **Free-Power AI & Cloud Suite (v34):** Zero-key Pollinations Free AI & Flux image fallback, Jina Reader clean Markdown web extraction, Groq/Cloudflare Whisper voice transcription, optional free Tavily AI Search (1,000/mo), ntfy.sh cross-device push alerts, Modal ($30/mo free) / E2B ($100 free credit) cloud sandboxes, and $0 unlimited AES-256 backup to Telegram Saved Messages
+            - **Separated AI Gateway (`auragram-ai`) & Multi-Device Isolation:** AI inference runs on its own Worker (`v34.0.0`, 9 free models) decoupled from Telegram/MCP, unique device MCP tokens preserved across backups, 18s long-poll relay, and CDN `latest.json`
             - **100+ Account Vault & Auto Monitor:** 1–2 active slots in RAM, 98+ sleeping at 0 MB, Keep-Alive Queue, Daily Routine progress, instant switch preservation, and scheduled health scans
             - **Aura AI & 3-Model Team:** 24 free/live providers, custom Base URLs, priority key reordering, Light/Dark rich Markdown + checklists + HTML live preview, and automatic 3-model review
             - **Unified Aura Store & Mini App Hub:** Live Official MCP Registry, RFC 8414/8707/9728 OAuth 2.1 + PKCE, 7 zero-key built-in API plugins, Nagram QR/Bot/Custom Backend login, background ad keep-alive + mute audio, and stop auto contact sync
-            - **83-Tool Remote MCP & System Diagnostics:** Headless background `/loop`, full Telegram/WebView/UI control over Cloudflare Worker `v33.0.0`, live RAM/storage monitor, and in-app updater
+            - **87-Tool Remote MCP & System Diagnostics:** Headless background `/loop`, full Telegram/WebView/UI control over Cloudflare Worker `v34.0.0`, live RAM/storage monitor, and in-app updater
           files: dist/AuraGram-v13.4.6-personal.apk

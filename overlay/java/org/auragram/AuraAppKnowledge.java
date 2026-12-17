@@ -17,10 +17,10 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Full AuraGram Self-Awareness & Personal Knowledge Base Engine (v33):
+ * Full AuraGram Self-Awareness & Personal Knowledge Base Engine (v34):
  * - Gives Aura AI and Remote Antigravity a live snapshot of AuraGram's exact build,
  *   active account, 100+ Vault, phone RAM/storage, Daily Bot Routine, AI modes,
- *   24 providers + OpenCode Free + Cloudflare Free AI, scheduled /loop automations, and 83 tools.
+ *   24 providers + OpenCode Free + Pollinations Free + Cloudflare Free AI, scheduled /loop automations, and 87 tools.
  * - Recursively searches personal notes/docs/chat exports inside aura_workspace/knowledge/.
  */
 public final class AuraAppKnowledge {
@@ -104,8 +104,8 @@ public final class AuraAppKnowledge {
         sb.append("Store & Providers: ").append(bmCount).append(" bookmark(s) | ")
                 .append(mcpTools).append(" MCP tools, ").append(storePlugins).append(" enabled plugins | ")
                 .append(AuraAiKeyRouter.getEnabledCount(ctx)).append(" external key(s) across ")
-                .append(AuraAiKeyRouter.PRESETS.length).append(" live providers (+ OpenCode Free & 7 Cloudflare models + Flux)\n");
-        sb.append("Knowledge: You control 83 native/Telegram/MiniApp/Vault tools. Features include: 100+ Account Vault, :swap, Auto Monitor, Keep-Alive Queue, Auto-Clean Firewall protecting aura_workspace/, Firebase AES-256 Vault & Workspace Sync, Nagram Chat Tools (Inline/Popup Translate, Message Details, Repeat +1, Export Chat to knowledge/), Ghost Read, Hide Typing, Anti-Delete, Edit History, Mini App DOM Inspect/Interact, Live Preview Studio, Daily Bot Routine, Aura Store, and Background /loop Automations.\n");
+                .append(AuraAiKeyRouter.PRESETS.length).append(" live providers (+ OpenCode Free, Pollinations Free & 7 Cloudflare models + Flux + Whisper)\n");
+        sb.append("Knowledge: You control 87 native/Telegram/MiniApp/Vault tools. Features include: 100+ Account Vault, :swap, Auto Monitor, Keep-Alive Queue, Auto-Clean Firewall protecting aura_workspace/, Firebase + Saved Messages AES-256 Sync/Backup, Jina Reader web_fetch, Tavily web_search, Pollinations Flux image fallback, Groq/Cloudflare Whisper audio transcription, ntfy.sh push alerts, Modal/E2B cloud sandboxes, Nagram Chat Tools, Ghost Read, Anti-Delete, Mini App DOM Inspect/Interact, Live Preview Studio, Daily Bot Routine, Aura Store, and Background /loop Automations.\n");
         return sb.toString();
     }
 

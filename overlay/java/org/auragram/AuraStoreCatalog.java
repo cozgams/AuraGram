@@ -73,12 +73,12 @@ public final class AuraStoreCatalog {
         // ---- 1. EVERYDAY TOOLS ----
         list.add(new CatalogItem(
                 KIND_PLUGIN, AuraBuiltInPlugins.ID_WEB_SEARCH,
-                "Live Web Search", "Search the live internet cleanly without API keys",
+                "Live Web Search", "DuckDuckGo + optional free Tavily AI search (1,000/mo)",
                 CAT_EVERYDAY, R.drawable.aura_ic_globe, "Free", 0xFF2563EB,
                 AuraBuiltInPlugins.ID_WEB_SEARCH, "none", "", "", ""));
         list.add(new CatalogItem(
                 KIND_PLUGIN, AuraBuiltInPlugins.ID_WEB_FETCH,
-                "Web Page Reader", "Read and extract clean text from any article or URL",
+                "Web Page Reader", "Read clean Markdown from any JS/React page via Jina Reader",
                 CAT_EVERYDAY, R.drawable.aura_ic_plugin, "Free", 0xFF0EA5E9,
                 AuraBuiltInPlugins.ID_WEB_FETCH, "none", "", "", ""));
         list.add(new CatalogItem(
@@ -86,6 +86,11 @@ public final class AuraStoreCatalog {
                 "Weather & Forecast", "3-day forecast & live conditions via Open-Meteo",
                 CAT_EVERYDAY, R.drawable.aura_ic_cloud, "Free", 0xFF0284C7,
                 AuraBuiltInPlugins.ID_WEATHER, "none", "", "", ""));
+        list.add(new CatalogItem(
+                KIND_ACTION, "action_ntfy_push",
+                "Push Alerts (ntfy.sh)", "Free instant cross-device push notifications for AI & /loop",
+                CAT_EVERYDAY, R.drawable.aura_ic_remote, "Free", 0xFF0EA5E9,
+                "ai_settings", "none", "", "", ""));
         list.add(new CatalogItem(
                 KIND_SKILL, "focus_energy.md",
                 "Focus Your Energy", "Prioritize your daily tasks and trim distractions",
@@ -176,6 +181,11 @@ public final class AuraStoreCatalog {
                 CAT_DEVELOPER, R.drawable.aura_ic_terminal, "Built-In", 0xFF6366F1,
                 "remote", "none", "", "", ""));
         list.add(new CatalogItem(
+                KIND_ACTION, "action_cloud_sandbox",
+                "Cloud Sandboxes (Modal / E2B)", "Run heavy Python/GPU code in free cloud sandboxes",
+                CAT_DEVELOPER, R.drawable.aura_ic_terminal, "Free $30/mo", 0xFF10B981,
+                "ai_settings", "none", "", "", ""));
+        list.add(new CatalogItem(
                 KIND_SKILL, "mini_app_builder.md",
                 "Mini App & Site Builder", "Design responsive single-file Telegram Mini Apps cleanly",
                 CAT_DEVELOPER, R.drawable.aura_ic_preview, "Skill", 0xFF0EA5E9,
@@ -205,6 +215,11 @@ public final class AuraStoreCatalog {
                 CAT_RESEARCH, R.drawable.aura_ic_mcp, "Free", 0xFF7C3AED,
                 "https://mcp.agentapigate.ai/mcp", "none", "", "https://agentapigate.ai", ""));
         list.add(new CatalogItem(
+                KIND_MCP, "mcp_tavily",
+                "Tavily AI Search MCP", "Agent-ready web search & extract (1,000 free/mo)",
+                CAT_RESEARCH, R.drawable.aura_ic_globe, "API Key", 0xFF2563EB,
+                "https://mcp.tavily.com/mcp", "bearer", "Authorization", "https://tavily.com", ""));
+        list.add(new CatalogItem(
                 KIND_MCP, "mcp_posthog",
                 "PostHog Analytics", "Query product funnels, events & analytics insights",
                 CAT_RESEARCH, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFFF54E00,
@@ -218,7 +233,7 @@ public final class AuraStoreCatalog {
                 AuraBuiltInPlugins.ID_YOUTUBE, "none", "", "", ""));
         list.add(new CatalogItem(
                 KIND_ACTION, "action_flux_images",
-                "Cloudflare Flux Images", "Free built-in AI image generation in chat",
+                "Free AI Images (Flux)", "Cloudflare Flux 1 Schnell + Pollinations Flux fallback",
                 CAT_CREATIVE, R.drawable.aura_ic_sparkle, "Built-In", 0xFFDB2777,
                 "flux", "none", "", "", ""));
         list.add(new CatalogItem(

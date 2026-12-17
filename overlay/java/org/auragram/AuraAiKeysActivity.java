@@ -96,18 +96,18 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
 
         items.add(UItem.asHeader("Configured Keys (" + cachedKeys.size() + ")"));
         if (cachedKeys.isEmpty()) {
-            items.add(UItem.asShadow("Built-in 3-model Cloudflare Free AI Team is active by default. Tap 'Add API Key' above to add OpenCode Free, Gemini, Groq, Chutes, Z.AI, OpenRouter, or a Custom Base URL."));
+            items.add(UItem.asShadow("Built-in 3-model Cloudflare Free AI Team is active by default. Tap 'Add API Key' above to add OpenCode Free, Pollinations Free, Gemini, Groq, Chutes, Z.AI, OpenRouter, or a Custom Base URL."));
         } else {
             for (int i = 0; i < cachedKeys.size(); i++) {
                 AuraAiKeyRouter.KeyEntry k = cachedKeys.get(i);
-                int icon = ("opencode".equals(k.providerId) || "cloudflare".equals(k.providerId))
+                int icon = ("opencode".equals(k.providerId) || "cloudflare".equals(k.providerId) || "pollinations".equals(k.providerId))
                         ? R.drawable.aura_ic_sparkle
                         : R.drawable.aura_ic_key;
                 String title;
                 if ("opencode".equals(k.providerId)) {
                     title = k.displayName();
                 } else if (TextUtils.isEmpty(k.apiKey) && AuraAiKeyRouter.isKeylessAllowed(k.providerId, k.baseUrl)) {
-                    title = k.displayName() + " · Local";
+                    title = k.displayName() + ("pollinations".equals(k.providerId) ? " · Free" : " · Local");
                 } else {
                     title = k.displayName() + " (" + k.maskedKey() + ")";
                 }

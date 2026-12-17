@@ -1083,6 +1083,26 @@ public class AuraAiStoreActivity extends BaseFragment {
                 b.setNegativeButton("Cancel", null);
                 showDialog(b.create());
             });
+        } else if (AuraBuiltInPlugins.ID_WEB_SEARCH.equals(ci.endpointOrFile)) {
+            o.add(R.drawable.aura_ic_key, "Optional Tavily API Key (1,000/mo)", () -> {
+                EditText et = AuraUiHelper.createStyledInput(ctx, "tvly-... (optional free key at tavily.com)", AuraBuiltInPlugins.getTavilyApiKey(ctx), false);
+                AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+                b.setTitle("Tavily Search Key");
+                b.setView(AuraUiHelper.wrapDialogField(ctx, et));
+                b.setPositiveButton("Save", (d, w) -> AuraBuiltInPlugins.setTavilyApiKey(ctx, et.getText().toString()));
+                b.setNegativeButton("Cancel", null);
+                showDialog(b.create());
+            });
+        } else if (AuraBuiltInPlugins.ID_WEB_FETCH.equals(ci.endpointOrFile)) {
+            o.add(R.drawable.aura_ic_key, "Optional Jina Reader Key", () -> {
+                EditText et = AuraUiHelper.createStyledInput(ctx, "jina_... (optional higher rate limit)", AuraBuiltInPlugins.getJinaApiKey(ctx), false);
+                AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+                b.setTitle("Jina Reader Key");
+                b.setView(AuraUiHelper.wrapDialogField(ctx, et));
+                b.setPositiveButton("Save", (d, w) -> AuraBuiltInPlugins.setJinaApiKey(ctx, et.getText().toString()));
+                b.setNegativeButton("Cancel", null);
+                showDialog(b.create());
+            });
         }
         o.add(R.drawable.msg_delete, "Disable Plugin", true, () -> {
             AuraBuiltInPlugins.setEnabled(ctx, ci.endpointOrFile, false);
@@ -1176,6 +1196,8 @@ public class AuraAiStoreActivity extends BaseFragment {
     private void openBuiltInAction(Context ctx, String target) {
         if ("remote".equals(target)) {
             presentFragment(new AuraRemoteControlActivity());
+        } else if ("ai_settings".equals(target)) {
+            presentFragment(new AuraAiSettingsActivity());
         } else if ("preview".equals(target)) {
             List<File> projs = AuraAiWorkspace.listProjects(ctx);
             if (projs.isEmpty()) {

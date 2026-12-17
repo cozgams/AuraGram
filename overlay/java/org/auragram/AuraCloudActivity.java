@@ -51,6 +51,8 @@ public class AuraCloudActivity extends AuraBaseFragment {
     private static final int ID_FORGOT_PW = 9;
     private static final int ID_AUTO_VAULT_BACKUP = 10;
     private static final int ID_AUTO_BACKUP_CHARGING = 11;
+    private static final int ID_SAVED_BACKUP = 12;
+    private static final int ID_SAVED_RESTORE = 13;
 
     private boolean busy = false;
 
@@ -76,7 +78,10 @@ public class AuraCloudActivity extends AuraBaseFragment {
             items.add(UItem.asButton(ID_EMAIL_SIGNUP, R.drawable.msg_add, "Create Account with Email"));
             items.add(UItem.asButton(ID_GOOGLE_SIGNIN, R.drawable.aura_ic_google, "Continue with Google"));
             items.add(UItem.asButton(ID_FORGOT_PW, R.drawable.msg_retry, "Forgot Password? Reset by Email"));
-            items.add(UItem.asShadow("Encrypted backups lock your sessions strictly to your private Firebase account."));
+            items.add(UItem.asHeader("Unlimited Free Backup (Saved Messages)"));
+            items.add(UItem.asButton(ID_SAVED_BACKUP, R.drawable.aura_ic_cloud_upload, busy ? "Backing up..." : "Backup AI to Saved Messages", "Free · AES-256").accent());
+            items.add(UItem.asButton(ID_SAVED_RESTORE, R.drawable.aura_ic_cloud_download, busy ? "Restoring..." : "Restore from Saved Messages", "Decrypt"));
+            items.add(UItem.asShadow("Encrypted backups lock your sessions strictly to your private Firebase account, or save AI keys, MCPs & skills to Telegram Saved Messages ($0 unlimited)."));
         } else {
             String email = AuraFirebaseCloud.getSignedInEmail(ctx);
             long lastMs = AuraFirebaseCloud.getLastSyncMs(ctx);
@@ -110,6 +115,11 @@ public class AuraCloudActivity extends AuraBaseFragment {
             items.add(UItem.asButtonCheck(ID_AUTO_VAULT_BACKUP, "Auto-Backup Vault (24h Wi-Fi)", "Daily encrypted vault & AI backup.").setChecked(AuraFirebaseCloud.isAutoVaultBackupEnabled(ctx)));
             items.add(UItem.asButtonCheck(ID_AUTO_BACKUP_CHARGING, "Only While Charging", "Wait for charger before daily backup.").setChecked(AuraFirebaseCloud.isAutoBackupChargingOnly(ctx)));
             items.add(UItem.asShadow("Daily vault backups run on unmetered Wi-Fi via Android JobScheduler at 0 MB idle RAM."));
+
+            items.add(UItem.asHeader("Unlimited Free Backup (Saved Messages)"));
+            items.add(UItem.asButton(ID_SAVED_BACKUP, R.drawable.aura_ic_cloud_upload, busy ? "Backing up..." : "Backup AI to Saved Messages", "Free · AES-256").accent());
+            items.add(UItem.asButton(ID_SAVED_RESTORE, R.drawable.aura_ic_cloud_download, busy ? "Restoring..." : "Restore from Saved Messages", "Decrypt"));
+            items.add(UItem.asShadow("Stores AES-256 encrypted AI keys, MCPs, skills & memory directly in your Telegram Saved Messages (unlimited storage, $0)."));
 
             items.add(UItem.asButton(ID_SIGN_OUT, R.drawable.msg_leave, "Sign Out of AuraGram Cloud").red());
             items.add(UItem.asShadow(null));
@@ -171,6 +181,12 @@ public class AuraCloudActivity extends AuraBaseFragment {
                 AuraFirebaseCloud.setAutoBackupChargingOnly(ctx, !AuraFirebaseCloud.isAutoBackupChargingOnly(ctx));
                 listView.adapter.update(true);
                 break;
+            case ID_SAVED_BACKUP:
+                showSavedBackupDialog(ctx, false);
+                break;
+            case ID_SAVED_RESTORE:
+                showSavedBackupDialog(ctx, true);
+                break;
             case ID_SIGN_OUT:
                 AuraFirebaseCloud.signOut(ctx);
                 try {
@@ -181,6 +197,29 @@ public class AuraCloudActivity extends AuraBaseFragment {
                 listView.adapter.update(true);
                 break;
         }
+    }
+
+    private void showSavedBackupDialog(Context ctx, boolean isRestore) {
+        EditText passEdit = AuraUiHelper.createStyledInput(ctx, "Optional passphrase (blank = current Telegram account key)", "", false);
+        passEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle(isRestore ? "Restore from Saved Messages" : "Backup AI to Saved Messages");
+        b.setView(AuraUiHelper.wrapDialogField(ctx, passEdit));
+        b.setPositiveButton(isRestore ? "Restore" : "Backup Now", (d, w) -> {
+            String pw = passEdit.getText().toString();
+            busy = true;
+            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            AuraFirebaseCloud.CloudCallback cb = (ok, msg) -> {
+                busy = false;
+                Context act = getParentActivity();
+                if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            };
+            if (isRestore) AuraFirebaseCloud.restoreFromSavedMessages(ctx, pw, cb);
+            else AuraFirebaseCloud.backupToSavedMessages(ctx, pw, cb);
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
     }
 
     private void showForgotPasswordDialog(Context ctx) {

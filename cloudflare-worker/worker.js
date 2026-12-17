@@ -1,9 +1,9 @@
 /**
- * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v33.0.0)
+ * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v34.0.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + Workers AI 10,000 free neurons/day).
  *
  * Endpoints:
- *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (83 real tools)
+ *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (87 real tools)
  *   POST /v1/chat/completions  Free Cloudflare Text / Coder / Reasoner / Vision AI (zero extra API key!)
  *   POST /v1/images/generations Free Cloudflare Flux 1 Schnell Image Generator (zero extra API key!)
  *   GET  /phone/poll           Phone relay heartbeat + atomic pending tool queue (D1-optimized)
@@ -64,7 +64,7 @@ const TOOLS = [
   { name: "aura_cloud_restore", description: "Restore all encrypted Vault accounts & AI settings from Firebase Cloud right now", inputSchema: { type: "object", properties: {} } },
   { name: "workspace_switch", description: "Switch active Aura AI project workspace folder", inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } },
   { name: "knowledge_search", description: "Search personal docs, notes, and exported chats inside aura_workspace/knowledge/", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
-  { name: "image_generate", description: "Generate an AI image using Free Cloudflare Flux 1 Schnell and save to workspace", inputSchema: { type: "object", properties: { prompt: { type: "string" } }, required: ["prompt"] } },
+  { name: "image_generate", description: "Generate a free AI image via Cloudflare Flux 1 Schnell or Pollinations Flux fallback and save to workspace", inputSchema: { type: "object", properties: { prompt: { type: "string" }, provider: { type: "string" } }, required: ["prompt"] } },
   { name: "shell_exec", description: "Run shell command in AuraGram workspace (or remote Colab/Cloud Shell bridge)", inputSchema: { type: "object", properties: { cmd: { type: "string" }, remote: { type: "boolean" } }, required: ["cmd"] } },
   { name: "file_list", description: "List files in AuraGram AI workspace", inputSchema: { type: "object", properties: { path: { type: "string" } } } },
   { name: "file_read", description: "Read a file inside AuraGram AI workspace", inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
@@ -74,7 +74,7 @@ const TOOLS = [
   { name: "file_undo", description: "Undo the last workspace file edit", inputSchema: { type: "object", properties: {} } },
   { name: "preview_open", description: "Verify and prepare a built HTML/SVG Mini App for Live Preview Studio", inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
   { name: "web_search", description: "Run free live web search from AuraGram", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
-  { name: "web_fetch", description: "Fetch and extract clean text from a URL", inputSchema: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } },
+  { name: "web_fetch", description: "Fetch and extract clean text or Markdown (Jina Reader) from a URL", inputSchema: { type: "object", properties: { url: { type: "string" }, reader: { type: "boolean" } }, required: ["url"] } },
   { name: "youtube_research", description: "Lookup YouTube video metadata, channel, and description", inputSchema: { type: "object", properties: { urlOrQuery: { type: "string" } }, required: ["urlOrQuery"] } },
   { name: "research_papers", description: "Search scientific papers and abstracts on arXiv & PubMed", inputSchema: { type: "object", properties: { query: { type: "string" }, source: { type: "string" } }, required: ["query"] } },
   { name: "crypto_prices", description: "Get live USD crypto & TON prices with 24h change via CoinGecko", inputSchema: { type: "object", properties: { coins: { type: "string" } }, required: ["coins"] } },
@@ -98,7 +98,11 @@ const TOOLS = [
   { name: "aura_routine_manage", description: "Add, remove, mark_done, or reset_today (reset) Daily Bot Routine", inputSchema: { type: "object", properties: { action: { type: "string" }, title: { type: "string" }, url: { type: "string" }, accountId: { type: "string" } }, required: ["action"] } },
   { name: "aura_routine_run", description: "Launch the next undone (or specific) Daily Routine Mini App and mark it done today", inputSchema: { type: "object", properties: { accountId: { type: "string" }, url: { type: "string" }, resetToday: { type: "boolean" } } } },
   { name: "aura_vault_export_csv", description: "Export multi-account Fleet Summary CSV (metadata only, zero secrets)", inputSchema: { type: "object", properties: {} } },
-  { name: "aura_workspace_backup", description: "Export AI Workspace ZIP or run encrypted Workspace Cloud Backup/Restore", inputSchema: { type: "object", properties: { action: { type: "string" } }, required: ["action"] } }
+  { name: "aura_workspace_backup", description: "Export AI Workspace ZIP or run encrypted Workspace Cloud Backup/Restore", inputSchema: { type: "object", properties: { action: { type: "string" } }, required: ["action"] } },
+  { name: "aura_transcribe_audio", description: "Transcribe a workspace audio/voice file to text via Groq Whisper or built-in free Cloudflare Whisper", inputSchema: { type: "object", properties: { path: { type: "string" }, language: { type: "string" } }, required: ["path"] } },
+  { name: "aura_notify_push", description: "Send a free instant push notification to all subscribed devices via ntfy.sh", inputSchema: { type: "object", properties: { message: { type: "string" }, title: { type: "string" }, topic: { type: "string" }, priority: { type: "string" } }, required: ["message"] } },
+  { name: "cloud_sandbox_run", description: "Execute Python or shell code in a free cloud sandbox (Modal, E2B, or Remote Compute Bridge)", inputSchema: { type: "object", properties: { code: { type: "string" }, language: { type: "string" }, provider: { type: "string" } }, required: ["code"] } },
+  { name: "aura_saved_backup", description: "Encrypt and back up (or restore) AI keys, MCPs, skills, memory, and settings to/from Telegram Saved Messages", inputSchema: { type: "object", properties: { action: { type: "string" }, passphrase: { type: "string" } }, required: ["action"] } }
 ];
 
 const CORS = {
@@ -255,7 +259,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "33.0.0",
+        version: "34.0.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -599,7 +603,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "33.0.0" }
+        serverInfo: { name: "auragram-mcp", version: "34.0.0" }
       }
     };
   }

@@ -65,7 +65,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 83 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, MCP & Plugin tools
+ * - 87 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, Push, Sandbox, Saved Backup, MCP & Plugin tools
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -881,7 +881,7 @@ public final class AuraAiAgent {
                 sb.append("AUTO MODE: For simple requests answer or run tools directly. For complex multi-file builds or major actions, plan briefly and execute cleanly step-by-step.\n");
             }
 
-            sb.append("\nAvailable Native Tools (83):\n");
+            sb.append("\nAvailable Native Tools (87):\n");
             sb.append("- tg_list_chats {limit?:number, unreadOnly?:boolean}\n");
             sb.append("- tg_resolve_username {username:string}\n");
             sb.append("- tg_read_messages {dialogId?:number, username?:string, limit?:number}\n");
@@ -912,10 +912,10 @@ public final class AuraAiAgent {
             sb.append("- aura_clean_cache {cleanNow?:boolean}, aura_cloud_sync {}, aura_cloud_restore {}\n");
             sb.append("- aura_routine_list {accountId?:string}, aura_routine_manage {action:\"add\"|\"remove\"|\"mark_done\"|\"reset_today\", title?:string, url?:string, accountId?:string}, aura_routine_run {accountId?:string, url?:string, resetToday?:boolean}\n");
             sb.append("- aura_workspace_backup {action:\"export_zip\"|\"cloud_backup\"|\"cloud_restore\"}\n");
-            sb.append("- knowledge_search {query:string}, image_generate {prompt:string}, workspace_switch {name:string}, shell_exec {cmd:string, remote?:boolean}\n");
+            sb.append("- knowledge_search {query:string}, image_generate {prompt:string, provider?:\"auto\"|\"cloudflare\"|\"pollinations\"}, workspace_switch {name:string}, shell_exec {cmd:string, remote?:boolean}\n");
             sb.append("- file_list {path?:string}, file_read {path:string}, file_write {path:string, content:string}, file_edit {path:string, target:string, replacement:string}, file_delete {path:string}, file_undo {}, preview_open {path:string}\n");
             sb.append("- web_search {query:string}").append(AuraAiWorkspace.isWebSearchEnabled(ctx) ? "" : " (disabled in Store)").append("\n");
-            sb.append("- web_fetch {url:string}").append(AuraAiWorkspace.isWebFetchEnabled(ctx) ? "" : " (disabled in Store)").append("\n");
+            sb.append("- web_fetch {url:string, reader?:boolean}").append(AuraAiWorkspace.isWebFetchEnabled(ctx) ? "" : " (disabled in Store)").append("\n");
             sb.append("- youtube_research {urlOrQuery:string}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_YOUTUBE) ? "" : " (disabled in Store)").append("\n");
             sb.append("- research_papers {query:string, source?:\"arxiv\"|\"pubmed\"|\"both\"}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_PAPERS) ? "" : " (disabled in Store)").append("\n");
             sb.append("- crypto_prices {coins:string}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_CRYPTO) ? "" : " (disabled in Store)").append("\n");
@@ -926,6 +926,7 @@ public final class AuraAiAgent {
             sb.append("- skill_list {}, skill_read {name:string}, skill_save {name:string, content:string}, skill_delete {name:string}\n");
             sb.append("- loop_list {}, loop_create {prompt:string, intervalMinutes:number, workspace?:string, notifyOnComplete?:boolean}, loop_run {id?:string}, loop_delete {id:string}\n");
             sb.append("- mcp_call {server:string, tool:string, args?:object}, plugin_call {name:string, args?:object}\n");
+            sb.append("- aura_transcribe_audio {path:string, language?:string}, aura_notify_push {message:string, title?:string, topic?:string, priority?:string}, cloud_sandbox_run {code:string, language?:string, provider?:string}, aura_saved_backup {action:\"backup\"|\"restore\", passphrase?:string}\n");
 
             // Dynamic MCP tools (with parameter schema hints)
             List<AuraMcpClient.McpServer> mcps = AuraMcpClient.loadServers(ctx);
@@ -1008,6 +1009,9 @@ public final class AuraAiAgent {
                 || "aura_cloud_sync".equals(name) || "aura_cloud_restore".equals(name)
                 || "aura_routine_manage".equals(name) || "aura_routine_run".equals(name)
                 || "aura_workspace_backup".equals(name)
+                || "aura_notify_push".equals(name)
+                || "cloud_sandbox_run".equals(name)
+                || "aura_saved_backup".equals(name)
                 || "image_generate".equals(name) || "workspace_switch".equals(name)
                 || "file_write".equals(name) || "file_edit".equals(name)
                 || "file_delete".equals(name) || "file_undo".equals(name)
@@ -1200,14 +1204,14 @@ public final class AuraAiAgent {
                 case "knowledge_search":
                     return new ToolOutcome(AuraAppKnowledge.searchKnowledge(ctx, optStr(args, "query", "")), "", "");
                 case "image_generate": {
-                    String imgRes = AuraAiKeyRouter.generateCloudflareImage(ctx, optStr(args, "prompt", ""));
-                    if (imgRes.startsWith("ERROR:")) {
-                        return new ToolOutcome(imgRes, "", "");
+                    String[] imgRes = AuraAiKeyRouter.generateFreeImageWithFallback(ctx, optStr(args, "prompt", ""), optStr(args, "provider", "auto"));
+                    if (imgRes[0].startsWith("ERROR:")) {
+                        return new ToolOutcome(imgRes[0], "", "");
                     }
-                    String previewHtml = imgRes.endsWith(".jpg")
-                            ? (imgRes.substring(0, imgRes.length() - 4) + ".html")
+                    String previewHtml = (imgRes[0].endsWith(".jpg") || imgRes[0].endsWith(".png"))
+                            ? (imgRes[0].substring(0, imgRes[0].length() - 4) + ".html")
                             : "projects/images/index.html";
-                    return new ToolOutcome("Generated free image via Cloudflare Flux 1 Schnell -> " + imgRes, "", previewHtml);
+                    return new ToolOutcome("Generated free image via " + imgRes[1] + " -> " + imgRes[0], "", previewHtml);
                 }
                 case "workspace_switch": {
                     String n = optStr(args, "name", AuraAiWorkspace.DEFAULT_WORKSPACE);
@@ -1276,9 +1280,9 @@ public final class AuraAiAgent {
                     return new ToolOutcome("Live Preview ready for " + rel + ". User can tap Open Live Preview.", "", rel);
                 }
                 case "web_search":
-                    return new ToolOutcome(AuraAiWorkspace.isWebSearchEnabled(ctx) ? AuraAiWorkspace.webSearch(optStr(args, "query", "")) : "ERROR: Web Search plugin is disabled in Aura Store.", "", "");
+                    return new ToolOutcome(AuraAiWorkspace.isWebSearchEnabled(ctx) ? AuraAiWorkspace.webSearch(ctx, optStr(args, "query", "")) : "ERROR: Web Search plugin is disabled in Aura Store.", "", "");
                 case "web_fetch":
-                    return new ToolOutcome(AuraAiWorkspace.isWebFetchEnabled(ctx) ? AuraAiWorkspace.webFetch(optStr(args, "url", "")) : "ERROR: Web Fetch plugin is disabled in Aura Store.", "", "");
+                    return new ToolOutcome(AuraAiWorkspace.isWebFetchEnabled(ctx) ? AuraAiWorkspace.webFetch(ctx, optStr(args, "url", ""), args.optBoolean("reader", false)) : "ERROR: Web Fetch plugin is disabled in Aura Store.", "", "");
                 case "youtube_research":
                     return new ToolOutcome(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_YOUTUBE) ? AuraBuiltInPlugins.youtubeResearch(optStr(args, "urlOrQuery", "")) : "ERROR: YouTube Research plugin is disabled in Aura Store.", "", "");
                 case "research_papers":
@@ -1382,6 +1386,33 @@ public final class AuraAiAgent {
                     return new ToolOutcome(toolExportVaultCsv(ctx), "", "");
                 case "aura_workspace_backup":
                     return new ToolOutcome(toolWorkspaceBackup(ctx, optStr(args, "action", "export_zip")), "", "");
+                case "aura_transcribe_audio": {
+                    File audioFile = resolveSafeAudioFile(ctx, optStr(args, "path", ""));
+                    if (audioFile == null) {
+                        return new ToolOutcome("ERROR: Invalid or unreadable audio path inside app storage.", "", "");
+                    }
+                    return new ToolOutcome(AuraAiKeyRouter.transcribeAudioFile(ctx, audioFile, optStr(args, "language", "")), "", "");
+                }
+                case "aura_notify_push":
+                    return new ToolOutcome(AuraBuiltInPlugins.sendNtfyPush(ctx,
+                            optStr(args, "topic", ""),
+                            optStr(args, "title", "AuraGram AI"),
+                            optStr(args, "message", ""),
+                            optStr(args, "priority", "default")), "", "");
+                case "cloud_sandbox_run":
+                    return new ToolOutcome(AuraAiWorkspace.runCloudSandbox(ctx,
+                            optStr(args, "code", ""),
+                            optStr(args, "language", "python"),
+                            optStr(args, "provider", "auto"),
+                            cancelled), "", "");
+                case "aura_saved_backup": {
+                    String act = optStr(args, "action", "backup").trim().toLowerCase(Locale.US);
+                    String pw = optStr(args, "passphrase", "");
+                    if ("restore".equals(act)) {
+                        return new ToolOutcome(AuraFirebaseCloud.restoreFromSavedMessagesSync(ctx, account, pw), "", "");
+                    }
+                    return new ToolOutcome(AuraFirebaseCloud.backupToSavedMessagesSync(ctx, account, pw), "", "");
+                }
                 default:
                     return new ToolOutcome("Unknown tool: " + name, "", "");
             }
@@ -1391,6 +1422,28 @@ public final class AuraAiAgent {
     }
 
     // ---- Native Telegram & AuraGram Tool Implementations ----
+    private static File resolveSafeAudioFile(Context ctx, String path) {
+        if (ctx == null || TextUtils.isEmpty(path)) return null;
+        try {
+            String raw = path.trim();
+            if (!raw.startsWith("/")) {
+                File f = AuraAiWorkspace.resolveSafe(ctx, raw);
+                return f.isFile() ? f : null;
+            }
+            File cand = new File(raw);
+            String canon = cand.getCanonicalPath();
+            String filesRoot = ctx.getFilesDir().getCanonicalPath();
+            String cacheRoot = ctx.getCacheDir().getCanonicalPath();
+            boolean insideApp = canon.startsWith(filesRoot + File.separator) || canon.startsWith(cacheRoot + File.separator);
+            if (!insideApp || canon.contains("/shared_prefs") || canon.contains("/databases")) {
+                return null;
+            }
+            return cand.isFile() ? cand : null;
+        } catch (Throwable ignore) {
+            return null;
+        }
+    }
+
     private static boolean isPreviewablePath(String p) {
         if (p == null) return false;
         String l = p.toLowerCase(Locale.US);
@@ -2818,6 +2871,12 @@ public final class AuraAiAgent {
                     .setAutoCancel(true)
                     .setContentIntent(pi);
             nm.notify(notifId, b.build());
+            if (!TextUtils.isEmpty(AuraBuiltInPlugins.getNtfyTopic(app))) {
+                final Context pushApp = app.getApplicationContext();
+                final String pushTitle = title;
+                final String pushBody = body;
+                new Thread(() -> AuraBuiltInPlugins.sendNtfyPush(pushApp, "", pushTitle, pushBody, "default"), "AuraLoopNtfy").start();
+            }
         } catch (Throwable ignore) {
         }
     }

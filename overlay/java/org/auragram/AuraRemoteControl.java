@@ -42,11 +42,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * AuraGram Remote AI Control Engine (v33.0.0):
+ * AuraGram Remote AI Control Engine (v34.0.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
- *   1. Local MCP Server (HTTP JSON-RPC 2.0 on port 8765 over Wi-Fi / ADB / Tailscale, 83 tools)
+ *   1. Local MCP Server (HTTP JSON-RPC 2.0 on port 8765 over Wi-Fi / ADB / Tailscale, 87 tools)
  *   2. Cloudflare Worker Global MCP Relay (works over 4G/5G anywhere with zero PC script!)
  */
 public final class AuraRemoteControl {
@@ -63,7 +63,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "33.0.0";
+    public static final String SERVER_VERSION = "34.0.0";
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
 
     private static volatile boolean running = false;
@@ -561,7 +561,11 @@ public final class AuraRemoteControl {
                 || out.startsWith("Plugin error:")
                 || out.startsWith("Custom plugin not found:")
                 || out.startsWith("Shell error:")
-                || out.startsWith("Fetch failed:");
+                || out.startsWith("Fetch failed:")
+                || out.startsWith("Transcription failed:")
+                || out.startsWith("Push failed:")
+                || out.startsWith("Sandbox failed:")
+                || out.startsWith("Saved backup failed:");
     }
 
     private static void handleLocalHttp(Context ctx, Socket sock) {
@@ -881,7 +885,7 @@ public final class AuraRemoteControl {
             {"aura_cloud_sync", "Run real encrypted Firebase Cloud Sync now", "", ""},
             {"aura_cloud_restore", "Restore encrypted accounts & AI settings from Firebase Cloud", "", ""},
             {"knowledge_search", "Search personal notes and docs inside aura_workspace/knowledge/", "query:string", "query"},
-            {"image_generate", "Generate a free AI image via Cloudflare Flux 1 Schnell", "prompt:string", "prompt"},
+            {"image_generate", "Generate a free AI image via Cloudflare Flux 1 Schnell or Pollinations Flux fallback", "prompt:string,provider:string", "prompt"},
             {"workspace_switch", "Switch active Aura AI project workspace", "name:string", "name"},
             {"shell_exec", "Run shell command in AuraGram workspace or Colab bridge", "cmd:string,remote:boolean", "cmd"},
             {"file_list", "List files in AuraGram workspace", "path:string", ""},
@@ -892,7 +896,7 @@ public final class AuraRemoteControl {
             {"file_undo", "Undo last workspace file edit", "", ""},
             {"preview_open", "Prepare an HTML/SVG Mini App for Live Preview Studio", "path:string", "path"},
             {"web_search", "Free live web search", "query:string", "query"},
-            {"web_fetch", "Fetch clean text from URL", "url:string", "url"},
+            {"web_fetch", "Fetch clean text or Markdown (Jina Reader) from URL", "url:string,reader:boolean", "url"},
             {"youtube_research", "Lookup YouTube video metadata & description", "urlOrQuery:string", "urlOrQuery"},
             {"research_papers", "Search scientific papers on arXiv & PubMed", "query:string,source:string", "query"},
             {"crypto_prices", "Get live USD crypto & TON prices via CoinGecko", "coins:string", "coins"},
@@ -916,7 +920,11 @@ public final class AuraRemoteControl {
             {"aura_routine_manage", "Add, remove, mark_done, or reset_today (reset) Daily Bot Routine", "action:string,title:string,url:string,accountId:string", "action"},
             {"aura_routine_run", "Launch next undone (or specific) Daily Routine Mini App and mark it done", "accountId:string,url:string,resetToday:boolean", ""},
             {"aura_vault_export_csv", "Export multi-account Fleet Summary CSV (zero secrets)", "", ""},
-            {"aura_workspace_backup", "Export AI Workspace ZIP or sync Workspace Cloud backup", "action:string", "action"}
+            {"aura_workspace_backup", "Export AI Workspace ZIP or sync Workspace Cloud backup", "action:string", "action"},
+            {"aura_transcribe_audio", "Transcribe a workspace audio/voice file via Groq or free Cloudflare Whisper", "path:string,language:string", "path"},
+            {"aura_notify_push", "Send a free instant push notification to all devices via ntfy.sh", "message:string,title:string,topic:string,priority:string", "message"},
+            {"cloud_sandbox_run", "Execute Python/shell code in a free cloud sandbox (Modal, E2B, or bridge)", "code:string,language:string,provider:string", "code"},
+            {"aura_saved_backup", "Encrypt and back up or restore AI keys, MCPs & skills to Telegram Saved Messages", "action:string,passphrase:string", "action"}
     };
 
     public static int getLocalToolsCount() {

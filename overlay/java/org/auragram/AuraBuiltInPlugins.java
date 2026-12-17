@@ -13,6 +13,7 @@ import org.telegram.messenger.ApplicationLoader;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -52,6 +53,11 @@ public final class AuraBuiltInPlugins {
 
     private static final String PREFS = "auragram_builtin_plugins";
     private static final String KEY_GITHUB_PAT = "github_optional_pat";
+    private static final String KEY_TAVILY_API_KEY = "tavily_api_key";
+    private static final String KEY_JINA_API_KEY = "jina_api_key";
+    private static final String KEY_NTFY_SERVER = "ntfy_server_url";
+    private static final String KEY_NTFY_TOPIC = "ntfy_topic";
+    public static final String DEFAULT_NTFY_SERVER = "https://ntfy.sh";
     private static final ExecutorService EXEC = Executors.newFixedThreadPool(2);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
@@ -140,12 +146,112 @@ public final class AuraBuiltInPlugins {
         if (p != null) p.edit().putString(KEY_GITHUB_PAT, pat != null ? pat.trim() : "").apply();
     }
 
+    public static String getTavilyApiKey(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p != null ? p.getString(KEY_TAVILY_API_KEY, "") : "";
+    }
+
+    public static void setTavilyApiKey(Context ctx, String key) {
+        SharedPreferences p = prefs(ctx);
+        if (p != null) p.edit().putString(KEY_TAVILY_API_KEY, key != null ? key.trim() : "").apply();
+    }
+
+    public static String getJinaApiKey(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p != null ? p.getString(KEY_JINA_API_KEY, "") : "";
+    }
+
+    public static void setJinaApiKey(Context ctx, String key) {
+        SharedPreferences p = prefs(ctx);
+        if (p != null) p.edit().putString(KEY_JINA_API_KEY, key != null ? key.trim() : "").apply();
+    }
+
+    public static String getNtfyServerUrl(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        String raw = p != null ? p.getString(KEY_NTFY_SERVER, DEFAULT_NTFY_SERVER) : DEFAULT_NTFY_SERVER;
+        if (TextUtils.isEmpty(raw)) return DEFAULT_NTFY_SERVER;
+        return raw.trim().replaceAll("/+$", "");
+    }
+
+    public static String getNtfyTopic(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p != null ? p.getString(KEY_NTFY_TOPIC, "") : "";
+    }
+
+    public static void setNtfyConfig(Context ctx, String serverUrl, String topic) {
+        SharedPreferences p = prefs(ctx);
+        if (p == null) return;
+        String srv = !TextUtils.isEmpty(serverUrl) ? serverUrl.trim().replaceAll("/+$", "") : DEFAULT_NTFY_SERVER;
+        String t = topic != null ? topic.trim() : "";
+        p.edit().putString(KEY_NTFY_SERVER, srv).putString(KEY_NTFY_TOPIC, t).apply();
+    }
+
+    /**
+     * Sends a free cross-device push notification via ntfy.sh (or a self-hosted ntfy server).
+     */
+    public static String sendNtfyPush(Context ctx, String topicOverride, String title, String message, String priority) {
+        if (TextUtils.isEmpty(message)) return "ERROR: Message is required.";
+        String topic = !TextUtils.isEmpty(topicOverride) ? topicOverride.trim() : getNtfyTopic(ctx);
+        if (TextUtils.isEmpty(topic) || !topic.matches("^[A-Za-z0-9._-]{2,64}$")) {
+            return "ERROR: Set a valid ntfy.sh topic (2-64 letters/numbers/-/_) in Aura AI Settings -> Push Alerts or pass topic.";
+        }
+        String srv = getNtfyServerUrl(ctx);
+        if (!srv.startsWith("https://") && !srv.startsWith("http://")) {
+            return "ERROR: Invalid ntfy server URL.";
+        }
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(srv + "/" + topic).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(12000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
+            conn.setRequestProperty("Content-Type", "text/plain; charset=utf-8");
+            String cleanTitle = !TextUtils.isEmpty(title) ? title.replaceAll("[\\r\\n]+", " ").trim() : "AuraGram AI";
+            if (cleanTitle.length() > 120) cleanTitle = cleanTitle.substring(0, 120);
+            conn.setRequestProperty("Title", cleanTitle);
+            String pr = priority != null ? priority.trim().toLowerCase(Locale.US) : "default";
+            if (!"min".equals(pr) && !"low".equals(pr) && !"high".equals(pr) && !"urgent".equals(pr)) {
+                pr = "default";
+            }
+            conn.setRequestProperty("Priority", pr);
+            conn.setRequestProperty("Tags", "robot");
+            String msg = message.trim();
+            if (msg.length() > 4000) msg = msg.substring(0, 4000);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(msg.getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            if (code >= 200 && code < 300) {
+                return "Sent ntfy push to " + topic + " (HTTP " + code + ").";
+            }
+            InputStream es = conn.getErrorStream();
+            StringBuilder eb = new StringBuilder();
+            if (es != null) {
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(es, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null && eb.length() < 200) eb.append(line);
+                }
+            }
+            return "Push failed (HTTP " + code + "): " + eb;
+        } catch (Throwable e) {
+            return "Push failed: " + e.getMessage();
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     public static JSONObject exportSettingsJson(Context ctx) {
         JSONObject o = new JSONObject();
         try {
             for (String id : ALL_IDS) {
                 o.put(id, isEnabled(ctx, id));
             }
+            o.put("tavilyKey", getTavilyApiKey(ctx));
+            o.put("jinaKey", getJinaApiKey(ctx));
+            o.put("ntfyServer", getNtfyServerUrl(ctx));
+            o.put("ntfyTopic", getNtfyTopic(ctx));
         } catch (Throwable ignore) {
         }
         return o;
@@ -157,6 +263,11 @@ public final class AuraBuiltInPlugins {
             if (o.has(id)) {
                 setEnabled(ctx, id, o.optBoolean(id, false));
             }
+        }
+        if (o.has("tavilyKey")) setTavilyApiKey(ctx, o.optString("tavilyKey", ""));
+        if (o.has("jinaKey")) setJinaApiKey(ctx, o.optString("jinaKey", ""));
+        if (o.has("ntfyServer") || o.has("ntfyTopic")) {
+            setNtfyConfig(ctx, o.optString("ntfyServer", DEFAULT_NTFY_SERVER), o.optString("ntfyTopic", ""));
         }
     }
 

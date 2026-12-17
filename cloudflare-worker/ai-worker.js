@@ -1,9 +1,9 @@
 /**
- * AuraGram Dedicated Free AI Gateway Worker (v33.0.0)
+ * AuraGram Dedicated Free AI Gateway Worker (v34.0.0)
  *
  * Strictly isolated from Telegram / Remote MCP relay (zero D1 binding, zero MCP tools):
- *   - Serves built-in Free Cloudflare Workers AI (7 chat/coding/reasoning models + Flux 1 Schnell)
- *   - Enforces fair per-device sliding-window rate limits so 1 phone of 30+ cannot exhaust shared quota
+ *   - Serves built-in Free Cloudflare Workers AI (7 chat/coding/reasoning models + Flux 1 Schnell + Whisper v3 Turbo)
+ *   - Enforces fair per-device sliding-window rate limits so multiple phones cannot exhaust shared quota
  *   - Every authenticated route requires Authorization: Bearer <ai-gateway-token> (min 12 chars)
  */
 
@@ -15,6 +15,7 @@ const CORS = {
 
 const MAX_CHAT_PER_MIN = 12;
 const MAX_IMG_PER_MIN = 3;
+const MAX_AUDIO_PER_MIN = 6;
 const WINDOW_MS = 60_000;
 
 const ALLOWED_AI_MODELS = new Set([
@@ -96,10 +97,10 @@ export default {
         ok: true,
         service: "auragram-ai",
         role: "ai-gateway",
-        version: "33.0.0",
+        version: "34.0.0",
         workersAiReady: Boolean(env.AI),
-        rateLimits: { chatPerMin: MAX_CHAT_PER_MIN, imagesPerMin: MAX_IMG_PER_MIN },
-        freeModels: [...FREE_MODELS_LIST, "@cf/black-forest-labs/flux-1-schnell"]
+        rateLimits: { chatPerMin: MAX_CHAT_PER_MIN, imagesPerMin: MAX_IMG_PER_MIN, audioPerMin: MAX_AUDIO_PER_MIN },
+        freeModels: [...FREE_MODELS_LIST, "@cf/black-forest-labs/flux-1-schnell", "@cf/openai/whisper-large-v3-turbo"]
       });
     }
 
@@ -149,6 +150,52 @@ export default {
         return jsonResp({ created: Math.floor(Date.now() / 1000), data: [{ b64_json: b64 }] });
       } catch (err) {
         return jsonResp({ error: { message: "Flux error: " + String(err && err.message || err) } }, 500);
+      }
+    }
+
+    // ---- Free Cloudflare Whisper Large v3 Turbo Audio Transcription ----
+    if (path === "/v1/audio/transcriptions" && request.method === "POST") {
+      if (!env.AI) return jsonResp({ error: { message: "Workers AI binding not enabled." } }, 503);
+      const rl = checkRateLimit("audio", tokenHash, MAX_AUDIO_PER_MIN);
+      if (!rl.allowed) {
+        return jsonResp(
+          { error: { message: `Per-device audio transcription limit reached (${MAX_AUDIO_PER_MIN}/min). Wait ${rl.retryAfterSec}s or configure a Groq key.` } },
+          429,
+          { "Retry-After": String(rl.retryAfterSec) }
+        );
+      }
+      let body;
+      try {
+        body = await request.json();
+      } catch (_) {
+        return jsonResp({ error: { message: "Invalid JSON body" } }, 400);
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return jsonResp({ error: { message: "Invalid JSON body" } }, 400);
+      }
+      const b64 = String(body.audio || "").trim();
+      if (!b64) {
+        return jsonResp({ error: { message: "Missing base64 audio" } }, 400);
+      }
+      if (b64.length > 6_000_000) {
+        return jsonResp({ error: { message: "Audio payload exceeds 6 MB limit" } }, 413);
+      }
+      try {
+        const reqObj = { audio: b64 };
+        const lang = typeof body.language === "string" ? body.language.trim() : "";
+        if (lang && lang.length >= 2 && lang.length <= 5) {
+          reqObj.language = lang;
+        }
+        if (body.task === "translate") {
+          reqObj.task = "translate";
+        }
+        const res = await env.AI.run("@cf/openai/whisper-large-v3-turbo", reqObj);
+        return jsonResp({
+          text: String((res && res.text) || "").trim(),
+          model: "@cf/openai/whisper-large-v3-turbo"
+        });
+      } catch (err) {
+        return jsonResp({ error: { message: "Whisper error: " + String(err && err.message || err) } }, 500);
       }
     }
 

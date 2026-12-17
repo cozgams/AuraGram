@@ -11,10 +11,17 @@ import android.util.Base64;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.telegram.SQLite.SQLiteCursor;
+import org.telegram.SQLite.SQLiteDatabase;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.MessagesStorage;
+import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.UserConfig;
+import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.tgnet.NativeByteBuffer;
+import org.telegram.tgnet.TLRPC;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -32,13 +39,20 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipEntry;
@@ -719,7 +733,7 @@ public final class AuraFirebaseCloud {
         });
     }
 
-    private static String syncAiBackupInternal(Context app, String token, String uid, String projectId) throws Exception {
+    private static JSONObject buildAiBackupBundleJson(Context app) throws Exception {
         JSONObject bundle = new JSONObject();
         // 1. API Keys & Routing Mode
         JSONArray keysArr = new JSONArray();
@@ -734,7 +748,7 @@ public final class AuraFirebaseCloud {
         for (AuraMcpClient.McpServer m : mcps) mcpArr.put(m.toJson());
         bundle.put("mcps", mcpArr);
 
-        // 3. Plugins, Loops, Remote Bridge & Persona
+        // 3. Plugins, Loops, Remote Bridge, Cloud Sandboxes & Persona
         JSONArray plugArr = new JSONArray();
         for (AuraAiWorkspace.CustomPlugin p : AuraAiWorkspace.loadCustomPlugins(app)) plugArr.put(p.toJson());
         bundle.put("plugins", plugArr);
@@ -743,6 +757,9 @@ public final class AuraFirebaseCloud {
         bundle.put("loops", loopArr);
         bundle.put("remoteBridgeUrl", AuraAiWorkspace.getRemoteBridgeUrl(app));
         bundle.put("remoteBridgeToken", AuraAiWorkspace.getRemoteBridgeToken(app));
+        bundle.put("e2bApiKey", AuraAiWorkspace.getE2bApiKey(app));
+        bundle.put("modalSandboxUrl", AuraAiWorkspace.getModalSandboxUrl(app));
+        bundle.put("modalSandboxToken", AuraAiWorkspace.getModalSandboxToken(app));
         bundle.put("remoteMcpCloudflareUrl", AuraRemoteControl.getCloudflareUrl(app));
         bundle.put("aiGatewayUrl", AuraAiKeyRouter.getAiGatewayUrl(app));
         bundle.put("customPersona", AuraAiAgent.getCustomPersona(app));
@@ -770,7 +787,7 @@ public final class AuraFirebaseCloud {
         }
         bundle.put("routineBots", rtArr);
 
-        // 4. Hermes Memory & Skills (bounded cleanly to keep encrypted bundle under 64 KB)
+        // 4. Hermes Memory & Skills (bounded cleanly to keep encrypted bundle compact)
         String memMd = AuraAiWorkspace.readFile(app, "memory/MEMORY.md");
         if (memMd.length() > 8192) memMd = memMd.substring(0, 8192);
         String usrMd = AuraAiWorkspace.readFile(app, "memory/USER.md");
@@ -783,57 +800,10 @@ public final class AuraFirebaseCloud {
             skillsObj.put(sf.getName(), txt);
         }
         bundle.put("skills", skillsObj);
-
-        byte[] plain = gzipBytes(bundle.toString().getBytes(StandardCharsets.UTF_8));
-        EncryptedBlob enc = encryptAesGcm(plain, uid + "_aura_ai");
-        JSONObject envelope = new JSONObject();
-        envelope.put("gz", true);
-        envelope.put("c", enc.cipherB64);
-        envelope.put("s", enc.saltB64);
-        envelope.put("i", enc.ivB64);
-        String payloadStr = envelope.toString();
-        if (payloadStr.length() > 64000) {
-            throw new Exception("AI backup exceeds 64 KB limit (" + payloadStr.length() + " chars)");
-        }
-
-        JSONObject fields = new JSONObject();
-        fields.put("payload", fsString(payloadStr));
-        fields.put("updatedAt", fsInt(System.currentTimeMillis()));
-        fields.put("version", fsInt(1));
-        JSONObject doc = new JSONObject().put("fields", fields);
-
-        String url = "https://firestore.googleapis.com/v1/projects/" + projectId
-                + "/databases/(default)/documents/users/" + uid + "/settings/aura_ai";
-        HttpResult res = httpJson("PATCH", url, token, doc.toString());
-        if (res.code < 200 || res.code >= 300) {
-            throw new Exception(parseFirebaseError(res.body, "HTTP " + res.code));
-        }
-        return "Encrypted AI backup saved (" + keys.size() + " key(s), " + mcps.size() + " MCP, " + skillsObj.length() + " skill(s))";
+        return bundle;
     }
 
-    private static String restoreAiBackupInternal(Context app, String token, String uid, String projectId) throws Exception {
-        String url = "https://firestore.googleapis.com/v1/projects/" + projectId
-                + "/databases/(default)/documents/users/" + uid + "/settings/aura_ai";
-        HttpResult res = httpJson("GET", url, token, null);
-        if (res.code == 404) {
-            return "No AI Cloud backup found yet.";
-        }
-        if (res.code < 200 || res.code >= 300) {
-            throw new Exception(parseFirebaseError(res.body, "HTTP " + res.code));
-        }
-        JSONObject root = new JSONObject(res.body);
-        JSONObject fields = root.optJSONObject("fields");
-        if (fields == null) return "AI Cloud backup empty.";
-        String payloadStr = readFsString(fields, "payload");
-        if (TextUtils.isEmpty(payloadStr)) return "AI Cloud backup empty.";
-
-        JSONObject envelope = new JSONObject(payloadStr);
-        byte[] plain = decryptAesGcm(envelope.getString("c"), envelope.getString("s"), envelope.getString("i"), uid + "_aura_ai");
-        if (envelope.optBoolean("gz", false)) {
-            plain = gunzipBytes(plain);
-        }
-        JSONObject bundle = new JSONObject(new String(plain, StandardCharsets.UTF_8));
-
+    private static String applyAiBackupBundleJson(Context app, JSONObject bundle) throws Exception {
         // 1. Restore API Keys
         JSONArray keysArr = bundle.optJSONArray("keys");
         int kCount = 0;
@@ -859,7 +829,7 @@ public final class AuraFirebaseCloud {
             mCount = mcps.size();
         }
 
-        // 3. Restore Plugins, Loops, Bridge & Persona
+        // 3. Restore Plugins, Loops, Bridge, Sandboxes & Persona (keeps per-device remoteMcpToken isolated!)
         JSONArray plugArr = bundle.optJSONArray("plugins");
         if (plugArr != null) {
             List<AuraAiWorkspace.CustomPlugin> plugs = new ArrayList<>();
@@ -875,6 +845,12 @@ public final class AuraFirebaseCloud {
         }
         if (bundle.has("remoteBridgeUrl")) {
             AuraAiWorkspace.setRemoteBridge(app, bundle.optString("remoteBridgeUrl", ""), bundle.optString("remoteBridgeToken", ""));
+        }
+        if (bundle.has("e2bApiKey")) {
+            AuraAiWorkspace.setE2bApiKey(app, bundle.optString("e2bApiKey", ""));
+        }
+        if (bundle.has("modalSandboxUrl")) {
+            AuraAiWorkspace.setModalSandbox(app, bundle.optString("modalSandboxUrl", ""), bundle.optString("modalSandboxToken", ""));
         }
         if (bundle.has("remoteMcpCloudflareUrl")) {
             AuraRemoteControl.setCloudflareUrl(app, bundle.optString("remoteMcpCloudflareUrl", ""));
@@ -926,7 +902,305 @@ public final class AuraFirebaseCloud {
                 sCount++;
             }
         }
-        return "Restored AI backup (" + kCount + " key(s), " + mCount + " MCP, " + sCount + " skill(s))";
+        return kCount + " key(s), " + mCount + " MCP, " + sCount + " skill(s)";
+    }
+
+    private static String syncAiBackupInternal(Context app, String token, String uid, String projectId) throws Exception {
+        JSONObject bundle = buildAiBackupBundleJson(app);
+        int keys = bundle.optJSONArray("keys") != null ? bundle.optJSONArray("keys").length() : 0;
+        int mcps = bundle.optJSONArray("mcps") != null ? bundle.optJSONArray("mcps").length() : 0;
+        int skills = bundle.optJSONObject("skills") != null ? bundle.optJSONObject("skills").length() : 0;
+
+        byte[] plain = gzipBytes(bundle.toString().getBytes(StandardCharsets.UTF_8));
+        EncryptedBlob enc = encryptAesGcm(plain, uid + "_aura_ai");
+        JSONObject envelope = new JSONObject();
+        envelope.put("gz", true);
+        envelope.put("c", enc.cipherB64);
+        envelope.put("s", enc.saltB64);
+        envelope.put("i", enc.ivB64);
+        String payloadStr = envelope.toString();
+        if (payloadStr.length() > 64000) {
+            throw new Exception("AI backup exceeds 64 KB limit (" + payloadStr.length() + " chars)");
+        }
+
+        JSONObject fields = new JSONObject();
+        fields.put("payload", fsString(payloadStr));
+        fields.put("updatedAt", fsInt(System.currentTimeMillis()));
+        fields.put("version", fsInt(1));
+        JSONObject doc = new JSONObject().put("fields", fields);
+
+        String url = "https://firestore.googleapis.com/v1/projects/" + projectId
+                + "/databases/(default)/documents/users/" + uid + "/settings/aura_ai";
+        HttpResult res = httpJson("PATCH", url, token, doc.toString());
+        if (res.code < 200 || res.code >= 300) {
+            throw new Exception(parseFirebaseError(res.body, "HTTP " + res.code));
+        }
+        return "Encrypted AI backup saved (" + keys + " key(s), " + mcps + " MCP, " + skills + " skill(s))";
+    }
+
+    private static String restoreAiBackupInternal(Context app, String token, String uid, String projectId) throws Exception {
+        String url = "https://firestore.googleapis.com/v1/projects/" + projectId
+                + "/databases/(default)/documents/users/" + uid + "/settings/aura_ai";
+        HttpResult res = httpJson("GET", url, token, null);
+        if (res.code == 404) {
+            return "No AI Cloud backup found yet.";
+        }
+        if (res.code < 200 || res.code >= 300) {
+            throw new Exception(parseFirebaseError(res.body, "HTTP " + res.code));
+        }
+        JSONObject root = new JSONObject(res.body);
+        JSONObject fields = root.optJSONObject("fields");
+        if (fields == null) return "AI Cloud backup empty.";
+        String payloadStr = readFsString(fields, "payload");
+        if (TextUtils.isEmpty(payloadStr)) return "AI Cloud backup empty.";
+
+        JSONObject envelope = new JSONObject(payloadStr);
+        byte[] plain = decryptAesGcm(envelope.getString("c"), envelope.getString("s"), envelope.getString("i"), uid + "_aura_ai");
+        if (envelope.optBoolean("gz", false)) {
+            plain = gunzipBytes(plain);
+        }
+        JSONObject bundle = new JSONObject(new String(plain, StandardCharsets.UTF_8));
+        return "Restored AI backup (" + applyAiBackupBundleJson(app, bundle) + ")";
+    }
+
+    /**
+     * Unlimited $0 AES-256-GCM Encrypted Backup directly to the user's own Telegram Saved Messages.
+     */
+    public static void backupToSavedMessages(Context ctx, String passphrase, CloudCallback cb) {
+        final Context app = ctx.getApplicationContext();
+        final int account = UserConfig.selectedAccount;
+        EXEC.execute(() -> {
+            String res = backupToSavedMessagesSync(app, account, passphrase);
+            post(cb, !res.startsWith("ERROR") && !res.startsWith("Saved backup failed:"), res);
+        });
+    }
+
+    public static void restoreFromSavedMessages(Context ctx, String passphrase, CloudCallback cb) {
+        final Context app = ctx.getApplicationContext();
+        final int account = UserConfig.selectedAccount;
+        EXEC.execute(() -> {
+            String res = restoreFromSavedMessagesSync(app, account, passphrase);
+            post(cb, !res.startsWith("ERROR") && !res.startsWith("Saved backup failed:"), res);
+        });
+    }
+
+    public static String backupToSavedMessagesSync(Context ctx, int account, String passphrase) {
+        try {
+            Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+            if (app == null) return "Saved backup failed: missing context.";
+            UserConfig uc = UserConfig.getInstance(account);
+            if (uc == null || !uc.isClientActivated()) {
+                return "ERROR: Log in to a Telegram account first.";
+            }
+            long myUid = uc.getClientUserId();
+            if (myUid <= 0) return "ERROR: Invalid Telegram account ID.";
+
+            JSONObject bundle = buildAiBackupBundleJson(app);
+            int keys = bundle.optJSONArray("keys") != null ? bundle.optJSONArray("keys").length() : 0;
+            int mcps = bundle.optJSONArray("mcps") != null ? bundle.optJSONArray("mcps").length() : 0;
+            int skills = bundle.optJSONObject("skills") != null ? bundle.optJSONObject("skills").length() : 0;
+
+            boolean hasPass = !TextUtils.isEmpty(passphrase) && !TextUtils.isEmpty(passphrase.trim());
+            String seed = hasPass ? ("saved_pw_" + passphrase.trim()) : ("saved_uid_" + myUid);
+            byte[] gz = gzipBytes(bundle.toString().getBytes(StandardCharsets.UTF_8));
+            EncryptedBlob enc = encryptAesGcm(gz, seed);
+
+            JSONObject env = new JSONObject();
+            env.put("v", 1);
+            env.put("gz", true);
+            env.put("pw", hasPass);
+            env.put("c", enc.cipherB64);
+            env.put("s", enc.saltB64);
+            env.put("i", enc.ivB64);
+            String tokenPayload = "AURABAK1:" + Base64.encodeToString(env.toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+
+            List<String> msgs = new ArrayList<>();
+            if (tokenPayload.length() <= 3600) {
+                String stamp = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date());
+                msgs.add("#AuraGramBackup v1 (" + stamp + ", " + keys + " keys, " + mcps + " MCP, " + skills + " skills)\n" + tokenPayload);
+            } else {
+                String partId = String.valueOf(System.currentTimeMillis());
+                int chunkSize = 3500;
+                int total = (tokenPayload.length() + chunkSize - 1) / chunkSize;
+                for (int i = 0; i < total; i++) {
+                    int start = i * chunkSize;
+                    int end = Math.min(tokenPayload.length(), start + chunkSize);
+                    msgs.add("#AuraGramBackupPart " + (i + 1) + "/" + total + " id=" + partId + "\n" + tokenPayload.substring(start, end));
+                }
+            }
+
+            for (int i = 0; i < msgs.size(); i++) {
+                final String msgText = msgs.get(i);
+                CountDownLatch latch = new CountDownLatch(1);
+                final String[] sendErr = new String[1];
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        SendMessagesHelper.getInstance(account).sendMessage(SendMessagesHelper.SendMessageParams.of(msgText, myUid));
+                    } catch (Throwable e) {
+                        sendErr[0] = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                    } finally {
+                        latch.countDown();
+                    }
+                });
+                if (!latch.await(6, TimeUnit.SECONDS)) {
+                    return "Saved backup failed: Timed out sending to Saved Messages.";
+                }
+                if (!TextUtils.isEmpty(sendErr[0])) {
+                    return "Saved backup failed: " + sendErr[0];
+                }
+                if (msgs.size() > 1 && i + 1 < msgs.size()) {
+                    try { Thread.sleep(350); } catch (InterruptedException ignore) {}
+                }
+            }
+            return "Saved encrypted backup to Telegram Saved Messages (" + keys + " key(s), " + mcps + " MCP, " + skills + " skill(s), " + msgs.size() + " msg).";
+        } catch (Throwable e) {
+            return "Saved backup failed: " + e.getMessage();
+        }
+    }
+
+    public static String restoreFromSavedMessagesSync(Context ctx, int account, String passphrase) {
+        try {
+            Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+            if (app == null) return "Saved backup failed: missing context.";
+            UserConfig uc = UserConfig.getInstance(account);
+            if (uc == null || !uc.isClientActivated()) {
+                return "ERROR: Log in to a Telegram account first.";
+            }
+            long myUid = uc.getClientUserId();
+            if (myUid <= 0) return "ERROR: Invalid Telegram account ID.";
+
+            // 1. Read recent Saved Messages from local SQLite first
+            List<String> localTexts = new ArrayList<>();
+            CountDownLatch dbLatch = new CountDownLatch(1);
+            MessagesStorage ms = MessagesStorage.getInstance(account);
+            ms.getStorageQueue().postRunnable(() -> {
+                SQLiteCursor cursor = null;
+                try {
+                    SQLiteDatabase db = ms.getDatabase();
+                    if (db != null) {
+                        cursor = db.queryFinalized("SELECT data FROM messages_v2 WHERE uid = ? ORDER BY date DESC, mid DESC LIMIT 30", myUid);
+                        while (cursor.next()) {
+                            NativeByteBuffer data = cursor.byteBufferValue(0);
+                            if (data != null) {
+                                try {
+                                    TLRPC.Message m = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+                                    if (m != null && !TextUtils.isEmpty(m.message)) {
+                                        localTexts.add(m.message);
+                                    }
+                                } catch (Throwable ignore) {
+                                } finally {
+                                    data.reuse();
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable ignore) {
+                } finally {
+                    if (cursor != null) cursor.dispose();
+                    dbLatch.countDown();
+                }
+            });
+            dbLatch.await(5, TimeUnit.SECONDS);
+
+            String tokenPayload = extractSavedBackupPayload(localTexts);
+            // 2. Fallback to live MTProto Saved Messages history
+            if (TextUtils.isEmpty(tokenPayload)) {
+                List<String> remoteTexts = new ArrayList<>();
+                CountDownLatch rpcLatch = new CountDownLatch(1);
+                TLRPC.TL_messages_getHistory req = new TLRPC.TL_messages_getHistory();
+                req.peer = new TLRPC.TL_inputPeerSelf();
+                req.limit = 30;
+                ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
+                    try {
+                        if (response instanceof TLRPC.messages_Messages) {
+                            TLRPC.messages_Messages mm = (TLRPC.messages_Messages) response;
+                            if (mm.messages != null) {
+                                for (TLRPC.Message m : mm.messages) {
+                                    if (m != null && !TextUtils.isEmpty(m.message)) {
+                                        remoteTexts.add(m.message);
+                                    }
+                                }
+                            }
+                        }
+                    } finally {
+                        rpcLatch.countDown();
+                    }
+                });
+                rpcLatch.await(12, TimeUnit.SECONDS);
+                tokenPayload = extractSavedBackupPayload(remoteTexts);
+            }
+
+            if (TextUtils.isEmpty(tokenPayload) || !tokenPayload.startsWith("AURABAK1:")) {
+                return "ERROR: No #AuraGramBackup found in Saved Messages.";
+            }
+
+            String b64Env = tokenPayload.substring("AURABAK1:".length()).trim();
+            JSONObject env = new JSONObject(new String(Base64.decode(b64Env, Base64.DEFAULT), StandardCharsets.UTF_8));
+            boolean requiresPass = env.optBoolean("pw", false);
+            String pass = passphrase != null ? passphrase.trim() : "";
+            if (requiresPass && TextUtils.isEmpty(pass)) {
+                return "ERROR: This Saved Messages backup requires a passphrase.";
+            }
+            String seed = !TextUtils.isEmpty(pass) ? ("saved_pw_" + pass) : ("saved_uid_" + myUid);
+            byte[] plain;
+            try {
+                plain = decryptAesGcm(env.getString("c"), env.getString("s"), env.getString("i"), seed);
+            } catch (Throwable decErr) {
+                return "ERROR: Could not decrypt Saved Messages backup (wrong passphrase or different account ID).";
+            }
+            if (env.optBoolean("gz", true)) {
+                plain = gunzipBytes(plain);
+            }
+            JSONObject bundle = new JSONObject(new String(plain, StandardCharsets.UTF_8));
+            return "Restored encrypted backup from Telegram Saved Messages: " + applyAiBackupBundleJson(app, bundle);
+        } catch (Throwable e) {
+            return "Saved backup failed: " + e.getMessage();
+        }
+    }
+
+    private static String extractSavedBackupPayload(List<String> msgsNewestFirst) {
+        if (msgsNewestFirst == null || msgsNewestFirst.isEmpty()) return "";
+        // First look for complete single-message backup or collect multi-part chunks newest-first
+        String activePartStamp = "";
+        int expectedTotal = 0;
+        String[] parts = null;
+        Pattern partPat = Pattern.compile("^#AuraGramBackupPart\\s+(\\d+)/(\\d+)\\s+id=([A-Za-z0-9_-]+)\\r?\\n([\\s\\S]+)$");
+        for (String raw : msgsNewestFirst) {
+            if (TextUtils.isEmpty(raw)) continue;
+            if (raw.contains("#AuraGramBackup ") || raw.startsWith("#AuraGramBackup\n")) {
+                int idx = raw.indexOf("AURABAK1:");
+                if (idx >= 0) {
+                    return raw.substring(idx).replaceAll("\\s+", "");
+                }
+            }
+            Matcher pm = partPat.matcher(raw);
+            if (pm.matches()) {
+                int pNum = Integer.parseInt(pm.group(1));
+                int pTot = Integer.parseInt(pm.group(2));
+                String pId = pm.group(3);
+                String pBody = pm.group(4).replaceAll("\\s+", "");
+                if (pTot < 1 || pTot > 25 || pNum < 1 || pNum > pTot) continue;
+                if (TextUtils.isEmpty(activePartStamp)) {
+                    activePartStamp = pId;
+                    expectedTotal = pTot;
+                    parts = new String[pTot];
+                }
+                if (activePartStamp.equals(pId) && pTot == expectedTotal && parts != null) {
+                    parts[pNum - 1] = pBody;
+                    boolean complete = true;
+                    StringBuilder joined = new StringBuilder();
+                    for (String s : parts) {
+                        if (s == null) {
+                            complete = false;
+                            break;
+                        }
+                        joined.append(s);
+                    }
+                    if (complete) return joined.toString();
+                }
+            }
+        }
+        return "";
     }
 
     /**

@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.text.TextUtils;
+import android.util.Base64;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -58,6 +59,9 @@ public final class AuraAiWorkspace {
     private static final String PREFS = "auragram_ai_workspace";
     private static final String KEY_REMOTE_BRIDGE_URL = "remote_bridge_url";
     private static final String KEY_REMOTE_BRIDGE_TOKEN = "remote_bridge_token";
+    private static final String KEY_E2B_API_KEY = "e2b_api_key";
+    private static final String KEY_MODAL_URL = "modal_sandbox_url";
+    private static final String KEY_MODAL_TOKEN = "modal_sandbox_token";
     private static final String KEY_PLUGIN_WEB_SEARCH = "plugin_web_search";
     private static final String KEY_PLUGIN_WEB_FETCH = "plugin_web_fetch";
     private static final String KEY_CUSTOM_PLUGINS = "custom_plugins_v1";
@@ -425,6 +429,196 @@ public final class AuraAiWorkspace {
         return p != null ? p.getString(KEY_REMOTE_BRIDGE_TOKEN, "") : "";
     }
 
+    public static String getE2bApiKey(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p != null ? p.getString(KEY_E2B_API_KEY, "") : "";
+    }
+
+    public static void setE2bApiKey(Context ctx, String key) {
+        SharedPreferences p = prefs(ctx);
+        if (p != null) p.edit().putString(KEY_E2B_API_KEY, key != null ? key.trim() : "").apply();
+    }
+
+    public static String getModalSandboxUrl(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p != null ? p.getString(KEY_MODAL_URL, "") : "";
+    }
+
+    public static String getModalSandboxToken(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p != null ? p.getString(KEY_MODAL_TOKEN, "") : "";
+    }
+
+    public static void setModalSandbox(Context ctx, String url, String token) {
+        SharedPreferences p = prefs(ctx);
+        if (p != null) {
+            p.edit()
+                    .putString(KEY_MODAL_URL, url != null ? url.trim() : "")
+                    .putString(KEY_MODAL_TOKEN, token != null ? token.trim() : "")
+                    .apply();
+        }
+    }
+
+    public static String getModalBridgeScript() {
+        return "# Save as aura_modal_bridge.py and run: modal deploy aura_modal_bridge.py ($30/mo free):\n"
+                + "import modal, subprocess, os\n"
+                + "app = modal.App('auragram-sandbox')\n"
+                + "image = modal.Image.debian_slim().pip_install('fastapi[standard]')\n"
+                + "@app.function(image=image, timeout=60)\n"
+                + "@modal.fastapi_endpoint(method='POST')\n"
+                + "def run_cmd(item: dict, authorization: str = ''):\n"
+                + "    secret = os.environ.get('AURA_TOKEN', '')\n"
+                + "    if secret and authorization != f'Bearer {secret}':\n"
+                + "        return {'exitCode': 401, 'output': 'Unauthorized'}\n"
+                + "    cmd = str((item or {}).get('cmd', ''))\n"
+                + "    p = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=45)\n"
+                + "    return {'exitCode': p.returncode, 'output': (p.stdout + p.stderr)[:60000]}\n";
+    }
+
+    /**
+     * Executes Python, JS, or Bash inside a free cloud sandbox (Modal $30/mo, E2B $100 credit, or Remote Bridge).
+     */
+    public static String runCloudSandbox(Context ctx, String code, String language, String provider, AtomicBoolean cancelled) {
+        if (TextUtils.isEmpty(code)) return "ERROR: Code is required.";
+        if (cancelled != null && cancelled.get()) return "[Cloud Sandbox cancelled]";
+
+        String lang = !TextUtils.isEmpty(language) ? language.trim().toLowerCase(Locale.US) : "python";
+        String cmd;
+        if ("bash".equals(lang) || "sh".equals(lang) || "shell".equals(lang)) {
+            cmd = code;
+        } else {
+            String b64 = Base64.encodeToString(code.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+            if ("js".equals(lang) || "javascript".equals(lang) || "node".equals(lang)) {
+                cmd = "node -e \"eval(Buffer.from('" + b64 + "','base64').toString('utf8'))\"";
+            } else {
+                cmd = "python3 -c \"import base64; exec(base64.b64decode('" + b64 + "').decode('utf-8'))\"";
+            }
+        }
+
+        String mode = !TextUtils.isEmpty(provider) ? provider.trim().toLowerCase(Locale.US) : "auto";
+        String modalUrl = getModalSandboxUrl(ctx);
+        String modalTok = getModalSandboxToken(ctx);
+        String e2bKey = getE2bApiKey(ctx);
+        String bridgeUrl = getRemoteBridgeUrl(ctx);
+        String bridgeTok = getRemoteBridgeToken(ctx);
+
+        if ("modal".equals(mode) || ("auto".equals(mode) && !TextUtils.isEmpty(modalUrl))) {
+            if (TextUtils.isEmpty(modalUrl)) {
+                return "ERROR: Modal Sandbox URL is not set. Configure it in Aura AI Settings -> Cloud Sandboxes (Modal / E2B).";
+            }
+            String res = execRemoteBridge(modalUrl, modalTok, cmd, cancelled);
+            if (res.startsWith("[Remote Compute")) {
+                return res.replace("[Remote Compute", "[Modal Sandbox");
+            }
+            return res.startsWith("Remote bridge") ? ("Sandbox failed (Modal): " + res) : res;
+        }
+
+        if ("e2b".equals(mode) || ("auto".equals(mode) && !TextUtils.isEmpty(e2bKey))) {
+            if (TextUtils.isEmpty(e2bKey)) {
+                return "ERROR: E2B API key is not set. Add a free key ($100 credit) in Aura AI Settings -> Cloud Sandboxes (Modal / E2B).";
+            }
+            return runE2bSandbox(e2bKey, cmd, cancelled);
+        }
+
+        if ("bridge".equals(mode) || ("auto".equals(mode) && !TextUtils.isEmpty(bridgeUrl))) {
+            if (TextUtils.isEmpty(bridgeUrl)) {
+                return "ERROR: Remote Compute Bridge URL is not set in Aura AI Settings.";
+            }
+            return execRemoteBridge(bridgeUrl, bridgeTok, cmd, cancelled);
+        }
+
+        return "ERROR: No cloud sandbox configured. Open Aura AI Settings -> Cloud Sandboxes (Modal / E2B) to add a free Modal endpoint ($30/mo free) or E2B API key ($100 free credit).";
+    }
+
+    private static String runE2bSandbox(String apiKey, String cmd, AtomicBoolean cancelled) {
+        String sandboxId = "";
+        String envdToken = "";
+        HttpURLConnection createConn = null;
+        try {
+            createConn = (HttpURLConnection) new URL("https://api.e2b.dev/sandboxes").openConnection();
+            createConn.setRequestMethod("POST");
+            createConn.setConnectTimeout(12000);
+            createConn.setReadTimeout(25000);
+            createConn.setDoOutput(true);
+            createConn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            createConn.setRequestProperty("X-API-Key", apiKey.trim());
+            createConn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
+            try (OutputStream os = createConn.getOutputStream()) {
+                os.write("{\"templateID\":\"base\"}".getBytes(StandardCharsets.UTF_8));
+            }
+            int createCode = createConn.getResponseCode();
+            String createRaw = readStream(createCode >= 200 && createCode < 300 ? createConn.getInputStream() : createConn.getErrorStream(), 32_768);
+            if (createCode < 200 || createCode >= 300) {
+                return "Sandbox failed (E2B create HTTP " + createCode + "): " + createRaw;
+            }
+            JSONObject createObj = new JSONObject(createRaw);
+            sandboxId = createObj.optString("sandboxID", "");
+            envdToken = createObj.optString("envdAccessToken", "");
+            if (TextUtils.isEmpty(sandboxId)) {
+                return "Sandbox failed (E2B): missing sandboxID in response.";
+            }
+            if (cancelled != null && cancelled.get()) {
+                return "[E2B Sandbox cancelled]";
+            }
+
+            HttpURLConnection runConn = (HttpURLConnection) new URL("https://sandbox.e2b.app/commands").openConnection();
+            try {
+                runConn.setRequestMethod("POST");
+                runConn.setConnectTimeout(12000);
+                runConn.setReadTimeout(45000);
+                runConn.setDoOutput(true);
+                runConn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                runConn.setRequestProperty("E2b-Sandbox-Id", sandboxId);
+                if (!TextUtils.isEmpty(envdToken)) {
+                    runConn.setRequestProperty("X-Access-Token", envdToken);
+                }
+                JSONObject runBody = new JSONObject().put("command", cmd);
+                try (OutputStream os = runConn.getOutputStream()) {
+                    os.write(runBody.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                int runCode = runConn.getResponseCode();
+                String runRaw = readStream(runCode >= 200 && runCode < 300 ? runConn.getInputStream() : runConn.getErrorStream(), 65_536);
+                if (runCode < 200 || runCode >= 300) {
+                    return "Sandbox failed (E2B exec HTTP " + runCode + "): " + runRaw;
+                }
+                try {
+                    JSONObject r = new JSONObject(runRaw);
+                    String stdout = r.optString("stdout", r.optString("output", ""));
+                    String stderr = r.optString("stderr", "");
+                    int exitCode = r.optInt("exitCode", 0);
+                    StringBuilder sb = new StringBuilder("[E2B Sandbox exit=" + exitCode + "]\n");
+                    if (!TextUtils.isEmpty(stdout)) sb.append(stdout);
+                    if (!TextUtils.isEmpty(stderr)) sb.append(stdout.isEmpty() ? "" : "\n").append("[stderr] ").append(stderr);
+                    if (TextUtils.isEmpty(stdout) && TextUtils.isEmpty(stderr)) sb.append(runRaw);
+                    return sb.toString().trim();
+                } catch (Throwable ignore) {
+                    return "[E2B Sandbox]\n" + runRaw;
+                }
+            } finally {
+                runConn.disconnect();
+            }
+        } catch (Throwable e) {
+            return "Sandbox failed (E2B): " + e.getMessage();
+        } finally {
+            if (createConn != null) createConn.disconnect();
+            if (!TextUtils.isEmpty(sandboxId)) {
+                HttpURLConnection delConn = null;
+                try {
+                    delConn = (HttpURLConnection) new URL("https://api.e2b.dev/sandboxes/" + sandboxId).openConnection();
+                    delConn.setRequestMethod("DELETE");
+                    delConn.setConnectTimeout(6000);
+                    delConn.setReadTimeout(8000);
+                    delConn.setRequestProperty("X-API-Key", apiKey.trim());
+                    delConn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
+                    delConn.getResponseCode();
+                } catch (Throwable ignore) {
+                } finally {
+                    if (delConn != null) delConn.disconnect();
+                }
+            }
+        }
+    }
+
     public static void setRemoteBridge(Context ctx, String url, String token) {
         SharedPreferences p = prefs(ctx);
         if (p != null) {
@@ -751,7 +945,16 @@ public final class AuraAiWorkspace {
     }
 
     public static String webSearch(String query) {
+        return webSearch(ApplicationLoader.applicationContext, query);
+    }
+
+    public static String webSearch(Context ctx, String query) {
         if (TextUtils.isEmpty(query)) return "Empty query.";
+        String tavilyKey = ctx != null ? AuraBuiltInPlugins.getTavilyApiKey(ctx) : "";
+        if (!TextUtils.isEmpty(tavilyKey)) {
+            String tRes = searchViaTavily(tavilyKey, query.trim());
+            if (!TextUtils.isEmpty(tRes)) return tRes;
+        }
         StringBuilder out = new StringBuilder();
         HttpURLConnection ddgConn = null;
         try {
@@ -803,11 +1006,71 @@ public final class AuraAiWorkspace {
         return out.length() > 0 ? out.toString().trim() : "No search results found for: " + query;
     }
 
-    public static String webFetch(String urlStr) {
-        if (TextUtils.isEmpty(urlStr)) return "Empty URL.";
+    private static String searchViaTavily(String apiKey, String query) {
         HttpURLConnection conn = null;
         try {
-            String curUrl = urlStr.trim();
+            conn = (HttpURLConnection) new URL("https://api.tavily.com/search").openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(14000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
+            JSONObject body = new JSONObject();
+            body.put("api_key", apiKey.trim());
+            body.put("query", query);
+            body.put("max_results", 6);
+            body.put("include_answer", true);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return "";
+            JSONObject root = new JSONObject(readStream(conn.getInputStream(), 65_536));
+            StringBuilder sb = new StringBuilder("[Tavily AI Search]\n");
+            String ans = root.optString("answer", "").trim();
+            if (!TextUtils.isEmpty(ans)) {
+                sb.append("Summary: ").append(ans).append("\n\n");
+            }
+            JSONArray results = root.optJSONArray("results");
+            if (results != null) {
+                for (int i = 0; i < Math.min(6, results.length()); i++) {
+                    JSONObject r = results.optJSONObject(i);
+                    if (r == null) continue;
+                    String title = r.optString("title", "Result");
+                    String url = r.optString("url", "");
+                    String snippet = r.optString("content", "").replaceAll("\\s+", " ").trim();
+                    if (snippet.length() > 220) snippet = snippet.substring(0, 220) + "...";
+                    sb.append(i + 1).append(". ").append(title).append("\n   ").append(url);
+                    if (!TextUtils.isEmpty(snippet)) sb.append("\n   ").append(snippet);
+                    sb.append("\n");
+                }
+            }
+            return sb.toString().trim();
+        } catch (Throwable ignore) {
+            return "";
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    public static String webFetch(String urlStr) {
+        return webFetch(ApplicationLoader.applicationContext, urlStr, false);
+    }
+
+    public static String webFetch(Context ctx, String urlStr, boolean preferReader) {
+        if (TextUtils.isEmpty(urlStr)) return "Empty URL.";
+        String curUrl = urlStr.trim();
+        if (!curUrl.startsWith("http://") && !curUrl.startsWith("https://")) {
+            if (curUrl.contains("://")) return "Fetch failed: Only http:// and https:// URLs are supported.";
+            curUrl = "https://" + curUrl;
+        }
+        if (preferReader) {
+            String md = fetchViaJinaReader(ctx, curUrl);
+            if (!TextUtils.isEmpty(md)) return md;
+        }
+        HttpURLConnection conn = null;
+        try {
             int code = 0;
             boolean reachedTarget = false;
             for (int hop = 0; hop < 4; hop++) {
@@ -831,10 +1094,53 @@ public final class AuraAiWorkspace {
             if (!reachedTarget || conn == null) return "Fetch failed: Too many redirects";
             String raw = readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 98_304);
             String clean = stripHtml(raw);
+            if (!preferReader && (code < 200 || code >= 300 || clean.length() < 250 || looksLikeJsShell(clean))) {
+                String md = fetchViaJinaReader(ctx, curUrl);
+                if (!TextUtils.isEmpty(md)) return md;
+            }
             if (clean.length() > 10_000) clean = clean.substring(0, 10_000) + "\n... [truncated]";
             return "[HTTP " + code + "]\n" + clean;
         } catch (Throwable e) {
+            if (!preferReader) {
+                String md = fetchViaJinaReader(ctx, curUrl);
+                if (!TextUtils.isEmpty(md)) return md;
+            }
             return "Fetch failed: " + e.getMessage();
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static boolean looksLikeJsShell(String text) {
+        if (text == null) return true;
+        String l = text.toLowerCase(Locale.US);
+        return l.contains("enable javascript") || l.contains("turn on javascript")
+                || l.contains("please turn javascript on") || l.contains("just a moment...")
+                || l.contains("checking your browser");
+    }
+
+    private static String fetchViaJinaReader(Context ctx, String targetUrl) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL("https://r.jina.ai/" + targetUrl).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(20000);
+            conn.setRequestProperty("Accept", "text/plain");
+            conn.setRequestProperty("X-Return-Format", "markdown");
+            conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
+            String jinaKey = ctx != null ? AuraBuiltInPlugins.getJinaApiKey(ctx) : "";
+            if (!TextUtils.isEmpty(jinaKey)) {
+                conn.setRequestProperty("Authorization", "Bearer " + jinaKey.trim());
+            }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return "";
+            String md = readStream(conn.getInputStream(), 98_304).trim();
+            if (md.isEmpty()) return "";
+            if (md.length() > 10_000) md = md.substring(0, 10_000) + "\n... [truncated]";
+            return "[Jina Reader Markdown]\n" + md;
+        } catch (Throwable ignore) {
+            return "";
         } finally {
             if (conn != null) conn.disconnect();
         }

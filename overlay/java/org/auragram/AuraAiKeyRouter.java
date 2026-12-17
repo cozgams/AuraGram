@@ -12,19 +12,23 @@ import org.json.JSONObject;
 import org.telegram.messenger.ApplicationLoader;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -103,7 +107,7 @@ public final class AuraAiKeyRouter {
             new ProviderPreset("openrouter", "OpenRouter", "https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct:free", false, "Free :free models · openrouter.ai"),
             new ProviderPreset("cerebras", "Cerebras", "https://api.cerebras.ai/v1/chat/completions", "llama-3.3-70b", false, "Free ultra-fast · cloud.cerebras.ai"),
             new ProviderPreset("sambanova", "SambaNova Cloud", "https://api.sambanova.ai/v1/chat/completions", "DeepSeek-R1-0528", false, "Free 671B R1 · cloud.sambanova.ai"),
-            new ProviderPreset("github", "GitHub Models", "https://models.github.ai/inference/chat/completions", "openai/gpt-4.1", false, "Free GPT-4.1/o4 · github.com/marketplace/models"),
+            new ProviderPreset("pollinations", "Pollinations Free AI", "https://text.pollinations.ai/openai", "openai-fast", false, "0-key or free key · enter.pollinations.ai"),
             new ProviderPreset("chutes", "Chutes AI", "https://llm.chutes.ai/v1/chat/completions", "", false, "Free daily R1/Qwen/Gemma · chutes.ai"),
             new ProviderPreset("mistral", "Mistral AI", "https://api.mistral.ai/v1/chat/completions", "mistral-small-latest", false, "Free tier · console.mistral.ai"),
             new ProviderPreset("cohere", "Cohere", "https://api.cohere.ai/compatibility/v1/chat/completions", "", false, "Free Trial key · dashboard.cohere.com"),
@@ -243,13 +247,14 @@ public final class AuraAiKeyRouter {
         return "openrouter".equals(providerId)
                 || "cloudflare".equals(providerId)
                 || "opencode".equals(providerId)
+                || "pollinations".equals(providerId)
                 || "sambanova".equals(providerId)
                 || "chutes".equals(providerId)
                 || "novita".equals(providerId);
     }
 
     public static boolean isKeylessAllowed(String providerId, String baseUrl) {
-        if ("opencode".equals(providerId)) return true;
+        if ("opencode".equals(providerId) || "pollinations".equals(providerId)) return true;
         if (TextUtils.isEmpty(baseUrl)) return false;
         String lower = baseUrl.toLowerCase();
         return lower.contains("127.0.0.1")
@@ -261,7 +266,8 @@ public final class AuraAiKeyRouter {
     public static String normalizeOpenAiChatUrl(String baseUrl) {
         if (TextUtils.isEmpty(baseUrl)) return "";
         String u = baseUrl.trim().replaceAll("/+$", "");
-        if (u.endsWith("/chat/completions") || u.endsWith("/completions")) {
+        if ((u.contains("text.pollinations.ai") && u.endsWith("/openai"))
+                || u.endsWith("/chat/completions") || u.endsWith("/completions")) {
             return u;
         }
         try {
@@ -277,7 +283,7 @@ public final class AuraAiKeyRouter {
     /**
      * Dynamically fetches the latest live list of chat/reasoning/coding models directly from
      * the provider's official API (Gemini, OpenRouter, Groq, Cerebras, Mistral, DeepSeek,
-     * GitHub Models, SambaNova, HuggingFace, NVIDIA NIM, Cloudflare Free AI, or any Custom OpenAI URL).
+     * Pollinations Free AI, SambaNova, HuggingFace, NVIDIA NIM, Cloudflare Free AI, or any Custom OpenAI URL).
      * Never relies on stale hardcoded model lists!
      */
     public static void fetchModelsAsync(Context ctx, String providerId, String baseUrl, String apiKey, boolean isGemini, FetchModelsCallback cb) {
@@ -361,7 +367,7 @@ public final class AuraAiKeyRouter {
     }
 
     private static List<String> fetchOpenAiCompatModelsSync(String providerId, String baseUrl, String apiKey) throws Exception {
-        String urlStr = deriveModelsUrl(providerId, baseUrl);
+        String urlStr = deriveModelsUrl(providerId, baseUrl, apiKey);
         if (TextUtils.isEmpty(urlStr)) throw new Exception("Enter a valid Base URL first");
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         String raw = "";
@@ -374,10 +380,7 @@ public final class AuraAiKeyRouter {
             if (!TextUtils.isEmpty(apiKey)) {
                 conn.setRequestProperty("Authorization", "Bearer " + apiKey);
             }
-            if ("github".equals(providerId) || urlStr.contains("models.github.ai")) {
-                conn.setRequestProperty("Accept", "application/vnd.github+json");
-                conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
-            } else if ("openrouter".equals(providerId)) {
+            if ("openrouter".equals(providerId)) {
                 conn.setRequestProperty("HTTP-Referer", "https://github.com/cozgams/AuraGram");
                 conn.setRequestProperty("X-Title", "AuraGram AI");
             }
@@ -398,10 +401,7 @@ public final class AuraAiKeyRouter {
                 if (!TextUtils.isEmpty(apiKey)) {
                     conn2.setRequestProperty("Authorization", "Bearer " + apiKey);
                 }
-                if ("github".equals(providerId) || altUrl.contains("models.github.ai")) {
-                    conn2.setRequestProperty("Accept", "application/vnd.github+json");
-                    conn2.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
-                } else if ("openrouter".equals(providerId)) {
+                if ("openrouter".equals(providerId)) {
                     conn2.setRequestProperty("HTTP-Referer", "https://github.com/cozgams/AuraGram");
                     conn2.setRequestProperty("X-Title", "AuraGram AI");
                 }
@@ -486,11 +486,17 @@ public final class AuraAiKeyRouter {
     }
 
     private static String deriveModelsUrl(String providerId, String baseUrl) {
+        return deriveModelsUrl(providerId, baseUrl, "");
+    }
+
+    private static String deriveModelsUrl(String providerId, String baseUrl, String apiKey) {
         if ("opencode".equals(providerId)) {
             return "https://opencode.ai/zen/v1/models";
         }
-        if ("github".equals(providerId) || (baseUrl != null && baseUrl.contains("models.github.ai"))) {
-            return "https://models.github.ai/catalog/models";
+        if ("pollinations".equals(providerId) || (baseUrl != null && baseUrl.contains("pollinations.ai"))) {
+            return !TextUtils.isEmpty(apiKey)
+                    ? "https://gen.pollinations.ai/v1/models"
+                    : "https://text.pollinations.ai/models";
         }
         if ("openrouter".equals(providerId) && TextUtils.isEmpty(baseUrl)) {
             return "https://openrouter.ai/api/v1/models";
@@ -520,7 +526,7 @@ public final class AuraAiKeyRouter {
                 || l.contains("rerank") || l.contains("moderation") || l.contains("guard")
                 || l.contains("dall-e") || l.contains("imagen") || l.contains("veo-")
                 || l.contains("aqa") || l.contains("bison") || l.contains("gecko")
-                || l.contains("text-similarity") || l.contains("flux-") || l.contains("stable-diffusion")
+                || l.contains("text-similarity") || l.contains("flux") || l.contains("midjourney") || l.contains("stable-diffusion")
                 || l.contains("transcribe") || l.contains("audio-preview") || l.contains("realtime");
     }
 
@@ -979,6 +985,81 @@ public final class AuraAiKeyRouter {
     }
 
     /**
+     * Generates a free image using Cloudflare Workers AI Flux 1 Schnell or Pollinations Flux fallback,
+     * saving into aura_workspace/projects/images/.
+     * Returns String[]{relPathOrError, engineUsed}.
+     */
+    public static String[] generateFreeImageWithFallback(Context ctx, String prompt, String provider) {
+        String mode = provider != null ? provider.trim().toLowerCase(Locale.US) : "auto";
+        if ("pollinations".equals(mode)) {
+            String pRes = generatePollinationsImage(ctx, prompt);
+            return new String[]{pRes, "Pollinations Flux"};
+        }
+        if ("cloudflare".equals(mode)) {
+            String cRes = generateCloudflareImage(ctx, prompt);
+            return new String[]{cRes, "Cloudflare Flux 1 Schnell"};
+        }
+        String cRes = generateCloudflareImage(ctx, prompt);
+        if (!cRes.startsWith("ERROR:")) {
+            return new String[]{cRes, "Cloudflare Flux 1 Schnell"};
+        }
+        String pRes = generatePollinationsImage(ctx, prompt);
+        if (!pRes.startsWith("ERROR:")) {
+            return new String[]{pRes, "Pollinations Flux"};
+        }
+        return new String[]{cRes + " | Fallback: " + pRes, ""};
+    }
+
+    /**
+     * Zero-key free AI image generation via Pollinations Flux.
+     */
+    public static String generatePollinationsImage(Context ctx, String prompt) {
+        if (TextUtils.isEmpty(prompt)) return "ERROR: Prompt is required.";
+        HttpURLConnection conn = null;
+        try {
+            long seed = Math.abs(System.currentTimeMillis() % 1_000_000L);
+            String curUrl = "https://image.pollinations.ai/prompt/" + URLEncoder.encode(prompt.trim(), "UTF-8")
+                    + "?model=flux&width=1024&height=1024&nologo=true&seed=" + seed;
+            int code = 0;
+            for (int hop = 0; hop < 4; hop++) {
+                conn = (HttpURLConnection) new URL(curUrl).openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(60000);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
+                code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (TextUtils.isEmpty(loc)) return "ERROR: Pollinations empty redirect";
+                    curUrl = new URL(new URL(curUrl), loc).toString();
+                    continue;
+                }
+                break;
+            }
+            if (conn == null || code < 200 || code >= 300) {
+                return "ERROR: Pollinations Flux HTTP " + code;
+            }
+            byte[] bytes = readBytesLimited(conn.getInputStream(), 8_000_000);
+            if (bytes.length < 1024) {
+                return "ERROR: Pollinations Flux returned invalid/tiny payload (" + bytes.length + " bytes)";
+            }
+            boolean isJpg = (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8;
+            boolean isPng = (bytes[0] & 0xFF) == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47;
+            if (!isJpg && !isPng) {
+                return "ERROR: Pollinations Flux did not return a JPEG/PNG image.";
+            }
+            return saveImageBytesToWorkspace(ctx, bytes, isPng ? ".png" : ".jpg", prompt);
+        } catch (Throwable e) {
+            return "ERROR: Pollinations Flux failed: " + e.getMessage();
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    /**
      * Generates a free image using Cloudflare Workers AI Flux 1 Schnell and saves it into aura_workspace/projects/images/.
      * Returns relative path (e.g. "projects/images/img_12345.jpg") on success, or "ERROR: ..." on failure.
      */
@@ -1013,29 +1094,142 @@ public final class AuraAiKeyRouter {
                 return "ERROR: Empty image returned by Cloudflare Flux.";
             }
             byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
-            long ts = System.currentTimeMillis();
-            String relPath = "projects/images/img_" + ts + ".jpg";
-            File outFile = AuraAiWorkspace.resolveSafe(ctx, relPath);
-            if (outFile.getParentFile() != null) outFile.getParentFile().mkdirs();
-            try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                fos.write(bytes);
-            }
-            // Write per-image HTML preview (and latest index.html) without clobbering user code Undo snapshot
-            String htmlRel = "projects/images/img_" + ts + ".html";
-            String safePrompt = prompt.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
-            String html = "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-                    + "<style>body{margin:0;padding:16px;font-family:system-ui,sans-serif;background:#F5F7FA;color:#111;text-align:center}"
-                    + ".card{background:#fff;border-radius:16px;padding:14px;box-shadow:0 2px 12px rgba(0,0,0,.06);max-width:560px;margin:0 auto}"
-                    + "img{width:100%;border-radius:12px;display:block}p{font-size:14px;color:#444;margin:12px 4px 4px}</style></head>"
-                    + "<body><div class='card'><img src='" + outFile.getName() + "' alt='Generated'><p>" + safePrompt + "</p></div></body></html>";
-            AuraAiWorkspace.writeFileInternal(ctx, htmlRel, html, false);
-            AuraAiWorkspace.writeFileInternal(ctx, "projects/images/index.html", html, false);
-            return relPath;
+            return saveImageBytesToWorkspace(ctx, bytes, ".jpg", prompt);
         } catch (Throwable e) {
             return "ERROR: " + e.getMessage();
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    private static String saveImageBytesToWorkspace(Context ctx, byte[] bytes, String ext, String prompt) throws Exception {
+        long ts = System.currentTimeMillis();
+        String relPath = "projects/images/img_" + ts + ext;
+        File outFile = AuraAiWorkspace.resolveSafe(ctx, relPath);
+        if (outFile.getParentFile() != null) outFile.getParentFile().mkdirs();
+        try (FileOutputStream fos = new FileOutputStream(outFile)) {
+            fos.write(bytes);
+        }
+        String htmlRel = "projects/images/img_" + ts + ".html";
+        String safePrompt = prompt.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        String html = "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                + "<style>body{margin:0;padding:16px;font-family:system-ui,sans-serif;background:#F5F7FA;color:#111;text-align:center}"
+                + ".card{background:#fff;border-radius:16px;padding:14px;box-shadow:0 2px 12px rgba(0,0,0,.06);max-width:560px;margin:0 auto}"
+                + "img{width:100%;border-radius:12px;display:block}p{font-size:14px;color:#444;margin:12px 4px 4px}</style></head>"
+                + "<body><div class='card'><img src='" + outFile.getName() + "' alt='Generated'><p>" + safePrompt + "</p></div></body></html>";
+        AuraAiWorkspace.writeFileInternal(ctx, htmlRel, html, false);
+        AuraAiWorkspace.writeFileInternal(ctx, "projects/images/index.html", html, false);
+        return relPath;
+    }
+
+    /**
+     * Transcribes an audio file using Groq Whisper Large v3 Turbo (if a Groq key is configured)
+     * or built-in free Cloudflare Whisper on auragram-ai (zero API key required).
+     */
+    public static String transcribeAudioFile(Context ctx, File audioFile, String language) {
+        if (audioFile == null || !audioFile.isFile()) return "ERROR: Audio file not found.";
+        long len = audioFile.length();
+        if (len <= 0) return "ERROR: Audio file is empty.";
+        if (len > 3_500_000L) return "ERROR: Audio file exceeds 3.5 MB transcription limit.";
+
+        byte[] audioBytes;
+        try (FileInputStream fis = new FileInputStream(audioFile)) {
+            audioBytes = readBytesLimited(fis, 3_600_000);
+        } catch (Throwable e) {
+            return "ERROR: Could not read audio file: " + e.getMessage();
+        }
+        String cleanLang = !TextUtils.isEmpty(language) ? language.trim() : "";
+
+        // 1. Try Groq Whisper if an enabled Groq key is configured
+        for (KeyEntry k : loadKeys(ctx)) {
+            if (!k.enabled || !"groq".equals(k.providerId) || TextUtils.isEmpty(k.apiKey)) continue;
+            HttpURLConnection conn = null;
+            try {
+                String boundary = "----AuraGramBoundary" + UUID.randomUUID().toString().replace("-", "");
+                conn = (HttpURLConnection) new URL("https://api.groq.com/openai/v1/audio/transcriptions").openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(60000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Authorization", "Bearer " + k.apiKey.trim());
+                conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+                try (OutputStream os = conn.getOutputStream()) {
+                    writeMultipartField(os, boundary, "model", "whisper-large-v3-turbo");
+                    if (cleanLang.length() >= 2 && cleanLang.length() <= 5) {
+                        writeMultipartField(os, boundary, "language", cleanLang);
+                    }
+                    String fname = audioFile.getName().replaceAll("[^A-Za-z0-9._-]", "_");
+                    String mime = fname.endsWith(".ogg") || fname.endsWith(".oga") ? "audio/ogg"
+                            : (fname.endsWith(".mp3") ? "audio/mpeg"
+                            : (fname.endsWith(".m4a") ? "audio/mp4" : "audio/wav"));
+                    os.write(("--" + boundary + "\r\n"
+                            + "Content-Disposition: form-data; name=\"file\"; filename=\"" + fname + "\"\r\n"
+                            + "Content-Type: " + mime + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                    os.write(audioBytes);
+                    os.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+                }
+                int code = conn.getResponseCode();
+                String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 262_144);
+                if (code >= 200 && code < 300) {
+                    String txt = new JSONObject(raw).optString("text", "").trim();
+                    return "[Groq Whisper]\n" + (txt.isEmpty() ? "(No speech detected)" : txt);
+                }
+            } catch (Throwable ignore) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+            break;
+        }
+
+        // 2. Fallback / default: built-in Free Cloudflare Whisper on dedicated AI Gateway
+        HttpURLConnection conn = null;
+        try {
+            String urlStr = getAiGatewayUrl(ctx) + "/v1/audio/transcriptions";
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(60000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
+
+            JSONObject body = new JSONObject();
+            body.put("audio", Base64.encodeToString(audioBytes, Base64.NO_WRAP));
+            if (cleanLang.length() >= 2 && cleanLang.length() <= 5) {
+                body.put("language", cleanLang);
+            }
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 262_144);
+            if (code < 200 || code >= 300) {
+                return "Transcription failed: " + extractShortError(code, raw);
+            }
+            String txt = new JSONObject(raw).optString("text", "").trim();
+            return "[Cloudflare Whisper]\n" + (txt.isEmpty() ? "(No speech detected)" : txt);
+        } catch (Throwable e) {
+            return "Transcription failed: " + e.getMessage();
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static void writeMultipartField(OutputStream os, String boundary, String name, String value) throws Exception {
+        os.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + name + "\"\r\n\r\n" + value + "\r\n")
+                .getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static byte[] readBytesLimited(InputStream is, int maxBytes) throws Exception {
+        if (is == null) return new byte[0];
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = is.read(buf)) > 0) {
+            bos.write(buf, 0, n);
+            if (bos.size() >= maxBytes) break;
+        }
+        return bos.toByteArray();
     }
 
     public static void testKeyAsync(Context ctx, KeyEntry entry, TestCallback cb) {
@@ -1397,6 +1591,9 @@ public final class AuraAiKeyRouter {
 
     private static CallOutcome callOpenAiCompat(KeyEntry key, List<ChatMsg> messages, boolean stream, StreamListener streamListener, AtomicBoolean cancelled) throws Exception {
         String urlStr = normalizeOpenAiChatUrl(key.baseUrl);
+        if ("pollinations".equals(key.providerId) && !TextUtils.isEmpty(key.apiKey) && urlStr.contains("text.pollinations.ai")) {
+            urlStr = "https://gen.pollinations.ai/v1/chat/completions";
+        }
 
         JSONObject body = new JSONObject();
         body.put("model", key.model.trim());

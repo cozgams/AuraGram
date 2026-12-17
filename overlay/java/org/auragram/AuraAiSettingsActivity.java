@@ -4,12 +4,14 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
@@ -18,6 +20,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
@@ -151,14 +154,15 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         }
         items.add(UItem.asButton(ID_STORE, R.drawable.aura_ic_store, "Aura Store · MCP", (mcpCount + plugCount + skillCount) + " active").accent());
         int loopCount = AuraAiWorkspace.loadLoops(ctx).size();
-        items.add(UItem.asButton(ID_LOOPS, R.drawable.aura_ic_timer, "Saved Automations (/loop)", loopCount + " saved"));
+        items.add(UItem.asButton(ID_LOOPS, R.drawable.aura_ic_timer, "Automations (/loop)", loopCount + " saved"));
         String bUrl = AuraAiWorkspace.getRemoteBridgeUrl(ctx);
-        items.add(UItem.asButton(ID_BRIDGE_URL, R.drawable.aura_ic_terminal, "Remote Compute Bridge", TextUtils.isEmpty(bUrl) ? "Local sh" : "Connected"));
+        items.add(UItem.asButton(ID_BRIDGE_URL, R.drawable.aura_ic_terminal, "Compute Bridge", TextUtils.isEmpty(bUrl) ? "Local sh" : "Connected"));
         items.add(UItem.asButton(ID_BRIDGE_SCRIPT, R.drawable.msg_copy, "Copy Colab Bridge", "Script"));
         String ntfyTopic = AuraBuiltInPlugins.getNtfyTopic(ctx);
-        items.add(UItem.asButton(ID_NTFY_PUSH, R.drawable.aura_ic_remote, "Push Alerts (ntfy.sh)", TextUtils.isEmpty(ntfyTopic) ? "Off" : ntfyTopic));
+        String ntfyShort = TextUtils.isEmpty(ntfyTopic) ? "Off" : (ntfyTopic.length() > 14 ? ntfyTopic.substring(0, 13) + "\u2026" : ntfyTopic);
+        items.add(UItem.asButton(ID_NTFY_PUSH, R.drawable.aura_ic_remote, "Push Alerts (ntfy.sh)", ntfyShort));
         boolean hasSandbox = !TextUtils.isEmpty(AuraAiWorkspace.getModalSandboxUrl(ctx)) || !TextUtils.isEmpty(AuraAiWorkspace.getE2bApiKey(ctx));
-        items.add(UItem.asButton(ID_CLOUD_SANDBOX, R.drawable.aura_ic_terminal, "Cloud Sandboxes (Modal / E2B)", hasSandbox ? "Configured" : "Free $30/mo"));
+        items.add(UItem.asButton(ID_CLOUD_SANDBOX, R.drawable.aura_ic_terminal, "Cloud Sandboxes", hasSandbox ? "Configured" : "Modal \u00B7 E2B"));
         items.add(UItem.asButton(ID_OPEN_COLAB, R.drawable.aura_ic_globe, "Open Google Colab", "Browser"));
         items.add(UItem.asButton(ID_OPEN_CLOUDSHELL, R.drawable.aura_ic_cloud, "Open Cloud Shell", "Browser"));
         items.add(UItem.asShadow("Light commands run in local sh at 0 MB idle RAM. Connect Colab, free Modal ($30/mo) / E2B ($100 credit) sandboxes, or ntfy.sh cross-device push alerts."));
@@ -168,7 +172,9 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         List<File> projs = AuraAiWorkspace.listProjects(ctx);
         items.add(UItem.asButton(ID_PROJECTS, R.drawable.aura_ic_preview, "Mini App Projects", projs.size() + " project(s)"));
         items.add(UItem.asButton(ID_WORKSPACE_BROWSER, R.drawable.msg_folders, "Workspace Files", "Explore"));
-        items.add(UItem.asButton(ID_MEMORY, R.drawable.msg_edit, "Workspace MEMORY.md", AuraAiWorkspace.getActiveWorkspace(ctx)));
+        String wsName = AuraAiWorkspace.getActiveWorkspace(ctx);
+        String wsShort = wsName.length() > 16 ? wsName.substring(0, 15) + "\u2026" : wsName;
+        items.add(UItem.asButton(ID_MEMORY, R.drawable.msg_edit, "Workspace MEMORY.md", wsShort));
         items.add(UItem.asButton(ID_USER_MD, R.drawable.aura_ic_sparkle, "Global USER.md", "Preferences"));
         items.add(UItem.asButton(ID_WS_EXPORT_ZIP, R.drawable.msg_share, "Export Workspace (.zip)",
                 cachedWorkspaceSize >= 0 ? AuraCacheManager.formatBytes(cachedWorkspaceSize) : "Calculating..."));
@@ -343,6 +349,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     cloudBusy = false;
                     Context act = getParentActivity();
                     if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+                    if (ok) refreshWorkspaceSizeAsync();
                     if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 });
                 break;
@@ -473,15 +480,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 mins = Math.max(5, Integer.parseInt(intervalEt.getText().toString().trim()));
             } catch (Throwable ignore) {
             }
-            List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
-            AuraAiWorkspace.LoopTask t = new AuraAiWorkspace.LoopTask();
-            t.id = "loop_" + System.currentTimeMillis();
-            t.prompt = p;
-            t.intervalMinutes = mins;
-            t.workspace = AuraAiWorkspace.getActiveWorkspace(ctx);
-            t.enabled = true;
-            loops.add(t);
-            AuraAiWorkspace.saveLoops(ctx, loops);
+            AuraAiWorkspace.addLoop(ctx, p, mins, AuraAiWorkspace.getActiveWorkspace(ctx), false);
             Toast.makeText(ctx, "Scheduled every " + mins + "m (background JobScheduler active)", Toast.LENGTH_LONG).show();
             if (listView != null && listView.adapter != null) listView.adapter.update(true);
         });
@@ -490,10 +489,11 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     }
 
     private void exportWorkspaceZipAsync(Context ctx) {
+        final Context app = ctx.getApplicationContext();
         Toast.makeText(ctx, "Exporting AI workspace ZIP...", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             try {
-                File zip = AuraAiWorkspace.exportWorkspaceZip(ctx);
+                File zip = AuraAiWorkspace.exportWorkspaceZip(app);
                 AndroidUtilities.runOnUIThread(() -> {
                     Context act = getParentActivity();
                     if (act == null) return;
@@ -534,6 +534,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                         if (act != null) {
                             Toast.makeText(act, count > 0 ? ("Imported " + count + " workspace file(s)") : "No valid workspace files found in ZIP", Toast.LENGTH_LONG).show();
                         }
+                        if (count > 0) refreshWorkspaceSizeAsync();
                         if (listView != null && listView.adapter != null) listView.adapter.update(true);
                     });
                 } catch (Throwable e) {
@@ -566,60 +567,103 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     }
 
     private void showNtfyDialog(Context ctx) {
+        showNtfyDialog(this, ctx, () -> {
+            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+        });
+    }
+
+    public static void showNtfyDialog(BaseFragment frag, Context ctx, Runnable onUpdated) {
         EditText srvEt = AuraUiHelper.createStyledInput(ctx, "Server URL (default https://ntfy.sh)", AuraBuiltInPlugins.getNtfyServerUrl(ctx), false);
-        EditText topEt = AuraUiHelper.createStyledInput(ctx, "Topic name (e.g. my_auragram_alerts)", AuraBuiltInPlugins.getNtfyTopic(ctx), false);
+        srvEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        EditText topEt = AuraUiHelper.createStyledInput(ctx, "Topic name (empty = off, e.g. my_auragram_alerts)", AuraBuiltInPlugins.getNtfyTopic(ctx), false);
+        topEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Push Alerts (ntfy.sh)");
         b.setView(AuraUiHelper.wrapDialogField(ctx, srvEt, topEt));
         b.setPositiveButton("Save", (d, w) -> {
-            AuraBuiltInPlugins.setNtfyConfig(ctx, srvEt.getText().toString(), topEt.getText().toString());
-            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            String srv = srvEt.getText() != null ? srvEt.getText().toString().trim() : "";
+            String top = topEt.getText() != null ? topEt.getText().toString().trim() : "";
+            if (!srv.isEmpty() && !AuraBuiltInPlugins.isValidNtfyServerUrl(srv)) {
+                Toast.makeText(ctx, "Invalid server URL (use http:// or https:// without query/auth)", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (!top.isEmpty() && !AuraBuiltInPlugins.isValidNtfyTopic(top)) {
+                Toast.makeText(ctx, "Topic must be 2-64 letters/numbers/._- (no '..')", Toast.LENGTH_LONG).show();
+                return;
+            }
+            AuraBuiltInPlugins.setNtfyConfig(ctx, srv.isEmpty() ? AuraBuiltInPlugins.DEFAULT_NTFY_SERVER : srv, top);
+            Toast.makeText(ctx, top.isEmpty() ? "Push alerts turned off" : ("Saved ntfy topic: " + top), Toast.LENGTH_SHORT).show();
+            if (onUpdated != null) onUpdated.run();
         });
         b.setNeutralButton("Test Push", (d, w) -> {
-            String srv = srvEt.getText().toString();
-            String top = topEt.getText().toString();
-            AuraBuiltInPlugins.setNtfyConfig(ctx, srv, top);
-            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            String srv = srvEt.getText() != null ? srvEt.getText().toString().trim() : "";
+            String top = topEt.getText() != null ? topEt.getText().toString().trim() : "";
+            if (!srv.isEmpty() && !AuraBuiltInPlugins.isValidNtfyServerUrl(srv)) {
+                Toast.makeText(ctx, "Invalid server URL (use http:// or https://)", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (!AuraBuiltInPlugins.isValidNtfyTopic(top)) {
+                Toast.makeText(ctx, "Enter a valid ntfy topic (2-64 chars) before testing", Toast.LENGTH_LONG).show();
+                return;
+            }
+            AuraBuiltInPlugins.setNtfyConfig(ctx, srv.isEmpty() ? AuraBuiltInPlugins.DEFAULT_NTFY_SERVER : srv, top);
+            if (onUpdated != null) onUpdated.run();
+            Toast.makeText(ctx, "Sending test push...", Toast.LENGTH_SHORT).show();
             final Context app = ctx.getApplicationContext();
             new Thread(() -> {
                 String res = AuraBuiltInPlugins.sendNtfyPush(app, top, "AuraGram AI Test", "Cross-device ntfy push alerts active!", "default");
                 AndroidUtilities.runOnUIThread(() -> {
-                    Context act = getParentActivity();
-                    if (act != null) Toast.makeText(act, res, Toast.LENGTH_LONG).show();
+                    Activity act = frag != null ? frag.getParentActivity() : null;
+                    if (act != null && !act.isFinishing() && (Build.VERSION.SDK_INT < 17 || !act.isDestroyed())) {
+                        Toast.makeText(act, res, Toast.LENGTH_LONG).show();
+                    }
                 });
             }, "AuraNtfyTest").start();
         });
-        b.setNegativeButton("Clear", (d, w) -> {
-            AuraBuiltInPlugins.setNtfyConfig(ctx, AuraBuiltInPlugins.DEFAULT_NTFY_SERVER, "");
-            if (listView != null && listView.adapter != null) listView.adapter.update(true);
-        });
-        showDialog(b.create());
+        b.setNegativeButton("Cancel", null);
+        if (frag != null) frag.showDialog(b.create());
     }
 
     private void showCloudSandboxDialog(Context ctx) {
+        showCloudSandboxDialog(this, ctx, () -> {
+            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+        });
+    }
+
+    public static void showCloudSandboxDialog(BaseFragment frag, Context ctx, Runnable onUpdated) {
         EditText modalUrlEt = AuraUiHelper.createStyledInput(ctx, "Modal endpoint URL ($30/mo free)", AuraAiWorkspace.getModalSandboxUrl(ctx), false);
+        modalUrlEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         EditText modalTokEt = AuraUiHelper.createStyledInput(ctx, "Modal Bearer token (optional)", AuraAiWorkspace.getModalSandboxToken(ctx), false);
+        modalTokEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         EditText e2bKeyEt = AuraUiHelper.createStyledInput(ctx, "E2B API key ($100 free credit: e2b_...)", AuraAiWorkspace.getE2bApiKey(ctx), false);
+        e2bKeyEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.addView(AuraUiHelper.wrapDialogField(ctx, modalUrlEt, modalTokEt, e2bKeyEt));
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Cloud Sandboxes (Modal / E2B)");
-        b.setView(AuraUiHelper.wrapDialogField(ctx, modalUrlEt, modalTokEt, e2bKeyEt));
+        b.setView(scroll);
         b.setPositiveButton("Save", (d, w) -> {
-            AuraAiWorkspace.setModalSandbox(ctx, modalUrlEt.getText().toString(), modalTokEt.getText().toString());
-            AuraAiWorkspace.setE2bApiKey(ctx, e2bKeyEt.getText().toString());
-            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            String mUrl = modalUrlEt.getText() != null ? modalUrlEt.getText().toString().trim() : "";
+            String mTok = modalTokEt.getText() != null ? modalTokEt.getText().toString().trim() : "";
+            String eKey = e2bKeyEt.getText() != null ? e2bKeyEt.getText().toString().trim() : "";
+            if (!mUrl.isEmpty() && !mUrl.startsWith("http://") && !mUrl.startsWith("https://")) {
+                Toast.makeText(ctx, "Modal URL must start with http:// or https://", Toast.LENGTH_LONG).show();
+                return;
+            }
+            AuraAiWorkspace.setModalSandbox(ctx, mUrl, mTok);
+            AuraAiWorkspace.setE2bApiKey(ctx, eKey);
+            Toast.makeText(ctx, (mUrl.isEmpty() && eKey.isEmpty()) ? "Cleared cloud sandbox credentials" : "Saved cloud sandbox settings", Toast.LENGTH_SHORT).show();
+            if (onUpdated != null) onUpdated.run();
         });
         b.setNeutralButton("Copy Modal Script", (d, w) -> {
             AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Modal Sandbox", AuraAiWorkspace.getModalBridgeScript());
             Toast.makeText(ctx, "Copied aura_modal_bridge.py ($30/mo free) to clipboard", Toast.LENGTH_LONG).show();
         });
-        b.setNegativeButton("Clear", (d, w) -> {
-            AuraAiWorkspace.setModalSandbox(ctx, "", "");
-            AuraAiWorkspace.setE2bApiKey(ctx, "");
-            if (listView != null && listView.adapter != null) listView.adapter.update(true);
-        });
-        showDialog(b.create());
+        b.setNegativeButton("Cancel", null);
+        if (frag != null) frag.showDialog(b.create());
     }
 
     private void showProjectsDialog(Context ctx) {

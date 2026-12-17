@@ -538,18 +538,21 @@ public final class AuraAiAgent {
                 }
                 if (trimmed.toLowerCase(Locale.US).startsWith("/imagine ")) {
                     String imgPrompt = trimmed.substring(9).trim();
-                    postStatus(cb, "Generating free image (Cloudflare Flux 1 Schnell)...");
-                    String imgRes = AuraAiKeyRouter.generateCloudflareImage(ctx, imgPrompt);
+                    postStatus(cb, "Generating free image (Cloudflare Flux / Pollinations)...");
+                    String[] imgOut = AuraAiKeyRouter.generateFreeImageWithFallback(ctx, imgPrompt, "auto");
+                    String imgRes = imgOut[0];
+                    String imgEngine = !TextUtils.isEmpty(imgOut[1]) ? imgOut[1] : "Flux Image";
                     if (imgRes.startsWith("ERROR:")) {
                         reply.text = imgRes;
                         reply.meta = "Flux Image Error";
                     } else {
-                        String previewHtml = imgRes.endsWith(".jpg")
-                                ? (imgRes.substring(0, imgRes.length() - 4) + ".html")
+                        int dot = imgRes.lastIndexOf('.');
+                        String previewHtml = dot > 0
+                                ? (imgRes.substring(0, dot) + ".html")
                                 : "projects/images/index.html";
-                        reply.text = "Generated image saved to `" + imgRes + "`.\nTap Open Live Preview below to view it.";
+                        reply.text = "Generated image via " + imgEngine + " saved to `" + imgRes + "`.\nTap Open Live Preview below to view it.";
                         reply.previewRelPath = previewHtml;
-                        reply.meta = "Flux 1 Schnell · Free";
+                        reply.meta = imgEngine + " · Free";
                     }
                     finish(cb, reply);
                     return;
@@ -1012,6 +1015,7 @@ public final class AuraAiAgent {
                 || "aura_notify_push".equals(name)
                 || "cloud_sandbox_run".equals(name)
                 || "aura_saved_backup".equals(name)
+                || "aura_transcribe_audio".equals(name)
                 || "image_generate".equals(name) || "workspace_switch".equals(name)
                 || "file_write".equals(name) || "file_edit".equals(name)
                 || "file_delete".equals(name) || "file_undo".equals(name)
@@ -1042,7 +1046,11 @@ public final class AuraAiAgent {
                 || "aura_vault_prepare_new_slot".equals(name)
                 || "tg_login_send_code".equals(name)
                 || "tg_login_verify_code".equals(name)
-                || "tg_login_2fa_password".equals(name);
+                || "tg_login_2fa_password".equals(name)
+                || "cloud_sandbox_run".equals(name)
+                || "aura_saved_backup".equals(name)
+                || "aura_notify_push".equals(name)
+                || "aura_workspace_backup".equals(name);
     }
 
     private static String describePendingAction(String name, JSONObject args) {
@@ -1103,6 +1111,22 @@ public final class AuraAiAgent {
         }
         if ("tg_login_2fa_password".equals(name)) {
             return "Submit 2FA cloud password for Telegram login on slot " + args.optInt("slot", -1);
+        }
+        if ("cloud_sandbox_run".equals(name)) {
+            return "Run " + optStr(args, "language", "python") + " code in cloud sandbox (" + optStr(args, "provider", "auto") + ")";
+        }
+        if ("aura_saved_backup".equals(name)) {
+            return ("restore".equalsIgnoreCase(optStr(args, "action", "backup")) ? "Restore" : "Backup")
+                    + " encrypted AI bundle via Telegram Saved Messages";
+        }
+        if ("aura_notify_push".equals(name)) {
+            return "Send push notification via ntfy.sh";
+        }
+        if ("aura_workspace_backup".equals(name)) {
+            return "Run workspace backup action: " + optStr(args, "action", "export_zip");
+        }
+        if ("aura_transcribe_audio".equals(name)) {
+            return "Transcribe audio file via Whisper: " + optStr(args, "path", "");
         }
         return "Run " + name + " " + args.toString();
     }
@@ -1208,8 +1232,9 @@ public final class AuraAiAgent {
                     if (imgRes[0].startsWith("ERROR:")) {
                         return new ToolOutcome(imgRes[0], "", "");
                     }
-                    String previewHtml = (imgRes[0].endsWith(".jpg") || imgRes[0].endsWith(".png"))
-                            ? (imgRes[0].substring(0, imgRes[0].length() - 4) + ".html")
+                    int dot = imgRes[0].lastIndexOf('.');
+                    String previewHtml = dot > 0
+                            ? (imgRes[0].substring(0, dot) + ".html")
                             : "projects/images/index.html";
                     return new ToolOutcome("Generated free image via " + imgRes[1] + " -> " + imgRes[0], "", previewHtml);
                 }
@@ -1338,15 +1363,10 @@ public final class AuraAiAgent {
                 case "loop_create": {
                     String prompt = optStr(args, "prompt", "").trim();
                     if (TextUtils.isEmpty(prompt)) return new ToolOutcome("ERROR: Provide non-empty prompt for loop_create.", "", "");
-                    List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
-                    AuraAiWorkspace.LoopTask t = new AuraAiWorkspace.LoopTask();
-                    t.id = "loop_" + System.currentTimeMillis();
-                    t.prompt = prompt;
-                    t.intervalMinutes = Math.max(5, args.optInt("intervalMinutes", 60));
-                    t.workspace = optStr(args, "workspace", AuraAiWorkspace.getActiveWorkspace(ctx));
-                    t.notifyOnComplete = args.optBoolean("notifyOnComplete", true);
-                    loops.add(t);
-                    AuraAiWorkspace.saveLoops(ctx, loops);
+                    int interval = Math.max(5, args.optInt("intervalMinutes", 60));
+                    String ws = optStr(args, "workspace", AuraAiWorkspace.getActiveWorkspace(ctx));
+                    boolean notify = args.optBoolean("notifyOnComplete", true);
+                    AuraAiWorkspace.LoopTask t = AuraAiWorkspace.addLoop(ctx, prompt, interval, ws, notify);
                     return new ToolOutcome("Created automation " + t.id + " (every " + t.intervalMinutes + " min, workspace=" + t.workspace + ").", "", "");
                 }
                 case "loop_run":
@@ -1389,9 +1409,9 @@ public final class AuraAiAgent {
                 case "aura_transcribe_audio": {
                     File audioFile = resolveSafeAudioFile(ctx, optStr(args, "path", ""));
                     if (audioFile == null) {
-                        return new ToolOutcome("ERROR: Invalid or unreadable audio path inside app storage.", "", "");
+                        return new ToolOutcome("ERROR: Invalid or unsupported audio path (allowed: workspace/cache audio files only).", "", "");
                     }
-                    return new ToolOutcome(AuraAiKeyRouter.transcribeAudioFile(ctx, audioFile, optStr(args, "language", "")), "", "");
+                    return new ToolOutcome(AuraAiKeyRouter.transcribeAudioFile(ctx, audioFile, optStr(args, "language", ""), cancelled), "", "");
                 }
                 case "aura_notify_push":
                     return new ToolOutcome(AuraBuiltInPlugins.sendNtfyPush(ctx,
@@ -1411,7 +1431,10 @@ public final class AuraAiAgent {
                     if ("restore".equals(act)) {
                         return new ToolOutcome(AuraFirebaseCloud.restoreFromSavedMessagesSync(ctx, account, pw), "", "");
                     }
-                    return new ToolOutcome(AuraFirebaseCloud.backupToSavedMessagesSync(ctx, account, pw), "", "");
+                    if ("backup".equals(act)) {
+                        return new ToolOutcome(AuraFirebaseCloud.backupToSavedMessagesSync(ctx, account, pw), "", "");
+                    }
+                    return new ToolOutcome("ERROR: Invalid action '" + act + "'. Use 'backup' or 'restore'.", "", "");
                 }
                 default:
                     return new ToolOutcome("Unknown tool: " + name, "", "");
@@ -1421,24 +1444,37 @@ public final class AuraAiAgent {
         }
     }
 
+    private static boolean hasAllowedAudioExtension(String name) {
+        if (name == null) return false;
+        String lower = name.toLowerCase(Locale.US);
+        return lower.endsWith(".ogg") || lower.endsWith(".oga") || lower.endsWith(".opus")
+                || lower.endsWith(".mp3") || lower.endsWith(".m4a") || lower.endsWith(".wav")
+                || lower.endsWith(".flac") || lower.endsWith(".webm") || lower.endsWith(".mp4")
+                || lower.endsWith(".aac") || lower.endsWith(".amr") || lower.endsWith(".3gp");
+    }
+
+    private static boolean isInsideDirCanon(String canonPath, File dir) throws Exception {
+        if (canonPath == null || dir == null) return false;
+        String dirCanon = dir.getCanonicalPath();
+        return canonPath.startsWith(dirCanon + File.separator);
+    }
+
     // ---- Native Telegram & AuraGram Tool Implementations ----
     private static File resolveSafeAudioFile(Context ctx, String path) {
         if (ctx == null || TextUtils.isEmpty(path)) return null;
         try {
             String raw = path.trim();
-            if (!raw.startsWith("/")) {
-                File f = AuraAiWorkspace.resolveSafe(ctx, raw);
-                return f.isFile() ? f : null;
-            }
-            File cand = new File(raw);
+            File cand = !raw.startsWith("/") ? AuraAiWorkspace.resolveSafe(ctx, raw) : new File(raw);
             String canon = cand.getCanonicalPath();
-            String filesRoot = ctx.getFilesDir().getCanonicalPath();
-            String cacheRoot = ctx.getCacheDir().getCanonicalPath();
-            boolean insideApp = canon.startsWith(filesRoot + File.separator) || canon.startsWith(cacheRoot + File.separator);
-            if (!insideApp || canon.contains("/shared_prefs") || canon.contains("/databases")) {
+            File canonicalFile = new File(canon);
+            if (!canonicalFile.isFile() || !hasAllowedAudioExtension(canonicalFile.getName())) {
                 return null;
             }
-            return cand.isFile() ? cand : null;
+            boolean insideAllowed = isInsideDirCanon(canon, AuraAiWorkspace.getRoot(ctx))
+                    || isInsideDirCanon(canon, ctx.getCacheDir())
+                    || isInsideDirCanon(canon, ctx.getExternalFilesDir(null))
+                    || isInsideDirCanon(canon, ctx.getExternalCacheDir());
+            return insideAllowed ? canonicalFile : null;
         } catch (Throwable ignore) {
             return null;
         }
@@ -2794,6 +2830,7 @@ public final class AuraAiAgent {
 
             Map<String, Integer> sigCounts = new HashMap<>();
             StringBuilder toolSummary = new StringBuilder();
+            boolean retriedMalformed = false;
             for (int step = 1; step <= maxSteps; step++) {
                 if (cancelled != null && cancelled.get()) return "Cancelled.";
                 AuraAiKeyRouter.CompletionResult res = AuraAiKeyRouter.complete(app, convo, AuraAiKeyRouter.TIER_ANY, false, null, cancelled);
@@ -2806,6 +2843,13 @@ public final class AuraAiAgent {
                     try { calls.add(new JSONObject(m.group(1))); } catch (Throwable ignore) {}
                 }
                 if (calls.isEmpty()) {
+                    if (raw.toLowerCase(Locale.US).contains("<tool_call") && !retriedMalformed && step < maxSteps) {
+                        retriedMalformed = true;
+                        convo.add(new AuraAiKeyRouter.ChatMsg("assistant", raw));
+                        convo.add(new AuraAiKeyRouter.ChatMsg("user",
+                                "Your <tool_call> block contained malformed JSON and could not be parsed. Output valid JSON inside <tool_call>{\"name\":\"...\",\"args\":{...}}</tool_call> or respond in plain text."));
+                        continue;
+                    }
                     String clean = stripToolTags(raw);
                     return clean.isEmpty() ? "(no output)" : clean;
                 }
@@ -2843,39 +2887,40 @@ public final class AuraAiAgent {
     }
 
     private static void postLoopNotification(Context app, AuraAiWorkspace.LoopTask task, String resultText) {
+        if (app == null || task == null) return;
+        String title = "Loop [" + (task.id != null ? task.id : "task") + "] " + (task.lastRunStatus != null ? task.lastRunStatus : "");
+        String body = resultText != null ? resultText.replace('\n', ' ').trim() : "(no output)";
+        if (body.length() > 160) body = body.substring(0, 160) + "...";
         try {
             NotificationManager nm = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm == null) return;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                NotificationChannel ch = new NotificationChannel(LOOP_CHANNEL_ID, "Aura AI Loops", NotificationManager.IMPORTANCE_LOW);
-                ch.setDescription("Background results from scheduled /loop automations");
-                nm.createNotificationChannel(ch);
+            if (nm != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    NotificationChannel ch = new NotificationChannel(LOOP_CHANNEL_ID, "Aura AI Loops", NotificationManager.IMPORTANCE_LOW);
+                    ch.setDescription("Background results from scheduled /loop automations");
+                    nm.createNotificationChannel(ch);
+                }
+                int notifId = LOOP_NOTIFY_ID + (task.id != null ? Math.abs(task.id.hashCode() % 1000) : 0);
+                int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) piFlags |= PendingIntent.FLAG_IMMUTABLE;
+                Intent openIntent = new Intent(app, LaunchActivity.class);
+                openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                PendingIntent pi = PendingIntent.getActivity(app, notifId, openIntent, piFlags);
+
+                Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                        ? new Notification.Builder(app, LOOP_CHANNEL_ID)
+                        : new Notification.Builder(app);
+                b.setSmallIcon(R.drawable.aura_ic_ai)
+                        .setContentTitle(title)
+                        .setContentText(body)
+                        .setAutoCancel(true)
+                        .setContentIntent(pi);
+                nm.notify(notifId, b.build());
             }
-            int notifId = LOOP_NOTIFY_ID + (task != null && task.id != null ? Math.abs(task.id.hashCode() % 1000) : 0);
-            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) piFlags |= PendingIntent.FLAG_IMMUTABLE;
-            Intent openIntent = new Intent(app, LaunchActivity.class);
-            openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            PendingIntent pi = PendingIntent.getActivity(app, notifId, openIntent, piFlags);
-
-            String title = "Loop [" + task.id + "] " + task.lastRunStatus;
-            String body = resultText != null ? resultText.replace('\n', ' ').trim() : "(no output)";
-            if (body.length() > 160) body = body.substring(0, 160) + "...";
-
-            Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    ? new Notification.Builder(app, LOOP_CHANNEL_ID)
-                    : new Notification.Builder(app);
-            b.setSmallIcon(R.drawable.aura_ic_ai)
-                    .setContentTitle(title)
-                    .setContentText(body)
-                    .setAutoCancel(true)
-                    .setContentIntent(pi);
-            nm.notify(notifId, b.build());
+        } catch (Throwable ignore) {
+        }
+        try {
             if (!TextUtils.isEmpty(AuraBuiltInPlugins.getNtfyTopic(app))) {
-                final Context pushApp = app.getApplicationContext();
-                final String pushTitle = title;
-                final String pushBody = body;
-                new Thread(() -> AuraBuiltInPlugins.sendNtfyPush(pushApp, "", pushTitle, pushBody, "default"), "AuraLoopNtfy").start();
+                AuraBuiltInPlugins.sendNtfyPush(app.getApplicationContext(), "", title, body, "default");
             }
         } catch (Throwable ignore) {
         }
@@ -2906,6 +2951,7 @@ public final class AuraAiAgent {
                     long now = System.currentTimeMillis();
                     if (now - t.lastRunMs >= dueMs) {
                         String res = runHeadlessAutomationSync(app, t.prompt, t.workspace, cancelled);
+                        if (cancelled != null && cancelled.get()) break;
                         boolean isErr = res.startsWith("ERROR") || res.startsWith("Cancelled");
                         t.lastRunMs = System.currentTimeMillis();
                         t.runCount++;
@@ -3631,14 +3677,7 @@ public final class AuraAiAgent {
                     }
                 }
                 if (TextUtils.isEmpty(promptPart)) return "Usage: /loop add <mins> <name> | <prompt>";
-                List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
-                AuraAiWorkspace.LoopTask t = new AuraAiWorkspace.LoopTask();
-                t.id = "loop_" + System.currentTimeMillis();
-                t.prompt = promptPart;
-                t.intervalMinutes = mins;
-                t.workspace = AuraAiWorkspace.getActiveWorkspace(ctx);
-                loops.add(t);
-                AuraAiWorkspace.saveLoops(ctx, loops);
+                AuraAiWorkspace.LoopTask t = AuraAiWorkspace.addLoop(ctx, promptPart, mins, AuraAiWorkspace.getActiveWorkspace(ctx), true);
                 return "Scheduled " + t.id + " every " + t.intervalMinutes + " min (" + t.workspace + "): " + t.prompt;
             }
             if (restLower.startsWith("run ")) {
@@ -3646,16 +3685,7 @@ public final class AuraAiAgent {
             }
             if (restLower.startsWith("del ") || restLower.startsWith("rm ") || restLower.startsWith("delete ")) {
                 String target = rest.substring(rest.indexOf(' ') + 1).trim();
-                List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
-                int removed = 0;
-                for (int i = loops.size() - 1; i >= 0; i--) {
-                    AuraAiWorkspace.LoopTask lt = loops.get(i);
-                    if (target.equalsIgnoreCase(lt.id) || (lt.prompt != null && lt.prompt.toLowerCase(Locale.US).startsWith(target.toLowerCase(Locale.US)))) {
-                        loops.remove(i);
-                        removed++;
-                    }
-                }
-                AuraAiWorkspace.saveLoops(ctx, loops);
+                int removed = AuraAiWorkspace.deleteLoopsMatching(ctx, target);
                 return removed > 0 ? ("Deleted " + removed + " automation(s) matching '" + target + "'.") : ("Loop not found: " + target);
             }
             return "Usage: /loop [add <mins> <prompt> | run <id> | del <id> | logs]";

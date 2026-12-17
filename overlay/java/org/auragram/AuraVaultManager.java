@@ -576,8 +576,9 @@ public final class AuraVaultManager {
             AccountRecord r = accounts.get(i);
             if (vaultIds.contains(r.id) && r.activeSlot < 0) {
                 accounts.remove(i);
-                deleteRecursive(getProfileDir(ctx, r.id));
-                deleteRecursive(AuraCacheManager.getVaultCacheRoot(ctx, r.id));
+                AVATAR_CACHE.remove(r.id);
+                deleteRecursive(getProfileDirExisting(ctx, r.id));
+                deleteRecursive(AuraCacheManager.getVaultCacheRootExisting(ctx, r.id));
                 deleted++;
             }
         }
@@ -786,9 +787,13 @@ public final class AuraVaultManager {
     public static synchronized void moveAccountOrder(Context ctx, String vaultId, boolean moveUp) {
         if (ctx == null || TextUtils.isEmpty(vaultId)) return;
         List<AccountRecord> accounts = loadAccounts(ctx);
-        for (int i = 0; i < accounts.size(); i++) {
-            if (accounts.get(i).sortOrder <= 0) {
-                accounts.get(i).sortOrder = i + 1;
+        int maxOrder = 0;
+        for (AccountRecord r : accounts) {
+            if (r.sortOrder > maxOrder) maxOrder = r.sortOrder;
+        }
+        for (AccountRecord r : accounts) {
+            if (r.sortOrder <= 0) {
+                r.sortOrder = ++maxOrder;
             }
         }
         Collections.sort(accounts, (a, b) -> Integer.compare(a.sortOrder, b.sortOrder));
@@ -906,8 +911,9 @@ public final class AuraVaultManager {
             AccountRecord r = accounts.get(i);
             if (ghosts.contains(r.id) && r.activeSlot < 0) {
                 accounts.remove(i);
-                deleteRecursive(getProfileDir(ctx, r.id));
-                deleteRecursive(AuraCacheManager.getVaultCacheRoot(ctx, r.id));
+                AVATAR_CACHE.remove(r.id);
+                deleteRecursive(getProfileDirExisting(ctx, r.id));
+                deleteRecursive(AuraCacheManager.getVaultCacheRootExisting(ctx, r.id));
                 removed++;
             }
         }
@@ -994,8 +1000,9 @@ public final class AuraVaultManager {
         }
         accounts.remove(target);
         saveAccounts(ctx, accounts);
-        deleteRecursive(getProfileDir(ctx, vaultId));
-        deleteRecursive(AuraCacheManager.getVaultCacheRoot(ctx, vaultId));
+        AVATAR_CACHE.remove(vaultId);
+        deleteRecursive(getProfileDirExisting(ctx, vaultId));
+        deleteRecursive(AuraCacheManager.getVaultCacheRootExisting(ctx, vaultId));
         return true;
     }
 
@@ -1528,15 +1535,22 @@ public final class AuraVaultManager {
         }
 
         File prefsDir = new File(ctx.getFilesDir().getParentFile(), "shared_prefs");
-        new File(prefsDir, slot == 0 ? "userconfing.xml" : "userconfig" + slot + ".xml").delete();
+        String userXml = slot == 0 ? "userconfing.xml" : "userconfig" + slot + ".xml";
+        new File(prefsDir, userXml).delete();
+        new File(prefsDir, userXml + ".bak").delete();
         if (slot > 0) {
-            new File(prefsDir, "mainconfig" + slot + ".xml").delete();
+            String mainXml = "mainconfig" + slot + ".xml";
+            new File(prefsDir, mainXml).delete();
+            new File(prefsDir, mainXml + ".bak").delete();
         }
-        new File(prefsDir, slot == 0 ? "Notifications.xml" : "Notifications" + slot + ".xml").delete();
+        String notifXml = slot == 0 ? "Notifications.xml" : "Notifications" + slot + ".xml";
+        new File(prefsDir, notifXml).delete();
+        new File(prefsDir, notifXml + ".bak").delete();
 
-        File liveCache = AuraCacheManager.getSlotCacheRoot(ctx, slot);
-        deleteRecursive(liveCache);
-        liveCache.mkdirs();
+        File liveCache = AuraCacheManager.getSlotCacheRootExisting(ctx, slot);
+        if (liveCache != null) {
+            deleteRecursive(liveCache);
+        }
     }
 
     private static boolean isSlot0AccountFile(String name) {
@@ -1560,18 +1574,19 @@ public final class AuraVaultManager {
     }
 
     private static void movePrefIfPresent(File srcDir, String srcName, File dstDir, String dstName) {
-        File src = new File(srcDir, srcName);
-        if (!src.exists() || src.length() == 0) {
-            File bak = new File(srcDir, srcName + ".bak");
-            if (bak.exists() && bak.length() > 0) {
-                src = bak;
-            }
-        }
-        if (src.exists() && src.length() > 0) {
+        File srcMain = new File(srcDir, srcName);
+        File srcBak = new File(srcDir, srcName + ".bak");
+        File src = (srcMain.exists() && srcMain.length() > 0) ? srcMain
+                : ((srcBak.exists() && srcBak.length() > 0) ? srcBak : null);
+        if (src != null) {
             File dst = new File(dstDir, dstName);
+            File dstBak = new File(dstDir, dstName + ".bak");
             if (dst.exists()) dst.delete();
+            if (dstBak.exists()) dstBak.delete();
             moveFileOrDir(src, dst);
         }
+        if (srcMain.exists()) srcMain.delete();
+        if (srcBak.exists()) srcBak.delete();
     }
 
     private static boolean moveFileOrDir(File src, File dst) {
@@ -1953,6 +1968,8 @@ public final class AuraVaultManager {
             try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(zipFile)))) {
                 ZipEntry entry;
                 byte[] buf = new byte[16384];
+                long totalExtractedBytes = 0L;
+                final long maxExtractedBytes = 150L * 1024L * 1024L;
                 while ((entry = zis.getNextEntry()) != null) {
                     if (entry.isDirectory()) continue;
                     File dest = new File(tmpDir, entry.getName());
@@ -1963,6 +1980,10 @@ public final class AuraVaultManager {
                     try (BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(dest))) {
                         int n;
                         while ((n = zis.read(buf)) > 0) {
+                            totalExtractedBytes += n;
+                            if (totalExtractedBytes > maxExtractedBytes) {
+                                throw new java.io.IOException("Vault backup exceeds 150 MB uncompressed limit");
+                            }
                             out.write(buf, 0, n);
                         }
                     }

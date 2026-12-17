@@ -85,6 +85,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private MainTabsActivity parentTabsActivity;
     private String initialPrompt;
 
+    private String currentWorkspace = AuraAiWorkspace.DEFAULT_WORKSPACE;
     private String sessionId;
     private final List<AuraAiAgent.UiMessage> messages = new ArrayList<>();
     private ChatAdapter adapter;
@@ -115,7 +116,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private boolean keyboardVisible = false;
     private int lastKeypadHeight = 0;
     private ViewTreeObserver.OnGlobalLayoutListener keyboardListener;
-    private TextToSpeech tts;
+    private volatile TextToSpeech tts;
 
     public AuraAiChatFragment() {
         this(null);
@@ -488,8 +489,12 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     }
 
     private void reloadSession(Context ctx) {
+        currentWorkspace = AuraAiWorkspace.getActiveWorkspace(ctx);
+        if (TextUtils.isEmpty(sessionId)) {
+            sessionId = AuraAiAgent.getActiveSessionId(ctx);
+        }
         messages.clear();
-        messages.addAll(AuraAiAgent.loadMessages(ctx, sessionId));
+        messages.addAll(AuraAiAgent.loadMessages(ctx, currentWorkspace, sessionId));
         if (adapter != null) adapter.notifyDataSetChanged();
         if (emptyStateView != null) emptyStateView.setVisibility(messages.isEmpty() ? View.VISIBLE : View.GONE);
         scrollToBottom();
@@ -1026,17 +1031,27 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         String clean = text.length() > 1500 ? text.substring(0, 1500) : text;
         if (tts == null) {
             ttsReady = false;
-            tts = new TextToSpeech(ctx.getApplicationContext(), status -> {
+            final Context appCtx = ctx.getApplicationContext();
+            tts = new TextToSpeech(appCtx, status -> {
                 if (status == TextToSpeech.SUCCESS && tts != null) {
                     tts.setLanguage(Locale.US);
                     tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                         @Override public void onStart(String utteranceId) { ttsSpeaking = true; }
                         @Override public void onDone(String utteranceId) { ttsSpeaking = false; }
                         @Override public void onError(String utteranceId) { ttsSpeaking = false; }
+                        @Override public void onError(String utteranceId, int errorCode) { ttsSpeaking = false; }
                     });
                     ttsReady = true;
                     ttsSpeaking = true;
                     tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "aura_tts");
+                } else {
+                    ttsReady = false;
+                    ttsSpeaking = false;
+                    TextToSpeech dead = tts;
+                    tts = null;
+                    if (dead != null) {
+                        try { dead.shutdown(); } catch (Throwable ignore) {}
+                    }
                 }
             });
         } else if (!ttsReady) {
@@ -1064,8 +1079,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         Context ctx = getParentActivity();
         if (ctx != null) {
             refreshTopBarState(ctx);
+            String liveWs = AuraAiWorkspace.getActiveWorkspace(ctx);
             String activeId = AuraAiAgent.getActiveSessionId(ctx);
-            if (!activeId.equals(sessionId)) {
+            if (!liveWs.equals(currentWorkspace) || !activeId.equals(sessionId)) {
                 cancelActiveTurnIfAny(ctx);
                 sessionId = activeId;
                 reloadSession(ctx);
@@ -1083,8 +1099,16 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     @Override
     public void onResume() {
         super.onResume();
-        if (getParentActivity() != null) {
-            refreshTopBarState(getParentActivity());
+        Context ctx = getParentActivity();
+        if (ctx != null) {
+            refreshTopBarState(ctx);
+            String liveWs = AuraAiWorkspace.getActiveWorkspace(ctx);
+            String activeId = AuraAiAgent.getActiveSessionId(ctx);
+            if (!liveWs.equals(currentWorkspace) || !activeId.equals(sessionId)) {
+                cancelActiveTurnIfAny(ctx);
+                sessionId = activeId;
+                reloadSession(ctx);
+            }
         }
     }
 
@@ -1279,8 +1303,10 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 bodyWrap.addView(thinkingTv);
             } else {
                 AuraAiMarkdown.renderInto(ctx, bodyWrap, msg.text, (lang, code) -> {
-                    String ext = (lang != null && lang.toLowerCase(Locale.US).contains("svg")) ? "index.svg" : "index.html";
-                    String rel = "projects/_quick_preview/" + ext;
+                    boolean isSvg = (lang != null && lang.toLowerCase(Locale.US).contains("svg"))
+                            || (code != null && code.trim().toLowerCase(Locale.US).startsWith("<svg"));
+                    String ext = isSvg ? "index.svg" : "index.html";
+                    String rel = ".preview/" + ext;
                     AuraAiWorkspace.writeFileInternal(ctx, rel, code != null ? code : "", false);
                     openSubFragment(new AuraPreviewActivity(rel, fixPrompt -> sendUserPrompt(ctx, fixPrompt, null, null)));
                 });
@@ -1353,22 +1379,25 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     String actJson = msg.pendingActionJson;
                     msg.pendingActionJson = "";
                     final String confirmedSessionId = sessionId;
-                    final String confirmedWorkspace = AuraAiWorkspace.getActiveWorkspace(ctx);
-                    AuraAiAgent.saveMessages(ctx, confirmedSessionId, messages);
+                    final String confirmedWorkspace = currentWorkspace;
+                    AuraAiAgent.saveMessages(ctx, confirmedWorkspace, confirmedSessionId, messages);
                     notifyItemChanged(pos);
                     AuraAiAgent.executeConfirmedActionAsync(ctx, UserConfig.selectedAccount, actJson, new AuraAiAgent.RunCallback() {
                         @Override public void onStatus(String status) {}
                         @Override public void onStreamText(String partialText) {}
                         @Override public void onFinished(AuraAiAgent.UiMessage res) {
-                            if (!confirmedSessionId.equals(sessionId)
-                                    || !confirmedWorkspace.equals(AuraAiWorkspace.getActiveWorkspace(ctx))) {
-                                return;
+                            if (confirmedSessionId.equals(sessionId)
+                                    && confirmedWorkspace.equals(AuraAiWorkspace.getActiveWorkspace(ctx))) {
+                                messages.add(res);
+                                AuraAiAgent.saveMessages(ctx, confirmedWorkspace, confirmedSessionId, messages);
+                                if (getParentActivity() == null) return;
+                                notifyDataSetChanged();
+                                scrollToBottom();
+                            } else {
+                                List<AuraAiAgent.UiMessage> targetList = AuraAiAgent.loadMessages(ctx, confirmedWorkspace, confirmedSessionId);
+                                targetList.add(res);
+                                AuraAiAgent.saveMessages(ctx, confirmedWorkspace, confirmedSessionId, targetList);
                             }
-                            messages.add(res);
-                            AuraAiAgent.saveMessages(ctx, confirmedSessionId, messages);
-                            if (getParentActivity() == null) return;
-                            notifyDataSetChanged();
-                            scrollToBottom();
                         }
                     });
                 });

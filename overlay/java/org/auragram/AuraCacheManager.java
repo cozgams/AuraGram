@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * Per-account isolated media & cache storage + automatic cleanup engine.
@@ -32,19 +33,24 @@ public final class AuraCacheManager {
     private static final ExecutorService CLEANUP_EXECUTOR = Executors.newSingleThreadExecutor();
 
     private static final SparseArray<SparseArray<File>> slotMediaDirsCache = new SparseArray<>();
-    private static volatile File[][] fastSlotDirs = new File[4][];
+    private static final AtomicReferenceArray<File[]> fastSlotDirs = new AtomicReferenceArray<>(4);
 
     private AuraCacheManager() {
     }
 
-    public static File getSlotCacheRoot(Context ctx, int slot) {
+    public static File getSlotCacheRootExisting(Context ctx, int slot) {
+        if (ctx == null) return null;
         int safeSlot = Math.max(0, Math.min(3, slot));
         File base = ctx.getExternalCacheDir();
         if (base == null || !base.canWrite()) {
             base = ctx.getCacheDir();
         }
-        File root = new File(new File(base, SLOTS_ROOT), "slot_" + safeSlot);
-        if (!root.exists()) {
+        return base != null ? new File(new File(base, SLOTS_ROOT), "slot_" + safeSlot) : null;
+    }
+
+    public static File getSlotCacheRoot(Context ctx, int slot) {
+        File root = getSlotCacheRootExisting(ctx, slot);
+        if (root != null && !root.exists()) {
             root.mkdirs();
         }
         return root;
@@ -80,10 +86,10 @@ public final class AuraCacheManager {
         }
         int slot = account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT ? account : Math.max(0, UserConfig.selectedAccount);
         int safeSlot = Math.max(0, Math.min(3, slot));
-        File[][] fast = fastSlotDirs;
-        if (type >= 0 && type < 16 && fast[safeSlot] != null) {
-            File f = fast[safeSlot][type];
-            if (f != null) return f;
+        File[] slotArr = (type >= 0 && type < 16) ? fastSlotDirs.get(safeSlot) : null;
+        if (slotArr != null) {
+            File f = slotArr[type];
+            if (f != null && f.exists()) return f;
         }
         SparseArray<File> dirs = getIsolatedMediaDirs(ctx, slot);
         File[] flat = new File[16];
@@ -91,7 +97,7 @@ public final class AuraCacheManager {
             int k = dirs.keyAt(i);
             if (k >= 0 && k < 16) flat[k] = dirs.valueAt(i);
         }
-        fast[safeSlot] = flat;
+        fastSlotDirs.set(safeSlot, flat);
         File dir = dirs.get(type);
         if (dir == null) {
             dir = dirs.get(FileLoader.MEDIA_DIR_CACHE);
@@ -117,25 +123,30 @@ public final class AuraCacheManager {
         return d;
     }
 
-    public static File getVaultCacheRoot(Context ctx, String vaultId) {
+    public static File getVaultCacheRootExisting(Context ctx, String vaultId) {
+        if (ctx == null || vaultId == null) return null;
         File base = ctx.getExternalCacheDir();
         if (base == null || !base.canWrite()) {
             base = ctx.getCacheDir();
         }
-        File dir = new File(new File(base, SLOTS_ROOT), "vault_" + vaultId);
-        if (!dir.exists()) {
+        return base != null ? new File(new File(base, SLOTS_ROOT), "vault_" + vaultId) : null;
+    }
+
+    public static File getVaultCacheRoot(Context ctx, String vaultId) {
+        File dir = getVaultCacheRootExisting(ctx, vaultId);
+        if (dir != null && !dir.exists()) {
             dir.mkdirs();
         }
         return dir;
     }
 
     public static File getAccountCacheDir(Context ctx, AuraVaultManager.AccountRecord record) {
-        if (record == null) return null;
+        if (ctx == null || record == null) return null;
         if (record.activeSlot >= 0) {
-            return getSlotCacheRoot(ctx, record.activeSlot);
+            return getSlotCacheRootExisting(ctx, record.activeSlot);
         }
-        File ext = getVaultCacheRoot(ctx, record.id);
-        if (ext.exists() && ext.list() != null && ext.list().length > 0) {
+        File ext = getVaultCacheRootExisting(ctx, record.id);
+        if (ext != null && ext.exists() && ext.list() != null && ext.list().length > 0) {
             return ext;
         }
         File legacy = new File(AuraVaultManager.getProfileDirExisting(ctx, record.id), "cache");
@@ -290,6 +301,7 @@ public final class AuraCacheManager {
             long combinedBytes = 0L;
             List<File> dbFiles = new ArrayList<>();
             for (File f : children) {
+                if (!f.isFile()) continue;
                 String n = f.getName();
                 // NEVER touch tgnet*, dc*, auth* session keys! Only inspect re-syncable chat SQLite caches.
                 if (n.startsWith("cache4.db") || n.startsWith("file_paths.db") || n.startsWith("stories")) {
@@ -317,6 +329,7 @@ public final class AuraCacheManager {
             File[] children = filesDir.listFiles();
             if (children == null) continue;
             for (File f : children) {
+                if (!f.isFile()) continue;
                 String n = f.getName();
                 if (n.startsWith("cache4.db") || n.startsWith("file_paths.db") || n.startsWith("stories")) {
                     total += f.length();
@@ -327,11 +340,12 @@ public final class AuraCacheManager {
     }
 
     public static long getTotalManagedCacheBytes(Context ctx) {
+        if (ctx == null) return 0L;
         long total = getWebViewCacheBytes(ctx);
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (AuraVaultManager.AccountRecord rec : AuraVaultManager.loadAccounts(ctx)) {
             File d = getAccountCacheDir(ctx, rec);
-            if (d != null) {
+            if (d != null && d.exists()) {
                 try {
                     if (seen.add(d.getCanonicalPath())) total += getDirectorySize(d);
                 } catch (Throwable ignore) {
@@ -340,7 +354,7 @@ public final class AuraCacheManager {
             }
         }
         for (int s = 0; s < UserConfig.MAX_ACCOUNT_COUNT; s++) {
-            File d = getSlotCacheRoot(ctx, s);
+            File d = getSlotCacheRootExisting(ctx, s);
             if (d != null && d.exists()) {
                 try {
                     if (seen.add(d.getCanonicalPath())) total += getDirectorySize(d);
@@ -353,6 +367,7 @@ public final class AuraCacheManager {
     }
 
     public static long cleanAccountCache(Context ctx, AuraVaultManager.AccountRecord record) {
+        if (ctx == null || record == null) return 0L;
         long freed = cleanDirectoryContents(getAccountCacheDir(ctx, record));
         if (freed > 0) {
             AuraConfig.recordCleanup(ctx, freed);
@@ -361,6 +376,7 @@ public final class AuraCacheManager {
     }
 
     public static long cleanAllSleepingCaches(Context ctx) {
+        if (ctx == null) return 0L;
         List<AuraVaultManager.AccountRecord> accounts = AuraVaultManager.loadAccounts(ctx);
         long freed = 0L;
         for (AuraVaultManager.AccountRecord rec : accounts) {
@@ -375,6 +391,7 @@ public final class AuraCacheManager {
     }
 
     public static long cleanAllCaches(Context ctx) {
+        if (ctx == null) return 0L;
         List<AuraVaultManager.AccountRecord> accounts = AuraVaultManager.loadAccounts(ctx);
         long freed = 0L;
         for (AuraVaultManager.AccountRecord rec : accounts) {
@@ -382,7 +399,7 @@ public final class AuraCacheManager {
         }
         // Also clean any leftover slot dirs & disposable WebView HTTP/GPU caches
         for (int s = 0; s < UserConfig.MAX_ACCOUNT_COUNT; s++) {
-            freed += cleanDirectoryContents(getSlotCacheRoot(ctx, s));
+            freed += cleanDirectoryContents(getSlotCacheRootExisting(ctx, s));
         }
         freed += cleanWebViewCacheDirs(ctx);
         if (freed > 0) {

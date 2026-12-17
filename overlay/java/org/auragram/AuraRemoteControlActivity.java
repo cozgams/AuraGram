@@ -91,7 +91,9 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
         // 2. MCP Setup & Testing (uniform monochrome icons on all rows)
         items.add(UItem.asHeader("MCP Setup & Testing"));
         items.add(UItem.asButton(ID_PERMISSION, R.drawable.aura_ic_shield, "Access Level", AuraRemoteControl.isFullControl(ctx) ? "Full Control" : "Read-Only"));
-        items.add(UItem.asButton(ID_DEVICE_NAME, R.drawable.aura_ic_general, "Device Name", AuraRemoteControl.getDeviceName(ctx)));
+        String devName = AuraRemoteControl.getDeviceName(ctx);
+        String devLabel = devName.length() > 16 ? (devName.substring(0, 15) + "\u2026") : devName;
+        items.add(UItem.asButton(ID_DEVICE_NAME, R.drawable.aura_ic_general, "Device Name", devLabel));
         int mins = AuraRemoteControl.getAutoOffMinutes(ctx);
         items.add(UItem.asButton(ID_AUTO_OFF, R.drawable.aura_ic_timer, "Auto-Off Timer", mins == 0 ? "Never" : (mins + " min")));
         items.add(UItem.asButton(ID_COPY_CF_CONFIG, R.drawable.msg_copy, "Copy Cloudflare MCP", "JSON").accent());
@@ -120,9 +122,13 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                     Toast.makeText(ctx, "Remote AI Control OFF", Toast.LENGTH_SHORT).show();
                 } else {
                     AuraRemoteControl.start(ctx);
-                    Toast.makeText(ctx, "Remote AI Control ON — ready for Antigravity / OpenCode", Toast.LENGTH_LONG).show();
+                    if (AuraRemoteControl.isRunning()) {
+                        Toast.makeText(ctx, "Remote AI Control ON — ready for Antigravity / OpenCode", Toast.LENGTH_LONG).show();
+                    } else {
+                        Toast.makeText(ctx, "Enable Cloudflare Global Relay or Local Server first", Toast.LENGTH_LONG).show();
+                    }
                 }
-                listView.adapter.update(true);
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 break;
             case ID_DEVICE_NAME: {
                 EditText et = AuraUiHelper.createStyledInput(ctx, "e.g. Phone-01", AuraRemoteControl.getDeviceName(ctx), false);
@@ -145,11 +151,11 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 int toolCount = AuraRemoteControl.getLocalToolsCount();
                 o.addChecked(full, "Full Control (All " + toolCount + " Tools)", () -> {
                     AuraRemoteControl.setFullControl(ctx, true);
-                    listView.adapter.update(true);
+                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 });
                 o.addChecked(!full, "Read-Only (Safe Inspect)", () -> {
                     AuraRemoteControl.setFullControl(ctx, false);
-                    listView.adapter.update(true);
+                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 });
                 o.setGravity(Gravity.RIGHT).show();
                 break;
@@ -163,7 +169,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                     final int v = vals[i];
                     o.addChecked(cur == v, labels[i], () -> {
                         AuraRemoteControl.setAutoOffMinutes(ctx, v);
-                        listView.adapter.update(true);
+                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
                     });
                 }
                 o.setGravity(Gravity.RIGHT).show();
@@ -172,7 +178,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
             case ID_ENABLE_CF:
                 AuraRemoteControl.setCloudflareEnabled(ctx, !AuraRemoteControl.isCloudflareEnabled(ctx));
                 AuraRemoteControl.restartIfRunning(ctx);
-                listView.adapter.update(true);
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 break;
             case ID_CF_URL: {
                 EditText et = AuraUiHelper.createStyledInput(ctx, "https://your-worker.workers.dev", AuraRemoteControl.getCloudflareUrl(ctx), false);
@@ -182,7 +188,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 b.setPositiveButton("Save", (d, w) -> {
                     AuraRemoteControl.setCloudflareUrl(ctx, et.getText().toString());
                     AuraRemoteControl.restartIfRunning(ctx);
-                    listView.adapter.update(true);
+                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 });
                 b.setNegativeButton("Cancel", null);
                 showDialog(b.create());
@@ -216,7 +222,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
             case ID_ENABLE_LOCAL:
                 AuraRemoteControl.setLocalEnabled(ctx, !AuraRemoteControl.isLocalEnabled(ctx));
                 AuraRemoteControl.restartIfRunning(ctx);
-                listView.adapter.update(true);
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 break;
             case ID_COPY_LOCAL_CONFIG:
                 AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Local MCP", AuraRemoteControl.buildMcpClientConfigJson(ctx, false));
@@ -229,7 +235,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
             case ID_REGEN_TOKEN:
                 AuraRemoteControl.regenerateToken(ctx);
                 Toast.makeText(ctx, "Generated new Bearer Token", Toast.LENGTH_SHORT).show();
-                listView.adapter.update(true);
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 break;
             case ID_VIEW_LOG: {
                 List<String> logs = AuraRemoteControl.getActivityLog();

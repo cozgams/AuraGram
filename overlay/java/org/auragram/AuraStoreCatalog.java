@@ -90,7 +90,7 @@ public final class AuraStoreCatalog {
                 KIND_ACTION, "action_ntfy_push",
                 "Push Alerts (ntfy.sh)", "Free instant cross-device push notifications for AI & /loop",
                 CAT_EVERYDAY, R.drawable.aura_ic_remote, "Free", 0xFF0EA5E9,
-                "ai_settings", "none", "", "", ""));
+                "ntfy_push", "none", "", "", ""));
         list.add(new CatalogItem(
                 KIND_SKILL, "focus_energy.md",
                 "Focus Your Energy", "Prioritize your daily tasks and trim distractions",
@@ -183,8 +183,8 @@ public final class AuraStoreCatalog {
         list.add(new CatalogItem(
                 KIND_ACTION, "action_cloud_sandbox",
                 "Cloud Sandboxes (Modal / E2B)", "Run heavy Python/GPU code in free cloud sandboxes",
-                CAT_DEVELOPER, R.drawable.aura_ic_terminal, "Free $30/mo", 0xFF10B981,
-                "ai_settings", "none", "", "", ""));
+                CAT_DEVELOPER, R.drawable.aura_ic_terminal, "Modal \u00B7 E2B", 0xFF10B981,
+                "cloud_sandbox", "none", "", "", ""));
         list.add(new CatalogItem(
                 KIND_SKILL, "mini_app_builder.md",
                 "Mini App & Site Builder", "Design responsive single-file Telegram Mini Apps cleanly",

@@ -50,8 +50,8 @@ public final class AuraAiTeam {
 
     private static final ExecutorService TEAM_POOL = Executors.newFixedThreadPool(3);
     private static final Pattern FILE_BLOCK_PATTERN = Pattern.compile(
-            "```(?:html|htm|css|js|javascript|ts|svg|json|md|txt|py)?\\s*file=[\"']?([a-zA-Z0-9_./-]+)[\"']?\\s*\\r?\\n(.*?)```",
-            Pattern.DOTALL | Pattern.CASE_INSENSITIVE
+            "```(?:html|htm|css|js|javascript|ts|svg|json|md|txt|py)?\\s*file=[\"']?([a-zA-Z0-9_./-]+)[\"']?\\s*\\r?\\n(.*?)^```\\s*$",
+            Pattern.DOTALL | Pattern.CASE_INSENSITIVE | Pattern.MULTILINE
     );
 
     private static boolean isPreviewablePath(String rel) {
@@ -362,6 +362,12 @@ public final class AuraAiTeam {
                 if (revRes.ok && !TextUtils.isEmpty(revRes.usedModel)) {
                     reviewerName = AuraAiKeyRouter.prettyModelName(revRes.usedModel);
                 }
+                if (cancelled != null && cancelled.get()) {
+                    result.finalAnswer = "Stopped.";
+                    result.teamTrace = trace.toString().trim();
+                    result.meta = "Stopped";
+                    return result;
+                }
                 String critique = revRes.ok ? stripThinkTags(revRes.text) : ("Reviewer unavailable (" + revRes.error + ")");
                 long d3 = System.currentTimeMillis() - s3;
                 trace.append("[3. Reviewer · ").append(reviewerName).append(" · ").append(fmtSec(d3)).append("]\n")
@@ -386,14 +392,29 @@ public final class AuraAiTeam {
                         String fixModel = !TextUtils.isEmpty(fixRes.usedModel) ? AuraAiKeyRouter.prettyModelName(fixRes.usedModel) : builderName;
                         trace.append("[4. Builder Patch · ").append(fixModel).append(" · ").append(fmtSec(System.currentTimeMillis() - s4)).append("]\nApplied reviewer fixes.\n");
                     }
+                    if (cancelled != null && cancelled.get()) {
+                        result.finalAnswer = "Stopped.";
+                        result.teamTrace = trace.toString().trim();
+                        result.meta = "Stopped";
+                        return result;
+                    }
                 }
+            }
+
+            if (cancelled != null && cancelled.get()) {
+                result.finalAnswer = "Stopped.";
+                result.teamTrace = trace.toString().trim();
+                result.meta = "Stopped";
+                return result;
             }
 
             // ---- Stage 4: Auto-Save Any Generated Workspace Files & Wire Live Preview! ----
             List<String> savedFiles = new ArrayList<>();
             Matcher m = FILE_BLOCK_PATTERN.matcher(draft);
             while (m.find()) {
-                String rel = m.group(1).trim();
+                String rel = m.group(1).trim().replace('\\', '/');
+                while (rel.startsWith("/")) rel = rel.substring(1);
+                if (!rel.startsWith("projects/") || rel.contains("..")) continue;
                 String code = m.group(2);
                 AuraAiWorkspace.EditResult er = AuraAiWorkspace.writeFile(ctx, rel, code);
                 if (er.ok) {
@@ -429,8 +450,12 @@ public final class AuraAiTeam {
                         String cleanRec = stripThinkTags(recRes.text);
                         Matcher rm = FILE_BLOCK_PATTERN.matcher(cleanRec);
                         if (rm.find()) {
+                            String candRel = rm.group(1).trim().replace('\\', '/');
+                            while (candRel.startsWith("/")) candRel = candRel.substring(1);
                             recoveredHtml = rm.group(2);
-                            targetRel = rm.group(1).trim();
+                            if (candRel.startsWith("projects/") && !candRel.contains("..")) {
+                                targetRel = candRel;
+                            }
                         } else {
                             recoveredHtml = extractRawHtmlBlock(cleanRec);
                         }

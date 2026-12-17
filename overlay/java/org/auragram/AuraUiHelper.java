@@ -7,6 +7,7 @@ import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -233,7 +234,8 @@ public final class AuraUiHelper {
         int surfaceCol = cardBg();
         if (activeRing) {
             box.addView(makeStatusDot(ctx, 0xFF22C55E, surfaceCol), LayoutHelper.createFrame(11, 11, Gravity.RIGHT | Gravity.BOTTOM));
-        } else if (pinnedDot) {
+        }
+        if (pinnedDot) {
             box.addView(makeStatusDot(ctx, 0xFF1E88E5, surfaceCol), LayoutHelper.createFrame(10, 10, Gravity.RIGHT | Gravity.TOP));
         }
         if (alertDotColor != 0) {
@@ -562,7 +564,7 @@ public final class AuraUiHelper {
 
     // ---- Floating Telegraph Quick Account Switcher Sheet ----
     public static void showQuickAccountSwitcherSheet(Activity act, Runnable onOpenVault) {
-        if (act == null || act.isFinishing()) return;
+        if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
         scheduleThrottledVaultSync(act);
         final List<AuraVaultManager.AccountRecord> all = AuraVaultManager.loadAccounts(act);
         final int curSlot = UserConfig.selectedAccount;
@@ -601,8 +603,10 @@ public final class AuraUiHelper {
         final AuraVaultManager.AccountRecord nextUndone = AuraVaultManager.pickNextUndoneAccount(act, "All");
         if (nextUndone != null && all.size() > 1 && nextUndone.activeSlot != curSlot) {
             b.setNeutralButton("Next Undone \u203A", (d, w) -> {
-                if (nextUndone.activeSlot >= 0 && LaunchActivity.instance != null) {
-                    LaunchActivity.instance.switchToAccount(nextUndone.activeSlot, true);
+                if (nextUndone.activeSlot >= 0) {
+                    if (LaunchActivity.instance != null) {
+                        LaunchActivity.instance.switchToAccount(nextUndone.activeSlot, true);
+                    }
                 } else {
                     AuraVaultManager.requestActivateAccount(act, nextUndone.id, AuraVaultManager.pickTargetSlot(act));
                 }
@@ -623,7 +627,8 @@ public final class AuraUiHelper {
             int matched = 0;
             for (final AuraVaultManager.AccountRecord rec : all) {
                 if (!q.isEmpty()) {
-                    String hay = (rec.getEffectiveTitle() + " " + rec.username + " " + rec.phone + " " + rec.group + " " + rec.note).toLowerCase(Locale.US);
+                    String hay = (nonNull(rec.getEffectiveTitle()) + " " + nonNull(rec.username) + " "
+                            + nonNull(rec.phone) + " " + nonNull(rec.group) + " " + nonNull(rec.note)).toLowerCase(Locale.US);
                     if (!hay.contains(q)) continue;
                 }
                 matched++;
@@ -929,5 +934,9 @@ public final class AuraUiHelper {
 
         outer.addView(card, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         return outer;
+    }
+
+    private static String nonNull(String s) {
+        return s != null ? s : "";
     }
 }

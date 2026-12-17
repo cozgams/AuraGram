@@ -19,6 +19,7 @@ import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.tasks.Task;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.Components.RecyclerListView;
@@ -54,7 +55,21 @@ public class AuraCloudActivity extends AuraBaseFragment {
     private static final int ID_SAVED_BACKUP = 12;
     private static final int ID_SAVED_RESTORE = 13;
 
-    private boolean busy = false;
+    private int busyActionId = 0;
+
+    private void safeUpdateList() {
+        if (!isFinished && listView != null && listView.adapter != null) {
+            listView.adapter.update(true);
+        }
+    }
+
+    private void showToastSafe(Context ctx, String msg) {
+        Context target = getParentActivity();
+        if (target == null) target = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        if (target != null && !TextUtils.isEmpty(msg)) {
+            Toast.makeText(target, msg, Toast.LENGTH_LONG).show();
+        }
+    }
 
     @Override
     protected CharSequence getTitle() {
@@ -78,9 +93,10 @@ public class AuraCloudActivity extends AuraBaseFragment {
             items.add(UItem.asButton(ID_EMAIL_SIGNUP, R.drawable.msg_add, "Create Account with Email"));
             items.add(UItem.asButton(ID_GOOGLE_SIGNIN, R.drawable.aura_ic_google, "Continue with Google"));
             items.add(UItem.asButton(ID_FORGOT_PW, R.drawable.msg_retry, "Forgot Password? Reset by Email"));
+            items.add(UItem.asShadow(null));
             items.add(UItem.asHeader("Unlimited Free Backup (Saved Messages)"));
-            items.add(UItem.asButton(ID_SAVED_BACKUP, R.drawable.aura_ic_cloud_upload, busy ? "Backing up..." : "Backup AI to Saved Messages", "Free · AES-256").accent());
-            items.add(UItem.asButton(ID_SAVED_RESTORE, R.drawable.aura_ic_cloud_download, busy ? "Restoring..." : "Restore from Saved Messages", "Decrypt"));
+            items.add(UItem.asButton(ID_SAVED_BACKUP, R.drawable.aura_ic_cloud_upload, busyActionId == ID_SAVED_BACKUP ? "Backing up..." : "Backup to Saved Messages", "Free").accent());
+            items.add(UItem.asButton(ID_SAVED_RESTORE, R.drawable.aura_ic_cloud_download, busyActionId == ID_SAVED_RESTORE ? "Restoring..." : "Restore Saved Messages", "Decrypt"));
             items.add(UItem.asShadow("Encrypted backups lock your sessions strictly to your private Firebase account, or save AI keys, MCPs & skills to Telegram Saved Messages ($0 unlimited)."));
         } else {
             String email = AuraFirebaseCloud.getSignedInEmail(ctx);
@@ -105,8 +121,8 @@ public class AuraCloudActivity extends AuraBaseFragment {
             items.add(UItem.asShadow(AuraFirebaseCloud.getLastBackupSummary(ctx)));
 
             items.add(UItem.asHeader("Encrypted Vault Sync"));
-            items.add(UItem.asButton(ID_SYNC_NOW, R.drawable.aura_ic_cloud_upload, busy ? "Syncing..." : "Sync Accounts to Cloud").accent());
-            items.add(UItem.asButton(ID_RESTORE_NOW, R.drawable.aura_ic_cloud_download, busy ? "Restoring..." : "Restore Accounts from Cloud"));
+            items.add(UItem.asButton(ID_SYNC_NOW, R.drawable.aura_ic_cloud_upload, busyActionId == ID_SYNC_NOW ? "Syncing..." : "Sync Accounts to Cloud").accent());
+            items.add(UItem.asButton(ID_RESTORE_NOW, R.drawable.aura_ic_cloud_download, busyActionId == ID_RESTORE_NOW ? "Restoring..." : "Restore Accounts from Cloud"));
             items.add(UItem.asButton(ID_OPEN_VAULT, R.drawable.aura_ic_vault, "Open Account Vault"));
             items.add(UItem.asShadow("Sessions are AES-256 encrypted before upload and load into Account Vault at 0 MB RAM."));
 
@@ -117,8 +133,8 @@ public class AuraCloudActivity extends AuraBaseFragment {
             items.add(UItem.asShadow("Daily vault backups run on unmetered Wi-Fi via Android JobScheduler at 0 MB idle RAM."));
 
             items.add(UItem.asHeader("Unlimited Free Backup (Saved Messages)"));
-            items.add(UItem.asButton(ID_SAVED_BACKUP, R.drawable.aura_ic_cloud_upload, busy ? "Backing up..." : "Backup AI to Saved Messages", "Free · AES-256").accent());
-            items.add(UItem.asButton(ID_SAVED_RESTORE, R.drawable.aura_ic_cloud_download, busy ? "Restoring..." : "Restore from Saved Messages", "Decrypt"));
+            items.add(UItem.asButton(ID_SAVED_BACKUP, R.drawable.aura_ic_cloud_upload, busyActionId == ID_SAVED_BACKUP ? "Backing up..." : "Backup to Saved Messages", "Free").accent());
+            items.add(UItem.asButton(ID_SAVED_RESTORE, R.drawable.aura_ic_cloud_download, busyActionId == ID_SAVED_RESTORE ? "Restoring..." : "Restore Saved Messages", "Decrypt"));
             items.add(UItem.asShadow("Stores AES-256 encrypted AI keys, MCPs, skills & memory directly in your Telegram Saved Messages (unlimited storage, $0)."));
 
             items.add(UItem.asButton(ID_SIGN_OUT, R.drawable.msg_leave, "Sign Out of AuraGram Cloud").red());
@@ -129,7 +145,8 @@ public class AuraCloudActivity extends AuraBaseFragment {
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
         Context ctx = getParentActivity();
-        if (ctx == null || busy) return;
+        if (ctx == null || busyActionId != 0) return;
+        final Context appCtx = ctx.getApplicationContext();
         switch (item.id) {
             case ID_EMAIL_SIGNIN:
                 showEmailDialog(false);
@@ -144,23 +161,21 @@ public class AuraCloudActivity extends AuraBaseFragment {
                 showForgotPasswordDialog(ctx);
                 break;
             case ID_SYNC_NOW:
-                busy = true;
-                listView.adapter.update(true);
+                busyActionId = ID_SYNC_NOW;
+                safeUpdateList();
                 AuraFirebaseCloud.syncAllToCloud(ctx, (ok, msg) -> {
-                    busy = false;
-                    Context act = getParentActivity();
-                    if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
-                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    busyActionId = 0;
+                    showToastSafe(appCtx, msg);
+                    safeUpdateList();
                 });
                 break;
             case ID_RESTORE_NOW:
-                busy = true;
-                listView.adapter.update(true);
+                busyActionId = ID_RESTORE_NOW;
+                safeUpdateList();
                 AuraFirebaseCloud.restoreAllFromCloud(ctx, (ok, msg) -> {
-                    busy = false;
-                    Context act = getParentActivity();
-                    if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
-                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    busyActionId = 0;
+                    showToastSafe(appCtx, msg);
+                    safeUpdateList();
                 });
                 break;
             case ID_OPEN_VAULT:
@@ -168,18 +183,18 @@ public class AuraCloudActivity extends AuraBaseFragment {
                 break;
             case ID_AUTO_SYNC:
                 AuraFirebaseCloud.setAutoSyncEnabled(ctx, !AuraFirebaseCloud.isAutoSyncEnabled(ctx));
-                listView.adapter.update(true);
+                safeUpdateList();
                 break;
             case ID_AUTO_VAULT_BACKUP: {
                 boolean next = !AuraFirebaseCloud.isAutoVaultBackupEnabled(ctx);
                 AuraFirebaseCloud.setAutoVaultBackupEnabled(ctx, next);
                 Toast.makeText(ctx, next ? "24h Wi-Fi Auto-Backup scheduled" : "Auto-Backup disabled", Toast.LENGTH_SHORT).show();
-                listView.adapter.update(true);
+                safeUpdateList();
                 break;
             }
             case ID_AUTO_BACKUP_CHARGING:
                 AuraFirebaseCloud.setAutoBackupChargingOnly(ctx, !AuraFirebaseCloud.isAutoBackupChargingOnly(ctx));
-                listView.adapter.update(true);
+                safeUpdateList();
                 break;
             case ID_SAVED_BACKUP:
                 showSavedBackupDialog(ctx, false);
@@ -194,26 +209,41 @@ public class AuraCloudActivity extends AuraBaseFragment {
                 } catch (Throwable ignore) {
                 }
                 Toast.makeText(ctx, "Signed out of AuraGram Cloud", Toast.LENGTH_SHORT).show();
-                listView.adapter.update(true);
+                safeUpdateList();
                 break;
         }
     }
 
     private void showSavedBackupDialog(Context ctx, boolean isRestore) {
+        final Context appCtx = ctx.getApplicationContext();
         EditText passEdit = AuraUiHelper.createStyledInput(ctx, "Optional passphrase (blank = current Telegram account key)", "", false);
         passEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText confirmEdit = !isRestore
+                ? AuraUiHelper.createStyledInput(ctx, "Confirm passphrase (leave both blank if none)", "", false)
+                : null;
+        if (confirmEdit != null) {
+            confirmEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        }
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-        b.setTitle(isRestore ? "Restore from Saved Messages" : "Backup AI to Saved Messages");
-        b.setView(AuraUiHelper.wrapDialogField(ctx, passEdit));
+        b.setTitle(isRestore ? "Restore Saved Messages" : "Backup to Saved Messages");
+        b.setView(confirmEdit != null
+                ? AuraUiHelper.wrapDialogField(ctx, passEdit, confirmEdit)
+                : AuraUiHelper.wrapDialogField(ctx, passEdit));
         b.setPositiveButton(isRestore ? "Restore" : "Backup Now", (d, w) -> {
             String pw = passEdit.getText().toString();
-            busy = true;
-            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            if (confirmEdit != null) {
+                String pw2 = confirmEdit.getText().toString();
+                if (!TextUtils.equals(pw.trim(), pw2.trim())) {
+                    Toast.makeText(appCtx, "Passphrases do not match", Toast.LENGTH_LONG).show();
+                    return;
+                }
+            }
+            busyActionId = isRestore ? ID_SAVED_RESTORE : ID_SAVED_BACKUP;
+            safeUpdateList();
             AuraFirebaseCloud.CloudCallback cb = (ok, msg) -> {
-                busy = false;
-                Context act = getParentActivity();
-                if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                busyActionId = 0;
+                showToastSafe(appCtx, msg);
+                safeUpdateList();
             };
             if (isRestore) AuraFirebaseCloud.restoreFromSavedMessages(ctx, pw, cb);
             else AuraFirebaseCloud.backupToSavedMessages(ctx, pw, cb);
@@ -223,6 +253,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
     }
 
     private void showForgotPasswordDialog(Context ctx) {
+        final Context appCtx = ctx.getApplicationContext();
         EditText emailEdit = AuraUiHelper.createStyledInput(ctx, "Account email address", "", false);
         emailEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
@@ -230,10 +261,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
         b.setView(AuraUiHelper.wrapDialogField(ctx, emailEdit));
         b.setPositiveButton("Send Reset Link", (d, w) -> {
             String em = emailEdit.getText().toString().trim();
-            AuraFirebaseCloud.sendPasswordResetEmail(ctx, em, (ok, msg) -> {
-                Context act = getParentActivity();
-                if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
-            });
+            AuraFirebaseCloud.sendPasswordResetEmail(ctx, em, (ok, msg) -> showToastSafe(appCtx, msg));
         });
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
@@ -242,6 +270,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
     private void showEmailDialog(boolean isSignUp) {
         Context ctx = getParentActivity();
         if (ctx == null) return;
+        final Context appCtx = ctx.getApplicationContext();
 
         EditText emailEdit = AuraUiHelper.createStyledInput(ctx, "Email address", "", false);
         emailEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
@@ -259,13 +288,12 @@ public class AuraCloudActivity extends AuraBaseFragment {
                 Toast.makeText(ctx, "Enter a valid email and 6+ character password", Toast.LENGTH_SHORT).show();
                 return;
             }
-            busy = true;
-            listView.adapter.update(true);
+            busyActionId = isSignUp ? ID_EMAIL_SIGNUP : ID_EMAIL_SIGNIN;
+            safeUpdateList();
             AuraFirebaseCloud.CloudCallback cb = (ok, msg) -> {
-                busy = false;
-                Context act = getParentActivity();
-                if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                busyActionId = 0;
+                showToastSafe(appCtx, msg);
+                safeUpdateList();
             };
             if (isSignUp) AuraFirebaseCloud.signUpWithEmail(ctx, em, pw, cb);
             else AuraFirebaseCloud.signInWithEmail(ctx, em, pw, cb);
@@ -298,18 +326,20 @@ public class AuraCloudActivity extends AuraBaseFragment {
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
         if (requestCode == RC_GOOGLE_SIGN_IN && getParentActivity() != null) {
+            final Context appCtx = getParentActivity().getApplicationContext();
             try {
                 Task<GoogleSignInAccount> task = GoogleSignIn.getSignedInAccountFromIntent(data);
                 GoogleSignInAccount account = task.getResult(ApiException.class);
                 if (account != null && !TextUtils.isEmpty(account.getIdToken())) {
-                    busy = true;
-                    listView.adapter.update(true);
+                    busyActionId = ID_GOOGLE_SIGNIN;
+                    safeUpdateList();
                     AuraFirebaseCloud.signInWithGoogleIdToken(getParentActivity(), account.getIdToken(), (ok, msg) -> {
-                        busy = false;
-                        Context act = getParentActivity();
-                        if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
-                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                        busyActionId = 0;
+                        showToastSafe(appCtx, msg);
+                        safeUpdateList();
                     });
+                } else {
+                    Toast.makeText(getParentActivity(), "Google Sign-In did not return an ID token. Use Email Sign-In.", Toast.LENGTH_LONG).show();
                 }
             } catch (ApiException e) {
                 int code = e.getStatusCode();

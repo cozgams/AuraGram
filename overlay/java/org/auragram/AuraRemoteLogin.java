@@ -164,6 +164,9 @@ public final class AuraRemoteLogin {
         }
         String phone = phoneRaw.trim().replaceAll("[^0-9+]", "");
         if (!phone.startsWith("+")) phone = "+" + phone;
+        if (phone.replaceAll("[^0-9]", "").length() < 7) {
+            return "ERROR: Invalid phone number (include country code, e.g. +15551234567).";
+        }
 
         TLRPC.TL_auth_sendCode req = new TLRPC.TL_auth_sendCode();
         req.phone_number = phone;
@@ -196,7 +199,7 @@ public final class AuraRemoteLogin {
                     + "timeoutSec: " + sc.timeout + "\n"
                     + "Next step: Ask the user for the OTP code and call tg_login_verify_code with phoneNumber, phoneCodeHash, code, and slot=" + slot + ".";
         }
-        return "Unexpected Telegram response: " + (res.response != null ? res.response.getClass().getSimpleName() : "null");
+        return "ERROR: Unexpected Telegram response: " + (res.response != null ? res.response.getClass().getSimpleName() : "null");
     }
 
     public static String verifyLoginCode(Context ctx, String phoneRaw, String phoneCodeHash, String code, int requestedSlot) {
@@ -211,6 +214,9 @@ public final class AuraRemoteLogin {
 
         String phone = phoneRaw.trim().replaceAll("[^0-9+]", "");
         if (!phone.startsWith("+")) phone = "+" + phone;
+        if (phone.replaceAll("[^0-9]", "").length() < 7) {
+            return "ERROR: Invalid phone number (include country code, e.g. +15551234567).";
+        }
 
         TLRPC.TL_auth_signIn req = new TLRPC.TL_auth_signIn();
         req.flags = 1; // FLAG_0 -> phone_code present
@@ -240,7 +246,7 @@ public final class AuraRemoteLogin {
         if (res.response instanceof TLRPC.TL_auth_authorizationSignUpRequired) {
             return "ERROR: This phone number is not registered on Telegram yet (sign-up required).";
         }
-        return "Unexpected Telegram response: " + (res.response != null ? res.response.getClass().getSimpleName() : "null");
+        return "ERROR: Unexpected Telegram response: " + (res.response != null ? res.response.getClass().getSimpleName() : "null");
     }
 
     private static String fetch2faHint(int slot) {
@@ -302,7 +308,7 @@ public final class AuraRemoteLogin {
             return (TLRPC.TL_auth_authorization) authRes.response;
         }
         if (errorOut != null) {
-            errorOut.set("Unexpected 2FA response: " + (authRes.response != null ? authRes.response.getClass().getSimpleName() : "null"));
+            errorOut.set("ERROR: Unexpected 2FA response: " + (authRes.response != null ? authRes.response.getClass().getSimpleName() : "null"));
         }
         return null;
     }
@@ -376,8 +382,9 @@ public final class AuraRemoteLogin {
                 uiLatch.countDown();
             }
         });
+        boolean uiDone = false;
         try {
-            uiLatch.await(8, TimeUnit.SECONDS);
+            uiDone = uiLatch.await(8, TimeUnit.SECONDS);
         } catch (InterruptedException ignore) {
         }
         String name = ((user.first_name != null ? user.first_name : "") + " " + (user.last_name != null ? user.last_name : "")).trim();
@@ -387,6 +394,9 @@ public final class AuraRemoteLogin {
                 + "username: " + (TextUtils.isEmpty(user.username) ? "(none)" : "@" + user.username) + "\n"
                 + "userId: " + user.id + "\n"
                 + "Vault synced automatically.";
+        if (!uiDone) {
+            out += "\nNote: UI finalization timed out after 8s (session saved).";
+        }
         if (!TextUtils.isEmpty(errRef.get())) {
             out += "\nNote: " + errRef.get();
         }
@@ -394,7 +404,9 @@ public final class AuraRemoteLogin {
     }
 
     public static String prepareNewSlot(Context ctx, String label, String group, int requestedSlot) {
-        if (LaunchActivity.instance == null) {
+        AuraConfig.ensureLoaded();
+        LaunchActivity inst = LaunchActivity.instance;
+        if (inst == null || inst.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && inst.isDestroyed())) {
             return "ERROR: Open AuraGram in foreground once before parking an active slot to Vault.";
         }
         int maxSlots = Math.min(2, Math.max(1, AuraConfig.maxActiveSlots));
@@ -402,7 +414,7 @@ public final class AuraRemoteLogin {
         AuraRemoteControl.markResumeAfterSwapIfRunning(ctx);
         MAIN.postDelayed(() -> {
             LaunchActivity act = LaunchActivity.instance;
-            if (act != null && !act.isFinishing()) {
+            if (act != null && !act.isFinishing() && (android.os.Build.VERSION.SDK_INT < 17 || !act.isDestroyed())) {
                 AuraVaultManager.requestAddNewAccount(act, targetSlot, label, group);
             }
         }, 1200L);

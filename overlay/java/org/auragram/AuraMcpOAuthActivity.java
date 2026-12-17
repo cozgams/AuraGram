@@ -26,7 +26,7 @@ public class AuraMcpOAuthActivity extends Activity {
 
     private void handleIntent(Intent intent) {
         Uri data = intent != null ? intent.getData() : null;
-        if (data == null || !"auragram".equals(data.getScheme())) {
+        if (data == null || !"auragram".equals(data.getScheme()) || !"mcp-oauth".equals(data.getHost())) {
             finish();
             return;
         }

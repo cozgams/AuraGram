@@ -42,7 +42,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * AuraGram Remote AI Control Engine (v34.0.0):
+ * AuraGram Remote AI Control Engine (v35.0.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -63,7 +63,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "34.0.0";
+    public static final String SERVER_VERSION = "35.0.0";
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
 
     private static volatile boolean running = false;
@@ -71,6 +71,8 @@ public final class AuraRemoteControl {
     private static volatile String lastRelayStatus = "Stopped";
     private static volatile ServerSocket serverSocket;
     private static volatile HttpURLConnection activePollConn = null;
+    private static volatile String activeCfBaseUrl = "";
+    private static volatile String activeCfToken = "";
     private static Thread localServerThread;
     private static Thread cfPollerThread;
     private static final AtomicLong LOCAL_GEN = new AtomicLong(0);
@@ -344,7 +346,7 @@ public final class AuraRemoteControl {
             JSONObject headers = new JSONObject().put("Authorization", "Bearer " + tok);
             JSONObject server = new JSONObject().put("url", url).put("headers", headers);
             JSONObject servers = new JSONObject().put(serverKey, server);
-            return new JSONObject().put("mcpServers", servers).toString(2);
+            return new JSONObject().put("mcpServers", servers).toString(2).replace("\\/", "/");
         } catch (Throwable e) {
             return "{\"mcpServers\":{\"" + serverKey + "\":{\"url\":\"" + url + "\"}}}";
         }
@@ -360,10 +362,12 @@ public final class AuraRemoteControl {
             addLog("System", "Remote AI Control not started: enable Local or Cloudflare relay first.");
             return;
         }
-        getOrCreateToken(app);
+        String tok = getOrCreateToken(app);
         running = true;
         startedAtMs = System.currentTimeMillis();
         lastRelayStatus = "Running · Keep-Alive ON";
+        activeCfBaseUrl = cfOn ? getCloudflareUrl(app) : "";
+        activeCfToken = cfOn ? tok : "";
         final long localGen = LOCAL_GEN.incrementAndGet();
         final long pollGen = POLLER_GEN.incrementAndGet();
         AuraBackgroundService.setRemoteControlActive(app, true);
@@ -392,9 +396,15 @@ public final class AuraRemoteControl {
         activePollConn = null;
         final ServerSocket ss = serverSocket;
         serverSocket = null;
-        final boolean sendCfOffline = app != null && isCloudflareEnabled(app);
-        final String offlineBase = sendCfOffline ? getCloudflareUrl(app) : "";
-        final String offlineTok = sendCfOffline ? getOrCreateToken(app) : "";
+        final String offlineBase = !TextUtils.isEmpty(activeCfBaseUrl)
+                ? activeCfBaseUrl
+                : (app != null && isCloudflareEnabled(app) ? getCloudflareUrl(app) : "");
+        final String offlineTok = !TextUtils.isEmpty(activeCfToken)
+                ? activeCfToken
+                : (app != null && isCloudflareEnabled(app) ? getOrCreateToken(app) : "");
+        activeCfBaseUrl = "";
+        activeCfToken = "";
+        final boolean sendCfOffline = !TextUtils.isEmpty(offlineBase) && !TextUtils.isEmpty(offlineTok);
         if (pollConn != null || ss != null || sendCfOffline) {
             new Thread(() -> {
                 if (pollConn != null) {
@@ -403,10 +413,12 @@ public final class AuraRemoteControl {
                 if (ss != null) {
                     try { ss.close(); } catch (Throwable ignore) {}
                 }
-                if (sendCfOffline && !TextUtils.isEmpty(offlineBase) && !TextUtils.isEmpty(offlineTok)) {
-                    // Only mark offline if we are still stopped (or token rotated), so restartIfRunning() never deletes the new heartbeat.
-                    boolean tokenChanged = app != null && !offlineTok.equals(getOrCreateToken(app));
-                    if (!running && (POLLER_GEN.get() == stopPollGen || tokenChanged) || tokenChanged) {
+                if (sendCfOffline) {
+                    boolean credsOrToggleChanged = app == null
+                            || !isCloudflareEnabled(app)
+                            || !offlineTok.equals(getOrCreateToken(app))
+                            || !offlineBase.equals(getCloudflareUrl(app));
+                    if (!running && POLLER_GEN.get() == stopPollGen || credsOrToggleChanged) {
                         postCloudflareOffline(offlineBase, offlineTok);
                     }
                 }
@@ -472,6 +484,9 @@ public final class AuraRemoteControl {
                 return;
             }
             serverSocket = ss;
+            if (!running || myGen != LOCAL_GEN.get()) {
+                return;
+            }
             addLog("Local", "MCP Server listening on :" + LOCAL_PORT);
             while (running && myGen == LOCAL_GEN.get() && !ss.isClosed()) {
                 try {
@@ -499,7 +514,7 @@ public final class AuraRemoteControl {
 
     private static String readChunkedBody(BufferedInputStream bis, int maxBytes) throws Exception {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        while (bos.size() < maxBytes) {
+        while (true) {
             ByteArrayOutputStream lineBuf = new ByteArrayOutputStream(32);
             int c = -1;
             while (lineBuf.size() < 256 && (c = bis.read()) != -1) {
@@ -511,8 +526,14 @@ public final class AuraRemoteControl {
             int semi = sizeHex.indexOf(';');
             if (semi >= 0) sizeHex = sizeHex.substring(0, semi).trim();
             if (sizeHex.isEmpty()) continue;
-            int chunkSize = Integer.parseInt(sizeHex, 16);
-            if (chunkSize <= 0) {
+            if (sizeHex.startsWith("-") || sizeHex.startsWith("+")) {
+                throw new IllegalArgumentException("Invalid HTTP chunk size");
+            }
+            long chunkLen = Long.parseLong(sizeHex, 16);
+            if (chunkLen < 0L) {
+                throw new IllegalArgumentException("Negative HTTP chunk size");
+            }
+            if (chunkLen == 0L) {
                 // Consume optional trailing headers and final empty CRLF line
                 for (int t = 0; t < 32; t++) {
                     ByteArrayOutputStream tr = new ByteArrayOutputStream(64);
@@ -525,9 +546,10 @@ public final class AuraRemoteControl {
                 }
                 break;
             }
-            if (bos.size() + chunkSize > maxBytes) {
+            if ((long) bos.size() + chunkLen > maxBytes) {
                 throw new PayloadTooLargeException();
             }
+            int chunkSize = (int) chunkLen;
             byte[] tmp = new byte[Math.min(chunkSize, 8192)];
             int read = 0;
             while (read < chunkSize) {
@@ -563,9 +585,10 @@ public final class AuraRemoteControl {
                 || out.startsWith("Shell error:")
                 || out.startsWith("Fetch failed:")
                 || out.startsWith("Transcription failed:")
-                || out.startsWith("Push failed:")
-                || out.startsWith("Sandbox failed:")
-                || out.startsWith("Saved backup failed:");
+                || out.startsWith("Push failed")
+                || out.startsWith("Sandbox failed")
+                || out.startsWith("Saved backup failed:")
+                || out.startsWith("Remote bridge ");
     }
 
     private static void handleLocalHttp(Context ctx, Socket sock) {
@@ -1027,6 +1050,9 @@ public final class AuraRemoteControl {
                 try {
                     conn = (HttpURLConnection) new URL(pollUrl).openConnection();
                     activePollConn = conn;
+                    if (!running || myGen != POLLER_GEN.get()) {
+                        break;
+                    }
                     conn.setRequestMethod("GET");
                     conn.setConnectTimeout(8000);
                     conn.setReadTimeout(26000);
@@ -1048,7 +1074,10 @@ public final class AuraRemoteControl {
                                 final String tool = c.optString("tool", "");
                                 final String argsJsonStr = c.optString("args_json", "{}");
                                 CF_CMD_POOL.execute(() -> {
-                                    if (!running || myGen != POLLER_GEN.get()) return;
+                                    if (!running || myGen != POLLER_GEN.get()) {
+                                        postCloudflareResult(baseUrl, tok, cmdId, "ERROR: Remote relay restarted before tool ran.");
+                                        return;
+                                    }
                                     String result;
                                     try {
                                         JSONObject args = new JSONObject(argsJsonStr);

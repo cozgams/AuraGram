@@ -51,7 +51,8 @@ public final class AuraUpdateChecker {
 
     private static final String CDN_MANIFEST_URL = "https://auragram-dl.pages.dev/latest.json";
     private static final String LATEST_RELEASE_API = "https://api.github.com/repos/cozgams/AuraGram/releases/latest";
-    private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
+    private static final ExecutorService EXEC = Executors.newFixedThreadPool(2);
+    private static final AtomicBoolean CHECKING = new AtomicBoolean(false);
     private static final Pattern CI_NUM_RE = Pattern.compile("-ci-(\\d+)");
 
     private AuraUpdateChecker() {
@@ -70,7 +71,11 @@ public final class AuraUpdateChecker {
     }
 
     public static void checkForUpdates(Activity activity) {
-        if (activity == null) return;
+        if (activity == null || activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) return;
+        if (!CHECKING.compareAndSet(false, true)) {
+            Toast.makeText(activity, "Already checking for updates...", Toast.LENGTH_SHORT).show();
+            return;
+        }
         Toast.makeText(activity, "Checking GitHub Releases for updates...", Toast.LENGTH_SHORT).show();
         EXEC.execute(() -> {
             try {
@@ -157,6 +162,8 @@ public final class AuraUpdateChecker {
             } catch (Throwable e) {
                 FileLog.e(e);
                 showToast(activity, "Update check failed: " + e.getMessage());
+            } finally {
+                CHECKING.set(false);
             }
         });
     }
@@ -192,7 +199,11 @@ public final class AuraUpdateChecker {
     }
 
     public static void downloadAndInstallApk(Activity activity, String apkUrl, String tag, long expectedSize) {
-        if (activity == null || TextUtils.isEmpty(apkUrl)) return;
+        if (activity == null || activity.isFinishing()
+                || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())
+                || TextUtils.isEmpty(apkUrl)) {
+            return;
+        }
         final Context app = activity.getApplicationContext();
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         final AtomicReference<HttpURLConnection> activeConn = new AtomicReference<>();

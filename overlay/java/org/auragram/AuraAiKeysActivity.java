@@ -111,7 +111,9 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 } else {
                     title = k.displayName() + " (" + k.maskedKey() + ")";
                 }
-                String status = (k.enabled ? "" : "[OFF] ") + k.lastStatus;
+                String rawStat = k.lastStatus != null ? k.lastStatus : "";
+                String status = (k.enabled ? "" : "[OFF] ") + rawStat;
+                if (status.length() > 20) status = status.substring(0, 19) + "\u2026";
                 items.add(UItem.asButton(ID_KEY_BASE + i, icon, title, status));
             }
             items.add(UItem.asShadow("Tap any key to test live latency, switch model, edit Base URL / tier, toggle ON/OFF, or remove."));
@@ -145,14 +147,17 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             Toast.makeText(ctx, "Testing " + cachedKeys.size() + " key(s)...", Toast.LENGTH_SHORT).show();
             AuraAiKeyRouter.testAllKeysAsync(ctx,
                     () -> {
-                        if (getParentActivity() != null && listView != null && listView.adapter != null) {
+                        Activity act = getParentActivity();
+                        if (act != null && !act.isFinishing() && (Build.VERSION.SDK_INT < 17 || !act.isDestroyed())
+                                && listView != null && listView.adapter != null) {
                             listView.adapter.update(true);
                         }
                     },
                     () -> {
                         testingAll = false;
-                        if (getParentActivity() != null) {
-                            Toast.makeText(getParentActivity(), "All key tests completed", Toast.LENGTH_SHORT).show();
+                        Activity act = getParentActivity();
+                        if (act != null && !act.isFinishing() && (Build.VERSION.SDK_INT < 17 || !act.isDestroyed())) {
+                            Toast.makeText(act, "All key tests completed", Toast.LENGTH_SHORT).show();
                         }
                     });
         } else if (item.id == ID_AI_GATEWAY) {
@@ -289,12 +294,17 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         String clean = url.trim().replaceFirst("^https?://", "");
         int slash = clean.indexOf('/');
         if (slash > 0) clean = clean.substring(0, slash);
-        return clean.length() > 26 ? clean.substring(0, 26) : clean;
+        if (clean.endsWith(".workers.dev")) {
+            clean = clean.substring(0, clean.length() - ".workers.dev".length());
+        }
+        return clean.length() > 18 ? clean.substring(0, 17) + "\u2026" : clean;
     }
 
     private void showAiGatewayDialog(Context ctx) {
         EditText urlEt = AuraUiHelper.createStyledInput(ctx, AuraAiKeyRouter.DEFAULT_AI_GATEWAY_URL, AuraAiKeyRouter.getAiGatewayUrl(ctx), false);
+        urlEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         EditText tokEt = AuraUiHelper.createStyledInput(ctx, "Auto per-device token active (optional override)", "", false);
+        tokEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Dedicated AI Gateway");
         b.setMessage("Runs AI chat & Flux image generation independently of Telegram Remote MCP so 20\u201330+ devices stay isolated.");
@@ -306,14 +316,20 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             if (listView != null && listView.adapter != null) listView.adapter.update(true);
         });
         b.setPositiveButton("Save", (d, w) -> {
-            AuraAiKeyRouter.setAiGatewayUrl(ctx, urlEt.getText().toString());
+            String rawUrl = urlEt.getText() != null ? urlEt.getText().toString().trim() : "";
+            if (!rawUrl.isEmpty() && !rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
+                Toast.makeText(ctx, "AI Gateway URL must start with http:// or https://", Toast.LENGTH_LONG).show();
+                return;
+            }
+            AuraAiKeyRouter.setAiGatewayUrl(ctx, rawUrl);
             String customTok = tokEt.getText() != null ? tokEt.getText().toString().trim() : "";
+            if (!customTok.isEmpty() && customTok.length() < 12) {
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                Toast.makeText(ctx, "Saved URL (custom token needs 12+ chars; kept existing)", Toast.LENGTH_LONG).show();
+                return;
+            }
             if (!customTok.isEmpty()) {
-                if (customTok.length() < 12) {
-                    Toast.makeText(ctx, "Custom AI token must be at least 12 chars (keeping auto token)", Toast.LENGTH_LONG).show();
-                } else {
-                    AuraAiKeyRouter.setAiGatewayToken(ctx, customTok);
-                }
+                AuraAiKeyRouter.setAiGatewayToken(ctx, customTok);
             }
             if (listView != null && listView.adapter != null) listView.adapter.update(true);
             Toast.makeText(ctx, "Saved AI Gateway", Toast.LENGTH_SHORT).show();
@@ -335,8 +351,9 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         o.add(R.drawable.aura_ic_sync, "Test Key Now", () -> {
             Toast.makeText(ctx, "Testing " + entry.displayName() + "...", Toast.LENGTH_SHORT).show();
             AuraAiKeyRouter.testKeyAsync(ctx, entry, (ok, ms, msg) -> {
-                if (getParentActivity() == null) return;
-                Toast.makeText(getParentActivity(), entry.displayName() + ": " + msg, Toast.LENGTH_LONG).show();
+                Activity act = getParentActivity();
+                if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
+                Toast.makeText(act, entry.displayName() + ": " + msg, Toast.LENGTH_LONG).show();
                 if (listView != null && listView.adapter != null) listView.adapter.update(true);
             });
         });
@@ -384,6 +401,8 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
     private void showEditKeyDialog(Context ctx, AuraAiKeyRouter.KeyEntry entry, boolean isNew) {
         final boolean isCustom = "custom".equals(entry.providerId);
         final boolean isOpenCode = "opencode".equals(entry.providerId);
+        final boolean isPollinations = "pollinations".equals(entry.providerId);
+        final boolean isCloudflare = "cloudflare".equals(entry.providerId);
 
         LinearLayout form = new LinearLayout(ctx);
         form.setOrientation(LinearLayout.VERTICAL);
@@ -398,7 +417,10 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             urlEt = addLabeledField(ctx, form, "Base URL", "https://your-proxy.com/v1", entry.baseUrl, false);
             keyEt = addLabeledField(ctx, form, "API Key (optional for localhost / Ollama)", "sk-... (or leave empty for local)", entry.apiKey, true);
         } else {
-            String keyHint = isOpenCode ? "No API key needed (OpenCode Free)" : "Paste API key (auto-fetches live models)";
+            String keyHint = isOpenCode
+                    ? "No API key needed (OpenCode Free)"
+                    : (isPollinations ? "Optional key (or leave empty for free 0-key)"
+                    : (isCloudflare ? "Auto per-device token (or override)" : "Paste API key (auto-fetches live models)"));
             String initKey = (isOpenCode && "public".equals(entry.apiKey)) ? "" : entry.apiKey;
             keyEt = addLabeledField(ctx, form, "API Key", keyHint, initKey, true);
             urlEt = AuraUiHelper.createStyledInput(ctx, "https://api.example.com/v1", entry.baseUrl != null ? entry.baseUrl : "", false);
@@ -473,9 +495,13 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
 
         java.util.function.Consumer<Boolean> runLiveFetch = openPickerAfter -> {
             String rawKey = keyEt.getText().toString().trim();
-            String curKey = (isOpenCode && TextUtils.isEmpty(rawKey)) ? "public" : rawKey;
+            String curKey = (isOpenCode && TextUtils.isEmpty(rawKey)) ? "public"
+                    : (isCloudflare && TextUtils.isEmpty(rawKey) ? AuraAiKeyRouter.getOrCreateAiGatewayToken(ctx) : rawKey);
             String curUrl = urlEt.getText().toString().trim();
-            if (TextUtils.isEmpty(curUrl) && !entry.isGemini && !"opencode".equals(entry.providerId)) {
+            if (isCloudflare && TextUtils.isEmpty(curUrl)) {
+                curUrl = AuraAiKeyRouter.getAiGatewayUrl(ctx) + "/v1/chat/completions";
+            }
+            if (TextUtils.isEmpty(curUrl) && !entry.isGemini && !isOpenCode) {
                 if (openPickerAfter) {
                     Toast.makeText(ctx, "Enter a valid Base URL first", Toast.LENGTH_SHORT).show();
                 }
@@ -541,12 +567,18 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             String k = keyEt.getText() != null ? keyEt.getText().toString().trim() : "";
             String u = urlEt.getText() != null ? urlEt.getText().toString().trim() : "";
             String sig = u + "|" + k;
+            if (!sig.equals(lastAutoSig[0])) {
+                fetchedModels.clear();
+            } else {
+                return;
+            }
             String hostPart = u.replaceFirst("^https?://", "");
             boolean hasGoodUrl = (u.startsWith("http://") || u.startsWith("https://"))
                     && hostPart.length() >= 3
                     && (hostPart.contains(".") || hostPart.contains("localhost") || hostPart.contains(":"));
-            boolean ready = (k.length() >= 12) || (isCustom && hasGoodUrl && (AuraAiKeyRouter.isKeylessAllowed(entry.providerId, u) || k.length() >= 1));
-            if (!ready || sig.equals(lastAutoSig[0])) return;
+            boolean ready = (k.length() >= 12)
+                    || (hasGoodUrl && (isPollinations || (isCustom && (AuraAiKeyRouter.isKeylessAllowed(entry.providerId, u) || k.length() >= 1))));
+            if (!ready) return;
             if (triggerFetchRef[0] != null) debounceHandler.removeCallbacks(triggerFetchRef[0]);
             triggerFetchRef[0] = () -> {
                 lastAutoSig[0] = sig;
@@ -577,16 +609,24 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             if (triggerFetchRef[0] != null) debounceHandler.removeCallbacks(triggerFetchRef[0]);
             String nextLabel = labelEt.getText().toString().trim();
             String rawKey = keyEt.getText().toString().trim();
-            String nextApiKey = (isOpenCode && TextUtils.isEmpty(rawKey)) ? "public" : rawKey;
+            String nextApiKey = (isOpenCode && TextUtils.isEmpty(rawKey)) ? "public"
+                    : (isCloudflare && TextUtils.isEmpty(rawKey) ? AuraAiKeyRouter.getOrCreateAiGatewayToken(ctx) : rawKey);
             String nextModel = modelEt.getText().toString().trim();
             String nextBaseUrl = urlEt.getText().toString().trim();
+            if (isCloudflare && TextUtils.isEmpty(nextBaseUrl)) {
+                nextBaseUrl = AuraAiKeyRouter.getAiGatewayUrl(ctx) + "/v1/chat/completions";
+            }
             int nextTier = selectedTier[0];
-            if (TextUtils.isEmpty(nextBaseUrl) && !entry.isGemini && !"opencode".equals(entry.providerId)) {
+            if (TextUtils.isEmpty(nextBaseUrl) && !entry.isGemini && !isOpenCode) {
                 Toast.makeText(ctx, "Base URL is required", Toast.LENGTH_SHORT).show();
                 return;
             }
+            if (!TextUtils.isEmpty(nextBaseUrl) && !nextBaseUrl.startsWith("http://") && !nextBaseUrl.startsWith("https://")) {
+                Toast.makeText(ctx, "Base URL must start with http:// or https://", Toast.LENGTH_LONG).show();
+                return;
+            }
             if (TextUtils.isEmpty(nextApiKey) && !AuraAiKeyRouter.isKeylessAllowed(entry.providerId, nextBaseUrl)) {
-                Toast.makeText(ctx, "API Key is required (unless using localhost / OpenCode)", Toast.LENGTH_SHORT).show();
+                Toast.makeText(ctx, "API Key is required (unless using localhost / OpenCode / Pollinations)", Toast.LENGTH_SHORT).show();
                 return;
             }
             if (TextUtils.isEmpty(nextModel)) {
@@ -635,14 +675,16 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         AuraAiKeyRouter.upsertKey(ctx, entry);
         if (listView != null && listView.adapter != null) listView.adapter.update(true);
         AuraAiKeyRouter.testKeyAsync(ctx, entry, (ok, ms, msg) -> {
-            if (getParentActivity() == null) return;
-            Toast.makeText(getParentActivity(), entry.displayName() + " (" + entry.model + "): " + msg, Toast.LENGTH_LONG).show();
+            Activity act = getParentActivity();
+            if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
+            Toast.makeText(act, entry.displayName() + " (" + entry.model + "): " + msg, Toast.LENGTH_LONG).show();
             if (listView != null && listView.adapter != null) listView.adapter.update(true);
         });
     }
 
     private void showSearchableModelPicker(Context ctx, String title, List<String> allModels, java.util.function.Consumer<String> onPick) {
-        if (getParentActivity() == null) return;
+        Activity act = getParentActivity();
+        if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
         LinearLayout wrap = new LinearLayout(ctx);
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(8), AndroidUtilities.dp(18), AndroidUtilities.dp(8));

@@ -18,6 +18,8 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -47,6 +49,37 @@ public final class AuraMcpClient {
     private static final String KEY_PENDING_OAUTH = "pending_oauth_v1";
     public static final String OAUTH_REDIRECT_URI = "auragram://mcp-oauth";
     private static final String REGISTRY_BASE = "https://registry.modelcontextprotocol.io/v0.1/servers";
+    private static final Object OAUTH_REFRESH_LOCK = new Object();
+    private static final long PENDING_OAUTH_TTL_MS = 15L * 60_000L;
+
+    private static boolean isSafeOAuthUrl(String rawUrl) {
+        if (TextUtils.isEmpty(rawUrl)) return false;
+        try {
+            URL u = new URL(rawUrl.trim());
+            String sch = u.getProtocol() != null ? u.getProtocol().toLowerCase(java.util.Locale.US) : "";
+            if (!"https".equals(sch)) return false;
+            if (!TextUtils.isEmpty(u.getUserInfo())) return false;
+            String host = u.getHost();
+            if (TextUtils.isEmpty(host)) return false;
+            String lh = host.toLowerCase(java.util.Locale.US);
+            if ("localhost".equals(lh) || lh.endsWith(".localhost") || lh.endsWith(".local")) return false;
+            InetAddress[] addrs = InetAddress.getAllByName(host);
+            if (addrs == null || addrs.length == 0) return false;
+            for (InetAddress a : addrs) {
+                if (a.isAnyLocalAddress() || a.isLoopbackAddress() || a.isLinkLocalAddress()
+                        || a.isSiteLocalAddress() || a.isMulticastAddress()) {
+                    return false;
+                }
+                if (a instanceof Inet6Address) {
+                    byte[] b = a.getAddress();
+                    if (b.length >= 2 && (b[0] & 0xfe) == 0xfc) return false;
+                }
+            }
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
 
     private static final ExecutorService EXEC = Executors.newFixedThreadPool(3);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -231,6 +264,7 @@ public final class AuraMcpClient {
             JSONArray arr = new JSONArray();
             for (McpServer s : list) arr.put(s.toJson());
             p.edit().putString(KEY_LIST, arr.toString()).apply();
+            SESSION_CACHE.clear();
         } catch (Throwable ignore) {
         }
     }
@@ -585,7 +619,7 @@ public final class AuraMcpClient {
 
                 JSONObject pr = null;
                 String wwwResourceMeta = probeResourceMetadataUrl(server.url.trim());
-                if (!TextUtils.isEmpty(wwwResourceMeta)) {
+                if (!TextUtils.isEmpty(wwwResourceMeta) && isSafeOAuthUrl(wwwResourceMeta)) {
                     pr = fetchJsonQuiet(wwwResourceMeta);
                 }
                 if (pr == null && !TextUtils.isEmpty(rawPath) && !"/".equals(rawPath)) {
@@ -597,13 +631,16 @@ public final class AuraMcpClient {
                 String scopeStr = "";
                 if (pr != null) {
                     JSONArray authServers = pr.optJSONArray("authorization_servers");
-                    if (authServers != null && authServers.length() > 0) {
-                        authServerOrigin = authServers.optString(0, origin).replaceAll("/+$", "");
+                    if (authServers != null && authServers.length() > 0 && !authServers.isNull(0)) {
+                        String candOrigin = authServers.optString(0, "").trim().replaceAll("/+$", "");
+                        if (!TextUtils.isEmpty(candOrigin) && !"null".equalsIgnoreCase(candOrigin) && isSafeOAuthUrl(candOrigin)) {
+                            authServerOrigin = candOrigin;
+                        }
                     }
                     scopeStr = joinScopes(pr.optJSONArray("scopes_supported"));
                 }
 
-                JSONObject asMeta = fetchAuthorizationServerMetadata(authServerOrigin);
+                JSONObject asMeta = isSafeOAuthUrl(authServerOrigin) ? fetchAuthorizationServerMetadata(authServerOrigin) : null;
                 if (asMeta == null) {
                     if (cb != null) MAIN.post(() -> cb.onNeedsManualKey("No public OAuth metadata found; paste API key or Bearer token instead."));
                     return;
@@ -615,14 +652,14 @@ public final class AuraMcpClient {
                 String authEp = optJsonStr(asMeta, "authorization_endpoint", "");
                 String tokenEp = optJsonStr(asMeta, "token_endpoint", "");
                 String regEp = optJsonStr(asMeta, "registration_endpoint", "");
-                if (TextUtils.isEmpty(authEp) || TextUtils.isEmpty(tokenEp)) {
-                    if (cb != null) MAIN.post(() -> cb.onNeedsManualKey("OAuth endpoints unavailable; use API key or Bearer token."));
+                if (!isSafeOAuthUrl(authEp) || !isSafeOAuthUrl(tokenEp)) {
+                    if (cb != null) MAIN.post(() -> cb.onNeedsManualKey("OAuth endpoints unavailable or insecure; use API key or Bearer token."));
                     return;
                 }
 
                 String clientId = "";
                 String clientSecret = "";
-                if (!TextUtils.isEmpty(regEp)) {
+                if (!TextUtils.isEmpty(regEp) && isSafeOAuthUrl(regEp)) {
                     JSONObject regReq = new JSONObject();
                     regReq.put("client_name", "AuraGram Android");
                     regReq.put("redirect_uris", new JSONArray().put(OAUTH_REDIRECT_URI));
@@ -654,6 +691,7 @@ public final class AuraMcpClient {
                 pending.put("clientSecret", clientSecret);
                 pending.put("tokenEndpoint", tokenEp);
                 pending.put("codeVerifier", codeVerifier);
+                pending.put("createdMs", System.currentTimeMillis());
                 pending.put("server", server.toJson());
                 SharedPreferences p = prefs(app);
                 if (p != null) p.edit().putString(KEY_PENDING_OAUTH, pending.toString()).apply();
@@ -691,10 +729,12 @@ public final class AuraMcpClient {
         final Context app = ctx.getApplicationContext();
         EXEC.execute(() -> {
             HttpURLConnection conn = null;
+            SharedPreferences p = prefs(app);
             try {
                 if (uri == null) throw new Exception("Missing redirect URI");
                 String error = uri.getQueryParameter("error");
                 if (!TextUtils.isEmpty(error)) {
+                    if (p != null) p.edit().remove(KEY_PENDING_OAUTH).apply();
                     throw new Exception("OAuth denied: " + error);
                 }
                 String code = uri.getQueryParameter("code");
@@ -703,15 +743,23 @@ public final class AuraMcpClient {
                     throw new Exception("Missing authorization code");
                 }
 
-                SharedPreferences p = prefs(app);
                 String rawPending = p != null ? p.getString(KEY_PENDING_OAUTH, "") : "";
                 if (TextUtils.isEmpty(rawPending)) throw new Exception("No pending OAuth session");
                 JSONObject pending = new JSONObject(rawPending);
+                long createdMs = pending.optLong("createdMs", 0L);
+                if (createdMs > 0L && (System.currentTimeMillis() - createdMs) > PENDING_OAUTH_TTL_MS) {
+                    if (p != null) p.edit().remove(KEY_PENDING_OAUTH).apply();
+                    throw new Exception("OAuth session expired. Please retry Connect.");
+                }
                 if (!state.equals(pending.optString("state", ""))) {
                     throw new Exception("OAuth state mismatch");
                 }
 
                 String tokenEp = pending.getString("tokenEndpoint");
+                if (!isSafeOAuthUrl(tokenEp)) {
+                    if (p != null) p.edit().remove(KEY_PENDING_OAUTH).apply();
+                    throw new Exception("Insecure OAuth token endpoint");
+                }
                 String clientId = pending.getString("clientId");
                 String clientSecret = optJsonStr(pending, "clientSecret", "");
                 String verifier = pending.getString("codeVerifier");
@@ -719,6 +767,7 @@ public final class AuraMcpClient {
                 if (!TextUtils.isEmpty(clientSecret)) {
                     server.clientSecret = clientSecret;
                 }
+                if (p != null) p.edit().remove(KEY_PENDING_OAUTH).apply();
 
                 StringBuilder form = new StringBuilder();
                 form.append("grant_type=authorization_code");
@@ -802,7 +851,8 @@ public final class AuraMcpClient {
                             java.util.regex.Pattern.CASE_INSENSITIVE
                     ).matcher(wwwAuth);
                     if (m.find()) {
-                        return m.group(1).trim();
+                        String rawMeta = m.group(1).trim();
+                        return new URL(new URL(serverUrl), rawMeta).toString();
                     }
                 }
             }
@@ -902,50 +952,64 @@ public final class AuraMcpClient {
     }
 
     public static boolean tryRefreshOAuthTokenSync(Context ctx, McpServer server) {
-        if (ctx == null || server == null || !"oauth".equalsIgnoreCase(server.authType)
-                || TextUtils.isEmpty(server.refreshToken) || TextUtils.isEmpty(server.tokenEndpoint)) {
-            return false;
-        }
-        HttpURLConnection conn = null;
-        try {
-            StringBuilder form = new StringBuilder();
-            form.append("grant_type=refresh_token");
-            form.append("&refresh_token=").append(URLEncoder.encode(server.refreshToken, "UTF-8"));
-            if (!TextUtils.isEmpty(server.clientId)) {
-                form.append("&client_id=").append(URLEncoder.encode(server.clientId, "UTF-8"));
+        if (ctx == null || server == null) return false;
+        final Context app = ctx.getApplicationContext();
+        synchronized (OAUTH_REFRESH_LOCK) {
+            McpServer stored = !TextUtils.isEmpty(server.url) ? findByUrl(app, server.url) : null;
+            if (stored != null && !TextUtils.isEmpty(stored.authToken)
+                    && !TextUtils.equals(stored.authToken, server.authToken)) {
+                server.authToken = stored.authToken;
+                server.refreshToken = stored.refreshToken;
+                return true;
             }
-            if (!TextUtils.isEmpty(server.clientSecret)) {
-                form.append("&client_secret=").append(URLEncoder.encode(server.clientSecret, "UTF-8"));
+            if (stored != null && !TextUtils.isEmpty(stored.refreshToken)) {
+                server.refreshToken = stored.refreshToken;
             }
-            if (!TextUtils.isEmpty(server.url)) {
-                form.append("&resource=").append(URLEncoder.encode(server.url.trim(), "UTF-8"));
+            if (!"oauth".equalsIgnoreCase(server.authType)
+                    || TextUtils.isEmpty(server.refreshToken) || !isSafeOAuthUrl(server.tokenEndpoint)) {
+                return false;
             }
-            conn = (HttpURLConnection) new URL(server.tokenEndpoint).openConnection();
-            conn.setRequestMethod("POST");
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(12000);
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-            conn.setRequestProperty("Accept", "application/json");
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(form.toString().getBytes(StandardCharsets.UTF_8));
+            HttpURLConnection conn = null;
+            try {
+                StringBuilder form = new StringBuilder();
+                form.append("grant_type=refresh_token");
+                form.append("&refresh_token=").append(URLEncoder.encode(server.refreshToken, "UTF-8"));
+                if (!TextUtils.isEmpty(server.clientId)) {
+                    form.append("&client_id=").append(URLEncoder.encode(server.clientId, "UTF-8"));
+                }
+                if (!TextUtils.isEmpty(server.clientSecret)) {
+                    form.append("&client_secret=").append(URLEncoder.encode(server.clientSecret, "UTF-8"));
+                }
+                if (!TextUtils.isEmpty(server.url)) {
+                    form.append("&resource=").append(URLEncoder.encode(server.url.trim(), "UTF-8"));
+                }
+                conn = (HttpURLConnection) new URL(server.tokenEndpoint).openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(12000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+                conn.setRequestProperty("Accept", "application/json");
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(form.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                int httpCode = conn.getResponseCode();
+                if (httpCode < 200 || httpCode >= 300) return false;
+                JSONObject tok = new JSONObject(readBody(conn.getInputStream()));
+                String nextAccess = tok.optString("access_token", "");
+                if (TextUtils.isEmpty(nextAccess)) return false;
+                server.authToken = nextAccess;
+                String nextRefresh = tok.optString("refresh_token", "");
+                if (!TextUtils.isEmpty(nextRefresh)) {
+                    server.refreshToken = nextRefresh;
+                }
+                upsertServer(app, server);
+                return true;
+            } catch (Throwable ignore) {
+                return false;
+            } finally {
+                if (conn != null) conn.disconnect();
             }
-            int httpCode = conn.getResponseCode();
-            if (httpCode < 200 || httpCode >= 300) return false;
-            JSONObject tok = new JSONObject(readBody(conn.getInputStream()));
-            String nextAccess = tok.optString("access_token", "");
-            if (TextUtils.isEmpty(nextAccess)) return false;
-            server.authToken = nextAccess;
-            String nextRefresh = tok.optString("refresh_token", "");
-            if (!TextUtils.isEmpty(nextRefresh)) {
-                server.refreshToken = nextRefresh;
-            }
-            upsertServer(ctx.getApplicationContext(), server);
-            return true;
-        } catch (Throwable ignore) {
-            return false;
-        } finally {
-            if (conn != null) conn.disconnect();
         }
     }
 
@@ -1019,12 +1083,16 @@ public final class AuraMcpClient {
             String rawLine;
             while ((rawLine = br.readLine()) != null) {
                 if (rawLine.startsWith("data:")) {
-                    if (sseData.length() > 0) sseData.append("\n");
-                    sseData.append(rawLine.substring(5).trim());
+                    if (sseData.length() < 262_144) {
+                        if (sseData.length() > 0) sseData.append("\n");
+                        sseData.append(rawLine.substring(5).trim());
+                    }
                     String maybe = sseData.toString().trim();
-                    JSONObject obj = parseRpcPayload(maybe);
-                    if (obj != null && obj.optInt("id", -1) == expectedId && (obj.has("result") || obj.has("error"))) {
-                        return obj;
+                    if (maybe.endsWith("}")) {
+                        JSONObject obj = parseRpcPayload(maybe);
+                        if (obj != null && obj.optInt("id", -1) == expectedId && (obj.has("result") || obj.has("error"))) {
+                            return obj;
+                        }
                     }
                 } else if (rawLine.trim().isEmpty() && sseData.length() > 0) {
                     JSONObject obj = parseRpcPayload(sseData.toString().trim());
@@ -1121,24 +1189,29 @@ public final class AuraMcpClient {
             }
             boolean sameOrigin = isSameOrigin(initialUrl, nextUrl);
             HttpURLConnection conn = openPostUrl(server, targetUrl, sameOrigin);
-            if (!TextUtils.isEmpty(sessionId) && sameOrigin) {
-                conn.setRequestProperty("Mcp-Session-Id", sessionId);
-            }
-            conn.setInstanceFollowRedirects(false);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(jsonPayload.getBytes(StandardCharsets.UTF_8));
-            }
-            int code = conn.getResponseCode();
-            if (attempt < 2 && (code == 301 || code == 302 || code == 307 || code == 308)) {
-                String loc = conn.getHeaderField("Location");
-                conn.disconnect();
-                if (!TextUtils.isEmpty(loc)) {
-                    targetUrl = new URL(nextUrl, loc).toString();
-                    continue;
+            try {
+                if (!TextUtils.isEmpty(sessionId) && sameOrigin) {
+                    conn.setRequestProperty("Mcp-Session-Id", sessionId);
                 }
-                throw new Exception("Redirect without Location header");
+                conn.setInstanceFollowRedirects(false);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(jsonPayload.getBytes(StandardCharsets.UTF_8));
+                }
+                int code = conn.getResponseCode();
+                if (attempt < 2 && (code == 301 || code == 302 || code == 307 || code == 308)) {
+                    String loc = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    if (!TextUtils.isEmpty(loc)) {
+                        targetUrl = new URL(nextUrl, loc).toString();
+                        continue;
+                    }
+                    throw new Exception("Redirect without Location header");
+                }
+                return conn;
+            } catch (Throwable e) {
+                conn.disconnect();
+                throw e;
             }
-            return conn;
         }
         throw new Exception("Too many HTTP redirects");
     }
@@ -1151,7 +1224,7 @@ public final class AuraMcpClient {
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
         conn.setRequestProperty("Accept", "application/json, text/event-stream");
-        conn.setRequestProperty("User-Agent", "AuraGram/30.0");
+        conn.setRequestProperty("User-Agent", "AuraGram/35.0");
         if (sendAuth && !TextUtils.isEmpty(server.authToken)) {
             String tok = server.authToken.trim();
             if ("header".equalsIgnoreCase(server.authType) && !TextUtils.isEmpty(server.customHeaderName)) {

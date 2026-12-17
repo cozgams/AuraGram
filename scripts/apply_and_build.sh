@@ -15,6 +15,8 @@ echo "==> 2. Checking out pinned official Telegram 13.4.6 source code..."
 if [ ! -d "$SRC_DIR/.git" ]; then
   mkdir -p "$SRC_DIR"
   (cd "$SRC_DIR" && git init && git remote add origin https://github.com/TelegramMessenger/Telegram-Android.git && git fetch --depth 1 origin 4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7 && git checkout FETCH_HEAD && git submodule update --init --depth 1 TMessagesProj_Modules/jlatexmath TMessagesProj_Modules/media)
+else
+  (cd "$SRC_DIR" && git reset --hard FETCH_HEAD && git clean -fd)
 fi
 
 echo "==> 3. Extracting official native libraries (arm64-v8a & armeabi-v7a)..."
@@ -1171,8 +1173,25 @@ new_bws_menu = """                webViewContainer.reload();
                 }
             })
             .add(R.drawable.msg_clear, "Clear Mini App Cache", () -> {
-                long freed = org.auragram.AuraWebAppHelper.clearWebViewCacheAndCookies(getContext(), true);
-                android.widget.Toast.makeText(getContext(), "Cleared Mini App cache (" + org.auragram.AuraCacheManager.formatBytes(freed) + ")", android.widget.Toast.LENGTH_SHORT).show();
+                final android.content.Context wvCtx = getContext().getApplicationContext();
+                try {
+                    android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+                    if (cm != null) {
+                        cm.removeAllCookies(null);
+                        cm.flush();
+                    }
+                    android.webkit.WebStorage ws = android.webkit.WebStorage.getInstance();
+                    if (ws != null) {
+                        ws.deleteAllData();
+                    }
+                } catch (Throwable ignore) {
+                }
+                new Thread(() -> {
+                    long freed = org.auragram.AuraCacheManager.cleanWebViewCacheDirs(wvCtx);
+                    org.telegram.messenger.AndroidUtilities.runOnUIThread(() ->
+                        android.widget.Toast.makeText(wvCtx, "Cleared Mini App cache (" + org.auragram.AuraCacheManager.formatBytes(freed) + ")", android.widget.Toast.LENGTH_SHORT).show()
+                    );
+                }, "AuraClearWv").start();
             })
             .add(R.drawable.aura_ic_ai, "Send to Aura AI", () -> {
                 android.webkit.WebView auraWv = webViewContainer != null ? webViewContainer.getWebView() : null;
@@ -1252,7 +1271,7 @@ old_ca_proc = """        switch (option) {
             case OPTION_RETRY: {"""
 new_ca_proc = """        switch (option) {
             case OPTION_TRANSLATE: {
-                org.auragram.AuraChatTools.translateMessage(ChatActivity.this, currentAccount, selectedObject, selectedObjectGroup, null, TranslateAlert2.getToLanguage(), currentChat != null && currentChat.noforwards, null, () -> dimBehindView(false));
+                org.auragram.AuraChatTools.translateMessage(ChatActivity.this, currentAccount, selectedObject, selectedObjectGroup, null, TranslateAlert2.getToLanguage(), currentChat != null && currentChat.noforwards, null, null);
                 break;
             }
             case 909: {
@@ -1539,7 +1558,7 @@ assert old_ms in s, "MessagesStorage fresh DB resetStaleDialogOffsets hook not f
 with open(ms_p, "w", encoding="utf-8") as f:
     f.write(s.replace(old_ms, new_ms, 1))
 
-print("Applied AuraGram v25.1 (Nagram Login Power Menu + Telegraph 100+ Vault + Auto Monitor + Unified Aura Store) cleanly!")
+print("Applied AuraGram v35 (Hardened AI Gateway, 87-Tool Remote MCP, Saved Messages Backup & 100+ Vault) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

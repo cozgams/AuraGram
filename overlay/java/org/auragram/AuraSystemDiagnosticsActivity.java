@@ -205,17 +205,21 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                         final long fFreed = freed;
                         long managed = AuraCacheManager.getTotalManagedCacheBytes(app);
                         long ws = AuraAiWorkspace.computeWorkspaceSize(app);
+                        trimming = false;
                         AndroidUtilities.runOnUIThread(() -> {
                             managedCacheBytes = managed;
                             workspaceBytes = ws;
                             Context act = getParentActivity();
-                            if (act != null) {
+                            if (act != null && !isFinished) {
                                 Toast.makeText(act, "Freed " + AuraCacheManager.formatBytes(fFreed) + " & compacted memory", Toast.LENGTH_LONG).show();
                             }
-                            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                            if (!isFinished && listView != null && listView.adapter != null) listView.adapter.update(true);
                         });
-                    } finally {
+                    } catch (Throwable ignore) {
                         trimming = false;
+                        AndroidUtilities.runOnUIThread(() -> {
+                            if (!isFinished && listView != null && listView.adapter != null) listView.adapter.update(true);
+                        });
                     }
                 });
                 break;
@@ -281,24 +285,34 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 });
                 translateStatus = probeHttpGet("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=hi", false);
 
+                boolean allFinished = false;
                 try {
-                    latch.await(12, TimeUnit.SECONDS);
+                    allFinished = latch.await(16, TimeUnit.SECONDS);
                 } catch (InterruptedException ignore) {
+                }
+                if (!allFinished) {
+                    if ("Checking...".equals(aiGatewayStatus)) aiGatewayStatus = "Timeout";
+                    if ("Checking...".equals(cfStatus)) cfStatus = "Timeout";
+                    if ("Checking...".equals(registryStatus)) registryStatus = "Timeout";
                 }
 
                 long managed = AuraCacheManager.getTotalManagedCacheBytes(app);
                 long ws = AuraAiWorkspace.computeWorkspaceSize(app);
+                probing = false;
                 AndroidUtilities.runOnUIThread(() -> {
                     managedCacheBytes = managed;
                     workspaceBytes = ws;
                     Context act = getParentActivity();
-                    if (act != null && listView != null && listView.adapter != null) {
+                    if (act != null && !isFinished && listView != null && listView.adapter != null) {
                         listView.adapter.update(true);
                         Toast.makeText(act, "Live endpoint check complete", Toast.LENGTH_SHORT).show();
                     }
                 });
-            } finally {
+            } catch (Throwable ignore) {
                 probing = false;
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (!isFinished && listView != null && listView.adapter != null) listView.adapter.update(true);
+                });
             }
         });
     }
@@ -317,7 +331,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
                     String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
+                    while ((line = br.readLine()) != null && sb.length() < 65_536) sb.append(line);
                 }
                 JSONObject o = new JSONObject(sb.toString());
                 String ver = o.optString("version", "");

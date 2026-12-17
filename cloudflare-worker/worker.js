@@ -1,5 +1,5 @@
 /**
- * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v34.0.0)
+ * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v35.0.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + Workers AI 10,000 free neurons/day).
  *
  * Endpoints:
@@ -155,7 +155,12 @@ function isToolErrorText(out) {
     || out.startsWith("Plugin error:")
     || out.startsWith("Custom plugin not found:")
     || out.startsWith("Shell error:")
-    || out.startsWith("Fetch failed:");
+    || out.startsWith("Fetch failed:")
+    || out.startsWith("Transcription failed:")
+    || out.startsWith("Push failed")
+    || out.startsWith("Sandbox failed")
+    || out.startsWith("Saved backup failed:")
+    || out.startsWith("Remote bridge ");
 }
 
 async function getTokenHash(request) {
@@ -189,8 +194,31 @@ async function ensureSchemaOnce(db) {
   schemaInitialized = true;
 }
 
-function sleep(ms) {
-  return new Promise(r => setTimeout(r, ms));
+function sleep(ms, signal) {
+  if (signal && signal.aborted) return Promise.resolve();
+  return new Promise(resolve => {
+    let settled = false;
+    let timer = null;
+    const onAbort = () => finish();
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onAbort);
+      resolve();
+    };
+    timer = setTimeout(finish, ms);
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function cleanupOldRows(db, now) {
+  await db.batch([
+    db.prepare(`DELETE FROM commands WHERE created_ms < ?`).bind(now - 300000),
+    db.prepare(`DELETE FROM commands WHERE status = 'done' AND updated_ms < ?`).bind(now - 300000),
+    db.prepare(`DELETE FROM heartbeats WHERE last_seen_ms < ?`).bind(now - 30 * 86400000),
+    db.prepare(`UPDATE commands SET status = 'done', result_text = 'Timed out waiting for AuraGram phone response (stale running task).', updated_ms = ? WHERE status = 'running' AND updated_ms < ?`).bind(now, now - 45000)
+  ]);
 }
 
 async function claimPendingCommands(db, tokenHash, now) {
@@ -211,6 +239,10 @@ async function claimPendingCommands(db, tokenHash, now) {
 }
 
 async function handlePhonePoll(request, env, url, tokenHash) {
+  if (!env.DB) return jsonResp({ error: "D1 database binding not available" }, 503);
+  if (request.signal && request.signal.aborted) {
+    return new Response(null, { status: 499 });
+  }
   const rawDevice = url.searchParams.get("device") || "AuraGram Android";
   const deviceId = (url.searchParams.get("deviceId") || "").trim().slice(0, 24);
   const deviceLabel = deviceId ? (rawDevice.slice(0, 48) + " [" + deviceId + "]") : rawDevice.slice(0, 64);
@@ -227,19 +259,23 @@ async function handlePhonePoll(request, env, url, tokenHash) {
 
   if (now - lastPurgeMs > 60000) {
     lastPurgeMs = now;
-    await env.DB.prepare(`DELETE FROM commands WHERE created_ms < ?`).bind(now - 300000).run();
-    await env.DB.prepare(`DELETE FROM heartbeats WHERE last_seen_ms < ?`).bind(now - 30 * 86400000).run();
-    await env.DB.prepare(`UPDATE commands SET status = 'done', result_text = 'Timed out waiting for AuraGram phone response (stale running task).', updated_ms = ? WHERE status = 'running' AND updated_ms < ?`).bind(now, now - 45000).run();
+    await cleanupOldRows(env.DB, now);
   }
 
+  if (request.signal && request.signal.aborted) {
+    return new Response(null, { status: 499 });
+  }
   let claimed = await claimPendingCommands(env.DB, tokenHash, now);
-  if (claimed.length === 0 && waitSec > 0) {
+  if (claimed.length === 0 && waitSec > 0 && !(request.signal && request.signal.aborted)) {
     const deadline = now + waitSec * 1000;
     const pollSteps = [600, 1000, 1500, 2000, 2500];
     let step = 0;
-    while (Date.now() < deadline) {
+    while (Date.now() < deadline && !(request.signal && request.signal.aborted)) {
       const waitMs = Math.min(step < pollSteps.length ? pollSteps[step++] : 3000, Math.max(150, deadline - Date.now()));
-      await sleep(waitMs);
+      await sleep(waitMs, request.signal);
+      if (request.signal && request.signal.aborted) {
+        return new Response(null, { status: 499 });
+      }
       claimed = await claimPendingCommands(env.DB, tokenHash, Date.now());
       if (claimed.length > 0) break;
     }
@@ -259,10 +295,11 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "34.0.0",
+        version: "35.0.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
+        d1Ready: Boolean(env.DB),
         freeModels: [
           "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
           "@cf/qwen/qwen2.5-coder-32b-instruct",
@@ -293,6 +330,9 @@ export default {
 
     const tokenHash = await getTokenHash(request);
     if (!tokenHash) {
+      if (path.startsWith("/v1/") || path === "/ai/chat/completions") {
+        return jsonResp({ error: { message: "Missing or invalid Bearer token (min 12 chars)", type: "authentication_error" } }, 401);
+      }
       return jsonResp({ error: "Missing or invalid Bearer token (min 12 chars)" }, 401);
     }
 
@@ -340,7 +380,11 @@ export default {
         if (!ALLOWED_AI_MODELS.has(model)) {
           return jsonResp({ error: { message: "Model not allowed: " + model } }, 400);
         }
-        const messages = Array.isArray(body.messages) ? body.messages : [];
+        if (!Array.isArray(body.messages) || body.messages.length === 0
+            || !body.messages.every(m => m && typeof m === "object" && !Array.isArray(m))) {
+          return jsonResp({ error: { message: "messages must be a non-empty array of message objects" } }, 400);
+        }
+        const messages = body.messages;
         const aiReq = {
           messages: messages.map(m => {
             const outMsg = { role: m.role || "user" };
@@ -496,12 +540,22 @@ export default {
       }
     }
 
-    await ensureSchemaOnce(env.DB);
-    const now = Date.now();
+    if (!env.DB) {
+      return jsonResp({ error: "D1 database binding (DB) not enabled on this Worker." }, 503);
+    }
+    try {
+      await ensureSchemaOnce(env.DB);
+    } catch (dbErr) {
+      return jsonResp({ error: "D1 database initialization failed: " + String(dbErr && dbErr.message || dbErr) }, 503);
+    }
 
     // ---- Phone Relay: Poll pending commands (long-poll + D1-write-optimized for 20-30+ devices) ----
     if (path === "/phone/poll" && request.method === "GET") {
-      return await handlePhonePoll(request, env, url, tokenHash);
+      try {
+        return await handlePhonePoll(request, env, url, tokenHash);
+      } catch (dbErr) {
+        return jsonResp({ error: "D1 poll error: " + String(dbErr && dbErr.message || dbErr) }, 503);
+      }
     }
 
     // ---- Phone Relay: Deliver tool execution result ----
@@ -510,30 +564,43 @@ export default {
       const id = String(body.id || "");
       const resultText = String(body.result || "");
       if (!id) return jsonResp({ error: "Missing id" }, 400);
-      await env.DB.prepare(
-        `UPDATE commands SET status = 'done', result_text = ?, updated_ms = ? WHERE id = ? AND token_hash = ?`
-      ).bind(resultText.slice(0, 60000), Date.now(), id, tokenHash).run();
-      return jsonResp({ ok: true });
+      try {
+        await env.DB.prepare(
+          `UPDATE commands SET status = 'done', result_text = ?, updated_ms = ? WHERE id = ? AND token_hash = ?`
+        ).bind(resultText.slice(0, 60000), Date.now(), id, tokenHash).run();
+        return jsonResp({ ok: true });
+      } catch (dbErr) {
+        return jsonResp({ error: "D1 result update error: " + String(dbErr && dbErr.message || dbErr) }, 503);
+      }
     }
 
     // ---- Phone Explicit Offline Notification ----
     if (path === "/phone/offline" && request.method === "POST") {
-      await env.DB.prepare(`DELETE FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).run();
-      return jsonResp({ ok: true, phoneOnline: false });
+      try {
+        await env.DB.prepare(`DELETE FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).run();
+        return jsonResp({ ok: true, phoneOnline: false });
+      } catch (dbErr) {
+        return jsonResp({ error: "D1 offline error: " + String(dbErr && dbErr.message || dbErr) }, 503);
+      }
     }
 
     // ---- Phone Status Check ----
     if (path === "/phone/status" && request.method === "GET") {
-      const hb = await env.DB.prepare(`SELECT last_seen_ms, device_info FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).first();
-      const ageMs = hb ? (Date.now() - hb.last_seen_ms) : -1;
-      return jsonResp({
-        ok: true,
-        phoneOnline: hb != null && ageMs < 135000,
-        lastSeenSecAgo: hb ? Math.round(ageMs / 1000) : null,
-        device: hb ? hb.device_info : null,
-        toolsCount: TOOLS.length,
-        workersAiReady: Boolean(env.AI)
-      });
+      try {
+        const hb = await env.DB.prepare(`SELECT last_seen_ms, device_info FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).first();
+        const ageMs = hb ? (Date.now() - hb.last_seen_ms) : -1;
+        return jsonResp({
+          ok: true,
+          phoneOnline: hb != null && ageMs < 135000,
+          lastSeenSecAgo: hb ? Math.round(ageMs / 1000) : null,
+          device: hb ? hb.device_info : null,
+          toolsCount: TOOLS.length,
+          workersAiReady: Boolean(env.AI),
+          d1Ready: true
+        });
+      } catch (dbErr) {
+        return jsonResp({ error: "D1 status error: " + String(dbErr && dbErr.message || dbErr) }, 503);
+      }
     }
 
     // ---- Standard Streamable-HTTP MCP Endpoint (Antigravity / OpenCode / Claude / Cursor) ----
@@ -554,9 +621,18 @@ export default {
         if (parsed.length === 0) {
           return jsonResp({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC batch" } }, 400);
         }
+        const batch = parsed.slice(0, 20);
+        const toolCallCount = batch.filter(it => it && typeof it === "object" && it.method === "tools/call").length;
+        if (toolCallCount > 2) {
+          return jsonResp({
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32600, message: "Batch contains too many tools/call requests (max 2 per batch)" }
+          }, 400);
+        }
         const results = [];
-        for (const item of parsed.slice(0, 20)) {
-          const out = await handleSingleMcpRpc(item, env, tokenHash);
+        for (const item of batch) {
+          const out = await handleSingleMcpRpc(item, env, tokenHash, request.signal);
           if (out !== null) results.push(out);
         }
         if (results.length === 0) {
@@ -567,7 +643,7 @@ export default {
       if (!parsed || typeof parsed !== "object") {
         return jsonResp({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC request" } }, 400);
       }
-      const singleOut = await handleSingleMcpRpc(parsed, env, tokenHash);
+      const singleOut = await handleSingleMcpRpc(parsed, env, tokenHash, request.signal);
       if (singleOut === null) {
         return new Response(null, { status: 202, headers: CORS });
       }
@@ -578,7 +654,7 @@ export default {
   }
 };
 
-async function handleSingleMcpRpc(rpc, env, tokenHash) {
+async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
   if (!rpc || typeof rpc !== "object" || Array.isArray(rpc)) {
     return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC request" } };
   }
@@ -603,7 +679,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "34.0.0" }
+        serverInfo: { name: "auragram-mcp", version: "35.0.0" }
       }
     };
   }
@@ -619,63 +695,88 @@ async function handleSingleMcpRpc(rpc, env, tokenHash) {
       return { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid params: missing tool name" } };
     }
     const toolName = params.name.trim();
-    if (params.arguments !== undefined && (typeof params.arguments !== "object" || params.arguments === null || Array.isArray(params.arguments))) {
+    const rawArgs = params.arguments;
+    if (rawArgs !== undefined && rawArgs !== null && (typeof rawArgs !== "object" || Array.isArray(rawArgs))) {
       return { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid params: arguments must be a JSON object" } };
     }
-    const argsObj = params.arguments || {};
+    const argsObj = rawArgs || {};
 
-    const hb = await env.DB.prepare(`SELECT last_seen_ms FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).first();
-    if (!hb || (Date.now() - hb.last_seen_ms) > 135000) {
+    try {
+      const hb = await env.DB.prepare(`SELECT last_seen_ms FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).first();
+      if (!hb || (Date.now() - hb.last_seen_ms) > 135000) {
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            isError: true,
+            content: [{ type: "text", text: "AuraGram phone is offline or Remote AI Control is turned OFF. Open AuraGram -> Remote AI Control and turn it ON." }]
+          }
+        };
+      }
+
+      const cmdId = crypto.randomUUID();
+      const t0 = Date.now();
+      await env.DB.prepare(
+        `INSERT INTO commands (id, token_hash, tool, args_json, status, created_ms, updated_ms) VALUES (?, ?, ?, ?, 'pending', ?, ?)`
+      ).bind(cmdId, tokenHash, toolName, JSON.stringify(argsObj), t0, t0).run();
+
+      const backoffMs = [300, 500, 800, 1200];
+      let checks = 0;
+      while (Date.now() - t0 < 28000) {
+        if (signal && signal.aborted) {
+          await env.DB.prepare(`DELETE FROM commands WHERE id = ? AND status IN ('pending', 'running')`).bind(cmdId).run();
+          return {
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32000, message: "Client disconnected before tool completed" }
+          };
+        }
+        const waitMs = checks < backoffMs.length ? backoffMs[checks] : 1500;
+        await sleep(waitMs, signal);
+        if (signal && signal.aborted) {
+          await env.DB.prepare(`DELETE FROM commands WHERE id = ? AND status IN ('pending', 'running')`).bind(cmdId).run();
+          return {
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32000, message: "Client disconnected before tool completed" }
+          };
+        }
+        checks++;
+        const row = await env.DB.prepare(`SELECT status, result_text FROM commands WHERE id = ?`).bind(cmdId).first();
+        if (!row) break;
+        if (row.status === "done") {
+          await env.DB.prepare(`DELETE FROM commands WHERE id = ?`).bind(cmdId).run();
+          const outText = row.result_text || "(empty result)";
+          const resPayload = {
+            content: [{ type: "text", text: outText }]
+          };
+          if (isToolErrorText(outText)) {
+            resPayload.isError = true;
+          }
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: resPayload
+          };
+        }
+      }
+
+      await env.DB.prepare(`DELETE FROM commands WHERE id = ?`).bind(cmdId).run();
       return {
         jsonrpc: "2.0",
         id,
         result: {
           isError: true,
-          content: [{ type: "text", text: "AuraGram phone is offline or Remote AI Control is turned OFF. Open AuraGram -> Remote AI Control and turn it ON." }]
+          content: [{ type: "text", text: "Timed out waiting for AuraGram phone response (28s)." }]
         }
       };
+    } catch (dbErr) {
+      return {
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32603, message: "D1 internal error: " + String(dbErr && dbErr.message || dbErr) }
+      };
     }
-
-    const cmdId = crypto.randomUUID();
-    const t0 = Date.now();
-    await env.DB.prepare(
-      `INSERT INTO commands (id, token_hash, tool, args_json, status, created_ms, updated_ms) VALUES (?, ?, ?, ?, 'pending', ?, ?)`
-    ).bind(cmdId, tokenHash, toolName, JSON.stringify(argsObj), t0, t0).run();
-
-    const backoffMs = [300, 500, 800, 1200];
-    let checks = 0;
-    while (Date.now() - t0 < 28000) {
-      const waitMs = checks < backoffMs.length ? backoffMs[checks] : 1500;
-      await sleep(waitMs);
-      checks++;
-      const row = await env.DB.prepare(`SELECT status, result_text FROM commands WHERE id = ?`).bind(cmdId).first();
-      if (!row) break;
-      if (row.status === "done") {
-        await env.DB.prepare(`DELETE FROM commands WHERE id = ?`).bind(cmdId).run();
-        const outText = row.result_text || "(empty result)";
-        const resPayload = {
-          content: [{ type: "text", text: outText }]
-        };
-        if (isToolErrorText(outText)) {
-          resPayload.isError = true;
-        }
-        return {
-          jsonrpc: "2.0",
-          id,
-          result: resPayload
-        };
-      }
-    }
-
-    await env.DB.prepare(`DELETE FROM commands WHERE id = ?`).bind(cmdId).run();
-    return {
-      jsonrpc: "2.0",
-      id,
-      result: {
-        isError: true,
-        content: [{ type: "text", text: "Timed out waiting for AuraGram phone response (28s)." }]
-      }
-    };
   }
 
   return { jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found: " + method } };

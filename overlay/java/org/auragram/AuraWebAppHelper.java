@@ -787,16 +787,21 @@ public final class AuraWebAppHelper {
         if (ctx == null || TextUtils.isEmpty(accountId) || TextUtils.isEmpty(url)) return false;
         Context app = ctx.getApplicationContext();
         String day = AuraVaultManager.getCurrentDayKey(app);
-        return loadDoneUrlsForDay(app, accountId, day).contains(url);
+        String cleanUrl = normalizeMiniAppUrl(url);
+        List<String> done = loadDoneUrlsForDay(app, accountId, day);
+        return (!TextUtils.isEmpty(cleanUrl) && done.contains(cleanUrl)) || done.contains(url);
     }
 
     public static synchronized void setRoutineBotDoneToday(Context ctx, String accountId, String url, boolean done) {
         if (ctx == null || TextUtils.isEmpty(accountId) || TextUtils.isEmpty(url)) return;
         Context app = ctx.getApplicationContext();
         String day = AuraVaultManager.getCurrentDayKey(app);
+        String cleanUrl = normalizeMiniAppUrl(url);
+        String storeUrl = !TextUtils.isEmpty(cleanUrl) ? cleanUrl : url.trim();
         List<String> urls = loadDoneUrlsForDay(app, accountId, day);
         urls.remove(url);
-        if (done) urls.add(url);
+        urls.remove(storeUrl);
+        if (done) urls.add(storeUrl);
         JSONArray arr = new JSONArray();
         for (String u : urls) arr.put(u);
         SharedPreferences sp = app.getSharedPreferences(PREFS_ROUTINE_DAILY, Context.MODE_PRIVATE);
@@ -892,12 +897,14 @@ public final class AuraWebAppHelper {
         if (TextUtils.isEmpty(url)) return "";
         try {
             int hashIdx = url.indexOf('#');
-            String frag = hashIdx >= 0 ? url.substring(hashIdx + 1) : url;
-            String[] pairs = frag.split("&");
-            for (String p : pairs) {
-                if (p.startsWith("tgWebAppData=")) {
-                    String raw = p.substring("tgWebAppData=".length());
-                    return URLDecoder.decode(raw, "UTF-8");
+            if (hashIdx >= 0) {
+                String frag = url.substring(hashIdx + 1);
+                String[] pairs = frag.split("&");
+                for (String p : pairs) {
+                    if (p.startsWith("tgWebAppData=")) {
+                        String raw = p.substring("tgWebAppData=".length());
+                        return Uri.decode(raw);
+                    }
                 }
             }
             // Fallback query parameter check
@@ -965,7 +972,9 @@ public final class AuraWebAppHelper {
             File webDefault = new File(new File(dataDir, "app_webview"), "Default");
             if (!webDefault.exists()) return;
             String[] sessionTargets = new String[]{
-                    "Cookies", "Cookies-journal", "Local Storage", "Session Storage", "IndexedDB"
+                    "Network/Cookies", "Network/Cookies-journal", "Network/Cookies-wal", "Network/Cookies-shm",
+                    "Cookies", "Cookies-journal", "Cookies-wal", "Cookies-shm",
+                    "Local Storage", "Session Storage", "IndexedDB"
             };
             for (String name : sessionTargets) {
                 File f = new File(webDefault, name);

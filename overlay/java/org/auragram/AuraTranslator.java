@@ -71,9 +71,10 @@ public final class AuraTranslator {
         }
     }
 
-    private static String makeCacheKey(int provider, String targetLang, String text) {
+    private static String makeCacheKey(int provider, String fromLng, String targetLang, String text) {
         String head = text.length() > 48 ? text.substring(0, 48) : text;
-        return provider + "|" + targetLang + "|" + AuraConfig.translatorWithOriginal + "|"
+        String src = !TextUtils.isEmpty(fromLng) ? fromLng : "auto";
+        return provider + "|" + src + "|" + targetLang + "|" + AuraConfig.translatorWithOriginal + "|"
                 + text.length() + "|" + text.hashCode() + "|" + head;
     }
 
@@ -140,7 +141,7 @@ public final class AuraTranslator {
             }
         }
         final int provider = AuraConfig.translatorProvider;
-        final String cacheKey = makeCacheKey(provider, targetLang, text);
+        final String cacheKey = makeCacheKey(provider, fromLng, targetLang, text);
         final String cachedHit;
         synchronized (TRANSLATION_CACHE) {
             cachedHit = TRANSLATION_CACHE.get(cacheKey);
@@ -245,7 +246,7 @@ public final class AuraTranslator {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < sentences.length(); i++) {
             JSONArray part = sentences.optJSONArray(i);
-            if (part != null) {
+            if (part != null && part.length() > 0 && !part.isNull(0)) {
                 String seg = part.optString(0, "");
                 if (!TextUtils.isEmpty(seg)) sb.append(seg);
             }
@@ -253,8 +254,15 @@ public final class AuraTranslator {
         return sb.toString();
     }
 
+    private static String normalizeYandexLang(String lng) {
+        if ("zh-CN".equalsIgnoreCase(lng) || "zh-Hans".equalsIgnoreCase(lng)) return "zh";
+        return lng;
+    }
+
     private static String translateYandex(String text, String fromLng, String toLng) throws Exception {
-        String langParam = isAutoLang(fromLng) ? toLng : (fromLng + "-" + toLng);
+        String yTo = normalizeYandexLang(toLng);
+        String yFrom = isAutoLang(fromLng) ? "" : normalizeYandexLang(fromLng);
+        String langParam = isAutoLang(yFrom) ? yTo : (yFrom + "-" + yTo);
         String urlStr = "https://translate.yandex.net/api/v1/tr.json/translate?srv=android&lang="
                 + URLEncoder.encode(langParam, "UTF-8");
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
@@ -279,10 +287,11 @@ public final class AuraTranslator {
         if (arr == null || arr.length() == 0) return null;
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < arr.length(); i++) {
-            if (i > 0) sb.append("\n");
+            if (arr.isNull(i)) continue;
+            if (sb.length() > 0) sb.append("\n");
             sb.append(arr.optString(i, ""));
         }
-        return sb.toString();
+        return sb.length() > 0 ? sb.toString() : null;
     }
 
     private static String translateMicrosoft(String text, String toLng) throws Exception {
@@ -324,7 +333,8 @@ public final class AuraTranslator {
             if (code != 200 || resp == null || resp.length() == 0) return null;
             JSONArray translations = resp.getJSONObject(0).optJSONArray("translations");
             if (translations == null || translations.length() == 0) return null;
-            return translations.getJSONObject(0).optString("text", null);
+            JSONObject t0 = translations.optJSONObject(0);
+            return (t0 != null && !t0.isNull("text")) ? t0.optString("text", null) : null;
         }
         return null;
     }
@@ -366,7 +376,8 @@ public final class AuraTranslator {
                 conn.setReadTimeout(8000);
                 conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
                 if (conn.getResponseCode() == 200) {
-                    String out = new JSONObject(readAll(conn)).optString("translation", "");
+                    JSONObject j = new JSONObject(readAll(conn));
+                    String out = !j.isNull("translation") ? j.optString("translation", "") : "";
                     if (!TextUtils.isEmpty(out)) return out;
                 }
             } catch (Throwable ignore) {
@@ -391,7 +402,8 @@ public final class AuraTranslator {
             conn.setReadTimeout(8000);
             conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
             if (conn.getResponseCode() == 200) {
-                String out = new JSONObject(readAll(conn)).optString("translated-text", "");
+                JSONObject j = new JSONObject(readAll(conn));
+                String out = !j.isNull("translated-text") ? j.optString("translated-text", "") : "";
                 if (!TextUtils.isEmpty(out)) return out;
             }
         } catch (Throwable ignore) {
@@ -405,7 +417,7 @@ public final class AuraTranslator {
         StringBuilder sb = new StringBuilder();
         try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
             String line;
-            while ((line = br.readLine()) != null) {
+            while ((line = br.readLine()) != null && sb.length() < 262_144) {
                 sb.append(line);
             }
         }

@@ -58,8 +58,9 @@ public final class AuraAiKeyRouter {
 
     private static ScheduledFuture<?> watchCancel(HttpURLConnection conn, AtomicBoolean cancelled) {
         if (conn == null || cancelled == null) return null;
+        final AtomicBoolean disconnected = new AtomicBoolean(false);
         return CANCEL_WATCH.scheduleAtFixedRate(() -> {
-            if (cancelled.get()) {
+            if (cancelled.get() && disconnected.compareAndSet(false, true)) {
                 try { conn.disconnect(); } catch (Throwable ignore) {}
             }
         }, 250L, 250L, TimeUnit.MILLISECONDS);
@@ -265,19 +266,33 @@ public final class AuraAiKeyRouter {
 
     public static String normalizeOpenAiChatUrl(String baseUrl) {
         if (TextUtils.isEmpty(baseUrl)) return "";
-        String u = baseUrl.trim().replaceAll("/+$", "");
-        if ((u.contains("text.pollinations.ai") && u.endsWith("/openai"))
-                || u.endsWith("/chat/completions") || u.endsWith("/completions")) {
-            return u;
+        String trimmed = baseUrl.trim();
+        int qIdx = trimmed.indexOf('?');
+        String base = (qIdx >= 0 ? trimmed.substring(0, qIdx) : trimmed).replaceAll("/+$", "");
+        String query = qIdx >= 0 ? trimmed.substring(qIdx) : "";
+        if (base.contains("text.pollinations.ai")) {
+            if (base.endsWith("/openai")) {
+                return base + query;
+            }
+            try {
+                String path = new URL(base).getPath();
+                if (TextUtils.isEmpty(path) || "/".equals(path)) {
+                    return base + "/openai" + query;
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+        if (base.endsWith("/chat/completions") || base.endsWith("/completions")) {
+            return base + query;
         }
         try {
-            String path = new URL(u).getPath();
+            String path = new URL(base).getPath();
             if (TextUtils.isEmpty(path) || "/".equals(path)) {
-                return u + "/v1/chat/completions";
+                return base + "/v1/chat/completions" + query;
             }
         } catch (Throwable ignore) {
         }
-        return u + "/chat/completions";
+        return base + "/chat/completions" + query;
     }
 
     /**
@@ -432,7 +447,7 @@ public final class AuraAiKeyRouter {
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null) continue;
-                String id = o.optString("id", o.optString("name", "")).trim();
+                String id = (!o.isNull("id") ? o.optString("id", "") : (!o.isNull("name") ? o.optString("name", "") : "")).trim();
                 if (TextUtils.isEmpty(id) || isNonChatModel(id)) continue;
                 if ("opencode".equals(providerId) && !isFreeOpenCodeModel(o)) continue;
                 long created = o.optLong("created", 0L);
@@ -521,12 +536,15 @@ public final class AuraAiKeyRouter {
     }
 
     private static boolean isNonChatModel(String id) {
-        String l = id.toLowerCase();
+        String l = id.toLowerCase(Locale.US);
         return l.contains("whisper") || l.contains("tts") || l.contains("embed")
                 || l.contains("rerank") || l.contains("moderation") || l.contains("guard")
-                || l.contains("dall-e") || l.contains("imagen") || l.contains("veo-")
+                || l.contains("dall-e") || l.contains("imagen") || l.contains("veo")
                 || l.contains("aqa") || l.contains("bison") || l.contains("gecko")
                 || l.contains("text-similarity") || l.contains("flux") || l.contains("midjourney") || l.contains("stable-diffusion")
+                || l.contains("gptimage") || l.contains("gpt-image") || l.contains("kontext")
+                || l.contains("seedream") || l.contains("nanobanana") || l.contains("zimage")
+                || l.contains("sora") || l.contains("openai-audio")
                 || l.contains("transcribe") || l.contains("audio-preview") || l.contains("realtime");
     }
 
@@ -823,21 +841,25 @@ public final class AuraAiKeyRouter {
         List<KeyEntry> ordered = new ArrayList<>();
         Set<String> seenKeys = new HashSet<>();
         for (KeyEntry e : readyPreferred) {
-            String sig = (e.baseUrl != null ? e.baseUrl.trim() : "") + "|" + (e.model != null ? e.model.trim() : "");
+            String sig = (e.baseUrl != null ? e.baseUrl.trim() : "") + "|" + (e.model != null ? e.model.trim() : "")
+                    + "|" + (e.apiKey != null ? e.apiKey.trim() : "");
             if (seenKeys.add(sig)) ordered.add(e);
         }
         for (KeyEntry e : readyOther) {
-            String sig = (e.baseUrl != null ? e.baseUrl.trim() : "") + "|" + (e.model != null ? e.model.trim() : "");
+            String sig = (e.baseUrl != null ? e.baseUrl.trim() : "") + "|" + (e.model != null ? e.model.trim() : "")
+                    + "|" + (e.apiKey != null ? e.apiKey.trim() : "");
             if (seenKeys.add(sig)) ordered.add(e);
         }
         // Always include built-in free Cloudflare Workers AI (10,000 free neurons/day) BEFORE cooling user keys
         KeyEntry cfBuiltin = buildBuiltInCloudflareEntry(ctx);
-        String cfSig = (cfBuiltin.baseUrl != null ? cfBuiltin.baseUrl.trim() : "") + "|" + (cfBuiltin.model != null ? cfBuiltin.model.trim() : "");
+        String cfSig = (cfBuiltin.baseUrl != null ? cfBuiltin.baseUrl.trim() : "") + "|" + (cfBuiltin.model != null ? cfBuiltin.model.trim() : "")
+                + "|" + (cfBuiltin.apiKey != null ? cfBuiltin.apiKey.trim() : "");
         if (seenKeys.add(cfSig)) {
             ordered.add(cfBuiltin);
         }
         for (KeyEntry e : cooling) {
-            String sig = (e.baseUrl != null ? e.baseUrl.trim() : "") + "|" + (e.model != null ? e.model.trim() : "");
+            String sig = (e.baseUrl != null ? e.baseUrl.trim() : "") + "|" + (e.model != null ? e.model.trim() : "")
+                    + "|" + (e.apiKey != null ? e.apiKey.trim() : "");
             if (seenKeys.add(sig)) ordered.add(e);
         }
         return ordered;
@@ -872,7 +894,7 @@ public final class AuraAiKeyRouter {
     private static long cooldownForHttpCode(int httpCode) {
         long now = System.currentTimeMillis();
         if (httpCode == 429) return now + 65_000L;
-        if (httpCode == 401 || httpCode == 403) return now + 300_000L;
+        if (httpCode == 401 || httpCode == 402 || httpCode == 403) return now + 300_000L;
         if (httpCode >= 500) return now + 30_000L;
         return now + 15_000L;
     }
@@ -971,13 +993,13 @@ public final class AuraAiKeyRouter {
         }
         String actualModel = !TextUtils.isEmpty(out.usedModel) ? out.usedModel : key.model;
         if (out.ok) {
-            if (!key.id.startsWith("builtin_cloudflare_")) {
+            if (key.id != null && !key.id.startsWith("builtin_cloudflare_")) {
                 updateKeyHealth(ctx, key.id, elapsed, "OK · " + elapsed + " ms", 0L, true);
                 updateKeyModel(ctx, key.id, actualModel);
             }
             return new CompletionResult(true, out.text, "", key.displayName(), actualModel, elapsed, Math.max(1, out.text.length() / 4));
         }
-        if (!key.id.startsWith("builtin_cloudflare_")) {
+        if (key.id != null && !key.id.startsWith("builtin_cloudflare_")) {
             long cooldown = cooldownForHttpCode(out.httpCode);
             updateKeyHealth(ctx, key.id, elapsed, out.shortError, cooldown, false);
         }
@@ -1018,10 +1040,14 @@ public final class AuraAiKeyRouter {
         HttpURLConnection conn = null;
         try {
             long seed = Math.abs(System.currentTimeMillis() % 1_000_000L);
-            String curUrl = "https://image.pollinations.ai/prompt/" + URLEncoder.encode(prompt.trim(), "UTF-8")
+            String encodedPrompt = URLEncoder.encode(prompt.trim(), "UTF-8").replace("+", "%20");
+            String curUrl = "https://image.pollinations.ai/prompt/" + encodedPrompt
                     + "?model=flux&width=1024&height=1024&nologo=true&seed=" + seed;
             int code = 0;
             for (int hop = 0; hop < 4; hop++) {
+                if (!curUrl.startsWith("http://") && !curUrl.startsWith("https://")) {
+                    return "ERROR: Pollinations Flux unsafe redirect scheme";
+                }
                 conn = (HttpURLConnection) new URL(curUrl).openConnection();
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(15000);
@@ -1043,15 +1069,22 @@ public final class AuraAiKeyRouter {
                 return "ERROR: Pollinations Flux HTTP " + code;
             }
             byte[] bytes = readBytesLimited(conn.getInputStream(), 8_000_000);
+            if (bytes.length >= 8_000_000) {
+                return "ERROR: Pollinations Flux image exceeded 8 MB limit (truncated).";
+            }
             if (bytes.length < 1024) {
                 return "ERROR: Pollinations Flux returned invalid/tiny payload (" + bytes.length + " bytes)";
             }
             boolean isJpg = (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8;
             boolean isPng = (bytes[0] & 0xFF) == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47;
-            if (!isJpg && !isPng) {
-                return "ERROR: Pollinations Flux did not return a JPEG/PNG image.";
+            boolean isWebp = bytes.length >= 12
+                    && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+                    && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P';
+            if (!isJpg && !isPng && !isWebp) {
+                return "ERROR: Pollinations Flux did not return a JPEG/PNG/WebP image.";
             }
-            return saveImageBytesToWorkspace(ctx, bytes, isPng ? ".png" : ".jpg", prompt);
+            String ext = isPng ? ".png" : (isWebp ? ".webp" : ".jpg");
+            return saveImageBytesToWorkspace(ctx, bytes, ext, prompt);
         } catch (Throwable e) {
             return "ERROR: Pollinations Flux failed: " + e.getMessage();
         } finally {
@@ -1127,6 +1160,11 @@ public final class AuraAiKeyRouter {
      * or built-in free Cloudflare Whisper on auragram-ai (zero API key required).
      */
     public static String transcribeAudioFile(Context ctx, File audioFile, String language) {
+        return transcribeAudioFile(ctx, audioFile, language, null);
+    }
+
+    public static String transcribeAudioFile(Context ctx, File audioFile, String language, AtomicBoolean cancelled) {
+        if (cancelled != null && cancelled.get()) return "[Audio transcription cancelled]";
         if (audioFile == null || !audioFile.isFile()) return "ERROR: Audio file not found.";
         long len = audioFile.length();
         if (len <= 0) return "ERROR: Audio file is empty.";
@@ -1138,15 +1176,27 @@ public final class AuraAiKeyRouter {
         } catch (Throwable e) {
             return "ERROR: Could not read audio file: " + e.getMessage();
         }
-        String cleanLang = !TextUtils.isEmpty(language) ? language.trim() : "";
+        String rawLang = !TextUtils.isEmpty(language) ? language.trim() : "";
+        String isoLang = "";
+        if (!rawLang.isEmpty()) {
+            String candidate = rawLang.split("[-_]")[0].trim().toLowerCase(Locale.US);
+            if (candidate.matches("^[a-z]{2}$")) {
+                isoLang = candidate;
+            }
+        }
+        long now = System.currentTimeMillis();
 
-        // 1. Try Groq Whisper if an enabled Groq key is configured
+        // 1. Try all active non-cooling Groq Whisper keys
         for (KeyEntry k : loadKeys(ctx)) {
+            if (cancelled != null && cancelled.get()) return "[Audio transcription cancelled]";
             if (!k.enabled || !"groq".equals(k.providerId) || TextUtils.isEmpty(k.apiKey)) continue;
+            if (k.cooldownUntilMs > now) continue;
             HttpURLConnection conn = null;
+            ScheduledFuture<?> cw = null;
             try {
                 String boundary = "----AuraGramBoundary" + UUID.randomUUID().toString().replace("-", "");
                 conn = (HttpURLConnection) new URL("https://api.groq.com/openai/v1/audio/transcriptions").openConnection();
+                cw = watchCancel(conn, cancelled);
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(60000);
@@ -1155,13 +1205,16 @@ public final class AuraAiKeyRouter {
                 conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
                 try (OutputStream os = conn.getOutputStream()) {
                     writeMultipartField(os, boundary, "model", "whisper-large-v3-turbo");
-                    if (cleanLang.length() >= 2 && cleanLang.length() <= 5) {
-                        writeMultipartField(os, boundary, "language", cleanLang);
+                    if (!isoLang.isEmpty()) {
+                        writeMultipartField(os, boundary, "language", isoLang);
                     }
                     String fname = audioFile.getName().replaceAll("[^A-Za-z0-9._-]", "_");
-                    String mime = fname.endsWith(".ogg") || fname.endsWith(".oga") ? "audio/ogg"
-                            : (fname.endsWith(".mp3") ? "audio/mpeg"
-                            : (fname.endsWith(".m4a") ? "audio/mp4" : "audio/wav"));
+                    String fl = fname.toLowerCase(Locale.US);
+                    String mime = (fl.endsWith(".ogg") || fl.endsWith(".oga") || fl.endsWith(".opus")) ? "audio/ogg"
+                            : (fl.endsWith(".mp3") ? "audio/mpeg"
+                            : (fl.endsWith(".m4a") || fl.endsWith(".mp4") ? "audio/mp4"
+                            : (fl.endsWith(".webm") ? "audio/webm"
+                            : (fl.endsWith(".flac") ? "audio/flac" : "audio/wav"))));
                     os.write(("--" + boundary + "\r\n"
                             + "Content-Disposition: form-data; name=\"file\"; filename=\"" + fname + "\"\r\n"
                             + "Content-Type: " + mime + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
@@ -1169,6 +1222,7 @@ public final class AuraAiKeyRouter {
                     os.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
                 }
                 int code = conn.getResponseCode();
+                if (cancelled != null && cancelled.get()) return "[Audio transcription cancelled]";
                 String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 262_144);
                 if (code >= 200 && code < 300) {
                     String txt = new JSONObject(raw).optString("text", "").trim();
@@ -1176,16 +1230,19 @@ public final class AuraAiKeyRouter {
                 }
             } catch (Throwable ignore) {
             } finally {
+                if (cw != null) cw.cancel(false);
                 if (conn != null) conn.disconnect();
             }
-            break;
         }
 
+        if (cancelled != null && cancelled.get()) return "[Audio transcription cancelled]";
         // 2. Fallback / default: built-in Free Cloudflare Whisper on dedicated AI Gateway
         HttpURLConnection conn = null;
+        ScheduledFuture<?> cw2 = null;
         try {
             String urlStr = getAiGatewayUrl(ctx) + "/v1/audio/transcriptions";
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            cw2 = watchCancel(conn, cancelled);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(60000);
@@ -1195,13 +1252,14 @@ public final class AuraAiKeyRouter {
 
             JSONObject body = new JSONObject();
             body.put("audio", Base64.encodeToString(audioBytes, Base64.NO_WRAP));
-            if (cleanLang.length() >= 2 && cleanLang.length() <= 5) {
-                body.put("language", cleanLang);
+            if (!isoLang.isEmpty()) {
+                body.put("language", isoLang);
             }
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }
             int code = conn.getResponseCode();
+            if (cancelled != null && cancelled.get()) return "[Audio transcription cancelled]";
             String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 262_144);
             if (code < 200 || code >= 300) {
                 return "Transcription failed: " + extractShortError(code, raw);
@@ -1209,8 +1267,10 @@ public final class AuraAiKeyRouter {
             String txt = new JSONObject(raw).optString("text", "").trim();
             return "[Cloudflare Whisper]\n" + (txt.isEmpty() ? "(No speech detected)" : txt);
         } catch (Throwable e) {
+            if (cancelled != null && cancelled.get()) return "[Audio transcription cancelled]";
             return "Transcription failed: " + e.getMessage();
         } finally {
+            if (cw2 != null) cw2.cancel(false);
             if (conn != null) conn.disconnect();
         }
     }
@@ -1222,14 +1282,17 @@ public final class AuraAiKeyRouter {
 
     private static byte[] readBytesLimited(InputStream is, int maxBytes) throws Exception {
         if (is == null) return new byte[0];
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        int n;
-        while ((n = is.read(buf)) > 0) {
-            bos.write(buf, 0, n);
-            if (bos.size() >= maxBytes) break;
+        try (InputStream stream = is) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = stream.read(buf)) > 0) {
+                int room = maxBytes - bos.size();
+                if (room <= 0) break;
+                bos.write(buf, 0, Math.min(n, room));
+            }
+            return bos.toByteArray();
         }
-        return bos.toByteArray();
     }
 
     public static void testKeyAsync(Context ctx, KeyEntry entry, TestCallback cb) {
@@ -1516,6 +1579,10 @@ public final class AuraAiKeyRouter {
                         if (jsonStr.isEmpty() || "[DONE]".equals(jsonStr)) continue;
                         try {
                             JSONObject chunkObj = new JSONObject(jsonStr);
+                            String chunkErr = extractJsonErrorField(chunkObj);
+                            if (!TextUtils.isEmpty(chunkErr) && full.length() == 0) {
+                                return new CallOutcome(false, extractJsonErrorCode(chunkObj, code), "", clipShortError(chunkErr));
+                            }
                             StringBuilder chunkVis = new StringBuilder();
                             StringBuilder chunkThought = new StringBuilder();
                             extractGeminiParts(chunkObj, chunkVis, chunkThought);
@@ -1596,7 +1663,7 @@ public final class AuraAiKeyRouter {
         }
 
         JSONObject body = new JSONObject();
-        body.put("model", key.model.trim());
+        body.put("model", key.model != null ? key.model.trim() : "");
         body.put("stream", stream && streamListener != null);
         JSONArray msgs = new JSONArray();
         for (ChatMsg m : messages) {
@@ -1706,8 +1773,8 @@ public final class AuraAiKeyRouter {
                                 }
                             } catch (Throwable ignore) {
                             }
-                        } else if (!sawSse) {
-                            rawFallback.append(line);
+                        } else if (!sawSse && rawFallback.length() < 262_144) {
+                            rawFallback.append(line).append('\n');
                         }
                     }
                 }

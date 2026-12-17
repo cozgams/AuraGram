@@ -81,9 +81,17 @@ public final class AuraAiMarkdown {
                 ticks++;
             }
             if (!inCode && ticks >= 3) {
+                String afterOpen = trimmed.substring(ticks);
+                int closeIdx = afterOpen.indexOf("```");
+                if (closeIdx >= 0 && afterOpen.substring(closeIdx + 3).trim().isEmpty()) {
+                    flushProse(ctx, container, proseBuf);
+                    flushCodeCard(ctx, container, "", afterOpen.substring(0, closeIdx).trim(), previewCb);
+                    i++;
+                    continue;
+                }
                 flushProse(ctx, container, proseBuf);
                 codeFenceLen = ticks;
-                codeLang = trimmed.substring(ticks).trim();
+                codeLang = afterOpen.trim();
                 inCode = true;
                 i++;
             } else if (inCode && ticks >= codeFenceLen && trimmed.substring(ticks).trim().isEmpty()) {
@@ -138,12 +146,41 @@ public final class AuraAiMarkdown {
     private static List<String> splitTableCells(String trimmed) {
         String s = trimmed;
         if (s.startsWith("|")) s = s.substring(1);
-        if (s.endsWith("|")) s = s.substring(0, s.length() - 1);
-        String[] parts = s.split("\\|", -1);
-        List<String> out = new ArrayList<>(parts.length);
-        for (String p : parts) {
-            out.add(p.trim());
+        if (s.endsWith("|") && (s.length() < 2 || s.charAt(s.length() - 2) != '\\')) {
+            s = s.substring(0, s.length() - 1);
         }
+        List<String> out = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        boolean inTick = false;
+        boolean escaped = false;
+        for (int idx = 0; idx < s.length(); idx++) {
+            char c = s.charAt(idx);
+            if (escaped) {
+                cur.append(c);
+                escaped = false;
+                continue;
+            }
+            if (c == '\\') {
+                if (idx + 1 < s.length() && s.charAt(idx + 1) == '|') {
+                    escaped = true;
+                    continue;
+                }
+                cur.append(c);
+                continue;
+            }
+            if (c == '`') {
+                inTick = !inTick;
+                cur.append(c);
+                continue;
+            }
+            if (c == '|' && !inTick) {
+                out.add(cur.toString().trim());
+                cur.setLength(0);
+            } else {
+                cur.append(c);
+            }
+        }
+        out.add(cur.toString().trim());
         return out;
     }
 
@@ -249,7 +286,7 @@ public final class AuraAiMarkdown {
 
     private static boolean isPreviewableLang(String langHeader) {
         if (TextUtils.isEmpty(langHeader)) return false;
-        String lower = langHeader.trim().toLowerCase(Locale.US);
+        String lower = langHeader.trim().replaceAll("[\"']$", "").toLowerCase(Locale.US);
         return lower.equals("html") || lower.equals("htm") || lower.equals("svg")
                 || lower.startsWith("html ") || lower.startsWith("svg ")
                 || lower.endsWith(".html") || lower.endsWith(".htm") || lower.endsWith(".svg");
@@ -348,7 +385,7 @@ public final class AuraAiMarkdown {
         int fileIdx = raw.indexOf("file=");
         if (fileIdx >= 0) {
             String langPart = raw.substring(0, fileIdx).trim();
-            String filePart = raw.substring(fileIdx + 5).trim();
+            String filePart = raw.substring(fileIdx + 5).trim().replaceAll("^[\"']+|[\"']+$", "");
             return (langPart.isEmpty() ? "FILE" : langPart.toUpperCase(Locale.US)) + " · " + filePart;
         }
         return raw.toUpperCase(Locale.US);

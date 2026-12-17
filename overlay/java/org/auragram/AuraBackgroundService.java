@@ -20,8 +20,7 @@ import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.R;
 import org.telegram.ui.LaunchActivity;
 
-import java.util.HashSet;
-import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * AuraGram Lightweight Background Keep-Alive Service (v17):
@@ -36,8 +35,8 @@ public class AuraBackgroundService extends Service {
     private static final String ACTION_STOP_ALL = "org.auragram.ACTION_STOP_KEEPALIVE";
     private static final String ACTION_REFRESH = "org.auragram.ACTION_REFRESH_KEEPALIVE";
 
-    private static final int DEFAULT_OWNER_KEY = 0;
-    private static final Set<Integer> MINI_APP_OWNERS = new HashSet<>();
+    private static final Object DEFAULT_OWNER_KEY = new Object();
+    private static final WeakHashMap<Object, Boolean> MINI_APP_OWNERS = new WeakHashMap<>();
     private static volatile boolean remoteControlActive = false;
     private static volatile boolean serviceRunning = false;
 
@@ -69,10 +68,10 @@ public class AuraBackgroundService extends Service {
     }
 
     public static synchronized void setMiniAppActive(Context ctx, Object owner, boolean active) {
-        int key = owner != null ? System.identityHashCode(owner) : DEFAULT_OWNER_KEY;
+        Object key = owner != null ? owner : DEFAULT_OWNER_KEY;
         if (active) {
             if (AuraConfig.miniAppBackgroundKeepAlive) {
-                MINI_APP_OWNERS.add(key);
+                MINI_APP_OWNERS.put(key, Boolean.TRUE);
             }
         } else {
             MINI_APP_OWNERS.remove(key);
@@ -94,7 +93,7 @@ public class AuraBackgroundService extends Service {
         if (AuraConfig.miniAppBackgroundKeepAlive) {
             for (WebView wv : AuraWebAppHelper.snapshotOpenWebViews()) {
                 if (wv != null) {
-                    MINI_APP_OWNERS.add(System.identityHashCode(wv));
+                    MINI_APP_OWNERS.put(wv, Boolean.TRUE);
                 }
             }
         }
@@ -154,6 +153,7 @@ public class AuraBackgroundService extends Service {
                 try {
                     promoteToForegroundSafe(buildNotification(false));
                     stopForeground(STOP_FOREGROUND_REMOVE);
+                    foregroundStarted = false;
                 } catch (Throwable ignore) {
                 }
             }
@@ -166,6 +166,7 @@ public class AuraBackgroundService extends Service {
                 try {
                     promoteToForegroundSafe(buildNotification(false));
                     stopForeground(STOP_FOREGROUND_REMOVE);
+                    foregroundStarted = false;
                 } catch (Throwable ignore) {
                 }
             }
@@ -203,6 +204,7 @@ public class AuraBackgroundService extends Service {
         }
         try {
             stopForeground(STOP_FOREGROUND_REMOVE);
+            foregroundStarted = false;
         } catch (Throwable ignore) {
         }
         stopSelf();

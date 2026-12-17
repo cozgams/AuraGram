@@ -25,9 +25,12 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -58,6 +61,8 @@ public final class AuraAiWorkspace {
 
     private static final String PREFS = "auragram_ai_workspace";
     private static final String KEY_REMOTE_BRIDGE_URL = "remote_bridge_url";
+    private static final Object FILE_LOCK = new Object();
+    private static final SecureRandom RNG = new SecureRandom();
     private static final String KEY_REMOTE_BRIDGE_TOKEN = "remote_bridge_token";
     private static final String KEY_E2B_API_KEY = "e2b_api_key";
     private static final String KEY_MODAL_URL = "modal_sandbox_url";
@@ -280,76 +285,84 @@ public final class AuraAiWorkspace {
     }
 
     public static EditResult writeFileInternal(Context ctx, String relPath, String content, boolean recordUndo) {
-        try {
-            File f = resolveSafe(ctx, relPath);
-            if (f.exists() && f.isDirectory()) {
-                return new EditResult(false, "Write failed: Target path is a directory: " + relPath, "", relPath);
+        synchronized (FILE_LOCK) {
+            try {
+                File f = resolveSafe(ctx, relPath);
+                if (f.exists() && f.isDirectory()) {
+                    return new EditResult(false, "Write failed: Target path is a directory: " + relPath, "", relPath);
+                }
+                String oldText = f.exists() && f.isFile() ? readTextRaw(f, 524_288) : null;
+                String normalized = content != null ? content : "";
+                writeTextRawStrict(f, normalized);
+                if (recordUndo) {
+                    saveUndoSnapshot(ctx, relPath, oldText);
+                }
+                String diff = buildSimpleDiff(relPath, oldText, normalized);
+                return new EditResult(true, "Saved " + relPath + " (" + normalized.length() + " chars)", diff, relPath);
+            } catch (Throwable e) {
+                return new EditResult(false, "Write failed: " + e.getMessage(), "", relPath);
             }
-            String oldText = f.exists() && f.isFile() ? readTextRaw(f, 524_288) : null;
-            String normalized = content != null ? content : "";
-            writeTextRawStrict(f, normalized);
-            if (recordUndo) {
-                saveUndoSnapshot(ctx, relPath, oldText);
-            }
-            String diff = buildSimpleDiff(relPath, oldText, normalized);
-            return new EditResult(true, "Saved " + relPath + " (" + normalized.length() + " chars)", diff, relPath);
-        } catch (Throwable e) {
-            return new EditResult(false, "Write failed: " + e.getMessage(), "", relPath);
         }
     }
 
     public static EditResult editFile(Context ctx, String relPath, String target, String replacement) {
-        try {
-            File f = resolveSafe(ctx, relPath);
-            if (!f.exists() || !f.isFile()) {
-                return new EditResult(false, "File not found: " + relPath, "", relPath);
+        synchronized (FILE_LOCK) {
+            try {
+                File f = resolveSafe(ctx, relPath);
+                if (!f.exists() || !f.isFile()) {
+                    return new EditResult(false, "File not found: " + relPath, "", relPath);
+                }
+                if (f.length() > 524_288) {
+                    return new EditResult(false, "File too large for in-place edit (>512 KB): " + relPath, "", relPath);
+                }
+                String oldText = readTextRaw(f, 524_288);
+                if (TextUtils.isEmpty(target) || !oldText.contains(target)) {
+                    return new EditResult(false, "Target snippet not found in " + relPath, "", relPath);
+                }
+                String updated = oldText.replace(target, replacement != null ? replacement : "");
+                writeTextRawStrict(f, updated);
+                saveUndoSnapshot(ctx, relPath, oldText);
+                String diff = buildSimpleDiff(relPath, oldText, updated);
+                return new EditResult(true, "Updated " + relPath, diff, relPath);
+            } catch (Throwable e) {
+                return new EditResult(false, "Edit failed: " + e.getMessage(), "", relPath);
             }
-            if (f.length() > 524_288) {
-                return new EditResult(false, "File too large for in-place edit (>512 KB): " + relPath, "", relPath);
-            }
-            String oldText = readTextRaw(f, 524_288);
-            if (TextUtils.isEmpty(target) || !oldText.contains(target)) {
-                return new EditResult(false, "Target snippet not found in " + relPath, "", relPath);
-            }
-            String updated = oldText.replace(target, replacement != null ? replacement : "");
-            writeTextRawStrict(f, updated);
-            saveUndoSnapshot(ctx, relPath, oldText);
-            String diff = buildSimpleDiff(relPath, oldText, updated);
-            return new EditResult(true, "Updated " + relPath, diff, relPath);
-        } catch (Throwable e) {
-            return new EditResult(false, "Edit failed: " + e.getMessage(), "", relPath);
         }
     }
 
     public static String deleteFile(Context ctx, String relPath) {
-        try {
-            File root = getRoot(ctx).getCanonicalFile();
-            File f = resolveSafe(ctx, relPath);
-            if (f.equals(root) || (f.getParentFile() != null && f.getParentFile().equals(root) && f.isDirectory())) {
-                return "Refused: cannot delete protected workspace root directory.";
+        synchronized (FILE_LOCK) {
+            try {
+                File root = getRoot(ctx).getCanonicalFile();
+                File f = resolveSafe(ctx, relPath);
+                if (f.equals(root) || (f.getParentFile() != null && f.getParentFile().equals(root) && f.isDirectory())) {
+                    return "Refused: cannot delete protected workspace root directory.";
+                }
+                if (!f.exists()) return "Not found: " + relPath;
+                if (f.isFile()) {
+                    saveUndoSnapshot(ctx, relPath, readTextRaw(f, 262_144));
+                }
+                deleteRecursive(f);
+                return "Deleted " + relPath;
+            } catch (Throwable e) {
+                return "Delete failed: " + e.getMessage();
             }
-            if (!f.exists()) return "Not found: " + relPath;
-            if (f.isFile()) {
-                saveUndoSnapshot(ctx, relPath, readTextRaw(f, 262_144));
-            }
-            deleteRecursive(f);
-            return "Deleted " + relPath;
-        } catch (Throwable e) {
-            return "Delete failed: " + e.getMessage();
         }
     }
 
     private static void saveUndoSnapshot(Context ctx, String relPath, String oldContent) {
-        try {
-            File undoDir = new File(getRoot(ctx), ".undo");
-            undoDir.mkdirs();
-            File snap = new File(undoDir, "last_snapshot.txt");
-            File meta = new File(undoDir, "last_meta.txt");
-            writeTextRaw(meta, (oldContent == null ? "NEW:" : "MOD:") + relPath);
-            writeTextRaw(snap, oldContent != null ? oldContent : "");
-            SharedPreferences p = prefs(ctx);
-            if (p != null) p.edit().putString(KEY_LAST_UNDO_PATH, relPath).apply();
-        } catch (Throwable ignore) {
+        synchronized (FILE_LOCK) {
+            try {
+                File undoDir = new File(getRoot(ctx), ".undo");
+                undoDir.mkdirs();
+                File snap = new File(undoDir, "last_snapshot.txt");
+                File meta = new File(undoDir, "last_meta.txt");
+                writeTextRaw(meta, (oldContent == null ? "NEW:" : "MOD:") + relPath);
+                writeTextRaw(snap, oldContent != null ? oldContent : "");
+                SharedPreferences p = prefs(ctx);
+                if (p != null) p.edit().putString(KEY_LAST_UNDO_PATH, relPath).apply();
+            } catch (Throwable ignore) {
+            }
         }
     }
 
@@ -359,30 +372,34 @@ public final class AuraAiWorkspace {
     }
 
     public static String undoLastEdit(Context ctx) {
-        try {
-            File undoDir = new File(getRoot(ctx), ".undo");
-            File meta = new File(undoDir, "last_meta.txt");
-            File snap = new File(undoDir, "last_snapshot.txt");
-            if (!meta.exists()) return "Nothing to undo.";
-            String m = readTextRaw(meta, 4096).trim();
-            boolean wasNew = m.startsWith("NEW:");
-            String rel = m.substring(4);
-            File target = resolveSafe(ctx, rel);
-            SharedPreferences p = prefs(ctx);
-            if (wasNew) {
-                if (target.exists()) target.delete();
-                meta.delete();
-                if (p != null) p.edit().remove(KEY_LAST_UNDO_PATH).apply();
-                return "Reverted (removed newly created file): " + rel;
-            } else {
-                String prev = readTextRaw(snap, 524_288);
-                writeTextRawStrict(target, prev);
-                meta.delete();
-                if (p != null) p.edit().remove(KEY_LAST_UNDO_PATH).apply();
-                return "Restored previous version of: " + rel;
+        synchronized (FILE_LOCK) {
+            try {
+                File undoDir = new File(getRoot(ctx), ".undo");
+                File meta = new File(undoDir, "last_meta.txt");
+                File snap = new File(undoDir, "last_snapshot.txt");
+                if (!meta.exists()) return "Nothing to undo.";
+                String m = readTextRaw(meta, 4096).trim();
+                boolean wasNew = m.startsWith("NEW:");
+                boolean wasMod = m.startsWith("MOD:");
+                if (!wasNew && !wasMod) return "Nothing to undo.";
+                String rel = m.substring(4);
+                File target = resolveSafe(ctx, rel);
+                SharedPreferences p = prefs(ctx);
+                if (wasNew) {
+                    if (target.exists()) target.delete();
+                    meta.delete();
+                    if (p != null) p.edit().remove(KEY_LAST_UNDO_PATH).apply();
+                    return "Reverted (removed newly created file): " + rel;
+                } else {
+                    String prev = readTextRaw(snap, 524_288);
+                    writeTextRawStrict(target, prev);
+                    meta.delete();
+                    if (p != null) p.edit().remove(KEY_LAST_UNDO_PATH).apply();
+                    return "Restored previous version of: " + rel;
+                }
+            } catch (Throwable e) {
+                return "Undo failed: " + e.getMessage();
             }
-        } catch (Throwable e) {
-            return "Undo failed: " + e.getMessage();
         }
     }
 
@@ -462,17 +479,21 @@ public final class AuraAiWorkspace {
     public static String getModalBridgeScript() {
         return "# Save as aura_modal_bridge.py and run: modal deploy aura_modal_bridge.py ($30/mo free):\n"
                 + "import modal, subprocess, os\n"
+                + "from fastapi import Header\n"
                 + "app = modal.App('auragram-sandbox')\n"
                 + "image = modal.Image.debian_slim().pip_install('fastapi[standard]')\n"
                 + "@app.function(image=image, timeout=60)\n"
                 + "@modal.fastapi_endpoint(method='POST')\n"
-                + "def run_cmd(item: dict, authorization: str = ''):\n"
+                + "def run_cmd(item: dict, authorization: str = Header(default='')):\n"
                 + "    secret = os.environ.get('AURA_TOKEN', '')\n"
                 + "    if secret and authorization != f'Bearer {secret}':\n"
                 + "        return {'exitCode': 401, 'output': 'Unauthorized'}\n"
                 + "    cmd = str((item or {}).get('cmd', ''))\n"
-                + "    p = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=45)\n"
-                + "    return {'exitCode': p.returncode, 'output': (p.stdout + p.stderr)[:60000]}\n";
+                + "    try:\n"
+                + "        p = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=45)\n"
+                + "        return {'exitCode': p.returncode, 'output': (p.stdout + p.stderr)[:60000]}\n"
+                + "    except subprocess.TimeoutExpired:\n"
+                + "        return {'exitCode': 124, 'output': 'Command timed out (45s)'}\n";
     }
 
     /**
@@ -501,33 +522,77 @@ public final class AuraAiWorkspace {
         String e2bKey = getE2bApiKey(ctx);
         String bridgeUrl = getRemoteBridgeUrl(ctx);
         String bridgeTok = getRemoteBridgeToken(ctx);
+        String autoErr = "";
 
         if ("modal".equals(mode) || ("auto".equals(mode) && !TextUtils.isEmpty(modalUrl))) {
-            if (TextUtils.isEmpty(modalUrl)) {
-                return "ERROR: Modal Sandbox URL is not set. Configure it in Aura AI Settings -> Cloud Sandboxes (Modal / E2B).";
+            if (TextUtils.isEmpty(modalUrl) || (!modalUrl.startsWith("http://") && !modalUrl.startsWith("https://"))) {
+                String msg = "ERROR: Modal Sandbox URL must start with http:// or https://. Configure it in Aura AI Settings -> Cloud Sandboxes (Modal / E2B).";
+                if ("modal".equals(mode)) return msg;
+                autoErr = msg;
+            } else {
+                String res = execRemoteBridge(modalUrl, modalTok, cmd, cancelled);
+                if (res.startsWith("[Remote Compute")) {
+                    return res.replace("[Remote Compute", "[Modal Sandbox");
+                }
+                if (cancelled != null && cancelled.get()) return "[Modal Sandbox cancelled]";
+                String failMsg = res.startsWith("Remote bridge") ? ("Sandbox failed (Modal): " + res) : res;
+                if ("modal".equals(mode)) return failMsg;
+                autoErr = failMsg;
             }
-            String res = execRemoteBridge(modalUrl, modalTok, cmd, cancelled);
-            if (res.startsWith("[Remote Compute")) {
-                return res.replace("[Remote Compute", "[Modal Sandbox");
-            }
-            return res.startsWith("Remote bridge") ? ("Sandbox failed (Modal): " + res) : res;
         }
 
         if ("e2b".equals(mode) || ("auto".equals(mode) && !TextUtils.isEmpty(e2bKey))) {
             if (TextUtils.isEmpty(e2bKey)) {
-                return "ERROR: E2B API key is not set. Add a free key ($100 credit) in Aura AI Settings -> Cloud Sandboxes (Modal / E2B).";
+                return !TextUtils.isEmpty(autoErr) ? autoErr : "ERROR: E2B API key is not set. Add a free key ($100 credit) in Aura AI Settings -> Cloud Sandboxes (Modal / E2B).";
             }
-            return runE2bSandbox(e2bKey, cmd, cancelled);
+            String e2bRes = runE2bSandbox(e2bKey, cmd, cancelled);
+            if (!e2bRes.startsWith("Sandbox failed") || "e2b".equals(mode) || TextUtils.isEmpty(bridgeUrl)) {
+                return e2bRes;
+            }
+            if (TextUtils.isEmpty(autoErr)) autoErr = e2bRes;
         }
 
         if ("bridge".equals(mode) || ("auto".equals(mode) && !TextUtils.isEmpty(bridgeUrl))) {
-            if (TextUtils.isEmpty(bridgeUrl)) {
-                return "ERROR: Remote Compute Bridge URL is not set in Aura AI Settings.";
+            if (TextUtils.isEmpty(bridgeUrl) || (!bridgeUrl.startsWith("http://") && !bridgeUrl.startsWith("https://"))) {
+                return !TextUtils.isEmpty(autoErr) ? autoErr : "ERROR: Remote Compute Bridge URL is not set in Aura AI Settings.";
             }
             return execRemoteBridge(bridgeUrl, bridgeTok, cmd, cancelled);
         }
 
+        if (!TextUtils.isEmpty(autoErr)) return autoErr;
         return "ERROR: No cloud sandbox configured. Open Aura AI Settings -> Cloud Sandboxes (Modal / E2B) to add a free Modal endpoint ($30/mo free) or E2B API key ($100 free credit).";
+    }
+
+    private static Thread startCancelWatcher(final HttpURLConnection targetConn, final AtomicBoolean stepDone, final AtomicBoolean cancelled) {
+        if (targetConn == null || cancelled == null) return null;
+        Thread t = new Thread(() -> {
+            while (!stepDone.get()) {
+                if (cancelled.get()) {
+                    try { targetConn.disconnect(); } catch (Throwable ignore) {}
+                    break;
+                }
+                try {
+                    Thread.sleep(150);
+                } catch (InterruptedException ie) {
+                    break;
+                }
+            }
+        }, "AuraSandboxCancel");
+        t.start();
+        return t;
+    }
+
+    private static byte[] readRawBytesLimited(InputStream is, int maxBytes) throws IOException {
+        if (is == null) return new byte[0];
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = is.read(buf)) > 0) {
+            int room = maxBytes - bos.size();
+            if (room <= 0) break;
+            bos.write(buf, 0, Math.min(n, room));
+        }
+        return bos.toByteArray();
     }
 
     private static String runE2bSandbox(String apiKey, String cmd, AtomicBoolean cancelled) {
@@ -535,19 +600,29 @@ public final class AuraAiWorkspace {
         String envdToken = "";
         HttpURLConnection createConn = null;
         try {
+            if (cancelled != null && cancelled.get()) return "[E2B Sandbox cancelled]";
             createConn = (HttpURLConnection) new URL("https://api.e2b.dev/sandboxes").openConnection();
-            createConn.setRequestMethod("POST");
-            createConn.setConnectTimeout(12000);
-            createConn.setReadTimeout(25000);
-            createConn.setDoOutput(true);
-            createConn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            createConn.setRequestProperty("X-API-Key", apiKey.trim());
-            createConn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
-            try (OutputStream os = createConn.getOutputStream()) {
-                os.write("{\"templateID\":\"base\"}".getBytes(StandardCharsets.UTF_8));
+            final AtomicBoolean createDone = new AtomicBoolean(false);
+            startCancelWatcher(createConn, createDone, cancelled);
+            int createCode;
+            String createRaw;
+            try {
+                createConn.setRequestMethod("POST");
+                createConn.setConnectTimeout(12000);
+                createConn.setReadTimeout(25000);
+                createConn.setDoOutput(true);
+                createConn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                createConn.setRequestProperty("X-API-Key", apiKey.trim());
+                createConn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
+                try (OutputStream os = createConn.getOutputStream()) {
+                    os.write("{\"templateID\":\"base\"}".getBytes(StandardCharsets.UTF_8));
+                }
+                createCode = createConn.getResponseCode();
+                createRaw = readStream(createCode >= 200 && createCode < 300 ? createConn.getInputStream() : createConn.getErrorStream(), 32_768);
+            } finally {
+                createDone.set(true);
             }
-            int createCode = createConn.getResponseCode();
-            String createRaw = readStream(createCode >= 200 && createCode < 300 ? createConn.getInputStream() : createConn.getErrorStream(), 32_768);
+            if (cancelled != null && cancelled.get()) return "[E2B Sandbox cancelled]";
             if (createCode < 200 || createCode >= 300) {
                 return "Sandbox failed (E2B create HTTP " + createCode + "): " + createRaw;
             }
@@ -561,43 +636,126 @@ public final class AuraAiWorkspace {
                 return "[E2B Sandbox cancelled]";
             }
 
-            HttpURLConnection runConn = (HttpURLConnection) new URL("https://sandbox.e2b.app/commands").openConnection();
+            HttpURLConnection runConn = (HttpURLConnection) new URL("https://sandbox.e2b.app/process.Process/Start").openConnection();
+            final AtomicBoolean runDone = new AtomicBoolean(false);
+            startCancelWatcher(runConn, runDone, cancelled);
             try {
                 runConn.setRequestMethod("POST");
                 runConn.setConnectTimeout(12000);
                 runConn.setReadTimeout(45000);
                 runConn.setDoOutput(true);
-                runConn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                runConn.setRequestProperty("Content-Type", "application/connect+json");
+                runConn.setRequestProperty("Connect-Protocol-Version", "1");
+                runConn.setRequestProperty("E2b-Sandbox-Port", "49983");
                 runConn.setRequestProperty("E2b-Sandbox-Id", sandboxId);
                 if (!TextUtils.isEmpty(envdToken)) {
                     runConn.setRequestProperty("X-Access-Token", envdToken);
                 }
-                JSONObject runBody = new JSONObject().put("command", cmd);
+                JSONObject procSpec = new JSONObject()
+                        .put("cmd", "/bin/bash")
+                        .put("args", new JSONArray().put("-lc").put(cmd));
+                JSONObject runBody = new JSONObject()
+                        .put("process", procSpec)
+                        .put("stdin", false);
+                byte[] jsonBytes = runBody.toString().getBytes(StandardCharsets.UTF_8);
+                int jLen = jsonBytes.length;
+                byte[] frame = new byte[5 + jLen];
+                frame[0] = 0x00;
+                frame[1] = (byte) ((jLen >>> 24) & 0xff);
+                frame[2] = (byte) ((jLen >>> 16) & 0xff);
+                frame[3] = (byte) ((jLen >>> 8) & 0xff);
+                frame[4] = (byte) (jLen & 0xff);
+                System.arraycopy(jsonBytes, 0, frame, 5, jLen);
                 try (OutputStream os = runConn.getOutputStream()) {
-                    os.write(runBody.toString().getBytes(StandardCharsets.UTF_8));
+                    os.write(frame);
                 }
                 int runCode = runConn.getResponseCode();
-                String runRaw = readStream(runCode >= 200 && runCode < 300 ? runConn.getInputStream() : runConn.getErrorStream(), 65_536);
+                byte[] rawBytes = readRawBytesLimited(runCode >= 200 && runCode < 300 ? runConn.getInputStream() : runConn.getErrorStream(), 512_000);
+                if (cancelled != null && cancelled.get()) return "[E2B Sandbox cancelled]";
+                String rawStr = new String(rawBytes, StandardCharsets.UTF_8);
                 if (runCode < 200 || runCode >= 300) {
-                    return "Sandbox failed (E2B exec HTTP " + runCode + "): " + runRaw;
+                    return "Sandbox failed (E2B exec HTTP " + runCode + "): " + rawStr;
                 }
-                try {
-                    JSONObject r = new JSONObject(runRaw);
-                    String stdout = r.optString("stdout", r.optString("output", ""));
-                    String stderr = r.optString("stderr", "");
-                    int exitCode = r.optInt("exitCode", 0);
-                    StringBuilder sb = new StringBuilder("[E2B Sandbox exit=" + exitCode + "]\n");
-                    if (!TextUtils.isEmpty(stdout)) sb.append(stdout);
-                    if (!TextUtils.isEmpty(stderr)) sb.append(stdout.isEmpty() ? "" : "\n").append("[stderr] ").append(stderr);
-                    if (TextUtils.isEmpty(stdout) && TextUtils.isEmpty(stderr)) sb.append(runRaw);
-                    return sb.toString().trim();
-                } catch (Throwable ignore) {
-                    return "[E2B Sandbox]\n" + runRaw;
+
+                if (rawBytes.length > 0 && rawBytes[0] == '{') {
+                    try {
+                        JSONObject r = new JSONObject(rawStr);
+                        if (r.has("error") && r.optJSONObject("error") != null) {
+                            return "Sandbox failed (E2B): " + r.optJSONObject("error").optString("message", rawStr);
+                        }
+                        String stdout = r.optString("stdout", r.optString("output", ""));
+                        String stderr = r.optString("stderr", "");
+                        int exitCode = r.optInt("exitCode", 0);
+                        StringBuilder sb = new StringBuilder("[E2B Sandbox exit=" + exitCode + "]\n");
+                        if (!TextUtils.isEmpty(stdout)) sb.append(stdout);
+                        if (!TextUtils.isEmpty(stderr)) sb.append(stdout.isEmpty() ? "" : "\n").append("[stderr] ").append(stderr);
+                        if (TextUtils.isEmpty(stdout) && TextUtils.isEmpty(stderr)) sb.append(rawStr);
+                        return sb.toString().trim();
+                    } catch (Throwable ignore) {
+                    }
                 }
+
+                StringBuilder outBuf = new StringBuilder();
+                StringBuilder errBuf = new StringBuilder();
+                int exitCode = 0;
+                int pos = 0;
+                while (pos + 5 <= rawBytes.length) {
+                    int flags = rawBytes[pos] & 0xff;
+                    int fLen = ((rawBytes[pos + 1] & 0xff) << 24)
+                            | ((rawBytes[pos + 2] & 0xff) << 16)
+                            | ((rawBytes[pos + 3] & 0xff) << 8)
+                            | (rawBytes[pos + 4] & 0xff);
+                    pos += 5;
+                    if (fLen < 0 || pos + fLen > rawBytes.length) break;
+                    String fJson = new String(rawBytes, pos, fLen, StandardCharsets.UTF_8);
+                    pos += fLen;
+                    try {
+                        JSONObject fo = new JSONObject(fJson);
+                        if ((flags & 2) != 0) {
+                            JSONObject endErr = fo.optJSONObject("error");
+                            if (endErr != null) {
+                                return "Sandbox failed (E2B " + endErr.optString("code", "error") + "): " + endErr.optString("message", fJson);
+                            }
+                            continue;
+                        }
+                        JSONObject ev = fo.optJSONObject("event");
+                        if (ev == null && fo.optJSONObject("result") != null) {
+                            ev = fo.optJSONObject("result").optJSONObject("event");
+                        }
+                        if (ev == null) continue;
+                        JSONObject data = ev.optJSONObject("data");
+                        if (data != null) {
+                            String outB64 = data.optString("stdout", "");
+                            if (!TextUtils.isEmpty(outB64) && outBuf.length() < 65_536) {
+                                outBuf.append(new String(Base64.decode(outB64, Base64.DEFAULT), StandardCharsets.UTF_8));
+                            }
+                            String errB64 = data.optString("stderr", "");
+                            if (!TextUtils.isEmpty(errB64) && errBuf.length() < 32_768) {
+                                errBuf.append(new String(Base64.decode(errB64, Base64.DEFAULT), StandardCharsets.UTF_8));
+                            }
+                        }
+                        JSONObject end = ev.optJSONObject("end");
+                        if (end != null) {
+                            exitCode = end.optInt("exitCode", exitCode);
+                            String eMsg = end.optString("error", "");
+                            if (!TextUtils.isEmpty(eMsg) && errBuf.length() < 32_768) {
+                                errBuf.append(eMsg);
+                            }
+                        }
+                    } catch (Throwable ignore) {
+                    }
+                }
+                StringBuilder sb = new StringBuilder("[E2B Sandbox exit=" + exitCode + "]\n");
+                if (outBuf.length() > 0) sb.append(outBuf);
+                if (errBuf.length() > 0) sb.append(outBuf.length() == 0 ? "" : "\n").append("[stderr] ").append(errBuf);
+                if (outBuf.length() == 0 && errBuf.length() == 0) sb.append("(no output)");
+                return sb.toString().trim();
             } finally {
+                runDone.set(true);
                 runConn.disconnect();
             }
         } catch (Throwable e) {
+            if (cancelled != null && cancelled.get()) return "[E2B Sandbox cancelled]";
             return "Sandbox failed (E2B): " + e.getMessage();
         } finally {
             if (createConn != null) createConn.disconnect();
@@ -666,6 +824,9 @@ public final class AuraAiWorkspace {
         HttpURLConnection conn = null;
         final AtomicBoolean callDone = new AtomicBoolean(false);
         try {
+            if (TextUtils.isEmpty(bridgeUrl) || (!bridgeUrl.startsWith("http://") && !bridgeUrl.startsWith("https://"))) {
+                return "Remote bridge error: URL must start with http:// or https://.";
+            }
             if (cancelled != null && cancelled.get()) {
                 return "[Remote Shell cancelled]";
             }
@@ -816,17 +977,19 @@ public final class AuraAiWorkspace {
     }
 
     public static String appendMemory(Context ctx, String targetFile, String note) {
-        if (TextUtils.isEmpty(note)) return "Empty memory note.";
-        String rel = "USER.md".equalsIgnoreCase(targetFile) ? "memory/USER.md" : "memory/MEMORY.md";
-        String current = readFile(ctx, rel);
-        if (current.startsWith("File not found")) current = "# " + rel + "\n";
-        String clean = note.trim();
-        if (current.toLowerCase().contains(clean.toLowerCase())) {
-            return "Already remembered in " + rel + ".";
+        synchronized (FILE_LOCK) {
+            if (TextUtils.isEmpty(note)) return "Empty memory note.";
+            String rel = "USER.md".equalsIgnoreCase(targetFile) ? "memory/USER.md" : "memory/MEMORY.md";
+            String current = readFile(ctx, rel);
+            if (current.startsWith("File not found")) current = "# " + rel + "\n";
+            String clean = note.trim();
+            if (current.toLowerCase().contains(clean.toLowerCase())) {
+                return "Already remembered in " + rel + ".";
+            }
+            String updated = current.trim() + "\n- " + clean + "\n";
+            writeFileInternal(ctx, rel, updated, false);
+            return "Saved to " + rel + ": " + clean;
         }
-        String updated = current.trim() + "\n- " + clean + "\n";
-        writeFileInternal(ctx, rel, updated, false);
-        return "Saved to " + rel + ": " + clean;
     }
 
     public static synchronized void appendLoopLog(Context ctx, String entry) {
@@ -860,22 +1023,24 @@ public final class AuraAiWorkspace {
     }
 
     public static String forgetMemory(Context ctx, String keyword) {
-        if (TextUtils.isEmpty(keyword)) return "Provide a keyword to forget.";
-        int removed = 0;
-        for (String rel : new String[]{"memory/MEMORY.md", "memory/USER.md"}) {
-            String txt = readFile(ctx, rel);
-            if (txt.startsWith("File not found")) continue;
-            StringBuilder out = new StringBuilder();
-            for (String line : txt.split("\n")) {
-                if (line.startsWith("-") && line.toLowerCase().contains(keyword.toLowerCase())) {
-                    removed++;
-                } else {
-                    out.append(line).append("\n");
+        synchronized (FILE_LOCK) {
+            if (TextUtils.isEmpty(keyword)) return "Provide a keyword to forget.";
+            int removed = 0;
+            for (String rel : new String[]{"memory/MEMORY.md", "memory/USER.md"}) {
+                String txt = readFile(ctx, rel);
+                if (txt.startsWith("File not found")) continue;
+                StringBuilder out = new StringBuilder();
+                for (String line : txt.split("\n")) {
+                    if (line.startsWith("-") && line.toLowerCase().contains(keyword.toLowerCase())) {
+                        removed++;
+                    } else {
+                        out.append(line).append("\n");
+                    }
                 }
+                writeFileInternal(ctx, rel, out.toString().trim() + "\n", false);
             }
-            writeFileInternal(ctx, rel, out.toString().trim() + "\n", false);
+            return removed > 0 ? ("Forgot " + removed + " matching memory item(s).") : "No matching memory found.";
         }
-        return removed > 0 ? ("Forgot " + removed + " matching memory item(s).") : "No matching memory found.";
     }
 
     // ---- Hermes Skills (skills/*.md) ----
@@ -1028,10 +1193,11 @@ public final class AuraAiWorkspace {
             if (code < 200 || code >= 300) return "";
             JSONObject root = new JSONObject(readStream(conn.getInputStream(), 65_536));
             StringBuilder sb = new StringBuilder("[Tavily AI Search]\n");
-            String ans = root.optString("answer", "").trim();
+            String ans = (!root.isNull("answer") ? root.optString("answer", "") : "").trim();
             if (!TextUtils.isEmpty(ans)) {
                 sb.append("Summary: ").append(ans).append("\n\n");
             }
+            int addedResults = 0;
             JSONArray results = root.optJSONArray("results");
             if (results != null) {
                 for (int i = 0; i < Math.min(6, results.length()); i++) {
@@ -1041,16 +1207,51 @@ public final class AuraAiWorkspace {
                     String url = r.optString("url", "");
                     String snippet = r.optString("content", "").replaceAll("\\s+", " ").trim();
                     if (snippet.length() > 220) snippet = snippet.substring(0, 220) + "...";
-                    sb.append(i + 1).append(". ").append(title).append("\n   ").append(url);
+                    sb.append(addedResults + 1).append(". ").append(title).append("\n   ").append(url);
                     if (!TextUtils.isEmpty(snippet)) sb.append("\n   ").append(snippet);
                     sb.append("\n");
+                    addedResults++;
                 }
+            }
+            if (TextUtils.isEmpty(ans) && addedResults == 0) {
+                return "";
             }
             return sb.toString().trim();
         } catch (Throwable ignore) {
             return "";
         } finally {
             if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static boolean isPublicHttpUrl(String rawUrl) {
+        if (TextUtils.isEmpty(rawUrl)) return false;
+        try {
+            URL u = new URL(rawUrl.trim());
+            String sch = u.getProtocol() != null ? u.getProtocol().toLowerCase(Locale.US) : "";
+            if (!"http".equals(sch) && !"https".equals(sch)) return false;
+            if (!TextUtils.isEmpty(u.getUserInfo())) return false;
+            String host = u.getHost();
+            if (TextUtils.isEmpty(host)) return false;
+            String lh = host.toLowerCase(Locale.US);
+            if ("localhost".equals(lh) || lh.endsWith(".localhost") || lh.endsWith(".local")) return false;
+            InetAddress[] addrs = InetAddress.getAllByName(host);
+            if (addrs == null || addrs.length == 0) return false;
+            for (InetAddress a : addrs) {
+                if (a.isAnyLocalAddress() || a.isLoopbackAddress() || a.isLinkLocalAddress()
+                        || a.isSiteLocalAddress() || a.isMulticastAddress()) {
+                    return false;
+                }
+                if (a instanceof Inet6Address) {
+                    byte[] b = a.getAddress();
+                    if (b.length >= 2 && (b[0] & 0xfe) == 0xfc) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        } catch (Throwable e) {
+            return false;
         }
     }
 
@@ -1065,6 +1266,9 @@ public final class AuraAiWorkspace {
             if (curUrl.contains("://")) return "Fetch failed: Only http:// and https:// URLs are supported.";
             curUrl = "https://" + curUrl;
         }
+        if (!isPublicHttpUrl(curUrl)) {
+            return "Blocked: Only public internet http(s) URLs are allowed (local/private network addresses blocked).";
+        }
         if (preferReader) {
             String md = fetchViaJinaReader(ctx, curUrl);
             if (!TextUtils.isEmpty(md)) return md;
@@ -1074,6 +1278,9 @@ public final class AuraAiWorkspace {
             int code = 0;
             boolean reachedTarget = false;
             for (int hop = 0; hop < 4; hop++) {
+                if (!isPublicHttpUrl(curUrl)) {
+                    return "Blocked: Redirect to private/local network address rejected.";
+                }
                 conn = (HttpURLConnection) new URL(curUrl).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
@@ -1101,7 +1308,7 @@ public final class AuraAiWorkspace {
             if (clean.length() > 10_000) clean = clean.substring(0, 10_000) + "\n... [truncated]";
             return "[HTTP " + code + "]\n" + clean;
         } catch (Throwable e) {
-            if (!preferReader) {
+            if (!preferReader && isPublicHttpUrl(curUrl)) {
                 String md = fetchViaJinaReader(ctx, curUrl);
                 if (!TextUtils.isEmpty(md)) return md;
             }
@@ -1113,6 +1320,7 @@ public final class AuraAiWorkspace {
 
     private static boolean looksLikeJsShell(String text) {
         if (text == null) return true;
+        if (text.length() >= 1800) return false;
         String l = text.toLowerCase(Locale.US);
         return l.contains("enable javascript") || l.contains("turn on javascript")
                 || l.contains("please turn javascript on") || l.contains("just a moment...")
@@ -1120,8 +1328,11 @@ public final class AuraAiWorkspace {
     }
 
     private static String fetchViaJinaReader(Context ctx, String targetUrl) {
+        if (!isPublicHttpUrl(targetUrl)) return "";
         HttpURLConnection conn = null;
         try {
+            String host = new URL(targetUrl).getHost();
+            if (host != null && host.equalsIgnoreCase("r.jina.ai")) return "";
             conn = (HttpURLConnection) new URL("https://r.jina.ai/" + targetUrl).openConnection();
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(12000);
@@ -1164,6 +1375,7 @@ public final class AuraAiWorkspace {
         if (html == null) return "";
         String s = html.replaceAll("(?is)<script[^>]*>.*?</script>", " ")
                 .replaceAll("(?is)<style[^>]*>.*?</style>", " ")
+                .replaceAll("(?is)<noscript[^>]*>.*?</noscript>", " ")
                 .replaceAll("(?s)<[^>]+>", " ")
                 .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ");
         return s.replaceAll("[ \\t\\r]+", " ").replaceAll("\\n{3,}", "\n\n").trim();
@@ -1385,49 +1597,53 @@ public final class AuraAiWorkspace {
         if ("USER.md".equalsIgnoreCase(targetFile)) {
             return appendMemory(ctx, "USER.md", note);
         }
-        String clean = sanitizeWorkspaceName(workspace);
-        if (DEFAULT_WORKSPACE.equals(clean)) {
-            return appendMemory(ctx, "MEMORY.md", note);
+        synchronized (FILE_LOCK) {
+            String clean = sanitizeWorkspaceName(workspace);
+            if (DEFAULT_WORKSPACE.equals(clean)) {
+                return appendMemory(ctx, "MEMORY.md", note);
+            }
+            String rel = "projects/" + clean + "/MEMORY.md";
+            String current = readFile(ctx, rel);
+            if (current.startsWith("File not found")) current = "# Project Memory (" + clean + ")\n";
+            String trimmed = note != null ? note.trim() : "";
+            if (trimmed.isEmpty()) return "Empty note.";
+            if (current.toLowerCase().contains(trimmed.toLowerCase())) return "Already remembered in " + rel + ".";
+            writeFileInternal(ctx, rel, current.trim() + "\n- " + trimmed + "\n", false);
+            return "Saved to " + rel + ": " + trimmed;
         }
-        String rel = "projects/" + clean + "/MEMORY.md";
-        String current = readFile(ctx, rel);
-        if (current.startsWith("File not found")) current = "# Project Memory (" + clean + ")\n";
-        String trimmed = note != null ? note.trim() : "";
-        if (trimmed.isEmpty()) return "Empty note.";
-        if (current.toLowerCase().contains(trimmed.toLowerCase())) return "Already remembered in " + rel + ".";
-        writeFileInternal(ctx, rel, current.trim() + "\n- " + trimmed + "\n", false);
-        return "Saved to " + rel + ": " + trimmed;
     }
 
     public static String forgetWorkspaceMemory(Context ctx, String workspace, String keyword) {
-        if (TextUtils.isEmpty(keyword)) return "Provide a keyword to forget.";
-        String clean = sanitizeWorkspaceName(workspace);
-        int removed = 0;
-        List<String> targets = new ArrayList<>();
-        if (!DEFAULT_WORKSPACE.equals(clean)) {
-            targets.add("projects/" + clean + "/MEMORY.md");
-        }
-        targets.add("memory/MEMORY.md");
-        targets.add("memory/USER.md");
-        String needle = keyword.toLowerCase();
-        for (String rel : targets) {
-            String txt = readFile(ctx, rel);
-            if (txt.startsWith("File not found")) continue;
-            StringBuilder out = new StringBuilder();
-            boolean fileChanged = false;
-            for (String line : txt.split("\n")) {
-                if (line.startsWith("-") && line.toLowerCase().contains(needle)) {
-                    removed++;
-                    fileChanged = true;
-                } else {
-                    out.append(line).append("\n");
+        synchronized (FILE_LOCK) {
+            if (TextUtils.isEmpty(keyword)) return "Provide a keyword to forget.";
+            String clean = sanitizeWorkspaceName(workspace);
+            int removed = 0;
+            List<String> targets = new ArrayList<>();
+            if (!DEFAULT_WORKSPACE.equals(clean)) {
+                targets.add("projects/" + clean + "/MEMORY.md");
+            }
+            targets.add("memory/MEMORY.md");
+            targets.add("memory/USER.md");
+            String needle = keyword.toLowerCase();
+            for (String rel : targets) {
+                String txt = readFile(ctx, rel);
+                if (txt.startsWith("File not found")) continue;
+                StringBuilder out = new StringBuilder();
+                boolean fileChanged = false;
+                for (String line : txt.split("\n")) {
+                    if (line.startsWith("-") && line.toLowerCase().contains(needle)) {
+                        removed++;
+                        fileChanged = true;
+                    } else {
+                        out.append(line).append("\n");
+                    }
+                }
+                if (fileChanged) {
+                    writeFileInternal(ctx, rel, out.toString().trim() + "\n", false);
                 }
             }
-            if (fileChanged) {
-                writeFileInternal(ctx, rel, out.toString().trim() + "\n", false);
-            }
+            return removed > 0 ? ("Forgot " + removed + " matching memory item(s).") : "No matching memory found.";
         }
-        return removed > 0 ? ("Forgot " + removed + " matching memory item(s).") : "No matching memory found.";
     }
 
     // ---- Projects (Mini Apps & Websites) ----
@@ -1507,6 +1723,38 @@ public final class AuraAiWorkspace {
             saveLoops(ctx, loops);
         }
         return found;
+    }
+
+    public static synchronized LoopTask addLoop(Context ctx, String prompt, int intervalMinutes, String workspace, boolean notifyOnComplete) {
+        List<LoopTask> loops = loadLoops(ctx);
+        LoopTask t = new LoopTask();
+        t.id = "loop_" + System.currentTimeMillis() + "_" + (1000 + RNG.nextInt(9000));
+        t.prompt = prompt != null ? prompt.trim() : "";
+        t.intervalMinutes = Math.max(5, intervalMinutes);
+        t.workspace = !TextUtils.isEmpty(workspace) ? sanitizeWorkspaceName(workspace) : getActiveWorkspace(ctx);
+        t.notifyOnComplete = notifyOnComplete;
+        loops.add(t);
+        saveLoops(ctx, loops);
+        return t;
+    }
+
+    public static synchronized int deleteLoopsMatching(Context ctx, String idOrPromptPrefix) {
+        if (TextUtils.isEmpty(idOrPromptPrefix)) return 0;
+        String target = idOrPromptPrefix.trim();
+        String lower = target.toLowerCase(Locale.US);
+        List<LoopTask> loops = loadLoops(ctx);
+        int removed = 0;
+        for (int i = loops.size() - 1; i >= 0; i--) {
+            LoopTask lt = loops.get(i);
+            if (target.equalsIgnoreCase(lt.id) || (lt.prompt != null && lt.prompt.toLowerCase(Locale.US).startsWith(lower))) {
+                loops.remove(i);
+                removed++;
+            }
+        }
+        if (removed > 0) {
+            saveLoops(ctx, loops);
+        }
+        return removed;
     }
 
     public static synchronized boolean deleteLoop(Context ctx, String loopId) {
@@ -1660,6 +1908,7 @@ public final class AuraAiWorkspace {
                     while (rel.startsWith("/")) rel = rel.substring(1);
                     if (!isAllowedWorkspaceSubpath(rel)) continue;
                     File dest = resolveSafe(app, rel);
+                    if (dest.isDirectory()) continue;
                     ByteArrayOutputStream baos = new ByteArrayOutputStream();
                     long entryBytes = 0L;
                     int n;
@@ -1794,11 +2043,28 @@ public final class AuraAiWorkspace {
         if (f.exists() && f.isDirectory()) {
             throw new IOException("Target path is a directory: " + f.getName());
         }
-        if (f.getParentFile() != null && !f.getParentFile().exists()) {
-            f.getParentFile().mkdirs();
+        File parent = f.getParentFile();
+        if (parent != null && !parent.exists()) {
+            parent.mkdirs();
+        }
+        byte[] bytes = (content != null ? content : "").getBytes(StandardCharsets.UTF_8);
+        File tmp = parent != null ? new File(parent, "." + f.getName() + ".tmp." + Thread.currentThread().getId()) : null;
+        if (tmp != null) {
+            try {
+                try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                    fos.write(bytes);
+                    try { fos.getFD().sync(); } catch (Throwable ignore) {}
+                }
+                if (tmp.renameTo(f)) {
+                    return;
+                }
+            } catch (Throwable ignore) {
+            } finally {
+                if (tmp.exists()) tmp.delete();
+            }
         }
         try (FileOutputStream fos = new FileOutputStream(f)) {
-            fos.write((content != null ? content : "").getBytes(StandardCharsets.UTF_8));
+            fos.write(bytes);
         }
     }
 

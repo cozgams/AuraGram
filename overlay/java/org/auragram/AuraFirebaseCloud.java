@@ -16,8 +16,8 @@ import org.telegram.SQLite.SQLiteDatabase;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
-import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.NativeByteBuffer;
@@ -43,9 +43,12 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -87,6 +90,7 @@ public final class AuraFirebaseCloud {
     public static final int JOB_ID_AUTO_BACKUP = 9429;
 
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
+    private static final ExecutorService LIGHT_EXEC = Executors.newFixedThreadPool(2);
     private static final AtomicBoolean FULL_SYNC_IN_PROGRESS = new AtomicBoolean(false);
     private static Runnable pendingAutoSyncRunnable;
 
@@ -275,7 +279,7 @@ public final class AuraFirebaseCloud {
 
     public static void sendPasswordResetEmail(Context ctx, String email, CloudCallback cb) {
         final Context app = ctx.getApplicationContext();
-        EXEC.execute(() -> {
+        LIGHT_EXEC.execute(() -> {
             try {
                 if (TextUtils.isEmpty(email) || !email.contains("@")) {
                     post(cb, false, "Enter a valid email address");
@@ -315,7 +319,7 @@ public final class AuraFirebaseCloud {
 
     private static void authWithEmail(Context ctx, String endpoint, String email, String password, CloudCallback cb) {
         final Context app = ctx.getApplicationContext();
-        EXEC.execute(() -> {
+        LIGHT_EXEC.execute(() -> {
             try {
                 String apiKey = getFirebaseApiKey(app);
                 if (TextUtils.isEmpty(apiKey)) {
@@ -348,7 +352,7 @@ public final class AuraFirebaseCloud {
      */
     public static void signInWithGoogleIdToken(Context ctx, String googleIdToken, CloudCallback cb) {
         final Context app = ctx.getApplicationContext();
-        EXEC.execute(() -> {
+        LIGHT_EXEC.execute(() -> {
             try {
                 String apiKey = getFirebaseApiKey(app);
                 String url = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=" + URLEncoder.encode(apiKey, "UTF-8");
@@ -788,10 +792,11 @@ public final class AuraFirebaseCloud {
         bundle.put("routineBots", rtArr);
 
         // 4. Hermes Memory & Skills (bounded cleanly to keep encrypted bundle compact)
-        String memMd = AuraAiWorkspace.readFile(app, "memory/MEMORY.md");
-        if (memMd.length() > 8192) memMd = memMd.substring(0, 8192);
-        String usrMd = AuraAiWorkspace.readFile(app, "memory/USER.md");
-        if (usrMd.length() > 8192) usrMd = usrMd.substring(0, 8192);
+        File wsRoot = AuraAiWorkspace.getRoot(app);
+        File memFile = new File(wsRoot, "memory/MEMORY.md");
+        String memMd = memFile.isFile() ? AuraAiWorkspace.readTextRaw(memFile, 8192) : "";
+        File usrFile = new File(wsRoot, "memory/USER.md");
+        String usrMd = usrFile.isFile() ? AuraAiWorkspace.readTextRaw(usrFile, 8192) : "";
         bundle.put("memoryMd", memMd);
         bundle.put("userMd", usrMd);
         JSONObject skillsObj = new JSONObject();
@@ -810,7 +815,8 @@ public final class AuraFirebaseCloud {
         if (keysArr != null) {
             List<AuraAiKeyRouter.KeyEntry> keys = new ArrayList<>();
             for (int i = 0; i < keysArr.length(); i++) {
-                keys.add(AuraAiKeyRouter.KeyEntry.fromJson(keysArr.getJSONObject(i)));
+                JSONObject item = keysArr.optJSONObject(i);
+                if (item != null) keys.add(AuraAiKeyRouter.KeyEntry.fromJson(item));
             }
             AuraAiKeyRouter.saveKeys(app, keys);
             kCount = keys.size();
@@ -823,7 +829,8 @@ public final class AuraFirebaseCloud {
         if (mcpArr != null) {
             List<AuraMcpClient.McpServer> mcps = new ArrayList<>();
             for (int i = 0; i < mcpArr.length(); i++) {
-                mcps.add(AuraMcpClient.McpServer.fromJson(mcpArr.getJSONObject(i)));
+                JSONObject item = mcpArr.optJSONObject(i);
+                if (item != null) mcps.add(AuraMcpClient.McpServer.fromJson(item));
             }
             AuraMcpClient.saveServers(app, mcps);
             mCount = mcps.size();
@@ -833,13 +840,19 @@ public final class AuraFirebaseCloud {
         JSONArray plugArr = bundle.optJSONArray("plugins");
         if (plugArr != null) {
             List<AuraAiWorkspace.CustomPlugin> plugs = new ArrayList<>();
-            for (int i = 0; i < plugArr.length(); i++) plugs.add(AuraAiWorkspace.CustomPlugin.fromJson(plugArr.getJSONObject(i)));
+            for (int i = 0; i < plugArr.length(); i++) {
+                JSONObject item = plugArr.optJSONObject(i);
+                if (item != null) plugs.add(AuraAiWorkspace.CustomPlugin.fromJson(item));
+            }
             AuraAiWorkspace.saveCustomPlugins(app, plugs);
         }
         JSONArray loopArr = bundle.optJSONArray("loops");
         if (loopArr != null) {
             List<AuraAiWorkspace.LoopTask> loops = new ArrayList<>();
-            for (int i = 0; i < loopArr.length(); i++) loops.add(AuraAiWorkspace.LoopTask.fromJson(loopArr.getJSONObject(i)));
+            for (int i = 0; i < loopArr.length(); i++) {
+                JSONObject item = loopArr.optJSONObject(i);
+                if (item != null) loops.add(AuraAiWorkspace.LoopTask.fromJson(item));
+            }
             AuraAiWorkspace.saveLoops(app, loops);
             AuraAiWorkspace.syncLoopSchedule(app);
         }
@@ -872,6 +885,8 @@ public final class AuraFirebaseCloud {
         if (bundle.has("monitorAutoClean")) AuraVaultMonitor.setAutoCleanSleepingCacheEnabled(app, bundle.optBoolean("monitorAutoClean", true));
         if (bundle.has("vaultLockSlotOne")) AuraVaultManager.setSlotOneLocked(app, bundle.optBoolean("vaultLockSlotOne", false));
         if (bundle.has("vaultDailyResetUtc")) AuraVaultManager.setDailyResetUtc(app, bundle.optBoolean("vaultDailyResetUtc", false));
+        JSONObject ac = bundle.optJSONObject("auraConfig");
+        if (ac != null) applyAuraConfigJson(ac);
         JSONArray bmArr = bundle.optJSONArray("miniAppBookmarks");
         if (bmArr != null) {
             for (int i = bmArr.length() - 1; i >= 0; i--) {
@@ -889,17 +904,19 @@ public final class AuraFirebaseCloud {
 
         // 4. Restore Hermes Memory & Skills
         String mem = bundle.optString("memoryMd", "");
-        if (!TextUtils.isEmpty(mem)) AuraAiWorkspace.writeFile(app, "memory/MEMORY.md", mem);
+        if (!TextUtils.isEmpty(mem)) AuraAiWorkspace.writeFileInternal(app, "memory/MEMORY.md", mem, false);
         String usr = bundle.optString("userMd", "");
-        if (!TextUtils.isEmpty(usr)) AuraAiWorkspace.writeFile(app, "memory/USER.md", usr);
+        if (!TextUtils.isEmpty(usr)) AuraAiWorkspace.writeFileInternal(app, "memory/USER.md", usr, false);
         JSONObject skillsObj = bundle.optJSONObject("skills");
         int sCount = 0;
         if (skillsObj != null) {
             java.util.Iterator<String> it = skillsObj.keys();
             while (it.hasNext()) {
                 String k = it.next();
-                AuraAiWorkspace.writeFile(app, "skills/" + k, skillsObj.optString(k, ""));
-                sCount++;
+                if (k != null && !k.contains("..") && k.matches("^[A-Za-z0-9._-]{1,80}\\.md$")) {
+                    AuraAiWorkspace.writeFileInternal(app, "skills/" + k, skillsObj.optString(k, ""), false);
+                    sCount++;
+                }
             }
         }
         return kCount + " key(s), " + mCount + " MCP, " + sCount + " skill(s)";
@@ -969,7 +986,7 @@ public final class AuraFirebaseCloud {
     public static void backupToSavedMessages(Context ctx, String passphrase, CloudCallback cb) {
         final Context app = ctx.getApplicationContext();
         final int account = UserConfig.selectedAccount;
-        EXEC.execute(() -> {
+        LIGHT_EXEC.execute(() -> {
             String res = backupToSavedMessagesSync(app, account, passphrase);
             post(cb, !res.startsWith("ERROR") && !res.startsWith("Saved backup failed:"), res);
         });
@@ -978,7 +995,7 @@ public final class AuraFirebaseCloud {
     public static void restoreFromSavedMessages(Context ctx, String passphrase, CloudCallback cb) {
         final Context app = ctx.getApplicationContext();
         final int account = UserConfig.selectedAccount;
-        EXEC.execute(() -> {
+        LIGHT_EXEC.execute(() -> {
             String res = restoreFromSavedMessagesSync(app, account, passphrase);
             post(cb, !res.startsWith("ERROR") && !res.startsWith("Saved backup failed:"), res);
         });
@@ -996,6 +1013,7 @@ public final class AuraFirebaseCloud {
             if (myUid <= 0) return "ERROR: Invalid Telegram account ID.";
 
             JSONObject bundle = buildAiBackupBundleJson(app);
+            bundle.put("auraConfig", buildAuraConfigJson());
             int keys = bundle.optJSONArray("keys") != null ? bundle.optJSONArray("keys").length() : 0;
             int mcps = bundle.optJSONArray("mcps") != null ? bundle.optJSONArray("mcps").length() : 0;
             int skills = bundle.optJSONObject("skills") != null ? bundle.optJSONObject("skills").length() : 0;
@@ -1022,6 +1040,9 @@ public final class AuraFirebaseCloud {
                 String partId = String.valueOf(System.currentTimeMillis());
                 int chunkSize = 3500;
                 int total = (tokenPayload.length() + chunkSize - 1) / chunkSize;
+                if (total > 25) {
+                    return "Saved backup failed: Backup too large (" + total + " parts, max 25).";
+                }
                 for (int i = 0; i < total; i++) {
                     int start = i * chunkSize;
                     int end = Math.min(tokenPayload.length(), start + chunkSize);
@@ -1029,20 +1050,33 @@ public final class AuraFirebaseCloud {
                 }
             }
 
+            ConnectionsManager cm = ConnectionsManager.getInstance(account);
             for (int i = 0; i < msgs.size(); i++) {
                 final String msgText = msgs.get(i);
                 CountDownLatch latch = new CountDownLatch(1);
                 final String[] sendErr = new String[1];
-                AndroidUtilities.runOnUIThread(() -> {
+                final int[] reqId = new int[]{0};
+                TLRPC.TL_messages_sendMessage req = new TLRPC.TL_messages_sendMessage();
+                req.peer = new TLRPC.TL_inputPeerSelf();
+                req.message = msgText;
+                req.random_id = Math.abs(UUID.randomUUID().getMostSignificantBits());
+                req.no_webpage = true;
+                req.silent = true;
+                reqId[0] = cm.sendRequest(req, (response, error) -> {
                     try {
-                        SendMessagesHelper.getInstance(account).sendMessage(SendMessagesHelper.SendMessageParams.of(msgText, myUid));
-                    } catch (Throwable e) {
-                        sendErr[0] = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                        if (error != null) {
+                            sendErr[0] = error.text != null ? error.text : ("RPC " + error.code);
+                        } else if (response instanceof TLRPC.Updates) {
+                            MessagesController.getInstance(account).processUpdates((TLRPC.Updates) response, false);
+                        }
+                    } catch (Throwable t) {
+                        sendErr[0] = t.getMessage();
                     } finally {
                         latch.countDown();
                     }
                 });
-                if (!latch.await(6, TimeUnit.SECONDS)) {
+                if (!latch.await(12, TimeUnit.SECONDS)) {
+                    if (reqId[0] != 0) cm.cancelRequest(reqId[0], true);
                     return "Saved backup failed: Timed out sending to Saved Messages.";
                 }
                 if (!TextUtils.isEmpty(sendErr[0])) {
@@ -1069,52 +1103,19 @@ public final class AuraFirebaseCloud {
             long myUid = uc.getClientUserId();
             if (myUid <= 0) return "ERROR: Invalid Telegram account ID.";
 
-            // 1. Read recent Saved Messages from local SQLite first
-            List<String> localTexts = new ArrayList<>();
-            CountDownLatch dbLatch = new CountDownLatch(1);
-            MessagesStorage ms = MessagesStorage.getInstance(account);
-            ms.getStorageQueue().postRunnable(() -> {
-                SQLiteCursor cursor = null;
+            // 1. Query live MTProto Saved Messages first so fresh devices & latest backups are always seen immediately
+            final List<String> remoteTexts = new ArrayList<>();
+            CountDownLatch rpcLatch = new CountDownLatch(1);
+            TLRPC.TL_messages_getHistory req = new TLRPC.TL_messages_getHistory();
+            req.peer = new TLRPC.TL_inputPeerSelf();
+            req.limit = 100;
+            ConnectionsManager cm = ConnectionsManager.getInstance(account);
+            int histReqId = cm.sendRequest(req, (response, error) -> {
                 try {
-                    SQLiteDatabase db = ms.getDatabase();
-                    if (db != null) {
-                        cursor = db.queryFinalized("SELECT data FROM messages_v2 WHERE uid = ? ORDER BY date DESC, mid DESC LIMIT 30", myUid);
-                        while (cursor.next()) {
-                            NativeByteBuffer data = cursor.byteBufferValue(0);
-                            if (data != null) {
-                                try {
-                                    TLRPC.Message m = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
-                                    if (m != null && !TextUtils.isEmpty(m.message)) {
-                                        localTexts.add(m.message);
-                                    }
-                                } catch (Throwable ignore) {
-                                } finally {
-                                    data.reuse();
-                                }
-                            }
-                        }
-                    }
-                } catch (Throwable ignore) {
-                } finally {
-                    if (cursor != null) cursor.dispose();
-                    dbLatch.countDown();
-                }
-            });
-            dbLatch.await(5, TimeUnit.SECONDS);
-
-            String tokenPayload = extractSavedBackupPayload(localTexts);
-            // 2. Fallback to live MTProto Saved Messages history
-            if (TextUtils.isEmpty(tokenPayload)) {
-                List<String> remoteTexts = new ArrayList<>();
-                CountDownLatch rpcLatch = new CountDownLatch(1);
-                TLRPC.TL_messages_getHistory req = new TLRPC.TL_messages_getHistory();
-                req.peer = new TLRPC.TL_inputPeerSelf();
-                req.limit = 30;
-                ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
-                    try {
-                        if (response instanceof TLRPC.messages_Messages) {
-                            TLRPC.messages_Messages mm = (TLRPC.messages_Messages) response;
-                            if (mm.messages != null) {
+                    if (response instanceof TLRPC.messages_Messages) {
+                        TLRPC.messages_Messages mm = (TLRPC.messages_Messages) response;
+                        if (mm.messages != null) {
+                            synchronized (remoteTexts) {
                                 for (TLRPC.Message m : mm.messages) {
                                     if (m != null && !TextUtils.isEmpty(m.message)) {
                                         remoteTexts.add(m.message);
@@ -1122,24 +1123,77 @@ public final class AuraFirebaseCloud {
                                 }
                             }
                         }
+                    }
+                } finally {
+                    rpcLatch.countDown();
+                }
+            });
+            if (!rpcLatch.await(12, TimeUnit.SECONDS) && histReqId != 0) {
+                cm.cancelRequest(histReqId, true);
+            }
+            String tokenPayload;
+            synchronized (remoteTexts) {
+                tokenPayload = extractSavedBackupPayload(remoteTexts);
+            }
+
+            // 2. Fallback to local SQLite Saved Messages if offline or MTProto returned empty
+            if (TextUtils.isEmpty(tokenPayload)) {
+                final List<String> localTexts = new ArrayList<>();
+                CountDownLatch dbLatch = new CountDownLatch(1);
+                MessagesStorage ms = MessagesStorage.getInstance(account);
+                ms.getStorageQueue().postRunnable(() -> {
+                    SQLiteCursor cursor = null;
+                    try {
+                        SQLiteDatabase db = ms.getDatabase();
+                        if (db != null) {
+                            cursor = db.queryFinalized("SELECT data FROM messages_v2 WHERE uid = ? ORDER BY date DESC, mid DESC LIMIT 100", myUid);
+                            while (cursor.next()) {
+                                NativeByteBuffer data = cursor.byteBufferValue(0);
+                                if (data != null) {
+                                    try {
+                                        TLRPC.Message m = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+                                        if (m != null && !TextUtils.isEmpty(m.message)) {
+                                            synchronized (localTexts) {
+                                                localTexts.add(m.message);
+                                            }
+                                        }
+                                    } catch (Throwable ignore) {
+                                    } finally {
+                                        data.reuse();
+                                    }
+                                }
+                            }
+                        }
+                    } catch (Throwable ignore) {
                     } finally {
-                        rpcLatch.countDown();
+                        if (cursor != null) cursor.dispose();
+                        dbLatch.countDown();
                     }
                 });
-                rpcLatch.await(12, TimeUnit.SECONDS);
-                tokenPayload = extractSavedBackupPayload(remoteTexts);
+                dbLatch.await(5, TimeUnit.SECONDS);
+                synchronized (localTexts) {
+                    tokenPayload = extractSavedBackupPayload(localTexts);
+                }
             }
 
             if (TextUtils.isEmpty(tokenPayload) || !tokenPayload.startsWith("AURABAK1:")) {
                 return "ERROR: No #AuraGramBackup found in Saved Messages.";
             }
 
-            String b64Env = tokenPayload.substring("AURABAK1:".length()).trim();
-            JSONObject env = new JSONObject(new String(Base64.decode(b64Env, Base64.DEFAULT), StandardCharsets.UTF_8));
+            JSONObject env;
+            try {
+                String b64Env = tokenPayload.substring("AURABAK1:".length()).trim();
+                env = new JSONObject(new String(Base64.decode(b64Env, Base64.DEFAULT), StandardCharsets.UTF_8));
+            } catch (Throwable parseErr) {
+                return "ERROR: Corrupted Saved Messages backup payload.";
+            }
             boolean requiresPass = env.optBoolean("pw", false);
             String pass = passphrase != null ? passphrase.trim() : "";
             if (requiresPass && TextUtils.isEmpty(pass)) {
                 return "ERROR: This Saved Messages backup requires a passphrase.";
+            }
+            if (!requiresPass && !TextUtils.isEmpty(pass)) {
+                return "ERROR: This backup does not use a passphrase — leave the passphrase field blank.";
             }
             String seed = !TextUtils.isEmpty(pass) ? ("saved_pw_" + pass) : ("saved_uid_" + myUid);
             byte[] plain;
@@ -1151,7 +1205,12 @@ public final class AuraFirebaseCloud {
             if (env.optBoolean("gz", true)) {
                 plain = gunzipBytes(plain);
             }
-            JSONObject bundle = new JSONObject(new String(plain, StandardCharsets.UTF_8));
+            JSONObject bundle;
+            try {
+                bundle = new JSONObject(new String(plain, StandardCharsets.UTF_8));
+            } catch (Throwable jsonErr) {
+                return "ERROR: Corrupted Saved Messages backup payload.";
+            }
             return "Restored encrypted backup from Telegram Saved Messages: " + applyAiBackupBundleJson(app, bundle);
         } catch (Throwable e) {
             return "Saved backup failed: " + e.getMessage();
@@ -1160,43 +1219,50 @@ public final class AuraFirebaseCloud {
 
     private static String extractSavedBackupPayload(List<String> msgsNewestFirst) {
         if (msgsNewestFirst == null || msgsNewestFirst.isEmpty()) return "";
-        // First look for complete single-message backup or collect multi-part chunks newest-first
-        String activePartStamp = "";
-        int expectedTotal = 0;
-        String[] parts = null;
-        Pattern partPat = Pattern.compile("^#AuraGramBackupPart\\s+(\\d+)/(\\d+)\\s+id=([A-Za-z0-9_-]+)\\r?\\n([\\s\\S]+)$");
+        Map<String, String[]> buckets = new LinkedHashMap<>();
+        Pattern singlePat = Pattern.compile("AURABAK1:[A-Za-z0-9+/=\\s]+");
+        Pattern partPat = Pattern.compile("^#AuraGramBackupPart\\s+(\\d{1,2})/(\\d{1,2})\\s+id=([A-Za-z0-9_-]+)\\r?\\n([\\s\\S]+)$");
         for (String raw : msgsNewestFirst) {
             if (TextUtils.isEmpty(raw)) continue;
-            if (raw.contains("#AuraGramBackup ") || raw.startsWith("#AuraGramBackup\n")) {
-                int idx = raw.indexOf("AURABAK1:");
-                if (idx >= 0) {
-                    return raw.substring(idx).replaceAll("\\s+", "");
+            if (raw.contains("#AuraGramBackup ") || raw.startsWith("#AuraGramBackup\n") || raw.startsWith("#AuraGramBackup\r\n")) {
+                Matcher sm = singlePat.matcher(raw);
+                if (sm.find()) {
+                    String cand = sm.group(0).replaceAll("\\s+", "");
+                    if (cand.startsWith("AURABAK1:")) return cand;
                 }
             }
             Matcher pm = partPat.matcher(raw);
             if (pm.matches()) {
-                int pNum = Integer.parseInt(pm.group(1));
-                int pTot = Integer.parseInt(pm.group(2));
+                int pNum;
+                int pTot;
+                try {
+                    pNum = Integer.parseInt(pm.group(1));
+                    pTot = Integer.parseInt(pm.group(2));
+                } catch (NumberFormatException nfe) {
+                    continue;
+                }
                 String pId = pm.group(3);
                 String pBody = pm.group(4).replaceAll("\\s+", "");
                 if (pTot < 1 || pTot > 25 || pNum < 1 || pNum > pTot) continue;
-                if (TextUtils.isEmpty(activePartStamp)) {
-                    activePartStamp = pId;
-                    expectedTotal = pTot;
+                String bucketKey = pId + ":" + pTot;
+                String[] parts = buckets.get(bucketKey);
+                if (parts == null) {
                     parts = new String[pTot];
+                    buckets.put(bucketKey, parts);
                 }
-                if (activePartStamp.equals(pId) && pTot == expectedTotal && parts != null) {
-                    parts[pNum - 1] = pBody;
-                    boolean complete = true;
-                    StringBuilder joined = new StringBuilder();
-                    for (String s : parts) {
-                        if (s == null) {
-                            complete = false;
-                            break;
-                        }
-                        joined.append(s);
+                parts[pNum - 1] = pBody;
+                boolean complete = true;
+                StringBuilder joined = new StringBuilder();
+                for (String s : parts) {
+                    if (s == null) {
+                        complete = false;
+                        break;
                     }
-                    if (complete) return joined.toString();
+                    joined.append(s);
+                }
+                if (complete) {
+                    String assembled = joined.toString();
+                    if (assembled.startsWith("AURABAK1:")) return assembled;
                 }
             }
         }
@@ -1370,18 +1436,23 @@ public final class AuraFirebaseCloud {
     }
 
     private static byte[] gunzipBytes(byte[] gz) throws Exception {
+        final int maxOutBytes = 4 * 1024 * 1024;
         try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(gz));
              ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             byte[] buf = new byte[8192];
             int n;
             while ((n = gis.read(buf)) > 0) {
+                if (bos.size() + n > maxOutBytes) {
+                    throw new Exception("Backup exceeds 4 MB safety limit");
+                }
                 bos.write(buf, 0, n);
             }
             return bos.toByteArray();
         }
     }
 
-    private static void syncSettingsInternal(Context app, String token, String uid, String projectId) throws Exception {
+    private static JSONObject buildAuraConfigJson() throws Exception {
+        AuraConfig.ensureLoaded();
         JSONObject payload = new JSONObject();
         payload.put("maxActiveSlots", AuraConfig.maxActiveSlots);
         payload.put("autoCleanOnSwitch", AuraConfig.autoCleanOnSwitch);
@@ -1436,6 +1507,74 @@ public final class AuraFirebaseCloud {
         payload.put("disableAutoContactSync", AuraConfig.disableAutoContactSync);
         payload.put("forceLightTheme", AuraConfig.forceLightTheme);
         payload.put("freeTranslation", AuraConfig.freeTranslation);
+        return payload;
+    }
+
+    private static void applyAuraConfigJson(JSONObject p) {
+        if (p == null) return;
+        AuraConfig.ensureLoaded();
+        AuraConfig.setSuppressAutoSync(true);
+        try {
+            AuraConfig.setInt(AuraConfig.KEY_MAX_ACTIVE_SLOTS, p.optInt("maxActiveSlots", 2));
+            AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_ON_SWITCH, p.optBoolean("autoCleanOnSwitch", true));
+            AuraConfig.setInt(AuraConfig.KEY_PER_ACCOUNT_CACHE_MB, p.optInt("perAccountCacheLimitMb", 100));
+            AuraConfig.setInt(AuraConfig.KEY_GLOBAL_CACHE_MB, p.optInt("globalCacheLimitMb", 500));
+            AuraConfig.setInt(AuraConfig.KEY_AUTO_CLEAN_MAX_AGE_DAYS, p.optInt("autoCleanMaxAgeDays", 3));
+            AuraConfig.setBoolean(AuraConfig.KEY_LOW_RAM_MODE, p.optBoolean("lowRamMode", true));
+            AuraConfig.setBoolean(AuraConfig.KEY_BLOCK_SPONSORED_ADS, p.optBoolean("blockSponsoredAds", true));
+            AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PREMIUM_UPSELLS, p.optBoolean("hidePremiumUpsells", true));
+            AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_PROVIDER, p.optInt("translatorProvider", 0));
+            AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_WITH_ORIGINAL, p.optBoolean("translatorWithOriginal", true));
+            AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_TARGET_LANG, p.optString("translatorTargetLang", "app"));
+            AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_AUTO, p.optBoolean("translatorAutoTranslate", true));
+            AuraConfig.setInt(AuraConfig.KEY_CHAT_ID_MODE, p.optInt("chatIdDisplayMode", 1));
+            AuraConfig.setBoolean(AuraConfig.KEY_HIDE_STORIES_BAR, p.optBoolean("hideStoriesBar", false));
+            AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_ATTACH_CAMERA, p.optBoolean("disableAttachCamera", true));
+            AuraConfig.setBoolean(AuraConfig.KEY_KEEP_DELETED_MESSAGES, p.optBoolean("keepDeletedMessages", true));
+            AuraConfig.setBoolean(AuraConfig.KEY_KEEP_EDIT_HISTORY, p.optBoolean("keepEditHistory", true));
+            AuraConfig.setBoolean(AuraConfig.KEY_FORWARD_NO_QUOTE, p.optBoolean("forwardNoQuote", false));
+            AuraConfig.setInt(AuraConfig.KEY_DOUBLE_TAP_ACTION, p.optInt("doubleTapAction", 0));
+            AuraConfig.setBoolean(AuraConfig.KEY_HIDE_JOIN_LEAVE, p.optBoolean("hideJoinLeaveMessages", false));
+            AuraConfig.setBoolean(AuraConfig.KEY_HIDE_BLOCKED_MSGS, p.optBoolean("hideBlockedMessages", false));
+            AuraConfig.setBoolean(AuraConfig.KEY_OPEN_ARCHIVE_PULLDOWN, p.optBoolean("openArchiveOnPulldown", false));
+            AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTOPLAY_MEDIA, p.optBoolean("disableAutoPlayMedia", true));
+            if (p.has("autoCleanWebView")) AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_WEBVIEW, p.optBoolean("autoCleanWebView", true));
+            if (p.has("trimSleepingDb")) AuraConfig.setBoolean(AuraConfig.KEY_TRIM_SLEEPING_DB, p.optBoolean("trimSleepingDb", false));
+            if (p.has("showAiBottomTab")) AuraConfig.setBoolean(AuraConfig.KEY_SHOW_AI_BOTTOM_TAB, p.optBoolean("showAiBottomTab", true));
+            if (p.has("unlockLocalStt")) AuraConfig.setBoolean(AuraConfig.KEY_UNLOCK_LOCAL_STT, p.optBoolean("unlockLocalStt", true));
+            if (p.has("allowSaveRestrictedMedia")) AuraConfig.setBoolean(AuraConfig.KEY_ALLOW_SAVE_RESTRICTED, p.optBoolean("allowSaveRestrictedMedia", true));
+            if (p.has("silenceNonContacts")) AuraConfig.setBoolean(AuraConfig.KEY_SILENCE_NON_CONTACTS, p.optBoolean("silenceNonContacts", false));
+            if (p.has("miniAppPlatformMode")) AuraConfig.setInt(AuraConfig.KEY_MINIAPP_PLATFORM_MODE, p.optInt("miniAppPlatformMode", 0));
+            if (p.has("miniAppBackgroundKeepAlive")) AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, p.optBoolean("miniAppBackgroundKeepAlive", true));
+            if (p.has("miniAppMuteAudio")) AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_MUTE_AUDIO, p.optBoolean("miniAppMuteAudio", false));
+            if (p.has("skipMiniAppCloseConfirm")) AuraConfig.setBoolean(AuraConfig.KEY_SKIP_MINIAPP_CLOSE_CONFIRM, p.optBoolean("skipMiniAppCloseConfirm", false));
+            if (p.has("ghostReadMode")) AuraConfig.setBoolean(AuraConfig.KEY_GHOST_READ_MODE, p.optBoolean("ghostReadMode", false));
+            if (p.has("hideTypingStatus")) AuraConfig.setBoolean(AuraConfig.KEY_HIDE_TYPING_STATUS, p.optBoolean("hideTypingStatus", false));
+            if (p.has("anonymousStories")) AuraConfig.setBoolean(AuraConfig.KEY_ANONYMOUS_STORIES, p.optBoolean("anonymousStories", false));
+            if (p.has("downloadSpeedBoost")) AuraConfig.setBoolean(AuraConfig.KEY_DOWNLOAD_SPEED_BOOST, p.optBoolean("downloadSpeedBoost", true));
+            if (p.has("confirmBeforeCalls")) AuraConfig.setBoolean(AuraConfig.KEY_CONFIRM_BEFORE_CALLS, p.optBoolean("confirmBeforeCalls", true));
+            if (p.has("showIdAndDc")) AuraConfig.setBoolean(AuraConfig.KEY_SHOW_ID_AND_DC, p.optBoolean("showIdAndDc", true));
+            if (p.has("hidePhoneNumber")) AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PHONE_NUMBER, p.optBoolean("hidePhoneNumber", false));
+            if (p.has("disableNextChannelSwipe")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_NEXT_CHANNEL, p.optBoolean("disableNextChannelSwipe", true));
+            if (p.has("exactTimestampsSeconds")) AuraConfig.setBoolean(AuraConfig.KEY_EXACT_TIMESTAMPS, p.optBoolean("exactTimestampsSeconds", false));
+            if (p.has("disableTrendingStickers")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_TRENDING_STICKERS, p.optBoolean("disableTrendingStickers", true));
+            if (p.has("skipUndoDelay")) AuraConfig.setBoolean(AuraConfig.KEY_SKIP_UNDO_DELAY, p.optBoolean("skipUndoDelay", false));
+            if (p.has("translatorType")) AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_TYPE, p.optInt("translatorType", 0));
+            if (p.has("translatorDoNotTranslate")) AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_DO_NOT_TRANSLATE, p.optString("translatorDoNotTranslate", "en"));
+            if (p.has("preferIpv6")) AuraConfig.setBoolean(AuraConfig.KEY_PREFER_IPV6, p.optBoolean("preferIpv6", false));
+            if (p.has("nameOrder")) AuraConfig.setInt(AuraConfig.KEY_NAME_ORDER, p.optInt("nameOrder", 1));
+            if (p.has("disableHeavyAnimations")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_HEAVY_ANIMATIONS, p.optBoolean("disableHeavyAnimations", false));
+            if (p.has("chatSpamKeywords")) AuraConfig.setString(AuraConfig.KEY_CHAT_SPAM_KEYWORDS, p.optString("chatSpamKeywords", ""));
+            if (p.has("disableAutoContactSync")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTO_CONTACT_SYNC, p.optBoolean("disableAutoContactSync", true));
+            if (p.has("forceLightTheme")) AuraConfig.setBoolean(AuraConfig.KEY_FORCE_LIGHT_THEME, p.optBoolean("forceLightTheme", true));
+            if (p.has("freeTranslation")) AuraConfig.setBoolean(AuraConfig.KEY_FREE_TRANSLATION, p.optBoolean("freeTranslation", true));
+        } finally {
+            AuraConfig.setSuppressAutoSync(false);
+        }
+    }
+
+    private static void syncSettingsInternal(Context app, String token, String uid, String projectId) throws Exception {
+        JSONObject payload = buildAuraConfigJson();
 
         JSONObject fields = new JSONObject();
         fields.put("payload", fsString(payload.toString()));
@@ -1462,65 +1601,7 @@ public final class AuraFirebaseCloud {
                 if (fields != null) {
                     String pStr = readFsString(fields, "payload");
                     if (!TextUtils.isEmpty(pStr)) {
-                        JSONObject p = new JSONObject(pStr);
-                        AuraConfig.setSuppressAutoSync(true);
-                        try {
-                            AuraConfig.setInt(AuraConfig.KEY_MAX_ACTIVE_SLOTS, p.optInt("maxActiveSlots", 2));
-                            AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_ON_SWITCH, p.optBoolean("autoCleanOnSwitch", true));
-                            AuraConfig.setInt(AuraConfig.KEY_PER_ACCOUNT_CACHE_MB, p.optInt("perAccountCacheLimitMb", 100));
-                            AuraConfig.setInt(AuraConfig.KEY_GLOBAL_CACHE_MB, p.optInt("globalCacheLimitMb", 500));
-                            AuraConfig.setInt(AuraConfig.KEY_AUTO_CLEAN_MAX_AGE_DAYS, p.optInt("autoCleanMaxAgeDays", 3));
-                            AuraConfig.setBoolean(AuraConfig.KEY_LOW_RAM_MODE, p.optBoolean("lowRamMode", true));
-                            AuraConfig.setBoolean(AuraConfig.KEY_BLOCK_SPONSORED_ADS, p.optBoolean("blockSponsoredAds", true));
-                            AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PREMIUM_UPSELLS, p.optBoolean("hidePremiumUpsells", true));
-                            AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_PROVIDER, p.optInt("translatorProvider", 0));
-                            AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_WITH_ORIGINAL, p.optBoolean("translatorWithOriginal", true));
-                            AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_TARGET_LANG, p.optString("translatorTargetLang", "app"));
-                            AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_AUTO, p.optBoolean("translatorAutoTranslate", true));
-                            AuraConfig.setInt(AuraConfig.KEY_CHAT_ID_MODE, p.optInt("chatIdDisplayMode", 1));
-                            AuraConfig.setBoolean(AuraConfig.KEY_HIDE_STORIES_BAR, p.optBoolean("hideStoriesBar", false));
-                            AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_ATTACH_CAMERA, p.optBoolean("disableAttachCamera", true));
-                            AuraConfig.setBoolean(AuraConfig.KEY_KEEP_DELETED_MESSAGES, p.optBoolean("keepDeletedMessages", true));
-                            AuraConfig.setBoolean(AuraConfig.KEY_KEEP_EDIT_HISTORY, p.optBoolean("keepEditHistory", true));
-                            AuraConfig.setBoolean(AuraConfig.KEY_FORWARD_NO_QUOTE, p.optBoolean("forwardNoQuote", false));
-                            AuraConfig.setInt(AuraConfig.KEY_DOUBLE_TAP_ACTION, p.optInt("doubleTapAction", 0));
-                            AuraConfig.setBoolean(AuraConfig.KEY_HIDE_JOIN_LEAVE, p.optBoolean("hideJoinLeaveMessages", false));
-                            AuraConfig.setBoolean(AuraConfig.KEY_HIDE_BLOCKED_MSGS, p.optBoolean("hideBlockedMessages", false));
-                            AuraConfig.setBoolean(AuraConfig.KEY_OPEN_ARCHIVE_PULLDOWN, p.optBoolean("openArchiveOnPulldown", false));
-                            AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTOPLAY_MEDIA, p.optBoolean("disableAutoPlayMedia", true));
-                            if (p.has("autoCleanWebView")) AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_WEBVIEW, p.optBoolean("autoCleanWebView", true));
-                            if (p.has("trimSleepingDb")) AuraConfig.setBoolean(AuraConfig.KEY_TRIM_SLEEPING_DB, p.optBoolean("trimSleepingDb", false));
-                            if (p.has("showAiBottomTab")) AuraConfig.setBoolean(AuraConfig.KEY_SHOW_AI_BOTTOM_TAB, p.optBoolean("showAiBottomTab", true));
-                            if (p.has("unlockLocalStt")) AuraConfig.setBoolean(AuraConfig.KEY_UNLOCK_LOCAL_STT, p.optBoolean("unlockLocalStt", true));
-                            if (p.has("allowSaveRestrictedMedia")) AuraConfig.setBoolean(AuraConfig.KEY_ALLOW_SAVE_RESTRICTED, p.optBoolean("allowSaveRestrictedMedia", true));
-                            if (p.has("silenceNonContacts")) AuraConfig.setBoolean(AuraConfig.KEY_SILENCE_NON_CONTACTS, p.optBoolean("silenceNonContacts", false));
-                            if (p.has("miniAppPlatformMode")) AuraConfig.setInt(AuraConfig.KEY_MINIAPP_PLATFORM_MODE, p.optInt("miniAppPlatformMode", 0));
-                            if (p.has("miniAppBackgroundKeepAlive")) AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, p.optBoolean("miniAppBackgroundKeepAlive", true));
-                            if (p.has("miniAppMuteAudio")) AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_MUTE_AUDIO, p.optBoolean("miniAppMuteAudio", false));
-                            if (p.has("skipMiniAppCloseConfirm")) AuraConfig.setBoolean(AuraConfig.KEY_SKIP_MINIAPP_CLOSE_CONFIRM, p.optBoolean("skipMiniAppCloseConfirm", false));
-                            if (p.has("ghostReadMode")) AuraConfig.setBoolean(AuraConfig.KEY_GHOST_READ_MODE, p.optBoolean("ghostReadMode", false));
-                            if (p.has("hideTypingStatus")) AuraConfig.setBoolean(AuraConfig.KEY_HIDE_TYPING_STATUS, p.optBoolean("hideTypingStatus", false));
-                            if (p.has("anonymousStories")) AuraConfig.setBoolean(AuraConfig.KEY_ANONYMOUS_STORIES, p.optBoolean("anonymousStories", false));
-                            if (p.has("downloadSpeedBoost")) AuraConfig.setBoolean(AuraConfig.KEY_DOWNLOAD_SPEED_BOOST, p.optBoolean("downloadSpeedBoost", true));
-                            if (p.has("confirmBeforeCalls")) AuraConfig.setBoolean(AuraConfig.KEY_CONFIRM_BEFORE_CALLS, p.optBoolean("confirmBeforeCalls", true));
-                            if (p.has("showIdAndDc")) AuraConfig.setBoolean(AuraConfig.KEY_SHOW_ID_AND_DC, p.optBoolean("showIdAndDc", true));
-                            if (p.has("hidePhoneNumber")) AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PHONE_NUMBER, p.optBoolean("hidePhoneNumber", false));
-                            if (p.has("disableNextChannelSwipe")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_NEXT_CHANNEL, p.optBoolean("disableNextChannelSwipe", true));
-                            if (p.has("exactTimestampsSeconds")) AuraConfig.setBoolean(AuraConfig.KEY_EXACT_TIMESTAMPS, p.optBoolean("exactTimestampsSeconds", false));
-                            if (p.has("disableTrendingStickers")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_TRENDING_STICKERS, p.optBoolean("disableTrendingStickers", true));
-                            if (p.has("skipUndoDelay")) AuraConfig.setBoolean(AuraConfig.KEY_SKIP_UNDO_DELAY, p.optBoolean("skipUndoDelay", false));
-                            if (p.has("translatorType")) AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_TYPE, p.optInt("translatorType", 0));
-                            if (p.has("translatorDoNotTranslate")) AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_DO_NOT_TRANSLATE, p.optString("translatorDoNotTranslate", "en"));
-                            if (p.has("preferIpv6")) AuraConfig.setBoolean(AuraConfig.KEY_PREFER_IPV6, p.optBoolean("preferIpv6", false));
-                            if (p.has("nameOrder")) AuraConfig.setInt(AuraConfig.KEY_NAME_ORDER, p.optInt("nameOrder", 1));
-                            if (p.has("disableHeavyAnimations")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_HEAVY_ANIMATIONS, p.optBoolean("disableHeavyAnimations", false));
-                            if (p.has("chatSpamKeywords")) AuraConfig.setString(AuraConfig.KEY_CHAT_SPAM_KEYWORDS, p.optString("chatSpamKeywords", ""));
-                            if (p.has("disableAutoContactSync")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTO_CONTACT_SYNC, p.optBoolean("disableAutoContactSync", true));
-                            if (p.has("forceLightTheme")) AuraConfig.setBoolean(AuraConfig.KEY_FORCE_LIGHT_THEME, p.optBoolean("forceLightTheme", true));
-                            if (p.has("freeTranslation")) AuraConfig.setBoolean(AuraConfig.KEY_FREE_TRANSLATION, p.optBoolean("freeTranslation", true));
-                        } finally {
-                            AuraConfig.setSuppressAutoSync(false);
-                        }
+                        applyAuraConfigJson(new JSONObject(pStr));
                     }
                 }
             }

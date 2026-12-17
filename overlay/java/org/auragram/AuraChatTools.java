@@ -31,6 +31,7 @@ import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashSet;
@@ -57,7 +58,7 @@ public final class AuraChatTools {
 
     private static String msgKey(MessageObject msg) {
         if (msg == null) return "";
-        return msg.getDialogId() + "_" + msg.getId();
+        return msg.currentAccount + "_" + msg.getDialogId() + "_" + msg.getId();
     }
 
     public static boolean isInlineTranslated(MessageObject msg) {
@@ -98,7 +99,8 @@ public final class AuraChatTools {
         final String resolvedFrom = !TextUtils.isEmpty(fromLang) ? fromLang : "auto";
 
         if (AuraConfig.translatorType == 1) {
-            ArrayList<TLRPC.MessageEntity> entities = msg.messageOwner != null ? msg.messageOwner.entities : null;
+            ArrayList<TLRPC.MessageEntity> entities = (msg.messageOwner != null && msg.messageOwner.entities != null)
+                    ? new ArrayList<>(msg.messageOwner.entities) : null;
             TLRPC.InputPeer peer = MessagesController.getInstance(currentAccount).getInputPeer(msg.getDialogId());
             TranslateAlert2 alert = TranslateAlert2.showAlert(
                     ctx,
@@ -157,7 +159,7 @@ public final class AuraChatTools {
                 TLRPC.TL_textWithEntities srcTw = new TLRPC.TL_textWithEntities();
                 srcTw.text = text;
                 if (msg.messageOwner != null && msg.messageOwner.entities != null) {
-                    srcTw.entities = msg.messageOwner.entities;
+                    srcTw.entities = new ArrayList<>(msg.messageOwner.entities);
                 }
                 req.text.add(srcTw);
             }
@@ -328,7 +330,7 @@ public final class AuraChatTools {
                     && (msg.messageOwner.media == null || msg.messageOwner.media instanceof TLRPC.TL_messageMediaEmpty || msg.messageOwner.media instanceof TLRPC.TL_messageMediaWebPage)) {
                 smh.sendMessage(SendMessagesHelper.SendMessageParams.of(
                         msg.messageOwner.message, dialogId, null, topMsg, null,
-                        true, msg.messageOwner.entities, null, null, true, 0, 0, null, false));
+                        true, msg.messageOwner.entities != null ? new ArrayList<>(msg.messageOwner.entities) : null, null, null, true, 0, 0, null, false));
             } else {
                 ArrayList<MessageObject> arr = new ArrayList<>();
                 arr.add(msg);
@@ -404,6 +406,16 @@ public final class AuraChatTools {
                 try (FileOutputStream fos = new FileOutputStream(outFile)) {
                     fos.write(exportText.getBytes(StandardCharsets.UTF_8));
                 }
+                File[] oldExports = cacheDir.listFiles((dir, name) -> name != null && name.startsWith("auragram_chat_") && name.endsWith(".txt"));
+                if (oldExports != null && oldExports.length > 10) {
+                    Arrays.sort(oldExports, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+                    for (int i = 10; i < oldExports.length; i++) {
+                        try {
+                            oldExports[i].delete();
+                        } catch (Throwable ignore) {
+                        }
+                    }
+                }
                 try {
                     File kFile = new File(AuraAppKnowledge.getKnowledgeDir(app), "chat_" + dialogId + ".txt");
                     AuraAiWorkspace.writeTextRaw(kFile, exportText);
@@ -429,7 +441,7 @@ public final class AuraChatTools {
             } catch (Throwable e) {
                 AndroidUtilities.runOnUIThread(() -> {
                     android.app.Activity act = chat.getParentActivity();
-                    if (act != null && !act.isFinishing()) {
+                    if (act != null && !act.isFinishing() && (android.os.Build.VERSION.SDK_INT < 17 || !act.isDestroyed())) {
                         Toast.makeText(act, "Export failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
                     }
                 });

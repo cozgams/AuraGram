@@ -1,9 +1,10 @@
 /**
- * AuraGram Dedicated Free AI Gateway Worker (v34.0.0)
+ * AuraGram Dedicated Free AI Gateway Worker (v35.0.0)
  *
  * Strictly isolated from Telegram / Remote MCP relay (zero D1 binding, zero MCP tools):
  *   - Serves built-in Free Cloudflare Workers AI (7 chat/coding/reasoning models + Flux 1 Schnell + Whisper v3 Turbo)
- *   - Enforces fair per-device sliding-window rate limits so multiple phones cannot exhaust shared quota
+ *   - Enforces fair per-device + secondary per-IP sliding-window rate limits with bounded memory
+ *   - Validates request sizes and JSON payloads BEFORE consuming rate-limit quota
  *   - Every authenticated route requires Authorization: Bearer <ai-gateway-token> (min 12 chars)
  */
 
@@ -17,6 +18,9 @@ const MAX_CHAT_PER_MIN = 12;
 const MAX_IMG_PER_MIN = 3;
 const MAX_AUDIO_PER_MIN = 6;
 const WINDOW_MS = 60_000;
+const MAX_BODY_BYTES = 6_500_000;
+const MAX_RATE_BUCKETS = 5000;
+const PRUNE_INTERVAL_MS = 15_000;
 
 const ALLOWED_AI_MODELS = new Set([
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
@@ -38,8 +42,9 @@ const FREE_MODELS_LIST = [
   "@cf/meta/llama-3.1-8b-instruct-fast"
 ];
 
-// In-isolate sliding-window timestamps keyed by "<bucket>:<tokenHash>"
+// In-isolate sliding-window timestamps keyed by "<bucket>:<tokenHash>" / "<bucket>:ip:<ipHash>"
 const rateBuckets = new Map();
+let lastPruneAt = 0;
 
 function jsonResp(obj, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(obj), {
@@ -61,27 +66,87 @@ async function getTokenHash(request) {
   return await sha256Hex("auragram_ai_v1:" + raw);
 }
 
-function checkRateLimit(bucket, tokenHash, maxPerMin) {
-  const now = Date.now();
+async function getIpHash(request) {
+  const ip = (request.headers.get("CF-Connecting-IP") || "").trim();
+  if (!ip) return "unknown";
+  return (await sha256Hex("auragram_ip_v1:" + ip)).slice(0, 24);
+}
+
+function pruneRateBucketsIfNeeded(now) {
   const cutoff = now - WINDOW_MS;
-  if (rateBuckets.size > 500) {
+  if (now - lastPruneAt >= PRUNE_INTERVAL_MS && rateBuckets.size > 128) {
+    lastPruneAt = now;
     for (const [k, stamps] of rateBuckets.entries()) {
       const fresh = stamps.filter(t => t > cutoff);
       if (fresh.length === 0) rateBuckets.delete(k);
       else rateBuckets.set(k, fresh);
     }
   }
-  const key = bucket + ":" + tokenHash;
-  const stamps = (rateBuckets.get(key) || []).filter(t => t > cutoff);
-  if (stamps.length >= maxPerMin) {
-    rateBuckets.set(key, stamps);
-    const oldest = stamps[0];
-    const retryAfterSec = Math.max(1, Math.ceil((oldest + WINDOW_MS - now) / 1000));
-    return { allowed: false, retryAfterSec };
+  while (rateBuckets.size > MAX_RATE_BUCKETS) {
+    const oldestKey = rateBuckets.keys().next().value;
+    if (oldestKey === undefined) break;
+    rateBuckets.delete(oldestKey);
   }
-  stamps.push(now);
-  rateBuckets.set(key, stamps);
-  return { allowed: true, retryAfterSec: 0 };
+}
+
+function checkRateLimit(bucket, tokenHash, ipHash, maxPerMin) {
+  const now = Date.now();
+  const cutoff = now - WINDOW_MS;
+  pruneRateBucketsIfNeeded(now);
+
+  const tokKey = bucket + ":" + tokenHash;
+  const tokStamps = (rateBuckets.get(tokKey) || []).filter(t => t > cutoff);
+  if (tokStamps.length >= maxPerMin) {
+    rateBuckets.set(tokKey, tokStamps);
+    const retryAfterSec = Math.max(1, Math.ceil((tokStamps[0] + WINDOW_MS - now) / 1000));
+    return { allowed: false, scope: "token", retryAfterSec };
+  }
+
+  const ipMax = maxPerMin * 4;
+  const ipKey = ipHash && ipHash !== "unknown" ? (bucket + ":ip:" + ipHash) : null;
+  const ipStamps = ipKey ? (rateBuckets.get(ipKey) || []).filter(t => t > cutoff) : null;
+  if (ipKey && ipStamps.length >= ipMax) {
+    rateBuckets.set(ipKey, ipStamps);
+    const retryAfterSec = Math.max(1, Math.ceil((ipStamps[0] + WINDOW_MS - now) / 1000));
+    return { allowed: false, scope: "ip", retryAfterSec };
+  }
+
+  tokStamps.push(now);
+  rateBuckets.set(tokKey, tokStamps);
+  if (ipKey) {
+    ipStamps.push(now);
+    rateBuckets.set(ipKey, ipStamps);
+  }
+  return { allowed: true, scope: "ok", retryAfterSec: 0 };
+}
+
+async function readValidatedJsonBody(request) {
+  const clHeader = request.headers.get("Content-Length");
+  if (clHeader !== null) {
+    const cl = Number(clHeader);
+    if (Number.isFinite(cl) && cl > MAX_BODY_BYTES) {
+      return { ok: false, resp: jsonResp({ error: { message: "Payload exceeds 6.5 MB limit" } }, 413) };
+    }
+  }
+  let rawText;
+  try {
+    rawText = await request.text();
+  } catch (_) {
+    return { ok: false, resp: jsonResp({ error: { message: "Failed to read request body" } }, 400) };
+  }
+  if (rawText.length > MAX_BODY_BYTES) {
+    return { ok: false, resp: jsonResp({ error: { message: "Payload exceeds 6.5 MB limit" } }, 413) };
+  }
+  let body;
+  try {
+    body = JSON.parse(rawText);
+  } catch (_) {
+    return { ok: false, resp: jsonResp({ error: { message: "Invalid JSON body" } }, 400) };
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, resp: jsonResp({ error: { message: "Invalid JSON body" } }, 400) };
+  }
+  return { ok: true, body };
 }
 
 export default {
@@ -97,7 +162,7 @@ export default {
         ok: true,
         service: "auragram-ai",
         role: "ai-gateway",
-        version: "34.0.0",
+        version: "35.0.0",
         workersAiReady: Boolean(env.AI),
         rateLimits: { chatPerMin: MAX_CHAT_PER_MIN, imagesPerMin: MAX_IMG_PER_MIN, audioPerMin: MAX_AUDIO_PER_MIN },
         freeModels: [...FREE_MODELS_LIST, "@cf/black-forest-labs/flux-1-schnell", "@cf/openai/whisper-large-v3-turbo"]
@@ -117,32 +182,28 @@ export default {
 
     const tokenHash = await getTokenHash(request);
     if (!tokenHash) {
-      return jsonResp({ error: { message: "Missing or invalid Bearer token (min 12 chars)" } }, 401);
+      return jsonResp({ error: { message: "Missing or invalid Bearer token (min 12 chars)", type: "authentication_error" } }, 401);
     }
+    const ipHash = await getIpHash(request);
 
     // ---- Free Cloudflare Flux 1 Schnell Image Generator ----
     if (path === "/v1/images/generations" && request.method === "POST") {
       if (!env.AI) return jsonResp({ error: { message: "Workers AI binding not enabled." } }, 503);
-      const rl = checkRateLimit("img", tokenHash, MAX_IMG_PER_MIN);
+      const parsed = await readValidatedJsonBody(request);
+      if (!parsed.ok) return parsed.resp;
+      const body = parsed.body;
+      const prompt = String(body.prompt || "").trim();
+      if (!prompt) return jsonResp({ error: { message: "Missing prompt" } }, 400);
+
+      const rl = checkRateLimit("img", tokenHash, ipHash, MAX_IMG_PER_MIN);
       if (!rl.allowed) {
         return jsonResp(
-          { error: { message: `Per-device image rate limit reached (${MAX_IMG_PER_MIN}/min). Wait ${rl.retryAfterSec}s or configure an external AI key.` } },
+          { error: { message: `Image rate limit reached (${rl.scope}). Wait ${rl.retryAfterSec}s or configure an external AI key.` } },
           429,
           { "Retry-After": String(rl.retryAfterSec) }
         );
       }
-      let body;
       try {
-        body = await request.json();
-      } catch (_) {
-        return jsonResp({ error: { message: "Invalid JSON body" } }, 400);
-      }
-      if (!body || typeof body !== "object" || Array.isArray(body)) {
-        return jsonResp({ error: { message: "Invalid JSON body" } }, 400);
-      }
-      try {
-        const prompt = String(body.prompt || "").trim();
-        if (!prompt) return jsonResp({ error: { message: "Missing prompt" } }, 400);
         const steps = Math.min(Math.max(Number(body.steps) || 4, 1), 8);
         const res = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", { prompt, steps });
         const b64 = res && res.image ? String(res.image) : "";
@@ -156,39 +217,48 @@ export default {
     // ---- Free Cloudflare Whisper Large v3 Turbo Audio Transcription ----
     if (path === "/v1/audio/transcriptions" && request.method === "POST") {
       if (!env.AI) return jsonResp({ error: { message: "Workers AI binding not enabled." } }, 503);
-      const rl = checkRateLimit("audio", tokenHash, MAX_AUDIO_PER_MIN);
+      const parsed = await readValidatedJsonBody(request);
+      if (!parsed.ok) return parsed.resp;
+      const body = parsed.body;
+
+      const rawAudio = typeof body.audio === "string"
+        ? body.audio
+        : (typeof body.audio_base64 === "string" ? body.audio_base64 : "");
+      if (!rawAudio.trim()) {
+        return jsonResp({ error: { message: "Missing base64 audio" } }, 400);
+      }
+      const cleanB64 = rawAudio
+        .trim()
+        .replace(/^data:audio\/[^;,]+(?:;[^;,]+)*;base64,/i, "")
+        .replace(/\s+/g, "");
+      if (cleanB64.length > 6_000_000) {
+        return jsonResp({ error: { message: "Audio payload exceeds 6 MB limit" } }, 413);
+      }
+      if (cleanB64.length < 16 || cleanB64.length % 4 === 1 || !/^[A-Za-z0-9+/]+=*$/.test(cleanB64)) {
+        return jsonResp({ error: { message: "Invalid base64 audio payload" } }, 400);
+      }
+
+      const reqObj = { audio: cleanB64 };
+      const rawLang = typeof body.language === "string" ? body.language.trim() : "";
+      if (rawLang) {
+        const iso2 = rawLang.split(/[-_]/)[0].trim().toLowerCase();
+        if (/^[a-z]{2}$/.test(iso2)) {
+          reqObj.language = iso2;
+        }
+      }
+      if (body.task === "translate") {
+        reqObj.task = "translate";
+      }
+
+      const rl = checkRateLimit("audio", tokenHash, ipHash, MAX_AUDIO_PER_MIN);
       if (!rl.allowed) {
         return jsonResp(
-          { error: { message: `Per-device audio transcription limit reached (${MAX_AUDIO_PER_MIN}/min). Wait ${rl.retryAfterSec}s or configure a Groq key.` } },
+          { error: { message: `Audio transcription rate limit reached (${rl.scope}). Wait ${rl.retryAfterSec}s or configure a Groq key.` } },
           429,
           { "Retry-After": String(rl.retryAfterSec) }
         );
       }
-      let body;
       try {
-        body = await request.json();
-      } catch (_) {
-        return jsonResp({ error: { message: "Invalid JSON body" } }, 400);
-      }
-      if (!body || typeof body !== "object" || Array.isArray(body)) {
-        return jsonResp({ error: { message: "Invalid JSON body" } }, 400);
-      }
-      const b64 = String(body.audio || "").trim();
-      if (!b64) {
-        return jsonResp({ error: { message: "Missing base64 audio" } }, 400);
-      }
-      if (b64.length > 6_000_000) {
-        return jsonResp({ error: { message: "Audio payload exceeds 6 MB limit" } }, 413);
-      }
-      try {
-        const reqObj = { audio: b64 };
-        const lang = typeof body.language === "string" ? body.language.trim() : "";
-        if (lang && lang.length >= 2 && lang.length <= 5) {
-          reqObj.language = lang;
-        }
-        if (body.task === "translate") {
-          reqObj.task = "translate";
-        }
         const res = await env.AI.run("@cf/openai/whisper-large-v3-turbo", reqObj);
         return jsonResp({
           text: String((res && res.text) || "").trim(),
@@ -204,29 +274,29 @@ export default {
       if (!env.AI) {
         return jsonResp({ error: { message: "Workers AI binding not enabled on this Worker." } }, 503);
       }
-      const rl = checkRateLimit("chat", tokenHash, MAX_CHAT_PER_MIN);
+      const parsed = await readValidatedJsonBody(request);
+      if (!parsed.ok) return parsed.resp;
+      const body = parsed.body;
+
+      const model = String(body.model || "@cf/meta/llama-3.3-70b-instruct-fp8-fast").trim();
+      if (!ALLOWED_AI_MODELS.has(model)) {
+        return jsonResp({ error: { message: "Model not allowed: " + model } }, 400);
+      }
+      if (!Array.isArray(body.messages) || body.messages.length === 0
+          || !body.messages.every(m => m && typeof m === "object" && !Array.isArray(m))) {
+        return jsonResp({ error: { message: "messages must be a non-empty array of message objects" } }, 400);
+      }
+
+      const rl = checkRateLimit("chat", tokenHash, ipHash, MAX_CHAT_PER_MIN);
       if (!rl.allowed) {
         return jsonResp(
-          { error: { message: `Per-device AI rate limit reached (${MAX_CHAT_PER_MIN}/min). Wait ${rl.retryAfterSec}s or use OpenCode Free / your own API key.` } },
+          { error: { message: `AI rate limit reached (${rl.scope}). Wait ${rl.retryAfterSec}s or use OpenCode Free / your own API key.` } },
           429,
           { "Retry-After": String(rl.retryAfterSec) }
         );
       }
-      let body;
       try {
-        body = await request.json();
-      } catch (_) {
-        return jsonResp({ error: { message: "Invalid JSON body" } }, 400);
-      }
-      if (!body || typeof body !== "object" || Array.isArray(body)) {
-        return jsonResp({ error: { message: "Invalid JSON body" } }, 400);
-      }
-      try {
-        const model = String(body.model || "@cf/meta/llama-3.3-70b-instruct-fp8-fast").trim();
-        if (!ALLOWED_AI_MODELS.has(model)) {
-          return jsonResp({ error: { message: "Model not allowed: " + model } }, 400);
-        }
-        const messages = Array.isArray(body.messages) ? body.messages : [];
+        const messages = body.messages;
         const aiReq = {
           messages: messages.map(m => {
             const outMsg = { role: m.role || "user" };

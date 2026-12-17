@@ -134,7 +134,7 @@
       <p class="subtitle">
         Personal lightweight Android client engineered for 100+ Telegram accounts on modest phones,
         with 0 MB idle Vault isolation, Aura AI + 3-model team collaboration, Unified MCP/Plugin Store,
-        encrypted Firebase Cloud sync, headless /loop automation, and 83-Tool Full App Control MCP.
+        encrypted Firebase &amp; $0 Saved Messages sync, headless /loop automation, and 87-Tool Full App Control MCP.
       </p>
       <div class="actions">
         <a id="apkBtn" class="btn btn-primary" href="https://github.com/cozgams/AuraGram/releases/latest">Download Latest APK</a>
@@ -150,11 +150,11 @@
       </div>
       <div class="card">
         <h2>Aura AI &amp; 3-Model Team</h2>
-        <p>Zero-key Cloudflare &amp; OpenCode Free AI, 24 live providers, custom Base URLs, priority routing, rich Light/Dark Markdown + checklists, and 1-tap Live Preview Studio.</p>
+        <p>Zero-key Cloudflare, Pollinations &amp; OpenCode Free AI (+ Flux images), Whisper voice transcription, Jina Reader &amp; Tavily search, 24 live providers, priority key routing, and 1-tap Live Preview Studio.</p>
       </div>
       <div class="card">
         <h2>Unified Aura Store (MCP)</h2>
-        <p>Live Official MCP Registry search, RFC 9728 OAuth 2.1 + PKCE, 7 built-in zero-key API plugins, full GET/POST/PUT/PATCH/DELETE webhook builder, and 10 curated Hermes Skills.</p>
+        <p>Live Official MCP Registry search, RFC 9728 OAuth 2.1 + PKCE, 7 built-in zero-key API plugins, full GET/POST/PUT/PATCH/DELETE webhook builder, ntfy.sh alerts, Modal/E2B sandboxes, and curated Hermes Skills.</p>
       </div>
       <div class="card">
         <h2>Mini App Hub &amp; Keep-Alive</h2>
@@ -165,8 +165,8 @@
         <p>Real-time RAM, heap, and storage meter with 1-tap sleeping cache trim, live Cloudflare/Registry/Translate health probes, and strict AI Workspace Auto-Clean protection.</p>
       </div>
       <div class="card">
-        <h2>83-Tool Remote MCP &amp; Fleet Isolation</h2>
-        <p>Dedicated <code>auragram-ai</code> AI Gateway separates AI inference from Telegram &amp; Remote MCP, while long-poll <code>auragram-mcp</code> + unique per-device tokens cleanly isolate 20–30+ devices.</p>
+        <h2>87-Tool Remote MCP &amp; Fleet Isolation</h2>
+        <p>Dedicated <code>auragram-ai</code> Gateway (<code>v35.0.0</code>, 9 free models) separates AI inference from Telegram &amp; Remote MCP, while 18s long-poll <code>auragram-mcp</code> + unique per-device tokens cleanly isolate devices.</p>
       </div>
     </section>
 
@@ -183,14 +183,14 @@
       const metaEl = document.getElementById('releaseMeta');
       if (apk) {
         document.getElementById('apkBtn').href = apk.browser_download_url;
-        const mb = (apk.size / (1024 * 1024)).toFixed(1);
+        const mb = apk.size > 0 ? ` (${(apk.size / (1024 * 1024)).toFixed(1)} MB)` : '';
         const date = rel.published_at ? (' · ' + rel.published_at.slice(0, 10)) : '';
-        metaEl.textContent = `Latest: ${rel.tag_name} · ${apk.name} (${mb} MB)${date}`;
+        metaEl.textContent = `Latest: ${rel.tag_name} · ${apk.name}${mb}${date}`;
       } else {
         metaEl.textContent = `Latest release: ${rel.tag_name}`;
       }
     }
-    fetch('./latest.json')
+    fetch('./latest.json', { cache: 'no-cache' })
       .then(r => {
         if (!r.ok) throw new Error(r.status);
         return r.json();

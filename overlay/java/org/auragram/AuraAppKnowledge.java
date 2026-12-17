@@ -11,6 +11,7 @@ import org.telegram.tgnet.TLRPC;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -176,35 +177,51 @@ public final class AuraAppKnowledge {
         if (files.isEmpty()) {
             return "No files in aura_workspace/knowledge/ yet. Export any chat via Export Chat (.txt) or save notes there so Aura AI can search them.";
         }
-        String[] tokens = query.toLowerCase(Locale.US).trim().split("\\s+");
+        String fullQ = query.toLowerCase(Locale.US).trim();
+        String[] tokens = fullQ.split("\\s+");
         File root = getKnowledgeDir(ctx);
-        StringBuilder sb = new StringBuilder();
-        int hits = 0;
+        List<int[]> matchIdxScore = new ArrayList<>();
+        List<String> matchLines = new ArrayList<>();
         for (File f : files) {
+            if (f.length() > 512_000L) continue;
             String txt = AuraAiWorkspace.readTextRaw(f, 49_152);
+            if (txt.indexOf('\0') >= 0) continue;
             String lower = txt.toLowerCase(Locale.US);
             String rel = f.getAbsolutePath().startsWith(root.getAbsolutePath() + "/")
                     ? f.getAbsolutePath().substring(root.getAbsolutePath().length() + 1)
                     : f.getName();
-            int firstHit = lower.indexOf(query.toLowerCase(Locale.US).trim());
+            String relLower = rel.toLowerCase(Locale.US);
+            int firstHit = lower.indexOf(fullQ);
             int matchedTokens = 0;
+            int score = firstHit >= 0 ? 10 : 0;
             for (String tok : tokens) {
                 if (tok.isEmpty()) continue;
                 int p = lower.indexOf(tok);
-                if (p >= 0 || rel.toLowerCase(Locale.US).contains(tok)) {
+                boolean relHit = relLower.contains(tok);
+                if (p >= 0 || relHit) {
                     matchedTokens++;
+                    score += (relHit ? 3 : 2);
                     if (firstHit < 0 && p >= 0) firstHit = p;
                 }
             }
             if (matchedTokens > 0) {
-                hits++;
                 int start = firstHit >= 0 ? Math.max(0, firstHit - 100) : 0;
                 int end = firstHit >= 0 ? Math.min(txt.length(), firstHit + 240) : Math.min(220, txt.length());
                 String snippet = txt.substring(start, end).replace('\n', ' ');
-                sb.append("- ").append(rel).append(": ").append(snippet).append("\n");
-                if (hits >= 8) break;
+                matchIdxScore.add(new int[]{matchLines.size(), score});
+                matchLines.add("- " + rel + ": " + snippet);
             }
         }
-        return hits > 0 ? sb.toString().trim() : ("No matches in aura_workspace/knowledge/ for '" + query + "'.");
+        if (matchLines.isEmpty()) {
+            return "No matches in aura_workspace/knowledge/ for '" + query + "'.";
+        }
+        Collections.sort(matchIdxScore, (a, b) -> Integer.compare(b[1], a[1]));
+        StringBuilder sb = new StringBuilder();
+        int cap = Math.min(8, matchIdxScore.size());
+        for (int i = 0; i < cap; i++) {
+            if (i > 0) sb.append("\n");
+            sb.append(matchLines.get(matchIdxScore.get(i)[0]));
+        }
+        return sb.toString().trim();
     }
 }

@@ -178,49 +178,79 @@ public final class AuraBuiltInPlugins {
         return p != null ? p.getString(KEY_NTFY_TOPIC, "") : "";
     }
 
+    public static boolean isValidNtfyTopic(String topic) {
+        if (TextUtils.isEmpty(topic)) return false;
+        String t = topic.trim();
+        return !t.contains("..") && t.matches("^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$");
+    }
+
+    public static boolean isValidNtfyServerUrl(String serverUrl) {
+        if (TextUtils.isEmpty(serverUrl)) return false;
+        try {
+            URL u = new URL(serverUrl.trim());
+            String sch = u.getProtocol() != null ? u.getProtocol().toLowerCase(Locale.US) : "";
+            if (!"http".equals(sch) && !"https".equals(sch)) return false;
+            if (TextUtils.isEmpty(u.getHost()) || !TextUtils.isEmpty(u.getUserInfo())) return false;
+            return TextUtils.isEmpty(u.getQuery()) && TextUtils.isEmpty(u.getRef());
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
     public static void setNtfyConfig(Context ctx, String serverUrl, String topic) {
         SharedPreferences p = prefs(ctx);
         if (p == null) return;
-        String srv = !TextUtils.isEmpty(serverUrl) ? serverUrl.trim().replaceAll("/+$", "") : DEFAULT_NTFY_SERVER;
+        String rawSrv = !TextUtils.isEmpty(serverUrl) ? serverUrl.trim().replaceAll("/+$", "") : DEFAULT_NTFY_SERVER;
+        String srv = isValidNtfyServerUrl(rawSrv) ? rawSrv : DEFAULT_NTFY_SERVER;
         String t = topic != null ? topic.trim() : "";
         p.edit().putString(KEY_NTFY_SERVER, srv).putString(KEY_NTFY_TOPIC, t).apply();
     }
 
     /**
-     * Sends a free cross-device push notification via ntfy.sh (or a self-hosted ntfy server).
+     * Sends a free cross-device push notification via ntfy.sh JSON publish API (UTF-8 / emoji safe).
      */
     public static String sendNtfyPush(Context ctx, String topicOverride, String title, String message, String priority) {
         if (TextUtils.isEmpty(message)) return "ERROR: Message is required.";
         String topic = !TextUtils.isEmpty(topicOverride) ? topicOverride.trim() : getNtfyTopic(ctx);
-        if (TextUtils.isEmpty(topic) || !topic.matches("^[A-Za-z0-9._-]{2,64}$")) {
-            return "ERROR: Set a valid ntfy.sh topic (2-64 letters/numbers/-/_) in Aura AI Settings -> Push Alerts or pass topic.";
+        if (!isValidNtfyTopic(topic)) {
+            return "ERROR: Set a valid ntfy.sh topic (2-64 letters/numbers/._-, no '..') in Aura AI Settings -> Push Alerts or pass topic.";
         }
         String srv = getNtfyServerUrl(ctx);
-        if (!srv.startsWith("https://") && !srv.startsWith("http://")) {
+        if (!isValidNtfyServerUrl(srv)) {
             return "ERROR: Invalid ntfy server URL.";
         }
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) new URL(srv + "/" + topic).openConnection();
+            conn = (HttpURLConnection) new URL(srv).openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
             conn.setDoOutput(true);
             conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
-            conn.setRequestProperty("Content-Type", "text/plain; charset=utf-8");
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+
             String cleanTitle = !TextUtils.isEmpty(title) ? title.replaceAll("[\\r\\n]+", " ").trim() : "AuraGram AI";
             if (cleanTitle.length() > 120) cleanTitle = cleanTitle.substring(0, 120);
-            conn.setRequestProperty("Title", cleanTitle);
-            String pr = priority != null ? priority.trim().toLowerCase(Locale.US) : "default";
-            if (!"min".equals(pr) && !"low".equals(pr) && !"high".equals(pr) && !"urgent".equals(pr)) {
-                pr = "default";
-            }
-            conn.setRequestProperty("Priority", pr);
-            conn.setRequestProperty("Tags", "robot");
+
+            String prRaw = priority != null ? priority.trim().toLowerCase(Locale.US) : "default";
+            int prioInt = 3;
+            if ("1".equals(prRaw) || "min".equals(prRaw)) prioInt = 1;
+            else if ("2".equals(prRaw) || "low".equals(prRaw)) prioInt = 2;
+            else if ("4".equals(prRaw) || "high".equals(prRaw)) prioInt = 4;
+            else if ("5".equals(prRaw) || "max".equals(prRaw) || "urgent".equals(prRaw)) prioInt = 5;
+
             String msg = message.trim();
             if (msg.length() > 4000) msg = msg.substring(0, 4000);
+
+            JSONObject payload = new JSONObject();
+            payload.put("topic", topic);
+            payload.put("title", cleanTitle);
+            payload.put("message", msg);
+            payload.put("priority", prioInt);
+            payload.put("tags", new JSONArray().put("robot"));
+
             try (OutputStream os = conn.getOutputStream()) {
-                os.write(msg.getBytes(StandardCharsets.UTF_8));
+                os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
             }
             int code = conn.getResponseCode();
             if (code >= 200 && code < 300) {
@@ -248,6 +278,7 @@ public final class AuraBuiltInPlugins {
             for (String id : ALL_IDS) {
                 o.put(id, isEnabled(ctx, id));
             }
+            o.put("githubPat", getGitHubToken(ctx));
             o.put("tavilyKey", getTavilyApiKey(ctx));
             o.put("jinaKey", getJinaApiKey(ctx));
             o.put("ntfyServer", getNtfyServerUrl(ctx));
@@ -260,14 +291,19 @@ public final class AuraBuiltInPlugins {
     public static void importSettingsJson(Context ctx, JSONObject o) {
         if (ctx == null || o == null) return;
         for (String id : ALL_IDS) {
-            if (o.has(id)) {
+            if (o.has(id) && !o.isNull(id)) {
                 setEnabled(ctx, id, o.optBoolean(id, false));
             }
         }
-        if (o.has("tavilyKey")) setTavilyApiKey(ctx, o.optString("tavilyKey", ""));
-        if (o.has("jinaKey")) setJinaApiKey(ctx, o.optString("jinaKey", ""));
-        if (o.has("ntfyServer") || o.has("ntfyTopic")) {
-            setNtfyConfig(ctx, o.optString("ntfyServer", DEFAULT_NTFY_SERVER), o.optString("ntfyTopic", ""));
+        if (o.has("githubPat") && !o.isNull("githubPat")) setGitHubToken(ctx, o.optString("githubPat", ""));
+        if (o.has("tavilyKey") && !o.isNull("tavilyKey")) setTavilyApiKey(ctx, o.optString("tavilyKey", ""));
+        if (o.has("jinaKey") && !o.isNull("jinaKey")) setJinaApiKey(ctx, o.optString("jinaKey", ""));
+        boolean hasSrv = o.has("ntfyServer") && !o.isNull("ntfyServer");
+        boolean hasTop = o.has("ntfyTopic") && !o.isNull("ntfyTopic");
+        if (hasSrv || hasTop) {
+            String srv = hasSrv ? o.optString("ntfyServer", DEFAULT_NTFY_SERVER) : getNtfyServerUrl(ctx);
+            String top = hasTop ? o.optString("ntfyTopic", "") : getNtfyTopic(ctx);
+            setNtfyConfig(ctx, srv, top);
         }
     }
 
@@ -304,6 +340,13 @@ public final class AuraBuiltInPlugins {
             return "YouTube search via web:\n" + AuraAiWorkspace.webSearch("site:youtube.com " + q);
         }
         try {
+            URL ytUrl = new URL(q);
+            String host = ytUrl.getHost() != null ? ytUrl.getHost().toLowerCase(Locale.US) : "";
+            if (!"youtube.com".equals(host) && !"www.youtube.com".equals(host)
+                    && !"m.youtube.com".equals(host) && !"youtu.be".equals(host)
+                    && !"music.youtube.com".equals(host)) {
+                return "YouTube lookup failed: Provide a valid youtube.com or youtu.be URL.";
+            }
             String oeUrl = "https://www.youtube.com/oembed?url=" + URLEncoder.encode(q, "UTF-8") + "&format=json";
             String oeRaw = httpGet(oeUrl, 16_384, null);
             JSONObject oe = new JSONObject(oeRaw);
@@ -408,6 +451,7 @@ public final class AuraBuiltInPlugins {
             if (resolved.length() > 0) resolved.append(",");
             resolved.append(mapped);
         }
+        if (resolved.length() == 0) return "Provide valid coin symbols or IDs (e.g. btc, eth, ton, sol).";
         try {
             String url = "https://api.coingecko.com/api/v3/simple/price?ids="
                     + URLEncoder.encode(resolved.toString(), "UTF-8")
@@ -576,18 +620,27 @@ public final class AuraBuiltInPlugins {
         try {
             URL initialUrl = new URL(urlStr);
             String curUrl = urlStr;
+            int initPort = initialUrl.getPort() != -1 ? initialUrl.getPort() : initialUrl.getDefaultPort();
             int code = 0;
             for (int hop = 0; hop < 5; hop++) {
                 URL targetUrl = new URL(curUrl);
+                String tScheme = targetUrl.getProtocol() != null ? targetUrl.getProtocol().toLowerCase(Locale.US) : "";
+                if (!"http".equals(tScheme) && !"https".equals(tScheme)) {
+                    throw new Exception("Unsupported URL scheme: " + tScheme);
+                }
                 conn = (HttpURLConnection) targetUrl.openConnection();
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
                 conn.setInstanceFollowRedirects(false);
                 conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
+                int tPort = targetUrl.getPort() != -1 ? targetUrl.getPort() : targetUrl.getDefaultPort();
                 if (!TextUtils.isEmpty(bearerPat)
+                        && "https".equals(tScheme)
+                        && "https".equalsIgnoreCase(initialUrl.getProtocol())
                         && targetUrl.getHost() != null
-                        && targetUrl.getHost().equalsIgnoreCase(initialUrl.getHost())) {
+                        && targetUrl.getHost().equalsIgnoreCase(initialUrl.getHost())
+                        && tPort == initPort) {
                     conn.setRequestProperty("Authorization", "Bearer " + bearerPat.trim());
                 }
                 code = conn.getResponseCode();

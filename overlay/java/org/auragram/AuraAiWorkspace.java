@@ -1459,44 +1459,6 @@ public final class AuraAiWorkspace {
         }
     }
 
-    private static String searchViaBrave(String apiKey, String query) {
-        HttpURLConnection conn = null;
-        try {
-            String u = "https://api.search.brave.com/res/v1/web/search?q="
-                    + URLEncoder.encode(query, "UTF-8") + "&count=6";
-            conn = (HttpURLConnection) new URL(u).openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(12000);
-            conn.setRequestProperty("Accept", "application/json");
-            conn.setRequestProperty("X-Subscription-Token", apiKey.trim());
-            conn.setRequestProperty("User-Agent", "AuraGram/36.0");
-            int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) return "";
-            JSONObject root = new JSONObject(readStream(conn.getInputStream(), 65_536));
-            JSONObject web = root.optJSONObject("web");
-            JSONArray results = web != null ? web.optJSONArray("results") : null;
-            if (results == null || results.length() == 0) return "";
-            StringBuilder sb = new StringBuilder("[Brave Search]\n");
-            for (int i = 0; i < Math.min(6, results.length()); i++) {
-                JSONObject r = results.optJSONObject(i);
-                if (r == null) continue;
-                String title = r.optString("title", "Result");
-                String url = r.optString("url", "");
-                String desc = r.optString("description", "").replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
-                if (desc.length() > 200) desc = desc.substring(0, 200) + "...";
-                sb.append(i + 1).append(". ").append(title).append("\n   ").append(url);
-                if (!TextUtils.isEmpty(desc)) sb.append("\n   ").append(desc);
-                sb.append("\n");
-            }
-            return sb.toString().trim();
-        } catch (Throwable ignore) {
-            return "";
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
-    }
-
     private static String cleanDdgUrl(String href) {
         try {
             int idx = href.indexOf("uddg=");

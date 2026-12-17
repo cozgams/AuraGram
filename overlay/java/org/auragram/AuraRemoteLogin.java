@@ -1,6 +1,7 @@
 package org.auragram;
 
 import android.content.Context;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -15,7 +16,9 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
+import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.LaunchActivity;
+import org.telegram.ui.MainTabsActivity;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -336,13 +339,30 @@ public final class AuraRemoteLogin {
                 MessagesStorage.getInstance(slot).putUsersAndChats(users, null, true, true);
                 MessagesController.getInstance(slot).putUser(user, false);
                 MessagesController.getInstance(slot).loadAppConfig();
-                UserConfig.selectedAccount = slot;
-                UserConfig.getInstance(0).saveConfig(false);
+                int prevSelected = UserConfig.selectedAccount;
+                if (LaunchActivity.instance != null && !LaunchActivity.instance.isFinishing()) {
+                    if (prevSelected != slot) {
+                        LaunchActivity.instance.switchToAccount(slot, true);
+                    } else {
+                        UserConfig.selectedAccount = slot;
+                        UserConfig.getInstance(0).saveConfig(false);
+                        INavigationLayout nav = LaunchActivity.instance.getActionBarLayout();
+                        if (nav != null) {
+                            nav.removeAllFragments();
+                            MainTabsActivity mta = new MainTabsActivity();
+                            mta.prepareDialogsActivity(new Bundle());
+                            nav.addFragmentToStack(mta, INavigationLayout.FORCE_ATTACH_VIEW_AS_FIRST);
+                            nav.rebuildFragments(INavigationLayout.REBUILD_FLAG_REBUILD_LAST);
+                        }
+                    }
+                    ConnectionsManager.getInstance(slot).setAppPaused(false, false);
+                } else {
+                    UserConfig.selectedAccount = slot;
+                    UserConfig.getInstance(0).saveConfig(false);
+                }
                 AuraVaultManager.syncActiveSlotsFromLive(ctx);
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.mainUserInfoChanged);
-                if (LaunchActivity.instance != null) {
-                    LaunchActivity.instance.switchToAccount(slot, true);
-                }
+                NotificationCenter.getInstance(slot).postNotificationName(NotificationCenter.mainUserInfoChanged);
             } catch (Throwable e) {
                 errRef.set(e.getMessage() != null ? e.getMessage() : "Unknown UI init error");
             } finally {

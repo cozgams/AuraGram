@@ -2363,8 +2363,18 @@ public final class AuraAiAgent {
                         }
                         BaseFragment last = nav != null ? nav.getLastFragment() : null;
                         if (!(last instanceof MainTabsActivity)) {
-                            resRef.set("ERROR: Root MainTabsActivity is not active (login screen?).");
-                            break;
+                            if (nav != null && UserConfig.getInstance(account).isClientActivated()) {
+                                nav.removeAllFragments();
+                                MainTabsActivity newMta = new MainTabsActivity();
+                                newMta.prepareDialogsActivity(new Bundle());
+                                nav.addFragmentToStack(newMta, INavigationLayout.FORCE_ATTACH_VIEW_AS_FIRST);
+                                nav.rebuildFragments(INavigationLayout.REBUILD_FLAG_REBUILD_LAST);
+                                last = nav.getLastFragment();
+                            }
+                            if (!(last instanceof MainTabsActivity)) {
+                                resRef.set("ERROR: Root MainTabsActivity is not active (login screen?).");
+                                break;
+                            }
                         }
                         MainTabsActivity mta = (MainTabsActivity) last;
                         int pos = 0;

@@ -164,7 +164,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         recyclerView = new RecyclerView(context);
         recyclerView.setLayoutManager(new LinearLayoutManager(context));
         recyclerView.setClipToPadding(false);
-        recyclerView.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(104) + AndroidUtilities.navigationBarHeight);
+        recyclerView.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(92));
         adapter = new StoreAdapter();
         recyclerView.setAdapter(adapter);
         content.addView(recyclerView, new LinearLayout.LayoutParams(
@@ -173,7 +173,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         root.addView(content, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         // Floating Bottom Search Pill (matching screenshots)
-        LinearLayout searchPill = new LinearLayout(context);
+        final LinearLayout searchPill = new LinearLayout(context);
         searchPill.setOrientation(LinearLayout.HORIZONTAL);
         searchPill.setGravity(Gravity.CENTER_VERTICAL);
         searchPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 26));
@@ -217,9 +217,19 @@ public class AuraAiStoreActivity extends BaseFragment {
         });
         searchPill.addView(clearSearchBtn);
 
-        root.addView(searchPill, LayoutHelper.createFrame(
+        final FrameLayout.LayoutParams pillLp = LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
-                Gravity.BOTTOM, 16, 0, 16, 14 + AndroidUtilities.navigationBarHeight));
+                Gravity.BOTTOM, 16, 0, 16, 14);
+        root.addView(searchPill, pillLp);
+        if (android.os.Build.VERSION.SDK_INT >= 21) {
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                int navBottom = insets.getSystemWindowInsetBottom();
+                recyclerView.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(92) + navBottom);
+                pillLp.bottomMargin = AndroidUtilities.dp(14) + navBottom;
+                searchPill.setLayoutParams(pillLp);
+                return insets;
+            });
+        }
 
         fragmentView = root;
         rebuildTabs(context);

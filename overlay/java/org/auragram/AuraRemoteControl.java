@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.os.Build;
 import android.service.quicksettings.TileService;
 import android.text.TextUtils;
+import android.util.Base64;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -14,6 +15,7 @@ import org.telegram.messenger.ApplicationLoader;
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -41,13 +43,17 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+
 /**
- * AuraGram Remote AI Control Engine (v35.0.0):
+ * AuraGram Remote AI Control Engine (v36.0.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
- *   1. Local MCP Server (HTTP JSON-RPC 2.0 on port 8765 over Wi-Fi / ADB / Tailscale, 87 tools)
- *   2. Cloudflare Worker Global MCP Relay (works over 4G/5G anywhere with zero PC script!)
+ *   1. Local MCP Server (HTTP JSON-RPC 2.0 on port 8765 over Wi-Fi / ADB / Tailscale, 104 tools)
+ *   2. Cloudflare Worker Instant WebSocket Durable Object Relay (with automatic HTTP long-poll fallback)
  */
 public final class AuraRemoteControl {
 
@@ -63,7 +69,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "35.0.0";
+    public static final String SERVER_VERSION = "36.0.0";
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
 
     private static volatile boolean running = false;
@@ -71,6 +77,9 @@ public final class AuraRemoteControl {
     private static volatile String lastRelayStatus = "Stopped";
     private static volatile ServerSocket serverSocket;
     private static volatile HttpURLConnection activePollConn = null;
+    private static volatile Socket activeWsSocket = null;
+    private static final Object WS_WRITE_LOCK = new Object();
+    private static volatile long wsCooldownUntilMs = 0L;
     private static volatile String activeCfBaseUrl = "";
     private static volatile String activeCfToken = "";
     private static Thread localServerThread;
@@ -177,12 +186,15 @@ public final class AuraRemoteControl {
             if (code == 200) {
                 JSONObject o = new JSONObject(readStream(conn.getInputStream()));
                 boolean online = o.optBoolean("phoneOnline", false);
+                String transport = o.optString("transport", online ? "connected" : "offline");
                 int tools = o.optInt("toolsCount", getLocalToolsCount());
                 boolean ai = o.optBoolean("workersAiReady", false);
+                boolean wsReady = o.optBoolean("wsRelayReady", false);
                 return "Cloudflare OK (" + ms + " ms)\n"
-                        + "Phone Relay: " + (online ? "Online" : "Turn Master ON to connect") + "\n"
+                        + "Phone Relay: " + (online ? ("Online (" + transport + ")") : "Turn Master ON to connect") + "\n"
+                        + "Instant WebSocket: " + (wsReady ? "Ready" : "Off") + "\n"
                         + "MCP Tools: " + tools + " ready\n"
-                        + "Built-in Free AI: " + (ai ? "Ready (3-Model Team + Flux)" : "Off");
+                        + "Built-in Free AI: " + (ai ? "Ready (Gemma 4 + Aura-2 + Flux)" : "Off");
             }
             readStream(conn.getErrorStream());
             return "Cloudflare HTTP " + code + " (" + ms + " ms)";
@@ -394,6 +406,8 @@ public final class AuraRemoteControl {
         AuraBackgroundService.setRemoteControlActive(app, false);
         final HttpURLConnection pollConn = activePollConn;
         activePollConn = null;
+        final Socket wsSock = activeWsSocket;
+        activeWsSocket = null;
         final ServerSocket ss = serverSocket;
         serverSocket = null;
         final String offlineBase = !TextUtils.isEmpty(activeCfBaseUrl)
@@ -405,8 +419,11 @@ public final class AuraRemoteControl {
         activeCfBaseUrl = "";
         activeCfToken = "";
         final boolean sendCfOffline = !TextUtils.isEmpty(offlineBase) && !TextUtils.isEmpty(offlineTok);
-        if (pollConn != null || ss != null || sendCfOffline) {
+        if (pollConn != null || wsSock != null || ss != null || sendCfOffline) {
             new Thread(() -> {
+                if (wsSock != null) {
+                    try { wsSock.close(); } catch (Throwable ignore) {}
+                }
                 if (pollConn != null) {
                     try { pollConn.disconnect(); } catch (Throwable ignore) {}
                 }
@@ -946,8 +963,25 @@ public final class AuraRemoteControl {
             {"aura_workspace_backup", "Export AI Workspace ZIP or sync Workspace Cloud backup", "action:string", "action"},
             {"aura_transcribe_audio", "Transcribe a workspace audio/voice file via Groq or free Cloudflare Whisper", "path:string,language:string", "path"},
             {"aura_notify_push", "Send a free instant push notification to all devices via ntfy.sh", "message:string,title:string,topic:string,priority:string", "message"},
-            {"cloud_sandbox_run", "Execute Python/shell code in a free cloud sandbox (Modal, E2B, or bridge)", "code:string,language:string,provider:string", "code"},
-            {"aura_saved_backup", "Encrypt and back up or restore AI keys, MCPs & skills to Telegram Saved Messages", "action:string,passphrase:string", "action"}
+            {"cloud_sandbox_run", "Execute Python/shell code in a free cloud sandbox (Modal, E2B, OnlineCompiler, or Bridge)", "code:string,language:string,provider:string", "code"},
+            {"aura_saved_backup", "Encrypt and back up or restore AI keys, MCPs & skills to Telegram Saved Messages", "action:string,passphrase:string", "action"},
+            {"doc_to_markdown", "Extract clean Markdown text from PDF, Word, Excel, PPTX, CSV, HTML or image files via Cloudflare AI", "path:string", "path"},
+            {"aura_text_to_speech", "Convert text to natural MP3 AI voice via Cloudflare Deepgram Aura-2", "text:string,voice:string,lang:string", "text"},
+            {"site_publish", "Publish an HTML Mini App or website to a live HTTPS Cloudflare URL (auragram-hub)", "path:string,html:string,title:string,slug:string", ""},
+            {"site_list", "List live published websites hosted from this AuraGram device", "", ""},
+            {"site_delete", "Delete a live published site by slug", "slug:string", "slug"},
+            {"cloud_cron_create", "Create a 24/7 cloud cron automation (url_watch, crypto_alert, ai_digest)", "name:string,type:string,target:string,condition:string,ntfyTopic:string,intervalMinutes:integer", "name,type,target"},
+            {"cloud_cron_list", "List 24/7 Cloudflare cloud cron automations on this device", "", ""},
+            {"cloud_cron_delete", "Delete a 24/7 cloud cron automation by id", "id:string", "id"},
+            {"cloud_cron_run", "Trigger a 24/7 cloud cron automation immediately", "id:string", "id"},
+            {"currency_convert", "Convert live currency rates across 160+ currencies (USD, BDT, EUR, etc.)", "amount:number,from:string,to:string", "from,to"},
+            {"wikipedia_search", "Search Wikipedia articles and summaries in any language zero-key", "query:string,lang:string", "query"},
+            {"chart_generate", "Generate a clean PNG data chart (bar/line/pie/doughnut) into workspace + Live Preview", "chartJson:object,type:string,title:string,labels:array,values:array,datasetLabel:string", ""},
+            {"qr_generate", "Generate a crisp offline PNG QR code into workspace + Live Preview", "content:string,filename:string,size:integer", "content"},
+            {"mcp_list_resources", "List resources exposed by an external MCP connector", "server:string", "server"},
+            {"mcp_read_resource", "Read a resource URI from an external MCP connector", "server:string,uri:string", "server,uri"},
+            {"mcp_list_prompts", "List prompt templates exposed by an external MCP connector", "server:string", "server"},
+            {"mcp_get_prompt", "Expand a prompt template on an external MCP connector", "server:string,name:string,args:object", "server,name"}
     };
 
     public static int getLocalToolsCount() {
@@ -1026,16 +1060,30 @@ public final class AuraRemoteControl {
         out.flush();
     }
 
-    // ---- Mode 2: Cloudflare Worker Global MCP Relay Long-Poller (20-30+ device fleet safe) ----
+    // ---- Mode 2: Cloudflare Instant WebSocket DO Relay (+ HTTP Long-Poll Fallback) ----
     private static void runCloudflarePoller(Context ctx, final long myGen) {
         final String deviceId = getOrCreateDeviceId(ctx);
-        addLog("Cloudflare", "Connected to " + getCloudflareUrl(ctx));
+        addLog("Cloudflare", "Connecting to " + getCloudflareUrl(ctx));
         long lastActivityMs = System.currentTimeMillis();
         long lastHeartbeatWriteMs = 0L;
         while (running && myGen == POLLER_GEN.get()) {
             try {
                 if (checkAutoOff(ctx)) break;
                 AuraAiAgent.runDueLoopsIfNeeded(ctx);
+
+                // Prefer Instant Hibernatable WebSocket (<50ms) when available
+                if (System.currentTimeMillis() >= wsCooldownUntilMs) {
+                    long connectedAt = runCloudflareWebSocketSession(ctx, deviceId, myGen);
+                    if (!running || myGen != POLLER_GEN.get()) break;
+                    if (connectedAt > 0L) {
+                        long livedMs = System.currentTimeMillis() - connectedAt;
+                        try { Thread.sleep(livedMs > 5000L ? 1500L : 4000L); } catch (InterruptedException ie) { break; }
+                        continue;
+                    }
+                    wsCooldownUntilMs = System.currentTimeMillis() + 45_000L;
+                }
+
+                // HTTP Long-Poll fallback when WebSocket is throttled or blocked
                 final String baseUrl = getCloudflareUrl(ctx);
                 final String tok = getOrCreateToken(ctx);
                 final String device = getDeviceName(ctx);
@@ -1061,7 +1109,7 @@ public final class AuraRemoteControl {
                     int code = conn.getResponseCode();
                     if (code == 200) {
                         if (needHb) lastHeartbeatWriteMs = now;
-                        lastRelayStatus = "Online · Cloudflare Connected";
+                        lastRelayStatus = "Online · HTTP Long-Poll";
                         String raw = readStream(conn.getInputStream());
                         JSONObject obj = new JSONObject(raw);
                         JSONArray cmds = obj.optJSONArray("commands");
@@ -1089,7 +1137,7 @@ public final class AuraRemoteControl {
                                     postCloudflareResult(baseUrl, tok, cmdId, result);
                                 });
                             }
-                            continue; // immediately poll again if work was active
+                            continue;
                         }
                     } else {
                         readStream(conn.getErrorStream());
@@ -1105,7 +1153,6 @@ public final class AuraRemoteControl {
                 }
             }
             if (!running || myGen != POLLER_GEN.get()) break;
-            // Jittered pause prevents 20-30+ phones from synchronizing poll spikes
             long idleMs = System.currentTimeMillis() - lastActivityMs;
             long delayMs = idleMs < 45_000L ? 400L : (2500L + (long) (Math.random() * 1500.0));
             try {
@@ -1113,6 +1160,302 @@ public final class AuraRemoteControl {
             } catch (InterruptedException ie) {
                 break;
             }
+        }
+    }
+
+    private static long runCloudflareWebSocketSession(Context ctx, String deviceId, long myGen) {
+        long connectedAt = 0L;
+        Socket sock = null;
+        Thread pingThread = null;
+        final String baseUrl = getCloudflareUrl(ctx);
+        final String tok = getOrCreateToken(ctx);
+        final String device = getDeviceName(ctx);
+        try {
+            URL u = new URL(baseUrl);
+            boolean useTls = "https".equalsIgnoreCase(u.getProtocol());
+            final String host = u.getHost();
+            final int defPort = useTls ? 443 : 80;
+            final int port = u.getPort() > 0 ? u.getPort() : defPort;
+            final String basePath = u.getPath() != null ? u.getPath().replaceAll("/+$", "") : "";
+            final String wsPath = basePath + "/phone/ws?device=" + URLEncoder.encode(device, "UTF-8")
+                    + "&deviceId=" + URLEncoder.encode(deviceId, "UTF-8");
+
+            Socket plain = new Socket();
+            plain.connect(new InetSocketAddress(host, port), 10000);
+            if (useTls) {
+                SSLSocket ssl = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
+                        .createSocket(plain, host, port, true);
+                ssl.startHandshake();
+                if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, ssl.getSession())) {
+                    try { ssl.close(); } catch (Throwable ignore) {}
+                    throw new Exception("TLS hostname mismatch for " + host);
+                }
+                sock = ssl;
+            } else {
+                sock = plain;
+            }
+            sock.setSoTimeout(50000);
+            activeWsSocket = sock;
+
+            byte[] keyBytes = new byte[16];
+            new SecureRandom().nextBytes(keyBytes);
+            String secKey = Base64.encodeToString(keyBytes, Base64.NO_WRAP);
+            String expectedAccept = Base64.encodeToString(
+                    MessageDigest.getInstance("SHA-1").digest(
+                            (secKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes(StandardCharsets.US_ASCII)
+                    ),
+                    Base64.NO_WRAP
+            );
+
+            final OutputStream out = sock.getOutputStream();
+            final InputStream in = new BufferedInputStream(sock.getInputStream(), 16384);
+            String hostHdr = port == defPort ? host : (host + ":" + port);
+            String req = "GET " + wsPath + " HTTP/1.1\r\n"
+                    + "Host: " + hostHdr + "\r\n"
+                    + "Upgrade: websocket\r\n"
+                    + "Connection: Upgrade\r\n"
+                    + "Sec-WebSocket-Key: " + secKey + "\r\n"
+                    + "Sec-WebSocket-Version: 13\r\n"
+                    + "Authorization: Bearer " + tok + "\r\n"
+                    + "User-Agent: AuraGram/36.0\r\n\r\n";
+            out.write(req.getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+
+            String hdrBlock = readHttpHeaders(in, 8192);
+            String[] lines = hdrBlock.split("\\r?\\n");
+            if (lines.length == 0 || !lines[0].contains(" 101 ")) {
+                return 0L;
+            }
+            String acceptHdr = "";
+            for (int i = 1; i < lines.length; i++) {
+                int c = lines[i].indexOf(':');
+                if (c > 0 && "sec-websocket-accept".equalsIgnoreCase(lines[i].substring(0, c).trim())) {
+                    acceptHdr = lines[i].substring(c + 1).trim();
+                }
+            }
+            if (!expectedAccept.equals(acceptHdr)) {
+                return 0L;
+            }
+
+            connectedAt = System.currentTimeMillis();
+            lastRelayStatus = "Online · Instant WebSocket";
+            addLog("Cloudflare", "Connected via Instant WebSocket");
+
+            final Socket liveSock = sock;
+            pingThread = new Thread(() -> {
+                while (running && myGen == POLLER_GEN.get() && activeWsSocket == liveSock && !liveSock.isClosed()) {
+                    try {
+                        Thread.sleep(20000L);
+                    } catch (InterruptedException ie) {
+                        break;
+                    }
+                    if (!running || myGen != POLLER_GEN.get() || activeWsSocket != liveSock || liveSock.isClosed()) break;
+                    if (checkAutoOff(ctx)) break;
+                    AuraAiAgent.runDueLoopsIfNeeded(ctx);
+                    try {
+                        writeWsFrame(out, 0x1, "{\"type\":\"ping\"}".getBytes(StandardCharsets.UTF_8));
+                    } catch (Throwable e) {
+                        break;
+                    }
+                }
+            }, "AuraWsPing");
+            pingThread.start();
+
+            ByteArrayOutputStream fragBuf = new ByteArrayOutputStream();
+            int fragOpcode = -1;
+            while (running && myGen == POLLER_GEN.get()) {
+                int b1;
+                try {
+                    b1 = in.read();
+                } catch (SocketTimeoutException ste) {
+                    continue;
+                }
+                if (b1 < 0) break;
+                int b2 = readWsByte(in);
+                boolean fin = (b1 & 0x80) != 0;
+                int opcode = b1 & 0x0F;
+                boolean masked = (b2 & 0x80) != 0;
+                long len = b2 & 0x7F;
+                if (len == 126) {
+                    len = ((long) readWsByte(in) << 8) | readWsByte(in);
+                } else if (len == 127) {
+                    len = 0L;
+                    for (int k = 0; k < 8; k++) len = (len << 8) | readWsByte(in);
+                }
+                if (len < 0 || len > 1_048_576L) break;
+                byte[] maskKey = null;
+                if (masked) {
+                    maskKey = new byte[4];
+                    readWsFully(in, maskKey);
+                }
+                byte[] payload = new byte[(int) len];
+                if (len > 0) {
+                    readWsFully(in, payload);
+                    if (maskKey != null) {
+                        for (int i = 0; i < payload.length; i++) payload[i] ^= maskKey[i & 3];
+                    }
+                }
+
+                // Control frames can be interleaved even inside fragmented data frames
+                if (opcode == 0x8) {
+                    try { writeWsFrame(out, 0x8, new byte[0]); } catch (Throwable ignore) {}
+                    break;
+                }
+                if (opcode == 0x9) {
+                    try { writeWsFrame(out, 0xA, payload); } catch (Throwable ignore) {}
+                    continue;
+                }
+                if (opcode == 0xA) {
+                    continue;
+                }
+
+                byte[] completePayload = payload;
+                int completeOpcode = opcode;
+                if (opcode != 0x0 && !fin) {
+                    fragBuf.reset();
+                    fragBuf.write(payload);
+                    fragOpcode = opcode;
+                    continue;
+                } else if (opcode == 0x0) {
+                    fragBuf.write(payload);
+                    if (!fin) continue;
+                    completePayload = fragBuf.toByteArray();
+                    completeOpcode = fragOpcode;
+                    fragBuf.reset();
+                    fragOpcode = -1;
+                }
+
+                if (completeOpcode == 0x1) {
+                    final String text = new String(completePayload, StandardCharsets.UTF_8);
+                    handleWsTextMessage(ctx, baseUrl, tok, liveSock, out, myGen, text);
+                }
+            }
+        } catch (Throwable ignore) {
+            if (connectedAt == 0L && running && myGen == POLLER_GEN.get()) {
+                lastRelayStatus = "WebSocket fallback -> HTTP Poll";
+            }
+        } finally {
+            if (activeWsSocket == sock) activeWsSocket = null;
+            if (pingThread != null) pingThread.interrupt();
+            if (sock != null) {
+                try { sock.close(); } catch (Throwable ignore) {}
+            }
+        }
+        return connectedAt;
+    }
+
+    private static void handleWsTextMessage(Context ctx, String baseUrl, String tok, Socket sock, OutputStream out, long myGen, String text) {
+        try {
+            JSONObject msg = new JSONObject(text);
+            String type = msg.optString("type", "");
+            if (!"cmd".equals(type)) return;
+            final String cmdId = msg.optString("id", "");
+            final String tool = msg.optString("tool", "");
+            final String argsJsonStr = msg.optString("args_json", "{}");
+            CF_CMD_POOL.execute(() -> {
+                String result;
+                if (!running || myGen != POLLER_GEN.get()) {
+                    result = "ERROR: Remote relay restarted before tool ran.";
+                } else {
+                    try {
+                        JSONObject args = new JSONObject(argsJsonStr);
+                        addLog("Cloudflare", "WS tools/call -> " + tool);
+                        result = AuraAiAgent.executeRemoteTool(ctx, tool, args, isFullControl(ctx));
+                    } catch (Throwable cmdErr) {
+                        result = "ERROR: Command error (" + tool + "): " + cmdErr.getMessage();
+                    }
+                }
+                boolean sentViaWs = false;
+                if (running && myGen == POLLER_GEN.get() && activeWsSocket == sock && !sock.isClosed()) {
+                    try {
+                        JSONObject reply = new JSONObject()
+                                .put("type", "result")
+                                .put("id", cmdId)
+                                .put("result", result != null ? result : "");
+                        writeWsFrame(out, 0x1, reply.toString().getBytes(StandardCharsets.UTF_8));
+                        sentViaWs = true;
+                    } catch (Throwable ignore) {
+                    }
+                }
+                if (!sentViaWs) {
+                    postCloudflareResult(baseUrl, tok, cmdId, result);
+                }
+            });
+        } catch (Throwable ignore) {
+        }
+    }
+
+    private static String readHttpHeaders(InputStream in, int maxBytes) throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream(512);
+        int b;
+        while ((b = in.read()) != -1) {
+            bos.write(b);
+            if (b == '\n') {
+                byte[] arr = bos.toByteArray();
+                int len = arr.length;
+                if (len >= 4 && arr[len - 4] == '\r' && arr[len - 3] == '\n' && arr[len - 2] == '\r' && arr[len - 1] == '\n') {
+                    return new String(arr, StandardCharsets.US_ASCII);
+                }
+            }
+            if (bos.size() >= maxBytes) break;
+        }
+        return new String(bos.toByteArray(), StandardCharsets.US_ASCII);
+    }
+
+    private static int readWsByte(InputStream in) throws Exception {
+        while (true) {
+            try {
+                int b = in.read();
+                if (b < 0) throw new EOFException("Unexpected WebSocket EOF");
+                return b;
+            } catch (SocketTimeoutException ste) {
+                if (!running) throw ste;
+            }
+        }
+    }
+
+    private static void readWsFully(InputStream in, byte[] dst) throws Exception {
+        int off = 0;
+        while (off < dst.length) {
+            try {
+                int n = in.read(dst, off, dst.length - off);
+                if (n < 0) throw new EOFException("Unexpected WebSocket EOF");
+                off += n;
+            } catch (SocketTimeoutException ste) {
+                if (!running) throw ste;
+            }
+        }
+    }
+
+    private static void writeWsFrame(OutputStream out, int opcode, byte[] payload) throws Exception {
+        byte[] data = payload != null ? payload : new byte[0];
+        byte[] mask = new byte[4];
+        new SecureRandom().nextBytes(mask);
+        ByteArrayOutputStream hdr = new ByteArrayOutputStream(14);
+        hdr.write(0x80 | (opcode & 0x0F));
+        int n = data.length;
+        if (n < 126) {
+            hdr.write(0x80 | n);
+        } else if (n < 65536) {
+            hdr.write(0x80 | 126);
+            hdr.write((n >>> 8) & 0xFF);
+            hdr.write(n & 0xFF);
+        } else {
+            hdr.write(0x80 | 127);
+            long ln = n;
+            for (int shift = 56; shift >= 0; shift -= 8) {
+                hdr.write((int) ((ln >>> shift) & 0xFF));
+            }
+        }
+        hdr.write(mask);
+        byte[] masked = new byte[n];
+        for (int i = 0; i < n; i++) {
+            masked[i] = (byte) (data[i] ^ mask[i & 3]);
+        }
+        synchronized (WS_WRITE_LOCK) {
+            out.write(hdr.toByteArray());
+            if (n > 0) out.write(masked);
+            out.flush();
         }
     }
 

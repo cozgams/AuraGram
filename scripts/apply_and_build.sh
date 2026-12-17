@@ -1558,7 +1558,7 @@ assert old_ms in s, "MessagesStorage fresh DB resetStaleDialogOffsets hook not f
 with open(ms_p, "w", encoding="utf-8") as f:
     f.write(s.replace(old_ms, new_ms, 1))
 
-print("Applied AuraGram v35 (Hardened AI Gateway, 87-Tool Remote MCP, Saved Messages Backup & 100+ Vault) cleanly!")
+print("Applied AuraGram v36 (Free Cloud Suite, 104-Tool Instant WebSocket MCP, Pro Connectors & 100+ Vault) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

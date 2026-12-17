@@ -54,12 +54,10 @@ jobs:
           tag_name: v13.4.6-auragram-ci-${{ github.run_number }}
           name: "AuraGram v13.4.6 (Build #${{ github.run_number }})"
           body: |
-            Automated signed build of **AuraGram v35 (Hardening & Audit Release)** based on official Telegram 13.4.6.
+            Automated signed build of **AuraGram v36 (Free Cloud Suite + Pro MCP & Plugins)** based on official Telegram 13.4.6.
             - Package ID: `com.auragram.messenger` (Firebase `aaa-aura`)
-            - **Free-Power AI & Cloud Suite (v35):** Zero-key Pollinations Free AI & Flux image fallback, hardened Jina Reader (`isPublicHttpUrl` SSRF guard) & Tavily AI Search, Groq/Cloudflare Whisper voice transcription, UTF-8 ntfy.sh cross-device push alerts, Modal ($30/mo free) / E2B ConnectRPC cloud sandboxes, and $0 unlimited AES-256 backup/restore to Telegram Saved Messages (`TL_messages_sendMessage` / live `TL_messages_getHistory`)
-            - **Separated AI Gateway (`auragram-ai`) & Multi-Device Isolation:** Both Cloudflare Workers upgraded to `v35.0.0` (9 free models, bounded IP+token rate limits, abort-aware 18s long-poll relay), unique per-device tokens preserved across backups, and CDN `latest.json`
-            - **100+ Account Vault & Auto Monitor:** 1–2 active slots in RAM, 98+ sleeping at 0 MB, background Keep-Alive Queue transitions, Daily Routine safety, instant switch preservation, and scheduled health scans
-            - **Aura AI & 3-Model Team:** 24 free/live providers, multi-key failover routing, custom Base URLs, Light/Dark rich Markdown + checklists + HTML live preview, and automatic 3-model review
-            - **Unified Aura Store & Mini App Hub:** Live Official MCP Registry, RFC 8414/8707/9728 OAuth 2.1 + PKCE, 7 zero-key built-in API plugins, Nagram QR/Bot/Custom Backend login, background ad keep-alive + mute audio, and stop auto contact sync
-            - **87-Tool Remote MCP & System Diagnostics:** Headless background `/loop`, full Telegram/WebView/UI control over Cloudflare Worker `v35.0.0`, 720px-safe UI layouts, live RAM/storage monitor, and in-app updater
+            - **Free Cloudflare Super-Suite (`v36.0.0`):** Zero-key Gemma 4 26B vision & Qwen 3.8 27B reasoning, Flux 2 Klein 4B & Flux 1 Schnell images, Deepgram Aura-2 natural MP3 voice synthesis + playback, Cloudflare `toMarkdown()` PDF/Word/Excel/PPT reader, new `auragram-hub` Worker with 1-tap Live HTTPS Mini App Publisher, 24/7 Cloud Cron Triggers -> ntfy.sh alerts, and Browser Rendering Markdown fallback
+            - **Instant WebSocket MCP Relay (`v36.0.0`, 104 Tools):** Hibernatable SQLite Durable Object (`McpRelayDO`) for <50 ms remote tool execution with zero-config HTTP long-poll fallback, strictly decoupled from `auragram-ai`
+            - **Pro MCP & Zero-Key Plugin Pack:** Full MCP Resources & Prompts support (`resources/list`/`read`, `prompts/list`/`get`), Connector Detail Sheet + 1-tap Test All Connectors, 13 newly verified live official MCPs (HuggingFace, Exa, GitHub, Figma, Canva, Slack, Stripe, Sentry, Atlassian, PayPal, Semgrep, Cloudflare Observability/Bindings), and 4 new zero-key plugins (Currency Converter, Wikipedia, QuickChart PNG Charts, Offline QR Generator)
+            - **100+ Account Vault, Team & Safety:** 1–2 active slots in RAM, 98+ sleeping at 0 MB, encrypted Firebase + $0 Saved Messages sync, 3-model AI Team, ntfy.sh alerts, Modal/E2B/OnlineCompiler sandboxes, Brave/Tavily search, and 720px-safe System Diagnostics
           files: dist/AuraGram-v13.4.6-personal.apk

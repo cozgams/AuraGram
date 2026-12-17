@@ -42,7 +42,9 @@ import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.MainTabsActivity;
 import org.telegram.ui.ViewPagerActivity;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -65,7 +67,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 87 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, Push, Sandbox, Saved Backup, MCP & Plugin tools
+ * - 104 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Pro MCP & Plugin tools
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -884,7 +886,7 @@ public final class AuraAiAgent {
                 sb.append("AUTO MODE: For simple requests answer or run tools directly. For complex multi-file builds or major actions, plan briefly and execute cleanly step-by-step.\n");
             }
 
-            sb.append("\nAvailable Native Tools (87):\n");
+            sb.append("\nAvailable Native Tools (104):\n");
             sb.append("- tg_list_chats {limit?:number, unreadOnly?:boolean}\n");
             sb.append("- tg_resolve_username {username:string}\n");
             sb.append("- tg_read_messages {dialogId?:number, username?:string, limit?:number}\n");
@@ -928,13 +930,20 @@ public final class AuraAiAgent {
             sb.append("- memory_read {}, memory_save {note:string, file?:\"MEMORY.md\"|\"USER.md\"}, memory_forget {keyword:string}\n");
             sb.append("- skill_list {}, skill_read {name:string}, skill_save {name:string, content:string}, skill_delete {name:string}\n");
             sb.append("- loop_list {}, loop_create {prompt:string, intervalMinutes:number, workspace?:string, notifyOnComplete?:boolean}, loop_run {id?:string}, loop_delete {id:string}\n");
-            sb.append("- mcp_call {server:string, tool:string, args?:object}, plugin_call {name:string, args?:object}\n");
-            sb.append("- aura_transcribe_audio {path:string, language?:string}, aura_notify_push {message:string, title?:string, topic?:string, priority?:string}, cloud_sandbox_run {code:string, language?:string, provider?:string}, aura_saved_backup {action:\"backup\"|\"restore\", passphrase?:string}\n");
+            sb.append("- mcp_call {server:string, tool:string, args?:object}, mcp_list_resources {server:string}, mcp_read_resource {server:string, uri:string}, mcp_list_prompts {server:string}, mcp_get_prompt {server:string, name:string, args?:object}, plugin_call {name:string, args?:object}\n");
+            sb.append("- aura_transcribe_audio {path:string, language?:string}, aura_text_to_speech {text:string, voice?:string, lang?:string}, doc_to_markdown {path:string}\n");
+            sb.append("- site_publish {path?:string, html?:string, title?:string, slug?:string}, site_list {}, site_delete {slug:string}\n");
+            sb.append("- cloud_cron_create {name:string, type:\"url_watch\"|\"crypto_alert\"|\"ai_digest\", target:string, condition?:string, ntfyTopic?:string, intervalMinutes?:number}, cloud_cron_list {}, cloud_cron_delete {id:string}, cloud_cron_run {id:string}\n");
+            sb.append("- currency_convert {amount?:number, from:string, to:string}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_CURRENCY) ? "" : " (disabled in Store)").append("\n");
+            sb.append("- wikipedia_search {query:string, lang?:string}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_WIKIPEDIA) ? "" : " (disabled in Store)").append("\n");
+            sb.append("- chart_generate {chartJson?:object, type?:string, title?:string, labels?:string[], values?:number[], datasetLabel?:string}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_CHARTS) ? "" : " (disabled in Store)").append("\n");
+            sb.append("- qr_generate {content:string, filename?:string, size?:number}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_QR) ? "" : " (disabled in Store)").append("\n");
+            sb.append("- aura_notify_push {message:string, title?:string, topic?:string, priority?:string}, cloud_sandbox_run {code:string, language?:string, provider?:string}, aura_saved_backup {action:\"backup\"|\"restore\", passphrase?:string}\n");
 
-            // Dynamic MCP tools (with parameter schema hints)
+            // Dynamic MCP tools, resources & prompts
             List<AuraMcpClient.McpServer> mcps = AuraMcpClient.loadServers(ctx);
             for (AuraMcpClient.McpServer s : mcps) {
-                if (!s.enabled || s.tools.isEmpty()) continue;
+                if (!s.enabled || (s.tools.isEmpty() && s.resources.isEmpty() && s.prompts.isEmpty())) continue;
                 sb.append("MCP Server '").append(s.name).append("' (call via mcp_call {server:\"").append(s.name).append("\", tool:\"...\", args:{...}}): ");
                 for (int i = 0; i < Math.min(12, s.tools.size()); i++) {
                     if (i > 0) sb.append(", ");
@@ -944,6 +953,8 @@ public final class AuraAiAgent {
                         sb.append("(").append(t.inputSchemaSummary).append(")");
                     }
                 }
+                if (!s.resources.isEmpty()) sb.append(" [").append(s.resources.size()).append(" resources]");
+                if (!s.prompts.isEmpty()) sb.append(" [").append(s.prompts.size()).append(" prompts]");
                 sb.append("\n");
             }
 
@@ -1016,6 +1027,10 @@ public final class AuraAiAgent {
                 || "cloud_sandbox_run".equals(name)
                 || "aura_saved_backup".equals(name)
                 || "aura_transcribe_audio".equals(name)
+                || "aura_text_to_speech".equals(name)
+                || "site_publish".equals(name) || "site_delete".equals(name)
+                || "cloud_cron_create".equals(name) || "cloud_cron_delete".equals(name) || "cloud_cron_run".equals(name)
+                || "chart_generate".equals(name) || "qr_generate".equals(name)
                 || "image_generate".equals(name) || "workspace_switch".equals(name)
                 || "file_write".equals(name) || "file_edit".equals(name)
                 || "file_delete".equals(name) || "file_undo".equals(name)
@@ -1050,7 +1065,12 @@ public final class AuraAiAgent {
                 || "cloud_sandbox_run".equals(name)
                 || "aura_saved_backup".equals(name)
                 || "aura_notify_push".equals(name)
-                || "aura_workspace_backup".equals(name);
+                || "aura_workspace_backup".equals(name)
+                || "site_publish".equals(name)
+                || "site_delete".equals(name)
+                || "cloud_cron_create".equals(name)
+                || "cloud_cron_delete".equals(name)
+                || "cloud_cron_run".equals(name);
     }
 
     private static String describePendingAction(String name, JSONObject args) {
@@ -1127,6 +1147,21 @@ public final class AuraAiAgent {
         }
         if ("aura_transcribe_audio".equals(name)) {
             return "Transcribe audio file via Whisper: " + optStr(args, "path", "");
+        }
+        if ("site_publish".equals(name)) {
+            return "Publish live website/Mini App (slug: " + optStr(args, "slug", "auto") + ")";
+        }
+        if ("site_delete".equals(name)) {
+            return "Delete published website: " + optStr(args, "slug", "");
+        }
+        if ("cloud_cron_create".equals(name)) {
+            return "Create 24/7 Cloud Cron '" + optStr(args, "name", "") + "' (" + optStr(args, "type", "") + ")";
+        }
+        if ("cloud_cron_delete".equals(name)) {
+            return "Delete 24/7 Cloud Cron: " + optStr(args, "id", "");
+        }
+        if ("cloud_cron_run".equals(name)) {
+            return "Run 24/7 Cloud Cron now: " + optStr(args, "id", "");
         }
         return "Run " + name + " " + args.toString();
     }
@@ -1436,11 +1471,157 @@ public final class AuraAiAgent {
                     }
                     return new ToolOutcome("ERROR: Invalid action '" + act + "'. Use 'backup' or 'restore'.", "", "");
                 }
+                case "doc_to_markdown": {
+                    File docFile = resolveSafeDocFile(ctx, optStr(args, "path", ""));
+                    if (docFile == null) {
+                        return new ToolOutcome("ERROR: Invalid or unsupported document path (allowed: workspace/cache .pdf/.docx/.xlsx/.pptx/.csv/.html/.xml/image under 4.8 MB).", "", "");
+                    }
+                    byte[] bytes;
+                    try (FileInputStream fis = new FileInputStream(docFile)) {
+                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = fis.read(buf)) > 0 && bos.size() < 4_800_001) {
+                            bos.write(buf, 0, n);
+                        }
+                        if (bos.size() > 4_800_000) {
+                            return new ToolOutcome("ERROR: Document exceeds 4.8 MB limit.", "", "");
+                        }
+                        bytes = bos.toByteArray();
+                    }
+                    return new ToolOutcome(AuraAiKeyRouter.extractDocumentMarkdownSync(ctx, docFile.getName(), bytes, ""), "", "");
+                }
+                case "aura_text_to_speech":
+                    return new ToolOutcome(AuraAiKeyRouter.generateSpeechToWorkspace(
+                            ctx, optStr(args, "text", ""), optStr(args, "voice", ""), optStr(args, "lang", "en")), "", "");
+                case "site_publish": {
+                    String html = optStr(args, "html", "");
+                    if (TextUtils.isEmpty(html)) {
+                        String p = optStr(args, "path", "");
+                        if (TextUtils.isEmpty(p)) {
+                            return new ToolOutcome("ERROR: Provide html content or workspace path to publish.", "", "");
+                        }
+                        File f = AuraAiWorkspace.resolveSafe(ctx, p);
+                        if (f.isDirectory()) f = new File(f, "index.html");
+                        if (!f.isFile()) return new ToolOutcome("ERROR: File not found: " + p, "", "");
+                        try (FileInputStream fis = new FileInputStream(f)) {
+                            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                            byte[] buf = new byte[8192];
+                            int n;
+                            while ((n = fis.read(buf)) > 0 && bos.size() < 524_289) bos.write(buf, 0, n);
+                            html = new String(bos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+                        }
+                    }
+                    return new ToolOutcome(AuraAiKeyRouter.publishSiteSync(
+                            ctx, html, optStr(args, "title", ""), optStr(args, "slug", "")), "", "");
+                }
+                case "site_list":
+                    return new ToolOutcome(AuraAiKeyRouter.listSitesFormattedSync(ctx), "", "");
+                case "site_delete":
+                    return new ToolOutcome(AuraAiKeyRouter.deleteSiteSync(ctx, optStr(args, "slug", "")), "", "");
+                case "cloud_cron_create": {
+                    String topic = optStr(args, "ntfyTopic", "");
+                    if (TextUtils.isEmpty(topic)) topic = AuraBuiltInPlugins.getNtfyTopic(ctx);
+                    return new ToolOutcome(AuraAiKeyRouter.createCloudCronSync(
+                            ctx,
+                            optStr(args, "name", ""),
+                            optStr(args, "type", ""),
+                            optStr(args, "target", ""),
+                            optStr(args, "condition", ""),
+                            topic,
+                            args.optInt("intervalMinutes", 60)), "", "");
+                }
+                case "cloud_cron_list":
+                    return new ToolOutcome(AuraAiKeyRouter.listCloudCronsFormattedSync(ctx), "", "");
+                case "cloud_cron_delete":
+                    return new ToolOutcome(AuraAiKeyRouter.deleteCloudCronSync(ctx, optStr(args, "id", "")), "", "");
+                case "cloud_cron_run":
+                    return new ToolOutcome(AuraAiKeyRouter.runCloudCronSync(ctx, optStr(args, "id", "")), "", "");
+                case "currency_convert": {
+                    if (!AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_CURRENCY)) {
+                        return new ToolOutcome("ERROR: Currency Converter plugin is disabled in Aura Store.", "", "");
+                    }
+                    double amt = args.has("amount") ? args.optDouble("amount", 1.0) : 1.0;
+                    return new ToolOutcome(AuraBuiltInPlugins.currencyConvert(
+                            amt, optStr(args, "from", "USD"), optStr(args, "to", "BDT")), "", "");
+                }
+                case "wikipedia_search":
+                    return new ToolOutcome(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_WIKIPEDIA)
+                            ? AuraBuiltInPlugins.wikipediaSearch(optStr(args, "query", ""), optStr(args, "lang", "en"))
+                            : "ERROR: Wikipedia plugin is disabled in Aura Store.", "", "");
+                case "chart_generate": {
+                    if (!AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_CHARTS)) {
+                        return new ToolOutcome("ERROR: Charts plugin is disabled in Aura Store.", "", "");
+                    }
+                    String[] cRes = AuraBuiltInPlugins.generateChart(
+                            ctx,
+                            args.optJSONObject("chartJson"),
+                            optStr(args, "type", "bar"),
+                            optStr(args, "title", "Chart"),
+                            args.optJSONArray("labels"),
+                            args.optJSONArray("values"),
+                            optStr(args, "datasetLabel", ""));
+                    if (cRes[0].startsWith("ERROR:")) return new ToolOutcome(cRes[0], "", "");
+                    return new ToolOutcome("Generated PNG chart -> " + cRes[0], "", cRes[1]);
+                }
+                case "qr_generate": {
+                    if (!AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_QR)) {
+                        return new ToolOutcome("ERROR: Offline QR plugin is disabled in Aura Store.", "", "");
+                    }
+                    String[] qRes = AuraBuiltInPlugins.generateQrCode(
+                            ctx,
+                            optStr(args, "content", ""),
+                            optStr(args, "filename", ""),
+                            args.optInt("size", 512));
+                    if (qRes[0].startsWith("ERROR:")) return new ToolOutcome(qRes[0], "", "");
+                    return new ToolOutcome("Generated offline QR PNG -> " + qRes[0], "", qRes[1]);
+                }
+                case "mcp_list_resources":
+                    return new ToolOutcome(AuraMcpClient.listResourcesSync(ctx, optStr(args, "server", "")), "", "");
+                case "mcp_read_resource":
+                    return new ToolOutcome(AuraMcpClient.readResourceSync(ctx, optStr(args, "server", ""), optStr(args, "uri", "")), "", "");
+                case "mcp_list_prompts":
+                    return new ToolOutcome(AuraMcpClient.listPromptsSync(ctx, optStr(args, "server", "")), "", "");
+                case "mcp_get_prompt": {
+                    JSONObject pa = args.optJSONObject("args");
+                    if (pa == null) pa = args.optJSONObject("arguments");
+                    return new ToolOutcome(AuraMcpClient.getPromptSync(ctx, optStr(args, "server", ""), optStr(args, "name", ""), pa), "", "");
+                }
                 default:
                     return new ToolOutcome("Unknown tool: " + name, "", "");
             }
         } catch (Throwable e) {
             return new ToolOutcome("Tool '" + name + "' failed: " + e.getMessage(), "", "");
+        }
+    }
+
+    private static boolean hasAllowedDocExtension(String name) {
+        if (name == null) return false;
+        String lower = name.toLowerCase(Locale.US);
+        return lower.endsWith(".pdf") || lower.endsWith(".docx") || lower.endsWith(".xlsx")
+                || lower.endsWith(".pptx") || lower.endsWith(".csv") || lower.endsWith(".html")
+                || lower.endsWith(".htm") || lower.endsWith(".xml") || lower.endsWith(".png")
+                || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".webp")
+                || lower.endsWith(".ods") || lower.endsWith(".odt") || lower.endsWith(".odp");
+    }
+
+    private static File resolveSafeDocFile(Context ctx, String path) {
+        if (ctx == null || TextUtils.isEmpty(path)) return null;
+        try {
+            String raw = path.trim();
+            File cand = !raw.startsWith("/") ? AuraAiWorkspace.resolveSafe(ctx, raw) : new File(raw);
+            String canon = cand.getCanonicalPath();
+            File canonicalFile = new File(canon);
+            if (!canonicalFile.isFile() || !hasAllowedDocExtension(canonicalFile.getName())) {
+                return null;
+            }
+            boolean insideAllowed = isInsideDirCanon(canon, AuraAiWorkspace.getRoot(ctx))
+                    || isInsideDirCanon(canon, ctx.getCacheDir())
+                    || isInsideDirCanon(canon, ctx.getExternalFilesDir(null))
+                    || isInsideDirCanon(canon, ctx.getExternalCacheDir());
+            return insideAllowed ? canonicalFile : null;
+        } catch (Throwable ignore) {
+            return null;
         }
     }
 

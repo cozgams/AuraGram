@@ -2,15 +2,23 @@ package org.auragram;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 
+import com.google.zxing.EncodeHintType;
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.TelegramQRCodeWriter;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -46,15 +54,22 @@ public final class AuraBuiltInPlugins {
     public static final String ID_CRYPTO = "crypto_prices";
     public static final String ID_WEATHER = "weather_forecast";
     public static final String ID_GITHUB = "github_public";
+    public static final String ID_CURRENCY = "currency_convert";
+    public static final String ID_WIKIPEDIA = "wikipedia_search";
+    public static final String ID_CHARTS = "chart_generate";
+    public static final String ID_QR = "qr_generate";
 
     public static final String[] ALL_IDS = new String[]{
-            ID_WEB_SEARCH, ID_WEB_FETCH, ID_YOUTUBE, ID_PAPERS, ID_CRYPTO, ID_WEATHER, ID_GITHUB
+            ID_WEB_SEARCH, ID_WEB_FETCH, ID_YOUTUBE, ID_PAPERS, ID_CRYPTO, ID_WEATHER, ID_GITHUB,
+            ID_CURRENCY, ID_WIKIPEDIA, ID_CHARTS, ID_QR
     };
 
     private static final String PREFS = "auragram_builtin_plugins";
     private static final String KEY_GITHUB_PAT = "github_optional_pat";
     private static final String KEY_TAVILY_API_KEY = "tavily_api_key";
+    private static final String KEY_BRAVE_API_KEY = "brave_api_key";
     private static final String KEY_JINA_API_KEY = "jina_api_key";
+    private static final String KEY_ONLINECOMPILER_KEY = "onlinecompiler_api_key";
     private static final String KEY_NTFY_SERVER = "ntfy_server_url";
     private static final String KEY_NTFY_TOPIC = "ntfy_topic";
     public static final String DEFAULT_NTFY_SERVER = "https://ntfy.sh";
@@ -110,9 +125,11 @@ public final class AuraBuiltInPlugins {
     public static boolean isEnabled(Context ctx, String pluginId) {
         if (ID_WEB_SEARCH.equals(pluginId)) return AuraAiWorkspace.isWebSearchEnabled(ctx);
         if (ID_WEB_FETCH.equals(pluginId)) return AuraAiWorkspace.isWebFetchEnabled(ctx);
+        boolean defaultOn = ID_CURRENCY.equals(pluginId) || ID_WIKIPEDIA.equals(pluginId)
+                || ID_CHARTS.equals(pluginId) || ID_QR.equals(pluginId);
         SharedPreferences p = prefs(ctx);
-        // YouTube, Papers, Crypto, Weather, GitHub default OFF until 1-tap '+' in Aura Store (or keep enabled if toggled)
-        return p != null && p.getBoolean("on_" + pluginId, false);
+        if (p == null) return defaultOn;
+        return p.getBoolean("on_" + pluginId, defaultOn);
     }
 
     public static void setEnabled(Context ctx, String pluginId, boolean on) {
@@ -164,6 +181,26 @@ public final class AuraBuiltInPlugins {
     public static void setJinaApiKey(Context ctx, String key) {
         SharedPreferences p = prefs(ctx);
         if (p != null) p.edit().putString(KEY_JINA_API_KEY, key != null ? key.trim() : "").apply();
+    }
+
+    public static String getBraveApiKey(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p != null ? p.getString(KEY_BRAVE_API_KEY, "") : "";
+    }
+
+    public static void setBraveApiKey(Context ctx, String key) {
+        SharedPreferences p = prefs(ctx);
+        if (p != null) p.edit().putString(KEY_BRAVE_API_KEY, key != null ? key.trim() : "").apply();
+    }
+
+    public static String getOnlineCompilerApiKey(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p != null ? p.getString(KEY_ONLINECOMPILER_KEY, "") : "";
+    }
+
+    public static void setOnlineCompilerApiKey(Context ctx, String key) {
+        SharedPreferences p = prefs(ctx);
+        if (p != null) p.edit().putString(KEY_ONLINECOMPILER_KEY, key != null ? key.trim() : "").apply();
     }
 
     public static String getNtfyServerUrl(Context ctx) {
@@ -280,7 +317,9 @@ public final class AuraBuiltInPlugins {
             }
             o.put("githubPat", getGitHubToken(ctx));
             o.put("tavilyKey", getTavilyApiKey(ctx));
+            o.put("braveKey", getBraveApiKey(ctx));
             o.put("jinaKey", getJinaApiKey(ctx));
+            o.put("onlineCompilerKey", getOnlineCompilerApiKey(ctx));
             o.put("ntfyServer", getNtfyServerUrl(ctx));
             o.put("ntfyTopic", getNtfyTopic(ctx));
         } catch (Throwable ignore) {
@@ -297,7 +336,9 @@ public final class AuraBuiltInPlugins {
         }
         if (o.has("githubPat") && !o.isNull("githubPat")) setGitHubToken(ctx, o.optString("githubPat", ""));
         if (o.has("tavilyKey") && !o.isNull("tavilyKey")) setTavilyApiKey(ctx, o.optString("tavilyKey", ""));
+        if (o.has("braveKey") && !o.isNull("braveKey")) setBraveApiKey(ctx, o.optString("braveKey", ""));
         if (o.has("jinaKey") && !o.isNull("jinaKey")) setJinaApiKey(ctx, o.optString("jinaKey", ""));
+        if (o.has("onlineCompilerKey") && !o.isNull("onlineCompilerKey")) setOnlineCompilerApiKey(ctx, o.optString("onlineCompilerKey", ""));
         boolean hasSrv = o.has("ntfyServer") && !o.isNull("ntfyServer");
         boolean hasTop = o.has("ntfyTopic") && !o.isNull("ntfyTopic");
         if (hasSrv || hasTop) {
@@ -325,6 +366,18 @@ public final class AuraBuiltInPlugins {
                 out = weatherForecast(TextUtils.isEmpty(sampleQuery) ? "Dhaka" : sampleQuery);
             } else if (ID_GITHUB.equals(pluginId)) {
                 out = githubPublic(app, TextUtils.isEmpty(sampleQuery) ? "telegram android" : sampleQuery, "");
+            } else if (ID_CURRENCY.equals(pluginId)) {
+                out = currencyConvert(100.0, "USD", TextUtils.isEmpty(sampleQuery) ? "BDT" : sampleQuery.trim().toUpperCase(Locale.US));
+            } else if (ID_WIKIPEDIA.equals(pluginId)) {
+                out = wikipediaSearch(TextUtils.isEmpty(sampleQuery) ? "Telegram" : sampleQuery, "en");
+            } else if (ID_CHARTS.equals(pluginId)) {
+                JSONArray lbls = new JSONArray().put("Mon").put("Tue").put("Wed");
+                JSONArray vals = new JSONArray().put(12).put(19).put(27);
+                String[] res = generateChart(app, null, "bar", "Sample Weekly Progress", lbls, vals, "Tasks");
+                out = res[0].startsWith("ERROR:") ? res[0] : ("Saved chart image -> " + res[0] + "\nPreview HTML -> " + res[1]);
+            } else if (ID_QR.equals(pluginId)) {
+                String[] res = generateQrCode(app, TextUtils.isEmpty(sampleQuery) ? "https://auragram-dl.pages.dev" : sampleQuery, "auragram_qr_test.png", 512);
+                out = res[0].startsWith("ERROR:") ? res[0] : ("Saved offline QR -> " + res[0] + "\nPreview HTML -> " + res[1]);
             } else {
                 out = "Unknown built-in plugin: " + pluginId;
             }
@@ -586,6 +639,216 @@ public final class AuraBuiltInPlugins {
             return sb.toString().trim();
         } catch (Throwable e) {
             return "GitHub query failed: " + e.getMessage();
+        }
+    }
+
+    // ---- 6. Live Currency Converter (Zero-Key ExchangeRate-API + Frankfurter fallback) ----
+    public static String currencyConvert(double amount, String fromCurrency, String toCurrency) {
+        String from = fromCurrency != null ? fromCurrency.trim().toUpperCase(Locale.US) : "";
+        String to = toCurrency != null ? toCurrency.trim().toUpperCase(Locale.US) : "";
+        if (!from.matches("^[A-Z]{3}$") || !to.matches("^[A-Z]{3}$")) {
+            return "ERROR: Use 3-letter ISO currency codes (e.g. from='USD', to='BDT').";
+        }
+        double amt = (Double.isNaN(amount) || Double.isInfinite(amount) || amount <= 0) ? 1.0 : amount;
+        if (from.equals(to)) {
+            return String.format(Locale.US, "%.2f %s = %.2f %s (rate 1.00)", amt, from, amt, to);
+        }
+        try {
+            String raw = httpGet("https://open.er-api.com/v6/latest/" + from, 32_768, null);
+            JSONObject obj = new JSONObject(raw);
+            JSONObject rates = obj.optJSONObject("rates");
+            if (rates != null && rates.has(to)) {
+                double rate = rates.getDouble(to);
+                double converted = amt * rate;
+                String updated = obj.optString("time_last_update_utc", "");
+                return String.format(Locale.US, "%.2f %s = %.2f %s\nRate: 1 %s = %.4f %s%s",
+                        amt, from, converted, to, from, rate, to,
+                        !TextUtils.isEmpty(updated) ? ("\nUpdated: " + updated) : "");
+            }
+        } catch (Throwable ignore) {
+        }
+        try {
+            String fUrl = String.format(Locale.US, "https://api.frankfurter.app/latest?amount=%.4f&from=%s&to=%s", amt, from, to);
+            JSONObject fObj = new JSONObject(httpGet(fUrl, 16_384, null));
+            JSONObject rates = fObj.optJSONObject("rates");
+            if (rates != null && rates.has(to)) {
+                double converted = rates.getDouble(to);
+                double rate = converted / amt;
+                return String.format(Locale.US, "%.2f %s = %.2f %s\nRate: 1 %s = %.4f %s (ECB %s)",
+                        amt, from, converted, to, from, rate, to, fObj.optString("date", ""));
+            }
+            return "ERROR: Currency pair not supported: " + from + " -> " + to;
+        } catch (Throwable e) {
+            return "ERROR: Currency lookup failed: " + e.getMessage();
+        }
+    }
+
+    // ---- 7. Wikipedia Encyclopedia Research (Zero-Key) ----
+    public static String wikipediaSearch(String query, String lang) {
+        if (TextUtils.isEmpty(query)) return "ERROR: Provide a Wikipedia search query.";
+        String cleanLang = (lang != null ? lang.trim().toLowerCase(Locale.US) : "en");
+        if (!cleanLang.matches("^[a-z]{2,3}$")) cleanLang = "en";
+        try {
+            String opUrl = "https://" + cleanLang + ".wikipedia.org/w/api.php?action=opensearch&limit=5&format=json&search="
+                    + URLEncoder.encode(query.trim(), "UTF-8");
+            JSONArray arr = new JSONArray(httpGet(opUrl, 32_768, null));
+            JSONArray titles = arr.optJSONArray(1);
+            if (titles == null || titles.length() == 0) {
+                return "No Wikipedia articles found for: " + query;
+            }
+            String topTitle = titles.optString(0, "");
+            StringBuilder sb = new StringBuilder();
+            if (!topTitle.isEmpty()) {
+                try {
+                    String slug = URLEncoder.encode(topTitle.replace(' ', '_'), "UTF-8");
+                    JSONObject sum = new JSONObject(httpGet("https://" + cleanLang + ".wikipedia.org/api/rest_v1/page/summary/" + slug, 32_768, null));
+                    sb.append(sum.optString("title", topTitle));
+                    String desc = sum.optString("description", "");
+                    if (!desc.isEmpty()) sb.append(" — ").append(desc);
+                    sb.append("\n");
+                    String extract = sum.optString("extract", "").trim();
+                    if (!extract.isEmpty()) sb.append(extract).append("\n");
+                    JSONObject urls = sum.optJSONObject("content_urls");
+                    JSONObject desk = urls != null ? urls.optJSONObject("desktop") : null;
+                    String pageUrl = desk != null ? desk.optString("page", "") : "";
+                    if (!pageUrl.isEmpty()) sb.append("URL: ").append(pageUrl).append("\n");
+                } catch (Throwable ignore) {
+                }
+            }
+            if (titles.length() > 1) {
+                sb.append("\nRelated results:");
+                for (int i = 1; i < titles.length(); i++) {
+                    sb.append("\n- ").append(titles.optString(i));
+                }
+            }
+            return sb.length() > 0 ? sb.toString().trim() : ("Top Wikipedia hit: " + topTitle);
+        } catch (Throwable e) {
+            return "ERROR: Wikipedia lookup failed: " + e.getMessage();
+        }
+    }
+
+    // ---- 8. Data Chart Generator (QuickChart PNG + Live Preview HTML) ----
+    public static String[] generateChart(Context ctx, JSONObject chartJson, String type, String title,
+                                         JSONArray labels, JSONArray values, String datasetLabel) {
+        if (ctx == null) return new String[]{"ERROR: Context unavailable.", ""};
+        HttpURLConnection conn = null;
+        try {
+            JSONObject cfg;
+            if (chartJson != null && chartJson.length() > 0) {
+                cfg = chartJson;
+            } else {
+                String cType = !TextUtils.isEmpty(type) ? type.trim().toLowerCase(Locale.US) : "bar";
+                JSONArray lbls = (labels != null && labels.length() > 0) ? labels : new JSONArray().put("A").put("B").put("C");
+                JSONArray vals = (values != null && values.length() > 0) ? values : new JSONArray().put(10).put(20).put(15);
+                JSONObject ds = new JSONObject()
+                        .put("label", !TextUtils.isEmpty(datasetLabel) ? datasetLabel : (!TextUtils.isEmpty(title) ? title : "Series 1"))
+                        .put("data", vals);
+                JSONObject data = new JSONObject().put("labels", lbls).put("datasets", new JSONArray().put(ds));
+                cfg = new JSONObject().put("type", cType).put("data", data);
+                if (!TextUtils.isEmpty(title)) {
+                    cfg.put("options", new JSONObject()
+                            .put("title", new JSONObject().put("display", true).put("text", title.trim())));
+                }
+            }
+            JSONObject req = new JSONObject()
+                    .put("width", 720)
+                    .put("height", 460)
+                    .put("backgroundColor", "white")
+                    .put("format", "png")
+                    .put("chart", cfg);
+
+            conn = (HttpURLConnection) new URL("https://quickchart.io/chart").openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(20000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("User-Agent", "AuraGram/36.0");
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(req.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                return new String[]{"ERROR: QuickChart HTTP " + code, ""};
+            }
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            try (InputStream is = conn.getInputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = is.read(buf)) > 0 && bos.size() < 4_000_000) {
+                    bos.write(buf, 0, n);
+                }
+            }
+            byte[] png = bos.toByteArray();
+            if (png.length < 32 || (png[0] & 0xFF) != 0x89 || png[1] != 'P' || png[2] != 'N' || png[3] != 'G') {
+                return new String[]{"ERROR: Invalid PNG returned by chart engine.", ""};
+            }
+            long ts = System.currentTimeMillis();
+            String pngRel = "projects/charts/chart_" + ts + ".png";
+            String htmlRel = "projects/charts/chart_" + ts + ".html";
+            File pngFile = AuraAiWorkspace.resolveSafe(ctx, pngRel);
+            if (pngFile.getParentFile() != null) pngFile.getParentFile().mkdirs();
+            try (FileOutputStream fos = new FileOutputStream(pngFile)) {
+                fos.write(png);
+            }
+            String safeTitle = (!TextUtils.isEmpty(title) ? title : "Generated Chart")
+                    .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+            String html = "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                    + "<style>body{margin:0;padding:16px;font-family:system-ui,sans-serif;background:#F5F7FA;color:#111;text-align:center}"
+                    + ".card{background:#fff;border-radius:16px;padding:14px;box-shadow:0 2px 12px rgba(0,0,0,.06);max-width:640px;margin:0 auto}"
+                    + "img{width:100%;border-radius:10px;display:block}h3{margin:0 0 12px;font-size:16px}</style></head>"
+                    + "<body><div class='card'><h3>" + safeTitle + "</h3><img src='" + pngFile.getName() + "' alt='Chart'></div></body></html>";
+            AuraAiWorkspace.writeFileInternal(ctx, htmlRel, html, false);
+            return new String[]{pngRel, htmlRel};
+        } catch (Throwable e) {
+            return new String[]{"ERROR: Chart generation failed: " + e.getMessage(), ""};
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    // ---- 9. Offline PNG QR Code Generator (Zero Network, TelegramZXing) ----
+    public static String[] generateQrCode(Context ctx, String content, String filename, int size) {
+        if (ctx == null || TextUtils.isEmpty(content)) {
+            return new String[]{"ERROR: QR code content is required.", ""};
+        }
+        try {
+            int sz = Math.max(256, Math.min(1024, size > 0 ? size : 512));
+            HashMap<EncodeHintType, Object> hints = new HashMap<>();
+            hints.put(EncodeHintType.ERROR_CORRECTION, ErrorCorrectionLevel.M);
+            hints.put(EncodeHintType.MARGIN, 2);
+            TelegramQRCodeWriter writer = new TelegramQRCodeWriter();
+            Bitmap bmp = writer.encode(content.trim(), sz, sz, hints, null);
+            if (bmp == null) {
+                return new String[]{"ERROR: Failed to encode QR matrix.", ""};
+            }
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, bos);
+            bmp.recycle();
+            byte[] png = bos.toByteArray();
+
+            String baseName = !TextUtils.isEmpty(filename)
+                    ? filename.trim().replaceAll("[^A-Za-z0-9._-]", "_").replaceFirst("(?i)\\.png$", "")
+                    : ("qr_" + System.currentTimeMillis());
+            if (baseName.isEmpty()) baseName = "qr_" + System.currentTimeMillis();
+            String pngRel = "projects/qr/" + baseName + ".png";
+            String htmlRel = "projects/qr/" + baseName + ".html";
+            File pngFile = AuraAiWorkspace.resolveSafe(ctx, pngRel);
+            if (pngFile.getParentFile() != null) pngFile.getParentFile().mkdirs();
+            try (FileOutputStream fos = new FileOutputStream(pngFile)) {
+                fos.write(png);
+            }
+            String safeText = content.trim().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+            if (safeText.length() > 140) safeText = safeText.substring(0, 140) + "...";
+            String html = "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                    + "<style>body{margin:0;padding:20px;font-family:system-ui,sans-serif;background:#F5F7FA;color:#111;text-align:center}"
+                    + ".card{background:#fff;border-radius:16px;padding:20px;box-shadow:0 2px 12px rgba(0,0,0,.06);max-width:420px;margin:0 auto}"
+                    + "img{width:100%;max-width:300px;border-radius:10px}p{font-size:13px;color:#555;word-break:break-all;margin:12px 0 0}</style></head>"
+                    + "<body><div class='card'><img src='" + pngFile.getName() + "' alt='QR Code'><p>" + safeText + "</p></div></body></html>";
+            AuraAiWorkspace.writeFileInternal(ctx, htmlRel, html, false);
+            return new String[]{pngRel, htmlRel};
+        } catch (Throwable e) {
+            return new String[]{"ERROR: QR generation failed: " + e.getMessage(), ""};
         }
     }
 

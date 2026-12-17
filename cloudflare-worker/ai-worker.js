@@ -1,10 +1,15 @@
 /**
- * AuraGram Dedicated Free AI Gateway Worker (v35.0.0)
+ * AuraGram Dedicated Free AI Gateway Worker (v36.0.0)
  *
  * Strictly isolated from Telegram / Remote MCP relay (zero D1 binding, zero MCP tools):
- *   - Serves built-in Free Cloudflare Workers AI (7 chat/coding/reasoning models + Flux 1 Schnell + Whisper v3 Turbo)
+ *   - Built-in Free Cloudflare Workers AI:
+ *       * Chat / Coding / Reasoning / Vision (9 models incl. Gemma 4 26B & Qwen 3.8 27B)
+ *       * Image Generation (Flux 1 Schnell & Flux 2 Klein 4B)
+ *       * Audio Transcription (Whisper Large v3 Turbo)
+ *       * Natural Voice TTS (Deepgram Aura-2 EN/ES -> audio/mpeg)
+ *       * Document to Markdown (env.AI.toMarkdown for PDF/Word/Excel/PPT/CSV/HTML/Images)
+ *       * Multilingual Embeddings (BAAI BGE-M3)
  *   - Enforces fair per-device + secondary per-IP sliding-window rate limits with bounded memory
- *   - Validates request sizes and JSON payloads BEFORE consuming rate-limit quota
  *   - Every authenticated route requires Authorization: Bearer <ai-gateway-token> (min 12 chars)
  */
 
@@ -14,16 +19,21 @@ const CORS = {
   "Access-Control-Allow-Headers": "Content-Type, Authorization, Accept"
 };
 
-const MAX_CHAT_PER_MIN = 12;
-const MAX_IMG_PER_MIN = 3;
-const MAX_AUDIO_PER_MIN = 6;
+const MAX_CHAT_PER_MIN = 15;
+const MAX_IMG_PER_MIN = 4;
+const MAX_AUDIO_PER_MIN = 8;
+const MAX_TTS_PER_MIN = 15;
+const MAX_DOC_PER_MIN = 12;
+const MAX_EMBED_PER_MIN = 30;
 const WINDOW_MS = 60_000;
-const MAX_BODY_BYTES = 6_500_000;
+const MAX_BODY_BYTES = 7_500_000;
 const MAX_RATE_BUCKETS = 5000;
 const PRUNE_INTERVAL_MS = 15_000;
 
 const ALLOWED_AI_MODELS = new Set([
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "@cf/google/gemma-4-26b-a4b-it",
+  "@cf/qwen/qwen3.8-27b",
   "@cf/qwen/qwen2.5-coder-32b-instruct",
   "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
   "@cf/qwen/qwq-32b",
@@ -34,6 +44,8 @@ const ALLOWED_AI_MODELS = new Set([
 
 const FREE_MODELS_LIST = [
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "@cf/google/gemma-4-26b-a4b-it",
+  "@cf/qwen/qwen3.8-27b",
   "@cf/qwen/qwen2.5-coder-32b-instruct",
   "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
   "@cf/qwen/qwq-32b",
@@ -42,7 +54,17 @@ const FREE_MODELS_LIST = [
   "@cf/meta/llama-3.1-8b-instruct-fast"
 ];
 
-// In-isolate sliding-window timestamps keyed by "<bucket>:<tokenHash>" / "<bucket>:ip:<ipHash>"
+const VISION_MODELS = new Set([
+  "@cf/google/gemma-4-26b-a4b-it",
+  "@cf/qwen/qwen3.8-27b",
+  "@cf/mistralai/mistral-small-3.1-24b-instruct"
+]);
+
+const ALLOWED_IMAGE_MODELS = new Set([
+  "@cf/black-forest-labs/flux-1-schnell",
+  "@cf/black-forest-labs/flux-2-klein-4b"
+]);
+
 const rateBuckets = new Map();
 let lastPruneAt = 0;
 
@@ -125,7 +147,7 @@ async function readValidatedJsonBody(request) {
   if (clHeader !== null) {
     const cl = Number(clHeader);
     if (Number.isFinite(cl) && cl > MAX_BODY_BYTES) {
-      return { ok: false, resp: jsonResp({ error: { message: "Payload exceeds 6.5 MB limit" } }, 413) };
+      return { ok: false, resp: jsonResp({ error: { message: "Payload exceeds 7.5 MB limit" } }, 413) };
     }
   }
   let rawText;
@@ -135,7 +157,7 @@ async function readValidatedJsonBody(request) {
     return { ok: false, resp: jsonResp({ error: { message: "Failed to read request body" } }, 400) };
   }
   if (rawText.length > MAX_BODY_BYTES) {
-    return { ok: false, resp: jsonResp({ error: { message: "Payload exceeds 6.5 MB limit" } }, 413) };
+    return { ok: false, resp: jsonResp({ error: { message: "Payload exceeds 7.5 MB limit" } }, 413) };
   }
   let body;
   try {
@@ -147,6 +169,72 @@ async function readValidatedJsonBody(request) {
     return { ok: false, resp: jsonResp({ error: { message: "Invalid JSON body" } }, 400) };
   }
   return { ok: true, body };
+}
+
+function decodeBase64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+function encodeBytesToBase64(bytes) {
+  let bin = "";
+  const chunk = 8192;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    const sub = bytes.subarray(i, Math.min(bytes.length, i + chunk));
+    bin += String.fromCharCode(...sub);
+  }
+  return btoa(bin);
+}
+
+function guessMimeFromFilename(name) {
+  const lower = String(name || "").toLowerCase();
+  if (lower.endsWith(".pdf")) return "application/pdf";
+  if (lower.endsWith(".docx")) return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  if (lower.endsWith(".xlsx")) return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  if (lower.endsWith(".pptx")) return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+  if (lower.endsWith(".ods")) return "application/vnd.oasis.opendocument.spreadsheet";
+  if (lower.endsWith(".odt")) return "application/vnd.oasis.opendocument.text";
+  if (lower.endsWith(".odp")) return "application/vnd.oasis.opendocument.presentation";
+  if (lower.endsWith(".csv")) return "text/csv";
+  if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
+  if (lower.endsWith(".xml")) return "application/xml";
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".webp")) return "image/webp";
+  return "application/octet-stream";
+}
+
+function messagesHaveMedia(messages) {
+  if (!Array.isArray(messages)) return false;
+  for (const m of messages) {
+    if (m && Array.isArray(m.content)) {
+      if (m.content.some(p => p && (p.type === "image_url" || p.image_url))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+async function normalizeBinaryOutput(res) {
+  if (!res) return null;
+  if (res instanceof Response) {
+    return new Uint8Array(await res.arrayBuffer());
+  }
+  if (res instanceof ReadableStream) {
+    return new Uint8Array(await new Response(res).arrayBuffer());
+  }
+  if (res instanceof ArrayBuffer) {
+    return new Uint8Array(res);
+  }
+  if (ArrayBuffer.isView(res)) {
+    return new Uint8Array(res.buffer, res.byteOffset, res.byteLength);
+  }
+  return null;
 }
 
 export default {
@@ -162,10 +250,34 @@ export default {
         ok: true,
         service: "auragram-ai",
         role: "ai-gateway",
-        version: "35.0.0",
+        version: "36.0.0",
         workersAiReady: Boolean(env.AI),
-        rateLimits: { chatPerMin: MAX_CHAT_PER_MIN, imagesPerMin: MAX_IMG_PER_MIN, audioPerMin: MAX_AUDIO_PER_MIN },
-        freeModels: [...FREE_MODELS_LIST, "@cf/black-forest-labs/flux-1-schnell", "@cf/openai/whisper-large-v3-turbo"]
+        capabilities: {
+          chat: true,
+          vision: true,
+          images: true,
+          stt: true,
+          tts: true,
+          toMarkdown: true,
+          embeddings: true
+        },
+        rateLimits: {
+          chatPerMin: MAX_CHAT_PER_MIN,
+          imagesPerMin: MAX_IMG_PER_MIN,
+          audioPerMin: MAX_AUDIO_PER_MIN,
+          ttsPerMin: MAX_TTS_PER_MIN,
+          docsPerMin: MAX_DOC_PER_MIN,
+          embeddingsPerMin: MAX_EMBED_PER_MIN
+        },
+        freeModels: [
+          ...FREE_MODELS_LIST,
+          "@cf/black-forest-labs/flux-1-schnell",
+          "@cf/black-forest-labs/flux-2-klein-4b",
+          "@cf/openai/whisper-large-v3-turbo",
+          "@cf/deepgram/aura-2-en",
+          "@cf/deepgram/aura-2-es",
+          "@cf/baai/bge-m3"
+        ]
       });
     }
 
@@ -186,7 +298,7 @@ export default {
     }
     const ipHash = await getIpHash(request);
 
-    // ---- Free Cloudflare Flux 1 Schnell Image Generator ----
+    // ---- Free Cloudflare Image Generator (Flux 1 Schnell / Flux 2 Klein 4B) ----
     if (path === "/v1/images/generations" && request.method === "POST") {
       if (!env.AI) return jsonResp({ error: { message: "Workers AI binding not enabled." } }, 503);
       const parsed = await readValidatedJsonBody(request);
@@ -194,6 +306,8 @@ export default {
       const body = parsed.body;
       const prompt = String(body.prompt || "").trim();
       if (!prompt) return jsonResp({ error: { message: "Missing prompt" } }, 400);
+      const reqModel = String(body.model || "@cf/black-forest-labs/flux-1-schnell").trim();
+      const imgModel = ALLOWED_IMAGE_MODELS.has(reqModel) ? reqModel : "@cf/black-forest-labs/flux-1-schnell";
 
       const rl = checkRateLimit("img", tokenHash, ipHash, MAX_IMG_PER_MIN);
       if (!rl.allowed) {
@@ -205,12 +319,165 @@ export default {
       }
       try {
         const steps = Math.min(Math.max(Number(body.steps) || 4, 1), 8);
-        const res = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", { prompt, steps });
-        const b64 = res && res.image ? String(res.image) : "";
+        let res;
+        if (imgModel.includes("flux-2-klein")) {
+          res = await env.AI.run(imgModel, { prompt, steps });
+        } else {
+          res = await env.AI.run(imgModel, { prompt, steps });
+        }
+        let b64 = res && res.image ? String(res.image) : "";
+        if (!b64) {
+          const bin = await normalizeBinaryOutput(res);
+          if (bin && bin.length > 100) {
+            b64 = encodeBytesToBase64(bin);
+          }
+        }
         if (!b64) return jsonResp({ error: { message: "Empty image output from Flux" } }, 500);
-        return jsonResp({ created: Math.floor(Date.now() / 1000), data: [{ b64_json: b64 }] });
+        return jsonResp({ created: Math.floor(Date.now() / 1000), model: imgModel, data: [{ b64_json: b64 }] });
       } catch (err) {
         return jsonResp({ error: { message: "Flux error: " + String(err && err.message || err) } }, 500);
+      }
+    }
+
+    // ---- Free Cloudflare Natural AI Voice TTS (Deepgram Aura-2) ----
+    if (path === "/v1/audio/speech" && request.method === "POST") {
+      if (!env.AI) return jsonResp({ error: { message: "Workers AI binding not enabled." } }, 503);
+      const parsed = await readValidatedJsonBody(request);
+      if (!parsed.ok) return parsed.resp;
+      const body = parsed.body;
+      const input = String(body.input || body.text || "").trim().slice(0, 1500);
+      if (!input) return jsonResp({ error: { message: "Missing input text" } }, 400);
+
+      const voiceRaw = String(body.voice || "en").trim().toLowerCase();
+      const ttsModel = (voiceRaw === "es" || voiceRaw.includes("aura-2-es"))
+        ? "@cf/deepgram/aura-2-es"
+        : "@cf/deepgram/aura-2-en";
+      const speaker = typeof body.speaker === "string" ? body.speaker.trim().slice(0, 32) : "";
+
+      const rl = checkRateLimit("tts", tokenHash, ipHash, MAX_TTS_PER_MIN);
+      if (!rl.allowed) {
+        return jsonResp(
+          { error: { message: `TTS rate limit reached (${rl.scope}). Wait ${rl.retryAfterSec}s.` } },
+          429,
+          { "Retry-After": String(rl.retryAfterSec) }
+        );
+      }
+      try {
+        const reqObj = { text: input, encoding: "mp3" };
+        if (speaker) reqObj.speaker = speaker;
+        const res = await env.AI.run(ttsModel, reqObj);
+        let bytes = await normalizeBinaryOutput(res);
+        if (!bytes && res && typeof res.audio === "string" && res.audio.length > 0) {
+          bytes = decodeBase64ToBytes(res.audio);
+        }
+        if (!bytes || bytes.length < 32) {
+          return jsonResp({ error: { message: "Empty TTS audio output" } }, 500);
+        }
+        return new Response(bytes, {
+          status: 200,
+          headers: {
+            "Content-Type": "audio/mpeg",
+            "X-Aura-Model": ttsModel,
+            ...CORS
+          }
+        });
+      } catch (err) {
+        return jsonResp({ error: { message: "Aura-2 TTS error: " + String(err && err.message || err) } }, 500);
+      }
+    }
+
+    // ---- Free Cloudflare Document-to-Markdown Converter (PDF/DOCX/XLSX/PPTX/CSV/HTML/Images) ----
+    if (path === "/v1/documents/markdown" && request.method === "POST") {
+      if (!env.AI) return jsonResp({ error: { message: "Workers AI binding not enabled." } }, 503);
+      const parsed = await readValidatedJsonBody(request);
+      if (!parsed.ok) return parsed.resp;
+      const body = parsed.body;
+      const filename = String(body.filename || "document.txt").replace(/[/\\]+/g, "_").slice(0, 120) || "document.txt";
+      const rawB64 = String(body.data_base64 || body.base64 || "").trim()
+        .replace(/^data:[^;,]+(?:;[^;,]+)*;base64,/i, "")
+        .replace(/\s+/g, "");
+      if (!rawB64) return jsonResp({ error: { message: "Missing data_base64" } }, 400);
+      if (rawB64.length > 6_800_000) {
+        return jsonResp({ error: { message: "Document exceeds 5 MB limit" } }, 413);
+      }
+      if (rawB64.length % 4 === 1 || !/^[A-Za-z0-9+/]+=*$/.test(rawB64)) {
+        return jsonResp({ error: { message: "Invalid base64 payload" } }, 400);
+      }
+
+      const rl = checkRateLimit("doc", tokenHash, ipHash, MAX_DOC_PER_MIN);
+      if (!rl.allowed) {
+        return jsonResp(
+          { error: { message: `Document reader rate limit reached (${rl.scope}). Wait ${rl.retryAfterSec}s.` } },
+          429,
+          { "Retry-After": String(rl.retryAfterSec) }
+        );
+      }
+      try {
+        const bytes = decodeBase64ToBytes(rawB64);
+        if (bytes.length > 5_000_000) {
+          return jsonResp({ error: { message: "Decoded document exceeds 5 MB limit" } }, 413);
+        }
+        const mime = (typeof body.mime_type === "string" && body.mime_type.trim())
+          ? body.mime_type.trim()
+          : guessMimeFromFilename(filename);
+        const blob = new Blob([bytes], { type: mime });
+        const rawRes = await env.AI.toMarkdown([{ name: filename, blob }]);
+        const item = Array.isArray(rawRes) ? rawRes[0] : rawRes;
+        if (!item) {
+          return jsonResp({ error: { message: "Empty response from toMarkdown" } }, 500);
+        }
+        if (item.format === "error" || item.error) {
+          return jsonResp({ error: { message: "toMarkdown error: " + String(item.error || "unsupported format") } }, 422);
+        }
+        let markdown = String(item.data || item.markdown || "").trim();
+        if (markdown.length > 60_000) {
+          markdown = markdown.slice(0, 60_000) + "\n\n... [truncated at 60,000 chars]";
+        }
+        return jsonResp({
+          ok: true,
+          name: item.name || filename,
+          format: item.format || "markdown",
+          tokens: Number(item.tokens) || 0,
+          markdown
+        });
+      } catch (err) {
+        return jsonResp({ error: { message: "Document reader error: " + String(err && err.message || err) } }, 500);
+      }
+    }
+
+    // ---- Free Cloudflare Multilingual Embeddings (BAAI BGE-M3) ----
+    if (path === "/v1/embeddings" && request.method === "POST") {
+      if (!env.AI) return jsonResp({ error: { message: "Workers AI binding not enabled." } }, 503);
+      const parsed = await readValidatedJsonBody(request);
+      if (!parsed.ok) return parsed.resp;
+      const body = parsed.body;
+      const rawIn = body.input;
+      const texts = Array.isArray(rawIn) ? rawIn.map(x => String(x || "")) : (rawIn != null ? [String(rawIn)] : []);
+      if (texts.length === 0 || texts.every(t => !t.trim())) {
+        return jsonResp({ error: { message: "Missing input text(s)" } }, 400);
+      }
+      if (texts.length > 16) {
+        return jsonResp({ error: { message: "Maximum 16 inputs per embeddings request" } }, 400);
+      }
+
+      const rl = checkRateLimit("embed", tokenHash, ipHash, MAX_EMBED_PER_MIN);
+      if (!rl.allowed) {
+        return jsonResp(
+          { error: { message: `Embeddings rate limit reached (${rl.scope}). Wait ${rl.retryAfterSec}s.` } },
+          429,
+          { "Retry-After": String(rl.retryAfterSec) }
+        );
+      }
+      try {
+        const res = await env.AI.run("@cf/baai/bge-m3", { text: texts });
+        const vecs = (res && Array.isArray(res.data)) ? res.data : [];
+        return jsonResp({
+          object: "list",
+          model: "@cf/baai/bge-m3",
+          data: vecs.map((embedding, index) => ({ object: "embedding", index, embedding }))
+        });
+      } catch (err) {
+        return jsonResp({ error: { message: "Embeddings error: " + String(err && err.message || err) } }, 500);
       }
     }
 
@@ -269,7 +536,7 @@ export default {
       }
     }
 
-    // ---- Free Cloudflare Multi-Model OpenAI-Compatible AI Gateway ----
+    // ---- Free Cloudflare Multi-Model OpenAI-Compatible AI Gateway (Text + Multimodal Vision) ----
     if ((path === "/v1/chat/completions" || path === "/ai/chat/completions") && request.method === "POST") {
       if (!env.AI) {
         return jsonResp({ error: { message: "Workers AI binding not enabled on this Worker." } }, 503);
@@ -278,14 +545,19 @@ export default {
       if (!parsed.ok) return parsed.resp;
       const body = parsed.body;
 
-      const model = String(body.model || "@cf/meta/llama-3.3-70b-instruct-fp8-fast").trim();
-      if (!ALLOWED_AI_MODELS.has(model)) {
-        return jsonResp({ error: { message: "Model not allowed: " + model } }, 400);
+      const requestedModel = String(body.model || "@cf/meta/llama-3.3-70b-instruct-fp8-fast").trim();
+      if (!ALLOWED_AI_MODELS.has(requestedModel)) {
+        return jsonResp({ error: { message: "Model not allowed: " + requestedModel } }, 400);
       }
       if (!Array.isArray(body.messages) || body.messages.length === 0
           || !body.messages.every(m => m && typeof m === "object" && !Array.isArray(m))) {
         return jsonResp({ error: { message: "messages must be a non-empty array of message objects" } }, 400);
       }
+
+      const hasMedia = messagesHaveMedia(body.messages);
+      const effectiveModel = (hasMedia && !VISION_MODELS.has(requestedModel))
+        ? "@cf/google/gemma-4-26b-a4b-it"
+        : requestedModel;
 
       const rl = checkRateLimit("chat", tokenHash, ipHash, MAX_CHAT_PER_MIN);
       if (!rl.allowed) {
@@ -303,8 +575,8 @@ export default {
             if (typeof m.content === "string") {
               outMsg.content = m.content;
             } else if (Array.isArray(m.content)) {
-              const hasMedia = m.content.some(p => p && (p.type === "image_url" || p.image_url));
-              if (hasMedia) {
+              const msgHasMedia = m.content.some(p => p && (p.type === "image_url" || p.image_url));
+              if (msgHasMedia) {
                 outMsg.content = m.content;
               } else {
                 outMsg.content = m.content.map(p => (p && typeof p.text === "string" ? p.text : "")).join("\n");
@@ -323,7 +595,7 @@ export default {
         }
         const wantsStream = body.stream === true && !(Array.isArray(body.tools) && body.tools.length > 0);
         if (wantsStream) {
-          const cfStream = await env.AI.run(model, { ...aiReq, stream: true });
+          const cfStream = await env.AI.run(effectiveModel, { ...aiReq, stream: true });
           if (cfStream && typeof cfStream.getReader === "function") {
             const streamId = "cf-" + crypto.randomUUID().slice(0, 12);
             const created = Math.floor(Date.now() / 1000);
@@ -362,7 +634,7 @@ export default {
                     id: streamId,
                     object: "chat.completion.chunk",
                     created,
-                    model,
+                    model: effectiveModel,
                     choices: [{ index: 0, delta: outDelta, finish_reason: finishReason }]
                   };
                   controller.enqueue(encoder.encode("data: " + JSON.stringify(sseObj) + "\n\n"));
@@ -404,7 +676,7 @@ export default {
             id: "cf-" + crypto.randomUUID().slice(0, 12),
             object: "chat.completion.chunk",
             created: Math.floor(Date.now() / 1000),
-            model,
+            model: effectiveModel,
             choices: [{ index: 0, delta: { role: "assistant", content: text || "" }, finish_reason: "stop" }]
           };
           const sseBody = "data: " + JSON.stringify(sseObj) + "\n\ndata: [DONE]\n\n";
@@ -413,7 +685,7 @@ export default {
             headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", ...CORS }
           });
         }
-        const res = await env.AI.run(model, aiReq);
+        const res = await env.AI.run(effectiveModel, aiReq);
         const c0 = res && res.choices && res.choices[0];
         const m0 = c0 && c0.message;
         const text = typeof res === "string"
@@ -443,7 +715,7 @@ export default {
           id: "cf-" + crypto.randomUUID().slice(0, 12),
           object: "chat.completion",
           created: Math.floor(Date.now() / 1000),
-          model,
+          model: effectiveModel,
           choices: [{ index: 0, message: msg, finish_reason: finishReason }]
         });
       } catch (err) {

@@ -62,6 +62,8 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     private static final int ID_WS_IMPORT_ZIP = 25;
     private static final int ID_NTFY_PUSH = 26;
     private static final int ID_CLOUD_SANDBOX = 27;
+    private static final int ID_CLOUD_CRONS = 28;
+    private static final int ID_PUBLISHED_SITES = 29;
     private static final int RC_WS_IMPORT_ZIP = 9442;
 
     private boolean cloudBusy = false;
@@ -155,13 +157,17 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asButton(ID_STORE, R.drawable.aura_ic_store, "Aura Store · MCP", (mcpCount + plugCount + skillCount) + " active").accent());
         int loopCount = AuraAiWorkspace.loadLoops(ctx).size();
         items.add(UItem.asButton(ID_LOOPS, R.drawable.aura_ic_timer, "Automations (/loop)", loopCount + " saved"));
+        items.add(UItem.asButton(ID_CLOUD_CRONS, R.drawable.aura_ic_cloud, "24/7 Cloud Automations", "Cloudflare"));
+        items.add(UItem.asButton(ID_PUBLISHED_SITES, R.drawable.aura_ic_globe, "Published Live Sites", "HTTPS"));
         String bUrl = AuraAiWorkspace.getRemoteBridgeUrl(ctx);
         items.add(UItem.asButton(ID_BRIDGE_URL, R.drawable.aura_ic_terminal, "Compute Bridge", TextUtils.isEmpty(bUrl) ? "Local sh" : "Connected"));
         items.add(UItem.asButton(ID_BRIDGE_SCRIPT, R.drawable.msg_copy, "Copy Colab Bridge", "Script"));
         String ntfyTopic = AuraBuiltInPlugins.getNtfyTopic(ctx);
         String ntfyShort = TextUtils.isEmpty(ntfyTopic) ? "Off" : (ntfyTopic.length() > 14 ? ntfyTopic.substring(0, 13) + "\u2026" : ntfyTopic);
         items.add(UItem.asButton(ID_NTFY_PUSH, R.drawable.aura_ic_remote, "Push Alerts (ntfy.sh)", ntfyShort));
-        boolean hasSandbox = !TextUtils.isEmpty(AuraAiWorkspace.getModalSandboxUrl(ctx)) || !TextUtils.isEmpty(AuraAiWorkspace.getE2bApiKey(ctx));
+        boolean hasSandbox = !TextUtils.isEmpty(AuraAiWorkspace.getModalSandboxUrl(ctx))
+                || !TextUtils.isEmpty(AuraAiWorkspace.getE2bApiKey(ctx))
+                || !TextUtils.isEmpty(AuraBuiltInPlugins.getOnlineCompilerApiKey(ctx));
         items.add(UItem.asButton(ID_CLOUD_SANDBOX, R.drawable.aura_ic_terminal, "Cloud Sandboxes", hasSandbox ? "Configured" : "Modal \u00B7 E2B"));
         items.add(UItem.asButton(ID_OPEN_COLAB, R.drawable.aura_ic_globe, "Open Google Colab", "Browser"));
         items.add(UItem.asButton(ID_OPEN_CLOUDSHELL, R.drawable.aura_ic_cloud, "Open Cloud Shell", "Browser"));
@@ -266,6 +272,12 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 break;
             case ID_LOOPS:
                 showLoopsManagerDialog(ctx);
+                break;
+            case ID_CLOUD_CRONS:
+                showCloudCronsManagerDialog(this, ctx);
+                break;
+            case ID_PUBLISHED_SITES:
+                showPublishedSitesManagerDialog(this, ctx);
                 break;
             case ID_BRIDGE_URL:
                 showBridgeDialog(ctx);
@@ -638,24 +650,28 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         modalTokEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         EditText e2bKeyEt = AuraUiHelper.createStyledInput(ctx, "E2B API key ($100 free credit: e2b_...)", AuraAiWorkspace.getE2bApiKey(ctx), false);
         e2bKeyEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        EditText ocKeyEt = AuraUiHelper.createStyledInput(ctx, "OnlineCompiler.io API key (free fallback)", AuraBuiltInPlugins.getOnlineCompilerApiKey(ctx), false);
+        ocKeyEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
 
         ScrollView scroll = new ScrollView(ctx);
-        scroll.addView(AuraUiHelper.wrapDialogField(ctx, modalUrlEt, modalTokEt, e2bKeyEt));
+        scroll.addView(AuraUiHelper.wrapDialogField(ctx, modalUrlEt, modalTokEt, e2bKeyEt, ocKeyEt));
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-        b.setTitle("Cloud Sandboxes (Modal / E2B)");
+        b.setTitle("Cloud Sandboxes (Modal / E2B / OC)");
         b.setView(scroll);
         b.setPositiveButton("Save", (d, w) -> {
             String mUrl = modalUrlEt.getText() != null ? modalUrlEt.getText().toString().trim() : "";
             String mTok = modalTokEt.getText() != null ? modalTokEt.getText().toString().trim() : "";
             String eKey = e2bKeyEt.getText() != null ? e2bKeyEt.getText().toString().trim() : "";
+            String ocKey = ocKeyEt.getText() != null ? ocKeyEt.getText().toString().trim() : "";
             if (!mUrl.isEmpty() && !mUrl.startsWith("http://") && !mUrl.startsWith("https://")) {
                 Toast.makeText(ctx, "Modal URL must start with http:// or https://", Toast.LENGTH_LONG).show();
                 return;
             }
             AuraAiWorkspace.setModalSandbox(ctx, mUrl, mTok);
             AuraAiWorkspace.setE2bApiKey(ctx, eKey);
-            Toast.makeText(ctx, (mUrl.isEmpty() && eKey.isEmpty()) ? "Cleared cloud sandbox credentials" : "Saved cloud sandbox settings", Toast.LENGTH_SHORT).show();
+            AuraBuiltInPlugins.setOnlineCompilerApiKey(ctx, ocKey);
+            Toast.makeText(ctx, (mUrl.isEmpty() && eKey.isEmpty() && ocKey.isEmpty()) ? "Cleared cloud sandbox credentials" : "Saved cloud sandbox settings", Toast.LENGTH_SHORT).show();
             if (onUpdated != null) onUpdated.run();
         });
         b.setNeutralButton("Copy Modal Script", (d, w) -> {
@@ -664,6 +680,186 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         });
         b.setNegativeButton("Cancel", null);
         if (frag != null) frag.showDialog(b.create());
+    }
+
+    public static void showCloudCronsManagerDialog(final BaseFragment frag, final Context ctx) {
+        if (frag == null || ctx == null) return;
+        Toast.makeText(ctx, "Loading 24/7 Cloud Automations...", Toast.LENGTH_SHORT).show();
+        final Context app = ctx.getApplicationContext();
+        new Thread(() -> {
+            org.json.JSONArray arr = null;
+            String err = "";
+            try {
+                arr = AuraAiKeyRouter.listCloudCronsJsonSync(app);
+            } catch (Throwable e) {
+                err = e.getMessage() != null ? e.getMessage() : "Error";
+            }
+            final org.json.JSONArray fArr = arr;
+            final String fErr = err;
+            AndroidUtilities.runOnUIThread(() -> {
+                Activity act = frag.getParentActivity();
+                if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
+                AlertDialog.Builder b = new AlertDialog.Builder(act);
+                b.setTitle("24/7 Cloud Automations");
+                if (!TextUtils.isEmpty(fErr)) {
+                    b.setMessage("Could not load cloud automations: " + fErr);
+                } else if (fArr == null || fArr.length() == 0) {
+                    b.setMessage("No 24/7 cloud triggers yet.\nThese run in Cloudflare every 15+ min even when your phone is OFF, pushing alerts via ntfy.sh.");
+                } else {
+                    CharSequence[] rows = new CharSequence[fArr.length()];
+                    for (int i = 0; i < fArr.length(); i++) {
+                        org.json.JSONObject c = fArr.optJSONObject(i);
+                        rows[i] = c.optString("name", c.optString("id"))
+                                + " (" + c.optString("job_type") + " · " + c.optInt("interval_minutes") + "m)\n"
+                                + c.optString("last_status", "Scheduled");
+                    }
+                    b.setItems(rows, (d, which) -> {
+                        org.json.JSONObject item = fArr.optJSONObject(which);
+                        if (item == null) return;
+                        final String cid = item.optString("id", "");
+                        CharSequence[] acts = new CharSequence[]{"Run Now", "Delete Trigger"};
+                        AlertDialog.Builder ab = new AlertDialog.Builder(act);
+                        ab.setTitle(item.optString("name", cid));
+                        ab.setItems(acts, (d2, w2) -> {
+                            new Thread(() -> {
+                                String res = w2 == 0
+                                        ? AuraAiKeyRouter.runCloudCronSync(app, cid)
+                                        : AuraAiKeyRouter.deleteCloudCronSync(app, cid);
+                                AndroidUtilities.runOnUIThread(() -> {
+                                    Activity a2 = frag.getParentActivity();
+                                    if (a2 == null) return;
+                                    Toast.makeText(a2, res, Toast.LENGTH_LONG).show();
+                                });
+                            }).start();
+                        });
+                        ab.setNegativeButton("Close", null);
+                        frag.showDialog(ab.create());
+                    });
+                }
+                b.setPositiveButton("+ New Trigger", (d, w) -> promptCreateCloudCronDialog(frag, act));
+                b.setNegativeButton("Close", null);
+                frag.showDialog(b.create());
+            });
+        }, "AuraCloudCronsList").start();
+    }
+
+    private static void promptCreateCloudCronDialog(final BaseFragment frag, final Context ctx) {
+        final String[] types = new String[]{"crypto_alert", "url_watch", "ai_digest"};
+        final int[] typeIdx = new int[]{0};
+        EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Trigger Name (e.g. TON Alert)", "", false);
+        EditText targetEt = AuraUiHelper.createStyledInput(ctx, "Target (e.g. ton OR https://...)", "", false);
+        EditText condEt = AuraUiHelper.createStyledInput(ctx, "Condition (above:1.0 / contains:sale / blank)", "", false);
+        EditText topicEt = AuraUiHelper.createStyledInput(ctx, "ntfy.sh Topic (for alerts)", AuraBuiltInPlugins.getNtfyTopic(ctx), false);
+        EditText minEt = AuraUiHelper.createStyledInput(ctx, "Interval min (15..1440)", "60", false);
+        minEt.setInputType(InputType.TYPE_CLASS_NUMBER);
+
+        final android.widget.TextView typeBtn = new android.widget.TextView(ctx);
+        typeBtn.setText("Type: " + types[0] + " (tap to switch)");
+        typeBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13);
+        typeBtn.setTypeface(AndroidUtilities.bold());
+        typeBtn.setTextColor(AuraUiHelper.softBlueText());
+        typeBtn.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 10));
+        typeBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(9), AndroidUtilities.dp(12), AndroidUtilities.dp(9));
+        typeBtn.setOnClickListener(v -> {
+            typeIdx[0] = (typeIdx[0] + 1) % types.length;
+            typeBtn.setText("Type: " + types[typeIdx[0]] + " (tap to switch)");
+        });
+
+        LinearLayout box = AuraUiHelper.wrapDialogField(ctx, nameEt, targetEt, condEt, topicEt, minEt);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = AndroidUtilities.dp(10);
+        box.addView(typeBtn, lp);
+        ScrollView sv = new ScrollView(ctx);
+        sv.addView(box);
+
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("New 24/7 Cloud Automation");
+        b.setView(sv);
+        b.setPositiveButton("Create", (d, w) -> {
+            String n = nameEt.getText().toString().trim();
+            String tg = targetEt.getText().toString().trim();
+            String cd = condEt.getText().toString().trim();
+            String tp = topicEt.getText().toString().trim();
+            int mins = 60;
+            try { mins = Math.max(15, Integer.parseInt(minEt.getText().toString().trim())); } catch (Throwable ignore) {}
+            final Context app = ctx.getApplicationContext();
+            final int fMins = mins;
+            new Thread(() -> {
+                String res = AuraAiKeyRouter.createCloudCronSync(app, n, types[typeIdx[0]], tg, cd, tp, fMins);
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity act = frag.getParentActivity();
+                    if (act != null) Toast.makeText(act, res, Toast.LENGTH_LONG).show();
+                });
+            }).start();
+        });
+        b.setNegativeButton("Cancel", null);
+        frag.showDialog(b.create());
+    }
+
+    public static void showPublishedSitesManagerDialog(final BaseFragment frag, final Context ctx) {
+        if (frag == null || ctx == null) return;
+        Toast.makeText(ctx, "Loading Published Sites...", Toast.LENGTH_SHORT).show();
+        final Context app = ctx.getApplicationContext();
+        new Thread(() -> {
+            org.json.JSONArray arr = null;
+            String err = "";
+            try {
+                arr = AuraAiKeyRouter.listSitesJsonSync(app);
+            } catch (Throwable e) {
+                err = e.getMessage() != null ? e.getMessage() : "Error";
+            }
+            final org.json.JSONArray fArr = arr;
+            final String fErr = err;
+            AndroidUtilities.runOnUIThread(() -> {
+                Activity act = frag.getParentActivity();
+                if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
+                AlertDialog.Builder b = new AlertDialog.Builder(act);
+                b.setTitle("Live Published Sites");
+                if (!TextUtils.isEmpty(fErr)) {
+                    b.setMessage("Could not load sites: " + fErr);
+                } else if (fArr == null || fArr.length() == 0) {
+                    b.setMessage("No published sites yet.\nOpen any Mini App in Live Preview Studio and tap the Cloud Upload button to publish it live to HTTPS!");
+                } else {
+                    CharSequence[] rows = new CharSequence[fArr.length()];
+                    for (int i = 0; i < fArr.length(); i++) {
+                        org.json.JSONObject s = fArr.optJSONObject(i);
+                        rows[i] = s.optString("title", s.optString("slug")) + "\n" + s.optString("url", "");
+                    }
+                    b.setItems(rows, (d, which) -> {
+                        org.json.JSONObject s = fArr.optJSONObject(which);
+                        if (s == null) return;
+                        final String siteUrl = s.optString("url", "");
+                        final String slug = s.optString("slug", "");
+                        CharSequence[] acts = new CharSequence[]{"Open in Browser", "Copy Live URL", "Delete Site"};
+                        AlertDialog.Builder ab = new AlertDialog.Builder(act);
+                        ab.setTitle(s.optString("title", slug));
+                        ab.setItems(acts, (d2, w2) -> {
+                            if (w2 == 0) {
+                                try {
+                                    act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(siteUrl)));
+                                } catch (Throwable ignore) {}
+                            } else if (w2 == 1) {
+                                AuraWebAppHelper.copyToClipboard(act, "Published URL", siteUrl);
+                                Toast.makeText(act, "Copied: " + siteUrl, Toast.LENGTH_SHORT).show();
+                            } else {
+                                new Thread(() -> {
+                                    String res = AuraAiKeyRouter.deleteSiteSync(app, slug);
+                                    AndroidUtilities.runOnUIThread(() -> {
+                                        Activity a2 = frag.getParentActivity();
+                                        if (a2 != null) Toast.makeText(a2, res, Toast.LENGTH_LONG).show();
+                                    });
+                                }).start();
+                            }
+                        });
+                        ab.setNegativeButton("Close", null);
+                        frag.showDialog(ab.create());
+                    });
+                }
+                b.setPositiveButton("Close", null);
+                frag.showDialog(b.create());
+            });
+        }, "AuraSitesList").start();
     }
 
     private void showProjectsDialog(Context ctx) {

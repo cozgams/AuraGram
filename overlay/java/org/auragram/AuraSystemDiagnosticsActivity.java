@@ -51,6 +51,8 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
     private volatile long workspaceBytes = 0L;
     private volatile String aiGatewayStatus = "Not tested";
     private volatile String aiGatewayVersion = "";
+    private volatile String cloudHubStatus = "Not tested";
+    private volatile String cloudHubVersion = "";
     private volatile String cfStatus = "Not tested";
     private volatile String cfWorkerVersion = "";
     private volatile String registryStatus = "Not tested";
@@ -174,6 +176,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         items.add(UItem.asButton(ID_RUN_PROBE, R.drawable.aura_ic_sync,
                 probing ? "Probing Live Endpoints..." : "Run Live Health Check").accent());
         items.add(UItem.asButton(9400, R.drawable.aura_ic_sparkle, "AI Gateway", aiGatewayStatus));
+        items.add(UItem.asButton(9405, R.drawable.aura_ic_globe, "Cloud Hub", cloudHubStatus));
         items.add(UItem.asButton(9401, R.drawable.aura_ic_remote, "Cloudflare MCP", cfStatus));
         items.add(UItem.asButton(9402, R.drawable.aura_ic_mcp, "MCP Registry", registryStatus));
         items.add(UItem.asButton(9403, R.drawable.aura_ic_globe, "Google Translate", translateStatus));
@@ -246,6 +249,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         if (probing) return;
         probing = true;
         aiGatewayStatus = "Checking...";
+        cloudHubStatus = "Checking...";
         cfStatus = "Checking...";
         registryStatus = "Checking...";
         translateStatus = "Checking...";
@@ -256,13 +260,22 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         EXEC.execute(() -> {
             try {
                 AuraVaultManager.syncActiveSlotsFromLive(app);
-                CountDownLatch latch = new CountDownLatch(3);
+                CountDownLatch latch = new CountDownLatch(4);
 
                 EXEC.execute(() -> {
                     try {
                         String[] res = probeWorkerHealth(AuraAiKeyRouter.getAiGatewayUrl(app) + "/health");
                         aiGatewayStatus = res[0];
                         aiGatewayVersion = res[1];
+                    } finally {
+                        latch.countDown();
+                    }
+                });
+                EXEC.execute(() -> {
+                    try {
+                        String[] res = probeWorkerHealth(AuraAiKeyRouter.getHubGatewayUrl(app) + "/health");
+                        cloudHubStatus = res[0];
+                        cloudHubVersion = res[1];
                     } finally {
                         latch.countDown();
                     }
@@ -292,6 +305,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 }
                 if (!allFinished) {
                     if ("Checking...".equals(aiGatewayStatus)) aiGatewayStatus = "Timeout";
+                    if ("Checking...".equals(cloudHubStatus)) cloudHubStatus = "Timeout";
                     if ("Checking...".equals(cfStatus)) cfStatus = "Timeout";
                     if ("Checking...".equals(registryStatus)) registryStatus = "Timeout";
                 }
@@ -394,6 +408,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         sb.append("Translator: ").append(AuraTranslator.getProviderName(AuraConfig.translatorProvider))
                 .append(" (cache ").append(AuraTranslator.getCacheCount()).append(")\n");
         sb.append("AI Gateway: ").append(TextUtils.isEmpty(aiGatewayVersion) ? "" : ("v" + aiGatewayVersion + " · ")).append(aiGatewayStatus).append("\n");
+        sb.append("Cloud Hub: ").append(TextUtils.isEmpty(cloudHubVersion) ? "" : ("v" + cloudHubVersion + " · ")).append(cloudHubStatus).append("\n");
         sb.append("Cloudflare MCP: ").append(TextUtils.isEmpty(cfWorkerVersion) ? "" : ("v" + cfWorkerVersion + " · ")).append(cfStatus).append("\n");
         sb.append("MCP Registry: ").append(registryStatus).append("\n");
         sb.append("Translate API: ").append(translateStatus).append("\n");

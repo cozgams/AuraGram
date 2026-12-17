@@ -7,6 +7,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Environment;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -17,6 +18,7 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
@@ -56,6 +58,7 @@ public class AuraPreviewActivity extends BaseFragment {
     private static final int MENU_SOURCE = 4;
     private static final int MENU_EXPORT = 5;
     private static final int MENU_SHARE = 6;
+    private static final int MENU_PUBLISH = 7;
 
     private static final int VIEWPORT_FULL = 0;
     private static final int VIEWPORT_MOBILE = 1;
@@ -102,9 +105,11 @@ public class AuraPreviewActivity extends BaseFragment {
         actionBar.setItemsColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText), false);
 
         org.telegram.ui.ActionBar.ActionBarMenu menu = actionBar.createMenu();
+        menu.addItem(MENU_PUBLISH, R.drawable.aura_ic_cloud_upload);
         menu.addItem(MENU_RELOAD, R.drawable.msg_retry);
         menu.addItem(MENU_CONSOLE, R.drawable.aura_ic_terminal);
         org.telegram.ui.ActionBar.ActionBarMenuItem more = menu.addItem(0, R.drawable.ic_ab_other);
+        more.addSubItem(MENU_PUBLISH, R.drawable.aura_ic_cloud_upload, "Publish Live (Free HTTPS)");
         more.addSubItem(MENU_VIEWPORT, R.drawable.aura_ic_density, "Switch Viewport (Full / Mobile / Tablet)");
         more.addSubItem(MENU_SOURCE, R.drawable.msg_edit, "View Source Code");
         more.addSubItem(MENU_SHARE, R.drawable.msg_openin, "Share HTML File");
@@ -115,6 +120,8 @@ public class AuraPreviewActivity extends BaseFragment {
             public void onItemClick(int id) {
                 if (id == -1) {
                     finishFragment();
+                } else if (id == MENU_PUBLISH) {
+                    promptPublishLive(context);
                 } else if (id == MENU_RELOAD) {
                     loadProject();
                 } else if (id == MENU_CONSOLE) {
@@ -540,6 +547,70 @@ public class AuraPreviewActivity extends BaseFragment {
         } catch (Throwable e) {
             Toast.makeText(ctx, "Share failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void promptPublishLive(final Context ctx) {
+        final String html = readResolvedPreviewText(ctx);
+        if (TextUtils.isEmpty(html) || html.startsWith("File not found")) {
+            Toast.makeText(ctx, "No HTML project content to publish", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String baseSlug = relPath.replaceFirst("^projects/", "")
+                .replaceFirst("/index\\.html$", "")
+                .replaceAll("[^a-zA-Z0-9-]+", "-")
+                .toLowerCase(java.util.Locale.US)
+                .replaceAll("^-+|-+$", "");
+        if (baseSlug.length() > 36) baseSlug = baseSlug.substring(0, 36);
+        final EditText titleEt = AuraUiHelper.createStyledInput(ctx, "App / Site Title", baseSlug.isEmpty() ? "AuraGram App" : baseSlug, false);
+        final EditText slugEt = AuraUiHelper.createStyledInput(ctx, "Custom URL slug (optional, e.g. my-app)", baseSlug, false);
+
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Publish Live (Free HTTPS)");
+        b.setMessage("Hosts this Mini App / website on a public HTTPS URL via AuraGram Cloud Hub.");
+        b.setView(AuraUiHelper.wrapDialogField(ctx, titleEt, slugEt));
+        b.setPositiveButton("Publish Now", (d, w) -> {
+            final String title = titleEt.getText() != null ? titleEt.getText().toString().trim() : "";
+            final String slug = slugEt.getText() != null ? slugEt.getText().toString().trim() : "";
+            final Context app = ctx.getApplicationContext();
+            Toast.makeText(ctx, "Publishing to Cloudflare Hub...", Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                String res = AuraAiKeyRouter.publishSiteSync(app, html, title, slug);
+                AndroidUtilities.runOnUIThread(() -> {
+                    android.app.Activity act = getParentActivity();
+                    if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
+                    if (res.startsWith("ERROR:")) {
+                        Toast.makeText(act, res, Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    String liveUrl = "";
+                    for (String line : res.split("\\n")) {
+                        if (line.startsWith("Published live site: ")) {
+                            liveUrl = line.substring("Published live site: ".length()).trim();
+                            break;
+                        }
+                    }
+                    final String fUrl = liveUrl;
+                    AlertDialog.Builder okDlg = new AlertDialog.Builder(act);
+                    okDlg.setTitle("Site Live on HTTPS!");
+                    okDlg.setMessage(res);
+                    if (!TextUtils.isEmpty(fUrl)) {
+                        okDlg.setPositiveButton("Open in Browser", (d2, w2) -> {
+                            try { act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(fUrl))); } catch (Throwable ignore) {}
+                        });
+                        okDlg.setNeutralButton("Copy URL", (d2, w2) -> {
+                            AuraWebAppHelper.copyToClipboard(act, "Published Site URL", fUrl);
+                            Toast.makeText(act, "Copied: " + fUrl, Toast.LENGTH_SHORT).show();
+                        });
+                    } else {
+                        okDlg.setPositiveButton("OK", null);
+                    }
+                    okDlg.setNegativeButton("Close", null);
+                    showDialog(okDlg.create());
+                });
+            }, "AuraSitePublish").start();
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
     }
 
     @Override

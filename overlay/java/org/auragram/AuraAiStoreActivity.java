@@ -1063,16 +1063,27 @@ public class AuraAiStoreActivity extends BaseFragment {
     private void showMcpOptions(View anchor, final AuraMcpClient.McpServer s) {
         final Context ctx = getParentActivity();
         if (ctx == null) return;
-        ItemOptions o = ItemOptions.makeOptions(this, anchor);
-        o.add(R.drawable.aura_ic_sync, "Test & Discover Tools", () -> {
-            Toast.makeText(ctx, "Connecting " + s.name + "...", Toast.LENGTH_SHORT).show();
+        String authLabel = TextUtils.isEmpty(s.authType) ? "none" : s.authType.toUpperCase(Locale.US);
+        String headerMsg = "Endpoint: " + s.url + "\n"
+                + "Auth: " + authLabel + " · State: " + (s.enabled ? "Enabled" : "Paused") + "\n"
+                + "Status: " + (TextUtils.isEmpty(s.lastStatus) ? "Not tested" : s.lastStatus) + "\n"
+                + "Capabilities: " + s.tools.size() + " Tools · "
+                + s.resources.size() + " Resources · "
+                + s.prompts.size() + " Prompts";
+
+        final java.util.List<String> labels = new ArrayList<>();
+        final java.util.List<Runnable> actions = new ArrayList<>();
+        labels.add("Test & Refresh (Tools / Resources / Prompts)");
+        actions.add(() -> {
+            Toast.makeText(ctx, "Testing " + s.name + "...", Toast.LENGTH_SHORT).show();
             AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
                 if (getParentActivity() == null) return;
                 Toast.makeText(getParentActivity(), s.name + ": " + summary, Toast.LENGTH_LONG).show();
                 rebuildRows(getParentActivity());
             });
         });
-        o.add(R.drawable.msg_folders, "View Tools (" + s.tools.size() + ")", () -> {
+        labels.add("Browse Tools (" + s.tools.size() + ")");
+        actions.add(() -> {
             StringBuilder sb = new StringBuilder();
             for (AuraMcpClient.McpTool t : s.tools) {
                 sb.append("• ").append(t.name);
@@ -1082,24 +1093,166 @@ public class AuraAiStoreActivity extends BaseFragment {
             }
             AlertDialog.Builder b = new AlertDialog.Builder(ctx);
             b.setTitle(s.name + " Tools");
-            b.setMessage(sb.length() > 0 ? sb.toString().trim() : "No tools discovered yet. Tap 'Test & Discover Tools'.");
+            b.setMessage(sb.length() > 0 ? sb.toString().trim() : "No tools discovered yet. Tap 'Test & Refresh'.");
             b.setPositiveButton("OK", null);
             showDialog(b.create());
         });
         if (!s.tools.isEmpty()) {
-            o.add(R.drawable.aura_ic_mcp, "Test Tool Live", () -> showTestMcpToolDialog(ctx, s));
+            labels.add("Test Tool Live");
+            actions.add(() -> showTestMcpToolDialog(ctx, s));
         }
-        o.add(R.drawable.msg_edit, "Edit URL & Credentials", () -> showEditMcpDialog(ctx, s, false));
-        o.add(R.drawable.aura_ic_general, s.enabled ? "Pause Connector" : "Enable Connector", () -> {
+        labels.add("Browse Resources (" + s.resources.size() + ")");
+        actions.add(() -> showMcpResourcesDialog(ctx, s));
+        labels.add("Browse Prompts (" + s.prompts.size() + ")");
+        actions.add(() -> showMcpPromptsDialog(ctx, s));
+        labels.add("Edit URL & Credentials");
+        actions.add(() -> showEditMcpDialog(ctx, s, false));
+        labels.add(s.enabled ? "Pause Connector" : "Enable Connector");
+        actions.add(() -> {
             s.enabled = !s.enabled;
             AuraMcpClient.upsertServer(ctx, s);
             rebuildRows(ctx);
         });
-        o.add(R.drawable.msg_delete, "Uninstall", true, () -> {
+        labels.add("Uninstall Connector");
+        actions.add(() -> {
             AuraMcpClient.deleteServer(ctx, s.id);
             rebuildRows(ctx);
         });
-        o.setGravity(Gravity.RIGHT).show();
+
+        LinearLayout hdrWrap = new LinearLayout(ctx);
+        hdrWrap.setOrientation(LinearLayout.VERTICAL);
+        hdrWrap.setPadding(AndroidUtilities.dp(22), AndroidUtilities.dp(6), AndroidUtilities.dp(22), AndroidUtilities.dp(8));
+        TextView infoTv = new TextView(ctx);
+        infoTv.setText(headerMsg);
+        infoTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        infoTv.setTextColor(AuraUiHelper.textSecondary());
+        infoTv.setLineSpacing(AndroidUtilities.dp(2), 1.05f);
+        hdrWrap.addView(infoTv);
+
+        AlertDialog.Builder dlg = new AlertDialog.Builder(ctx);
+        dlg.setTitle(s.name);
+        dlg.setView(hdrWrap);
+        dlg.setItems(labels.toArray(new CharSequence[0]), (d, which) -> actions.get(which).run());
+        dlg.setNegativeButton("Close", null);
+        showDialog(dlg.create());
+    }
+
+    private void showMcpResourcesDialog(final Context ctx, final AuraMcpClient.McpServer s) {
+        if (s.resources.isEmpty()) {
+            Toast.makeText(ctx, "Checking resources on " + s.name + "...", Toast.LENGTH_SHORT).show();
+            IO_EXEC.execute(() -> {
+                String out = AuraMcpClient.listResourcesSync(ctx.getApplicationContext(), s.id);
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity act = getParentActivity();
+                    if (act == null) return;
+                    rebuildRows(act);
+                    AuraMcpClient.McpServer refreshed = AuraMcpClient.findByUrl(act, s.url);
+                    if (refreshed != null && !refreshed.resources.isEmpty()) {
+                        showMcpResourcesDialog(act, refreshed);
+                    } else {
+                        AlertDialog.Builder b = new AlertDialog.Builder(act);
+                        b.setTitle(s.name + " Resources");
+                        b.setMessage(out);
+                        b.setPositiveButton("OK", null);
+                        showDialog(b.create());
+                    }
+                });
+            });
+            return;
+        }
+        CharSequence[] items = new CharSequence[s.resources.size()];
+        for (int i = 0; i < s.resources.size(); i++) {
+            AuraMcpClient.McpResource r = s.resources.get(i);
+            items[i] = (!TextUtils.isEmpty(r.name) ? r.name : r.uri) + "\n" + r.uri;
+        }
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle(s.name + " Resources (" + s.resources.size() + ")");
+        b.setItems(items, (d, idx) -> {
+            final AuraMcpClient.McpResource res = s.resources.get(idx);
+            Toast.makeText(ctx, "Reading " + res.uri + "...", Toast.LENGTH_SHORT).show();
+            IO_EXEC.execute(() -> {
+                String content = AuraMcpClient.readResourceSync(ctx.getApplicationContext(), s.id, res.uri);
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity act = getParentActivity();
+                    if (act == null) return;
+                    AlertDialog.Builder rb = new AlertDialog.Builder(act);
+                    rb.setTitle(res.name);
+                    rb.setMessage(content);
+                    rb.setPositiveButton("OK", null);
+                    showDialog(rb.create());
+                });
+            });
+        });
+        b.setNegativeButton("Close", null);
+        showDialog(b.create());
+    }
+
+    private void showMcpPromptsDialog(final Context ctx, final AuraMcpClient.McpServer s) {
+        if (s.prompts.isEmpty()) {
+            Toast.makeText(ctx, "Checking prompts on " + s.name + "...", Toast.LENGTH_SHORT).show();
+            IO_EXEC.execute(() -> {
+                String out = AuraMcpClient.listPromptsSync(ctx.getApplicationContext(), s.id);
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity act = getParentActivity();
+                    if (act == null) return;
+                    rebuildRows(act);
+                    AuraMcpClient.McpServer refreshed = AuraMcpClient.findByUrl(act, s.url);
+                    if (refreshed != null && !refreshed.prompts.isEmpty()) {
+                        showMcpPromptsDialog(act, refreshed);
+                    } else {
+                        AlertDialog.Builder b = new AlertDialog.Builder(act);
+                        b.setTitle(s.name + " Prompts");
+                        b.setMessage(out);
+                        b.setPositiveButton("OK", null);
+                        showDialog(b.create());
+                    }
+                });
+            });
+            return;
+        }
+        CharSequence[] items = new CharSequence[s.prompts.size()];
+        for (int i = 0; i < s.prompts.size(); i++) {
+            AuraMcpClient.McpPrompt p = s.prompts.get(i);
+            items[i] = p.name + (!TextUtils.isEmpty(p.argsSummary) ? ("(" + p.argsSummary + ")") : "")
+                    + (!TextUtils.isEmpty(p.description) ? ("\n" + p.description) : "");
+        }
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle(s.name + " Prompts (" + s.prompts.size() + ")");
+        b.setItems(items, (d, idx) -> {
+            final AuraMcpClient.McpPrompt pr = s.prompts.get(idx);
+            EditText argsEt = AuraUiHelper.createStyledInput(ctx,
+                    !TextUtils.isEmpty(pr.argsSummary) ? ("Args (" + pr.argsSummary + ")") : "JSON Args ({})", "{}", true);
+            AlertDialog.Builder pb = new AlertDialog.Builder(ctx);
+            pb.setTitle("Expand Prompt: " + pr.name);
+            pb.setView(AuraUiHelper.wrapDialogField(ctx, argsEt));
+            pb.setPositiveButton("Run", (d2, w2) -> {
+                JSONObject obj;
+                try {
+                    String raw = argsEt.getText().toString().trim();
+                    obj = raw.isEmpty() ? new JSONObject() : new JSONObject(raw);
+                } catch (Throwable e) {
+                    Toast.makeText(ctx, "Invalid JSON", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                Toast.makeText(ctx, "Expanding " + pr.name + "...", Toast.LENGTH_SHORT).show();
+                IO_EXEC.execute(() -> {
+                    String out = AuraMcpClient.getPromptSync(ctx.getApplicationContext(), s.id, pr.name, obj);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        Activity act = getParentActivity();
+                        if (act == null) return;
+                        AlertDialog.Builder rb = new AlertDialog.Builder(act);
+                        rb.setTitle("Prompt: " + pr.name);
+                        rb.setMessage(out);
+                        rb.setPositiveButton("OK", null);
+                        showDialog(rb.create());
+                    });
+                });
+            });
+            pb.setNegativeButton("Cancel", null);
+            showDialog(pb.create());
+        });
+        b.setNegativeButton("Close", null);
+        showDialog(b.create());
     }
 
     private void showBuiltInPluginOptions(final Context ctx, View anchor, final AuraStoreCatalog.CatalogItem ci) {
@@ -1120,9 +1273,12 @@ public class AuraAiStoreActivity extends BaseFragment {
                     ctx, "GitHub Token", "GitHub PAT (optional for higher rate limits)",
                     AuraBuiltInPlugins.getGitHubToken(ctx), val -> AuraBuiltInPlugins.setGitHubToken(ctx, val)));
         } else if (AuraBuiltInPlugins.ID_WEB_SEARCH.equals(ci.endpointOrFile)) {
-            o.add(R.drawable.aura_ic_key, "Optional Tavily API Key (1,000/mo)", () -> showPluginKeyDialog(
+            o.add(R.drawable.aura_ic_key, "Optional Tavily Key (1,000/mo)", () -> showPluginKeyDialog(
                     ctx, "Tavily Search Key", "tvly-... (optional free key at tavily.com)",
                     AuraBuiltInPlugins.getTavilyApiKey(ctx), val -> AuraBuiltInPlugins.setTavilyApiKey(ctx, val)));
+            o.add(R.drawable.aura_ic_key, "Optional Brave Search Key (2,000/mo)", () -> showPluginKeyDialog(
+                    ctx, "Brave Search Key", "BSA... (optional free key at brave.com/search/api)",
+                    AuraBuiltInPlugins.getBraveApiKey(ctx), val -> AuraBuiltInPlugins.setBraveApiKey(ctx, val)));
         } else if (AuraBuiltInPlugins.ID_WEB_FETCH.equals(ci.endpointOrFile)) {
             o.add(R.drawable.aura_ic_key, "Optional Jina Reader Key", () -> showPluginKeyDialog(
                     ctx, "Jina Reader Key", "jina_... (optional higher rate limit)",
@@ -1239,6 +1395,10 @@ public class AuraAiStoreActivity extends BaseFragment {
             showNtfyConfigDialog(ctx);
         } else if ("cloud_sandbox".equals(target)) {
             showCloudSandboxConfigDialog(ctx);
+        } else if ("cloud_crons".equals(target)) {
+            AuraAiSettingsActivity.showCloudCronsManagerDialog(this, ctx);
+        } else if ("published_sites".equals(target)) {
+            AuraAiSettingsActivity.showPublishedSitesManagerDialog(this, ctx);
         } else if ("ai_settings".equals(target)) {
             presentFragment(new AuraAiSettingsActivity());
         } else if ("preview".equals(target)) {
@@ -1281,6 +1441,19 @@ public class AuraAiStoreActivity extends BaseFragment {
     private void showCreateMenu(final Context ctx, View anchor) {
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.aura_ic_mcp, "Add Custom MCP Server", () -> showEditMcpDialog(ctx, new AuraMcpClient.McpServer(), true));
+        o.add(R.drawable.aura_ic_sync, "Test All Connectors", () -> {
+            Toast.makeText(ctx, "Testing enabled MCP connectors...", Toast.LENGTH_SHORT).show();
+            AuraMcpClient.testAllServersAsync(ctx, (okCount, totalCount, report) -> {
+                Activity act = getParentActivity();
+                if (act == null) return;
+                rebuildRows(act);
+                AlertDialog.Builder b = new AlertDialog.Builder(act);
+                b.setTitle("MCP Health Check (" + okCount + "/" + totalCount + " Online)");
+                b.setMessage(report);
+                b.setPositiveButton("OK", null);
+                showDialog(b.create());
+            });
+        });
         o.add(R.drawable.aura_ic_globe, "Search Official MCP Registry", () -> {
             currentTab = TAB_CONNECTORS;
             activeCategory = null;

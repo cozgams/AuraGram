@@ -520,6 +520,7 @@ public final class AuraAiWorkspace {
         String modalUrl = getModalSandboxUrl(ctx);
         String modalTok = getModalSandboxToken(ctx);
         String e2bKey = getE2bApiKey(ctx);
+        String ocKey = AuraBuiltInPlugins.getOnlineCompilerApiKey(ctx);
         String bridgeUrl = getRemoteBridgeUrl(ctx);
         String bridgeTok = getRemoteBridgeToken(ctx);
         String autoErr = "";
@@ -546,10 +547,21 @@ public final class AuraAiWorkspace {
                 return !TextUtils.isEmpty(autoErr) ? autoErr : "ERROR: E2B API key is not set. Add a free key ($100 credit) in Aura AI Settings -> Cloud Sandboxes (Modal / E2B).";
             }
             String e2bRes = runE2bSandbox(e2bKey, cmd, cancelled);
-            if (!e2bRes.startsWith("Sandbox failed") || "e2b".equals(mode) || TextUtils.isEmpty(bridgeUrl)) {
+            if (!e2bRes.startsWith("Sandbox failed") || "e2b".equals(mode) || (TextUtils.isEmpty(ocKey) && TextUtils.isEmpty(bridgeUrl))) {
                 return e2bRes;
             }
             if (TextUtils.isEmpty(autoErr)) autoErr = e2bRes;
+        }
+
+        if ("onlinecompiler".equals(mode) || ("auto".equals(mode) && !TextUtils.isEmpty(ocKey))) {
+            if (TextUtils.isEmpty(ocKey)) {
+                return !TextUtils.isEmpty(autoErr) ? autoErr : "ERROR: OnlineCompiler.io API key is not set. Configure it in Aura AI Settings -> Cloud Sandboxes.";
+            }
+            String ocRes = runOnlineCompilerSandbox(ocKey, code, lang, cancelled);
+            if (!ocRes.startsWith("Sandbox failed") || "onlinecompiler".equals(mode) || TextUtils.isEmpty(bridgeUrl)) {
+                return ocRes;
+            }
+            if (TextUtils.isEmpty(autoErr)) autoErr = ocRes;
         }
 
         if ("bridge".equals(mode) || ("auto".equals(mode) && !TextUtils.isEmpty(bridgeUrl))) {
@@ -560,7 +572,51 @@ public final class AuraAiWorkspace {
         }
 
         if (!TextUtils.isEmpty(autoErr)) return autoErr;
-        return "ERROR: No cloud sandbox configured. Open Aura AI Settings -> Cloud Sandboxes (Modal / E2B) to add a free Modal endpoint ($30/mo free) or E2B API key ($100 free credit).";
+        return "ERROR: No cloud sandbox configured. Open Aura AI Settings -> Cloud Sandboxes (Modal / E2B / OnlineCompiler) to add a free key.";
+    }
+
+    private static String runOnlineCompilerSandbox(String apiKey, String code, String lang, AtomicBoolean cancelled) {
+        HttpURLConnection conn = null;
+        try {
+            if (cancelled != null && cancelled.get()) return "[OnlineCompiler cancelled]";
+            String compiler = "python-3.12";
+            if ("js".equals(lang) || "javascript".equals(lang) || "node".equals(lang)) compiler = "nodejs-20";
+            else if ("bash".equals(lang) || "sh".equals(lang) || "shell".equals(lang)) compiler = "bash-5";
+            else if ("cpp".equals(lang) || "c++".equals(lang)) compiler = "gcc-13";
+            else if ("java".equals(lang)) compiler = "openjdk-21";
+
+            conn = (HttpURLConnection) new URL("https://api.onlinecompiler.io/api/run-code-sync/").openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(30000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("Authorization", apiKey.trim());
+            conn.setRequestProperty("User-Agent", "AuraGram/36.0");
+
+            JSONObject body = new JSONObject()
+                    .put("compiler", compiler)
+                    .put("code", code)
+                    .put("input", "");
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int c = conn.getResponseCode();
+            String raw = readStream(c >= 200 && c < 300 ? conn.getInputStream() : conn.getErrorStream(), 65_536);
+            if (c < 200 || c >= 300) {
+                return "Sandbox failed (OnlineCompiler HTTP " + c + "): " + raw;
+            }
+            JSONObject obj = new JSONObject(raw);
+            String out = obj.optString("output", "");
+            String err = obj.optString("error", "");
+            return "[OnlineCompiler " + compiler + "]\n"
+                    + (!TextUtils.isEmpty(out) ? out : "")
+                    + (!TextUtils.isEmpty(err) ? ("\n[stderr] " + err) : "");
+        } catch (Throwable e) {
+            return "Sandbox failed (OnlineCompiler): " + e.getMessage();
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private static Thread startCancelWatcher(final HttpURLConnection targetConn, final AtomicBoolean stepDone, final AtomicBoolean cancelled) {
@@ -1120,6 +1176,11 @@ public final class AuraAiWorkspace {
             String tRes = searchViaTavily(tavilyKey, query.trim());
             if (!TextUtils.isEmpty(tRes)) return tRes;
         }
+        String braveKey = ctx != null ? AuraBuiltInPlugins.getBraveApiKey(ctx) : "";
+        if (!TextUtils.isEmpty(braveKey)) {
+            String bRes = searchViaBrave(braveKey, query.trim());
+            if (!TextUtils.isEmpty(bRes)) return bRes;
+        }
         StringBuilder out = new StringBuilder();
         HttpURLConnection ddgConn = null;
         try {
@@ -1224,6 +1285,44 @@ public final class AuraAiWorkspace {
         }
     }
 
+    private static String searchViaBrave(String apiKey, String query) {
+        HttpURLConnection conn = null;
+        try {
+            String u = "https://api.search.brave.com/res/v1/web/search?q="
+                    + URLEncoder.encode(query, "UTF-8") + "&count=6";
+            conn = (HttpURLConnection) new URL(u).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(12000);
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("X-Subscription-Token", apiKey.trim());
+            conn.setRequestProperty("User-Agent", "AuraGram/36.0");
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return "";
+            JSONObject root = new JSONObject(readStream(conn.getInputStream(), 65_536));
+            JSONObject web = root.optJSONObject("web");
+            JSONArray results = web != null ? web.optJSONArray("results") : null;
+            if (results == null || results.length() == 0) return "";
+            StringBuilder sb = new StringBuilder("[Brave Search]\n");
+            for (int i = 0; i < Math.min(6, results.length()); i++) {
+                JSONObject r = results.optJSONObject(i);
+                if (r == null) continue;
+                String title = r.optString("title", "Result");
+                String url = r.optString("url", "");
+                String desc = r.optString("description", "").replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+                if (desc.length() > 200) desc = desc.substring(0, 200) + "...";
+                sb.append(i + 1).append(". ").append(title).append("\n   ").append(url);
+                if (!TextUtils.isEmpty(desc)) sb.append("\n   ").append(desc);
+                sb.append("\n");
+            }
+            return sb.toString().trim();
+        } catch (Throwable ignore) {
+            return "";
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     private static boolean isPublicHttpUrl(String rawUrl) {
         if (TextUtils.isEmpty(rawUrl)) return false;
         try {
@@ -1271,6 +1370,7 @@ public final class AuraAiWorkspace {
         }
         if (preferReader) {
             String md = fetchViaJinaReader(ctx, curUrl);
+            if (TextUtils.isEmpty(md) && ctx != null) md = AuraAiKeyRouter.renderBrowserMarkdownSync(ctx, curUrl);
             if (!TextUtils.isEmpty(md)) return md;
         }
         HttpURLConnection conn = null;
@@ -1303,6 +1403,7 @@ public final class AuraAiWorkspace {
             String clean = stripHtml(raw);
             if (!preferReader && (code < 200 || code >= 300 || clean.length() < 250 || looksLikeJsShell(clean))) {
                 String md = fetchViaJinaReader(ctx, curUrl);
+                if (TextUtils.isEmpty(md) && ctx != null) md = AuraAiKeyRouter.renderBrowserMarkdownSync(ctx, curUrl);
                 if (!TextUtils.isEmpty(md)) return md;
             }
             if (clean.length() > 10_000) clean = clean.substring(0, 10_000) + "\n... [truncated]";
@@ -1310,6 +1411,7 @@ public final class AuraAiWorkspace {
         } catch (Throwable e) {
             if (!preferReader && isPublicHttpUrl(curUrl)) {
                 String md = fetchViaJinaReader(ctx, curUrl);
+                if (TextUtils.isEmpty(md) && ctx != null) md = AuraAiKeyRouter.renderBrowserMarkdownSync(ctx, curUrl);
                 if (!TextUtils.isEmpty(md)) return md;
             }
             return "Fetch failed: " + e.getMessage();
@@ -1350,6 +1452,44 @@ public final class AuraAiWorkspace {
             if (md.isEmpty()) return "";
             if (md.length() > 10_000) md = md.substring(0, 10_000) + "\n... [truncated]";
             return "[Jina Reader Markdown]\n" + md;
+        } catch (Throwable ignore) {
+            return "";
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String searchViaBrave(String apiKey, String query) {
+        HttpURLConnection conn = null;
+        try {
+            String u = "https://api.search.brave.com/res/v1/web/search?q="
+                    + URLEncoder.encode(query, "UTF-8") + "&count=6";
+            conn = (HttpURLConnection) new URL(u).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(12000);
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("X-Subscription-Token", apiKey.trim());
+            conn.setRequestProperty("User-Agent", "AuraGram/36.0");
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return "";
+            JSONObject root = new JSONObject(readStream(conn.getInputStream(), 65_536));
+            JSONObject web = root.optJSONObject("web");
+            JSONArray results = web != null ? web.optJSONArray("results") : null;
+            if (results == null || results.length() == 0) return "";
+            StringBuilder sb = new StringBuilder("[Brave Search]\n");
+            for (int i = 0; i < Math.min(6, results.length()); i++) {
+                JSONObject r = results.optJSONObject(i);
+                if (r == null) continue;
+                String title = r.optString("title", "Result");
+                String url = r.optString("url", "");
+                String desc = r.optString("description", "").replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+                if (desc.length() > 200) desc = desc.substring(0, 200) + "...";
+                sb.append(i + 1).append(". ").append(title).append("\n   ").append(url);
+                if (!TextUtils.isEmpty(desc)) sb.append("\n   ").append(desc);
+                sb.append("\n");
+            }
+            return sb.toString().trim();
         } catch (Throwable ignore) {
             return "";
         } finally {

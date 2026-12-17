@@ -52,7 +52,10 @@ public final class AuraAiKeyRouter {
     private static final String KEY_ENTRIES_JSON = "entries_json_v1";
     private static final String KEY_ROUTING_MODE = "routing_mode";
     public static final String DEFAULT_AI_GATEWAY_URL = "https://auragram-ai.aaateam2.workers.dev";
+    public static final String DEFAULT_HUB_GATEWAY_URL = "https://auragram-hub.aaateam2.workers.dev";
+    public static final String BUILTIN_CF_VISION_MODEL = "@cf/google/gemma-4-26b-a4b-it";
     private static final String KEY_AI_GATEWAY_URL = "ai_gateway_url";
+    private static final String KEY_HUB_GATEWAY_URL = "hub_gateway_url";
     private static final String KEY_AI_GATEWAY_TOKEN = "ai_gateway_token";
     private static final ScheduledExecutorService CANCEL_WATCH = Executors.newSingleThreadScheduledExecutor();
 
@@ -722,6 +725,13 @@ public final class AuraAiKeyRouter {
         p.edit().putString(KEY_AI_GATEWAY_URL, clean).apply();
     }
 
+    public static synchronized String getHubGatewayUrl(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        String u = p != null ? p.getString(KEY_HUB_GATEWAY_URL, DEFAULT_HUB_GATEWAY_URL) : DEFAULT_HUB_GATEWAY_URL;
+        if (TextUtils.isEmpty(u)) return DEFAULT_HUB_GATEWAY_URL;
+        return u.trim().replaceAll("/+$", "");
+    }
+
     public static synchronized String getOrCreateAiGatewayToken(Context ctx) {
         SharedPreferences p = prefs(ctx);
         if (p == null) return "aura_ai_default_token";
@@ -769,6 +779,9 @@ public final class AuraAiKeyRouter {
         String m = model.trim();
         String lower = m.toLowerCase();
         if (lower.contains("llama-3.3-70b")) return "Llama 3.3 70B";
+        if (lower.contains("gemma-4-26b")) return "Gemma 4 26B";
+        if (lower.contains("qwen3.8-27b")) return "Qwen 3.8 27B";
+        if (lower.contains("flux-2-klein")) return "Flux 2 Klein";
         if (lower.contains("gemini-2.5-flash")) return "Gemini 2.5 Flash";
         if (lower.contains("gemini-2.5-pro")) return "Gemini 2.5 Pro";
         if (lower.contains("qwen2.5-coder")) return "Qwen 2.5 Coder";
@@ -887,8 +900,7 @@ public final class AuraAiKeyRouter {
     private static boolean isVisionCapable(KeyEntry e) {
         if (e == null) return false;
         if (e.isGemini || "gemini".equals(e.providerId)) return true;
-        return !"opencode".equals(e.providerId)
-                && (e.id == null || !e.id.startsWith("builtin_cloudflare_"));
+        return !"opencode".equals(e.providerId);
     }
 
     private static long cooldownForHttpCode(int httpCode) {
@@ -933,22 +945,25 @@ public final class AuraAiKeyRouter {
             if (cancelled != null && cancelled.get()) {
                 return new CompletionResult(false, "", "Cancelled by user.", key.displayName(), key.model, 0, 0);
             }
+            KeyEntry execKey = (hasImage && key.id != null && key.id.startsWith("builtin_cloudflare_"))
+                    ? buildBuiltInCloudflareModel(ctx, BUILTIN_CF_VISION_MODEL, "Cloudflare Vision (Gemma 4)")
+                    : key;
             long t0 = System.currentTimeMillis();
-            CallOutcome out = executeSingleKey(key, messages, stream, streamListener, cancelled);
+            CallOutcome out = executeSingleKey(execKey, messages, stream, streamListener, cancelled);
             long elapsed = Math.max(1L, System.currentTimeMillis() - t0);
 
             if (cancelled != null && cancelled.get()) {
-                return new CompletionResult(false, "", "Cancelled by user.", key.displayName(), key.model, elapsed, 0);
+                return new CompletionResult(false, "", "Cancelled by user.", execKey.displayName(), execKey.model, elapsed, 0);
             }
 
-            String actualModel = !TextUtils.isEmpty(out.usedModel) ? out.usedModel : key.model;
+            String actualModel = !TextUtils.isEmpty(out.usedModel) ? out.usedModel : execKey.model;
             if (out.ok) {
-                if (key.id == null || !key.id.startsWith("builtin_cloudflare_")) {
-                    updateKeyHealth(ctx, key.id, elapsed, "OK · " + elapsed + " ms", 0L, true);
-                    updateKeyModel(ctx, key.id, actualModel);
+                if (execKey.id == null || !execKey.id.startsWith("builtin_cloudflare_")) {
+                    updateKeyHealth(ctx, execKey.id, elapsed, "OK · " + elapsed + " ms", 0L, true);
+                    updateKeyModel(ctx, execKey.id, actualModel);
                 }
                 int estTokens = Math.max(1, out.text.length() / 4);
-                return new CompletionResult(true, out.text, "", key.displayName(), actualModel, elapsed, estTokens);
+                return new CompletionResult(true, out.text, "", execKey.displayName(), actualModel, elapsed, estTokens);
             } else {
                 long cooldown = cooldownForHttpCode(out.httpCode);
                 String statusTag;
@@ -1273,6 +1288,294 @@ public final class AuraAiKeyRouter {
             if (cw2 != null) cw2.cancel(false);
             if (conn != null) conn.disconnect();
         }
+    }
+
+    // ---- Free Cloudflare Natural AI Voice TTS (Deepgram Aura-2) ----
+    public static byte[] synthesizeSpeechSync(Context ctx, String text, String lang) {
+        if (TextUtils.isEmpty(text)) return null;
+        HttpURLConnection conn = null;
+        try {
+            String urlStr = getAiGatewayUrl(ctx) + "/v1/audio/speech";
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(35000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
+            conn.setRequestProperty("User-Agent", "AuraGram/36.0");
+
+            String clean = text.trim();
+            if (clean.length() > 1500) clean = clean.substring(0, 1500);
+            String voice = (lang != null && lang.trim().toLowerCase(Locale.US).startsWith("es")) ? "es" : "en";
+            JSONObject body = new JSONObject().put("input", clean).put("voice", voice);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return null;
+            byte[] mp3 = readBytesLimited(conn.getInputStream(), 4_000_000);
+            return (mp3 != null && mp3.length > 64) ? mp3 : null;
+        } catch (Throwable e) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    public static String generateSpeechToWorkspace(Context ctx, String text, String voice, String lang) {
+        if (TextUtils.isEmpty(text)) return "ERROR: Text is required.";
+        byte[] mp3 = synthesizeSpeechSync(ctx, text, !TextUtils.isEmpty(lang) ? lang : voice);
+        if (mp3 == null || mp3.length == 0) {
+            return "ERROR: Speech synthesis failed or offline.";
+        }
+        try {
+            long ts = System.currentTimeMillis();
+            String rel = "projects/audio/voice_" + ts + ".mp3";
+            File out = AuraAiWorkspace.resolveSafe(ctx, rel);
+            if (out.getParentFile() != null) out.getParentFile().mkdirs();
+            try (FileOutputStream fos = new FileOutputStream(out)) {
+                fos.write(mp3);
+            }
+            return "Generated natural AI voice (" + (mp3.length / 1024) + " KB MP3) -> " + rel;
+        } catch (Throwable e) {
+            return "ERROR: Could not save audio: " + e.getMessage();
+        }
+    }
+
+    // ---- Free Cloudflare Document-to-Markdown Converter ----
+    public static String extractDocumentMarkdownSync(Context ctx, String filename, byte[] fileBytes, String mimeType) {
+        if (fileBytes == null || fileBytes.length == 0) return "ERROR: Empty file.";
+        if (fileBytes.length > 4_800_000) return "ERROR: File exceeds 4.8 MB free conversion limit.";
+        HttpURLConnection conn = null;
+        try {
+            String urlStr = getAiGatewayUrl(ctx) + "/v1/documents/markdown";
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(45000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
+            conn.setRequestProperty("User-Agent", "AuraGram/36.0");
+
+            JSONObject body = new JSONObject();
+            body.put("filename", !TextUtils.isEmpty(filename) ? filename : "document.pdf");
+            body.put("data_base64", Base64.encodeToString(fileBytes, Base64.NO_WRAP));
+            if (!TextUtils.isEmpty(mimeType)) {
+                body.put("mime_type", mimeType);
+            }
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 262_144);
+            if (code < 200 || code >= 300) {
+                return "ERROR: " + extractShortError(code, raw);
+            }
+            JSONObject res = new JSONObject(raw);
+            String md = res.optString("markdown", "").trim();
+            return md.isEmpty() ? "(No text content extracted from document)" : md;
+        } catch (Throwable e) {
+            return "ERROR: Document conversion failed: " + e.getMessage();
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    // ---- Cloudflare Hub Client (Live Site Publisher, 24/7 Cloud Crons, Browser Rendering) ----
+    private static JSONObject hubRequestJson(Context ctx, String method, String path, JSONObject payload) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            String urlStr = getHubGatewayUrl(ctx) + path;
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod(method);
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(30000);
+            conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
+            conn.setRequestProperty("User-Agent", "AuraGram/36.0");
+            if (payload != null) {
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            int code = conn.getResponseCode();
+            String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 262_144);
+            JSONObject parsed;
+            try {
+                parsed = !TextUtils.isEmpty(raw) ? new JSONObject(raw) : new JSONObject();
+            } catch (Throwable ignore) {
+                parsed = new JSONObject();
+            }
+            if (code < 200 || code >= 300) {
+                String err = parsed.optString("error", "");
+                if (TextUtils.isEmpty(err)) err = "HTTP " + code;
+                parsed.put("_httpOk", false);
+                parsed.put("_httpCode", code);
+                parsed.put("error", err);
+            } else {
+                parsed.put("_httpOk", true);
+                parsed.put("_httpCode", code);
+            }
+            return parsed;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    public static String publishSiteSync(Context ctx, String html, String title, String slug) {
+        if (TextUtils.isEmpty(html)) return "ERROR: HTML content is empty.";
+        try {
+            JSONObject req = new JSONObject().put("html", html);
+            if (!TextUtils.isEmpty(title)) req.put("title", title.trim());
+            if (!TextUtils.isEmpty(slug)) req.put("slug", slug.trim());
+            JSONObject res = hubRequestJson(ctx, "POST", "/sites/publish", req);
+            if (!res.optBoolean("_httpOk", false) || !res.optBoolean("ok", false)) {
+                return "ERROR: " + res.optString("error", "Publish failed");
+            }
+            int kb = Math.max(1, (res.optInt("sizeBytes", 0) + 512) / 1024);
+            return "Published live site: " + res.optString("url", "")
+                    + "\nSlug: " + res.optString("slug", "")
+                    + "\nSize: " + kb + " KB";
+        } catch (Throwable e) {
+            return "ERROR: Publish failed: " + e.getMessage();
+        }
+    }
+
+    public static JSONArray listSitesJsonSync(Context ctx) throws Exception {
+        JSONObject res = hubRequestJson(ctx, "GET", "/sites/list", null);
+        if (!res.optBoolean("_httpOk", false)) {
+            throw new Exception(res.optString("error", "Failed to list sites"));
+        }
+        JSONArray arr = res.optJSONArray("sites");
+        return arr != null ? arr : new JSONArray();
+    }
+
+    public static String listSitesFormattedSync(Context ctx) {
+        try {
+            JSONArray arr = listSitesJsonSync(ctx);
+            if (arr.length() == 0) return "No live published sites yet.";
+            StringBuilder sb = new StringBuilder("Published Live Sites (" + arr.length() + "):\n");
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject s = arr.getJSONObject(i);
+                sb.append("- ").append(s.optString("title", s.optString("slug")))
+                        .append(" [").append(s.optString("slug")).append("] -> ")
+                        .append(s.optString("url")).append("\n");
+            }
+            return sb.toString().trim();
+        } catch (Throwable e) {
+            return "ERROR: " + e.getMessage();
+        }
+    }
+
+    public static String deleteSiteSync(Context ctx, String slug) {
+        if (TextUtils.isEmpty(slug)) return "ERROR: Site slug is required.";
+        try {
+            JSONObject res = hubRequestJson(ctx, "DELETE", "/sites/" + URLEncoder.encode(slug.trim(), "UTF-8"), null);
+            if (!res.optBoolean("_httpOk", false)) {
+                return "ERROR: " + res.optString("error", "Delete failed");
+            }
+            return "Deleted live site: " + slug.trim();
+        } catch (Throwable e) {
+            return "ERROR: " + e.getMessage();
+        }
+    }
+
+    public static String createCloudCronSync(Context ctx, String name, String type, String target,
+                                             String condition, String ntfyTopic, int intervalMinutes) {
+        if (TextUtils.isEmpty(name) || TextUtils.isEmpty(type) || TextUtils.isEmpty(target)) {
+            return "ERROR: name, type (url_watch|crypto_alert|ai_digest), and target are required.";
+        }
+        try {
+            JSONObject req = new JSONObject()
+                    .put("name", name.trim())
+                    .put("type", type.trim())
+                    .put("target", target.trim())
+                    .put("intervalMinutes", Math.max(15, intervalMinutes));
+            if (!TextUtils.isEmpty(condition)) req.put("condition", condition.trim());
+            if (!TextUtils.isEmpty(ntfyTopic)) req.put("ntfyTopic", ntfyTopic.trim());
+            JSONObject res = hubRequestJson(ctx, "POST", "/cron/create", req);
+            if (!res.optBoolean("_httpOk", false) || !res.optBoolean("ok", false)) {
+                return "ERROR: " + res.optString("error", "Create cron failed");
+            }
+            return "Created 24/7 Cloud Cron [" + res.optString("id") + "] '" + res.optString("name")
+                    + "' (" + res.optString("type") + " · every " + res.optInt("intervalMinutes") + "m)";
+        } catch (Throwable e) {
+            return "ERROR: " + e.getMessage();
+        }
+    }
+
+    public static JSONArray listCloudCronsJsonSync(Context ctx) throws Exception {
+        JSONObject res = hubRequestJson(ctx, "GET", "/cron/list", null);
+        if (!res.optBoolean("_httpOk", false)) {
+            throw new Exception(res.optString("error", "Failed to list cloud crons"));
+        }
+        JSONArray arr = res.optJSONArray("crons");
+        return arr != null ? arr : new JSONArray();
+    }
+
+    public static String listCloudCronsFormattedSync(Context ctx) {
+        try {
+            JSONArray arr = listCloudCronsJsonSync(ctx);
+            if (arr.length() == 0) return "No 24/7 Cloud Automations configured.";
+            StringBuilder sb = new StringBuilder("24/7 Cloud Automations (" + arr.length() + "):\n");
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject c = arr.getJSONObject(i);
+                sb.append("- [").append(c.optString("id")).append("] ")
+                        .append(c.optString("name")).append(" (").append(c.optString("job_type"))
+                        .append(" · ").append(c.optInt("interval_minutes")).append("m)\n  Target: ")
+                        .append(c.optString("target")).append(" · ")
+                        .append(c.optString("last_status", "Pending")).append("\n");
+            }
+            return sb.toString().trim();
+        } catch (Throwable e) {
+            return "ERROR: " + e.getMessage();
+        }
+    }
+
+    public static String deleteCloudCronSync(Context ctx, String id) {
+        if (TextUtils.isEmpty(id)) return "ERROR: Cloud cron ID is required.";
+        try {
+            JSONObject res = hubRequestJson(ctx, "DELETE", "/cron/" + URLEncoder.encode(id.trim(), "UTF-8"), null);
+            if (!res.optBoolean("_httpOk", false)) {
+                return "ERROR: " + res.optString("error", "Delete failed");
+            }
+            return "Deleted 24/7 Cloud Cron: " + id.trim();
+        } catch (Throwable e) {
+            return "ERROR: " + e.getMessage();
+        }
+    }
+
+    public static String runCloudCronSync(Context ctx, String id) {
+        if (TextUtils.isEmpty(id)) return "ERROR: Cloud cron ID is required.";
+        try {
+            JSONObject res = hubRequestJson(ctx, "POST", "/cron/run/" + URLEncoder.encode(id.trim(), "UTF-8"), new JSONObject());
+            if (!res.optBoolean("_httpOk", false)) {
+                return "ERROR: " + res.optString("error", "Run failed");
+            }
+            return "Cloud Cron [" + id.trim() + "]: " + res.optString("status", "OK")
+                    + (!TextUtils.isEmpty(res.optString("detail", "")) ? ("\n" + res.optString("detail")) : "");
+        } catch (Throwable e) {
+            return "ERROR: " + e.getMessage();
+        }
+    }
+
+    public static String renderBrowserMarkdownSync(Context ctx, String url) {
+        if (TextUtils.isEmpty(url)) return "";
+        try {
+            JSONObject res = hubRequestJson(ctx, "POST", "/browser/render", new JSONObject().put("url", url.trim()));
+            if (res.optBoolean("_httpOk", false) && res.optBoolean("ok", false)) {
+                String md = res.optString("markdown", "").trim();
+                if (!md.isEmpty()) {
+                    if (md.length() > 10_000) md = md.substring(0, 10_000) + "\n... [truncated]";
+                    return "[Cloudflare Browser Rendering]\n" + md;
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+        return "";
     }
 
     private static void writeMultipartField(OutputStream os, String boundary, String name, String value) throws Exception {

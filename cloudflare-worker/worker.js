@@ -1,15 +1,19 @@
+import { DurableObject } from "cloudflare:workers";
+
 /**
- * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v35.0.0)
- * Runs 100% on Cloudflare Free Tier (Workers + D1 + Workers AI 10,000 free neurons/day).
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v36.0.0)
+ * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
- *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (87 real tools)
- *   POST /v1/chat/completions  Free Cloudflare Text / Coder / Reasoner / Vision AI (zero extra API key!)
- *   POST /v1/images/generations Free Cloudflare Flux 1 Schnell Image Generator (zero extra API key!)
- *   GET  /phone/poll           Phone relay heartbeat + atomic pending tool queue (D1-optimized)
- *   POST /phone/result         Phone delivers tool execution output
- *   GET  /phone/status         Check phone online state + Worker capabilities
- *   GET  /health               Public liveness check
+ *   GET  /phone/ws             Instant WebSocket Hibernation channel (<50ms command push, 0 D1 writes)
+ *   GET  /phone/poll           HTTP long-poll fallback (D1-write-optimized for proxies blocking WS)
+ *   POST /phone/result         HTTP fallback tool result delivery
+ *   POST /phone/offline        Immediate phone disconnect (closes WS sockets + clears D1 heartbeat)
+ *   GET  /phone/status         Live phone status (checks WebSocket DO first, falls back to D1 heartbeat)
+ *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (104 real tools)
+ *   POST /v1/chat/completions  OpenAI-compatible Free Cloudflare AI Gateway
+ *   POST /v1/images/generations Free Cloudflare Flux Image Generator
+ *   GET  /health               Public liveness & capability check
  *
  * Security: Every authenticated route requires Authorization: Bearer <your-phone-token>.
  * Commands are strictly isolated by SHA-256(token) and auto-purged every 5 minutes.
@@ -60,8 +64,8 @@ const TOOLS = [
   { name: "aura_vault_clean_sleeping", description: "Clean bloated caches and chat DBs on sleeping Vault accounts safely", inputSchema: { type: "object", properties: {} } },
   { name: "aura_vault_batch_group", description: "Move multiple Vault accounts to a target group", inputSchema: { type: "object", properties: { accountIds: { type: "array", items: { type: "string" } }, group: { type: "string" } }, required: ["accountIds", "group"] } },
   { name: "aura_clean_cache", description: "Inspect or run AuraGram Auto-Clean (AI workspace strictly protected)", inputSchema: { type: "object", properties: { cleanNow: { type: "boolean" } } } },
-  { name: "aura_cloud_sync", description: "Run real encrypted Firebase Cloud Sync for all Vault accounts & settings right now", inputSchema: { type: "object", properties: {} } },
-  { name: "aura_cloud_restore", description: "Restore all encrypted Vault accounts & AI settings from Firebase Cloud right now", inputSchema: { type: "object", properties: {} } },
+  { name: "aura_cloud_sync", description: "Run real encrypted Firebase Cloud Sync now", inputSchema: { type: "object", properties: {} } },
+  { name: "aura_cloud_restore", description: "Restore encrypted Vault accounts & AI settings from Firebase Cloud right now", inputSchema: { type: "object", properties: {} } },
   { name: "workspace_switch", description: "Switch active Aura AI project workspace folder", inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } },
   { name: "knowledge_search", description: "Search personal docs, notes, and exported chats inside aura_workspace/knowledge/", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
   { name: "image_generate", description: "Generate a free AI image via Cloudflare Flux 1 Schnell or Pollinations Flux fallback and save to workspace", inputSchema: { type: "object", properties: { prompt: { type: "string" }, provider: { type: "string" } }, required: ["prompt"] } },
@@ -74,7 +78,7 @@ const TOOLS = [
   { name: "file_undo", description: "Undo the last workspace file edit", inputSchema: { type: "object", properties: {} } },
   { name: "preview_open", description: "Verify and prepare a built HTML/SVG Mini App for Live Preview Studio", inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
   { name: "web_search", description: "Run free live web search from AuraGram", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
-  { name: "web_fetch", description: "Fetch and extract clean text or Markdown (Jina Reader) from a URL", inputSchema: { type: "object", properties: { url: { type: "string" }, reader: { type: "boolean" } }, required: ["url"] } },
+  { name: "web_fetch", description: "Fetch and extract clean text or Markdown (Jina Reader / Cloud Browser Rendering) from a URL", inputSchema: { type: "object", properties: { url: { type: "string" }, reader: { type: "boolean" } }, required: ["url"] } },
   { name: "youtube_research", description: "Lookup YouTube video metadata, channel, and description", inputSchema: { type: "object", properties: { urlOrQuery: { type: "string" } }, required: ["urlOrQuery"] } },
   { name: "research_papers", description: "Search scientific papers and abstracts on arXiv & PubMed", inputSchema: { type: "object", properties: { query: { type: "string" }, source: { type: "string" } }, required: ["query"] } },
   { name: "crypto_prices", description: "Get live USD crypto & TON prices with 24h change via CoinGecko", inputSchema: { type: "object", properties: { coins: { type: "string" } }, required: ["coins"] } },
@@ -101,8 +105,25 @@ const TOOLS = [
   { name: "aura_workspace_backup", description: "Export AI Workspace ZIP or run encrypted Workspace Cloud Backup/Restore", inputSchema: { type: "object", properties: { action: { type: "string" } }, required: ["action"] } },
   { name: "aura_transcribe_audio", description: "Transcribe a workspace audio/voice file to text via Groq Whisper or built-in free Cloudflare Whisper", inputSchema: { type: "object", properties: { path: { type: "string" }, language: { type: "string" } }, required: ["path"] } },
   { name: "aura_notify_push", description: "Send a free instant push notification to all subscribed devices via ntfy.sh", inputSchema: { type: "object", properties: { message: { type: "string" }, title: { type: "string" }, topic: { type: "string" }, priority: { type: "string" } }, required: ["message"] } },
-  { name: "cloud_sandbox_run", description: "Execute Python or shell code in a free cloud sandbox (Modal, E2B, or Remote Compute Bridge)", inputSchema: { type: "object", properties: { code: { type: "string" }, language: { type: "string" }, provider: { type: "string" } }, required: ["code"] } },
-  { name: "aura_saved_backup", description: "Encrypt and back up (or restore) AI keys, MCPs, skills, memory, and settings to/from Telegram Saved Messages", inputSchema: { type: "object", properties: { action: { type: "string" }, passphrase: { type: "string" } }, required: ["action"] } }
+  { name: "cloud_sandbox_run", description: "Execute Python or shell code in a free cloud sandbox (Modal, E2B, OnlineCompiler, or Bridge)", inputSchema: { type: "object", properties: { code: { type: "string" }, language: { type: "string" }, provider: { type: "string" } }, required: ["code"] } },
+  { name: "aura_saved_backup", description: "Encrypt and back up (or restore) AI keys, MCPs, skills, memory, and settings to/from Telegram Saved Messages", inputSchema: { type: "object", properties: { action: { type: "string" }, passphrase: { type: "string" } }, required: ["action"] } },
+  { name: "doc_to_markdown", description: "Extract clean Markdown text from PDF, Word (.docx), Excel (.xlsx), PPTX, CSV, HTML, or image files via Cloudflare AI", inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
+  { name: "aura_text_to_speech", description: "Convert text to natural MP3 AI voice via Cloudflare Deepgram Aura-2 and save to workspace", inputSchema: { type: "object", properties: { text: { type: "string" }, voice: { type: "string" }, lang: { type: "string" } }, required: ["text"] } },
+  { name: "site_publish", description: "Publish an HTML Mini App or website to a live HTTPS Cloudflare URL (auragram-hub)", inputSchema: { type: "object", properties: { path: { type: "string" }, html: { type: "string" }, title: { type: "string" }, slug: { type: "string" } } } },
+  { name: "site_list", description: "List live published websites hosted from this AuraGram device", inputSchema: { type: "object", properties: {} } },
+  { name: "site_delete", description: "Delete a live published site by slug", inputSchema: { type: "object", properties: { slug: { type: "string" } }, required: ["slug"] } },
+  { name: "cloud_cron_create", description: "Create a 24/7 cloud cron automation (url_watch, crypto_alert, ai_digest) running even when phone is OFF", inputSchema: { type: "object", properties: { name: { type: "string" }, type: { type: "string" }, target: { type: "string" }, condition: { type: "string" }, ntfyTopic: { type: "string" }, intervalMinutes: { type: "integer" } }, required: ["name", "type", "target"] } },
+  { name: "cloud_cron_list", description: "List 24/7 Cloudflare cloud cron automations on this device", inputSchema: { type: "object", properties: {} } },
+  { name: "cloud_cron_delete", description: "Delete a 24/7 cloud cron automation by id", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+  { name: "cloud_cron_run", description: "Trigger a 24/7 cloud cron automation immediately", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+  { name: "currency_convert", description: "Convert live currency rates across 160+ currencies (USD, BDT, EUR, etc.) zero-key", inputSchema: { type: "object", properties: { amount: { type: "number" }, from: { type: "string" }, to: { type: "string" } }, required: ["from", "to"] } },
+  { name: "wikipedia_search", description: "Search Wikipedia articles and summaries in any language zero-key", inputSchema: { type: "object", properties: { query: { type: "string" }, lang: { type: "string" } }, required: ["query"] } },
+  { name: "chart_generate", description: "Generate a clean PNG data chart (bar/line/pie/doughnut) into workspace + Live Preview", inputSchema: { type: "object", properties: { chartJson: { type: "object" }, type: { type: "string" }, title: { type: "string" }, labels: { type: "array", items: { type: "string" } }, values: { type: "array", items: { type: "number" } }, datasetLabel: { type: "string" } } } },
+  { name: "qr_generate", description: "Generate a crisp offline PNG QR code into workspace + Live Preview", inputSchema: { type: "object", properties: { content: { type: "string" }, filename: { type: "string" }, size: { type: "integer" } }, required: ["content"] } },
+  { name: "mcp_list_resources", description: "List available resources exposed by an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" } }, required: ["server"] } },
+  { name: "mcp_read_resource", description: "Read a resource URI from an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" }, uri: { type: "string" } }, required: ["server", "uri"] } },
+  { name: "mcp_list_prompts", description: "List prompt templates exposed by an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" } }, required: ["server"] } },
+  { name: "mcp_get_prompt", description: "Expand a prompt template on an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" }, name: { type: "string" }, args: { type: "object" } }, required: ["server", "name"] } }
 ];
 
 const CORS = {
@@ -128,6 +149,8 @@ async function sha256Hex(str) {
 
 const ALLOWED_AI_MODELS = new Set([
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "@cf/google/gemma-4-26b-a4b-it",
+  "@cf/qwen/qwen3.8-27b",
   "@cf/qwen/qwen2.5-coder-32b-instruct",
   "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
   "@cf/qwen/qwq-32b",
@@ -283,6 +306,164 @@ async function handlePhonePoll(request, env, url, tokenHash) {
   return jsonResp({ ok: true, commands: claimed, serverTimeMs: Date.now() });
 }
 
+// ---- SQLite Durable Object Instant WebSocket Relay ----
+export class McpRelayDO extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.pending = new Map();
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    if (path === "/ws") {
+      if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
+        return new Response("Expected Upgrade: websocket", { status: 426 });
+      }
+      const rawDevice = url.searchParams.get("device") || "AuraGram Android";
+      const deviceId = (url.searchParams.get("deviceId") || "").trim().slice(0, 24);
+      const deviceLabel = deviceId ? (rawDevice.slice(0, 48) + " [" + deviceId + "]") : rawDevice.slice(0, 64);
+
+      if (deviceId) {
+        for (const oldWs of this.ctx.getWebSockets(deviceId)) {
+          try { oldWs.close(1000, "Replaced by newer connection"); } catch (_) {}
+        }
+      }
+
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      this.ctx.acceptWebSocket(server, deviceId ? [deviceId] : []);
+      server.serializeAttachment({ device: deviceLabel, deviceId, connectedAt: Date.now() });
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    if (path === "/status") {
+      const sockets = this.ctx.getWebSockets();
+      let device = null;
+      let connectedAt = null;
+      if (sockets.length > 0) {
+        try {
+          const att = sockets[sockets.length - 1].deserializeAttachment();
+          if (att) {
+            device = att.device || null;
+            connectedAt = att.connectedAt || null;
+          }
+        } catch (_) {}
+      }
+      return jsonResp({ wsCount: sockets.length, device, connectedAt });
+    }
+
+    if (path === "/offline") {
+      for (const ws of this.ctx.getWebSockets()) {
+        try { ws.close(1000, "Phone went offline"); } catch (_) {}
+      }
+      this.rejectAllPending("AuraGram phone went offline.");
+      return jsonResp({ ok: true });
+    }
+
+    if (path === "/dispatch" && request.method === "POST") {
+      const sockets = this.ctx.getWebSockets();
+      if (!sockets || sockets.length === 0) {
+        return jsonResp({ handled: false });
+      }
+      const body = await request.json().catch(() => ({}));
+      const id = String(body.id || "");
+      const tool = String(body.tool || "");
+      const argsJson = String(body.args_json || "{}");
+      if (!id || !tool) {
+        return jsonResp({ handled: false });
+      }
+
+      const ws = sockets[sockets.length - 1];
+      return await new Promise(resolve => {
+        const timer = setTimeout(() => {
+          this.pending.delete(id);
+          resolve(jsonResp({ handled: true, result: "Timed out waiting for AuraGram phone response (28s)." }));
+        }, 28000);
+
+        this.pending.set(id, {
+          resolve: (outText) => {
+            clearTimeout(timer);
+            this.pending.delete(id);
+            resolve(jsonResp({ handled: true, result: outText }));
+          },
+          reject: (reason) => {
+            clearTimeout(timer);
+            this.pending.delete(id);
+            resolve(jsonResp({ handled: false, reason: String(reason || "WebSocket closed") }));
+          },
+          timer
+        });
+
+        try {
+          ws.send(JSON.stringify({ type: "cmd", id, tool, args_json: argsJson }));
+        } catch (err) {
+          clearTimeout(timer);
+          this.pending.delete(id);
+          resolve(jsonResp({ handled: false, reason: String(err && err.message || err) }));
+        }
+      });
+    }
+
+    return new Response("Not found", { status: 404 });
+  }
+
+  rejectAllPending(reason) {
+    for (const [id, entry] of this.pending.entries()) {
+      clearTimeout(entry.timer);
+      entry.reject(reason);
+      this.pending.delete(id);
+    }
+  }
+
+  webSocketMessage(ws, message) {
+    let raw = "";
+    if (typeof message === "string") {
+      raw = message;
+    } else if (message instanceof ArrayBuffer) {
+      raw = new TextDecoder().decode(message);
+    } else {
+      return;
+    }
+    let msg;
+    try {
+      msg = JSON.parse(raw);
+    } catch (_) {
+      return;
+    }
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type === "ping") {
+      try { ws.send(JSON.stringify({ type: "pong", t: Date.now() })); } catch (_) {}
+      return;
+    }
+    if (msg.type === "offline") {
+      try { ws.close(1000, "Client requested offline"); } catch (_) {}
+      this.rejectAllPending("Phone closed WebSocket connection.");
+      return;
+    }
+    if (msg.type === "result" && msg.id) {
+      const id = String(msg.id);
+      const entry = this.pending.get(id);
+      if (entry) {
+        entry.resolve(String(msg.result != null ? msg.result : ""));
+      }
+    }
+  }
+
+  webSocketClose(ws) {
+    if (this.ctx.getWebSockets().length === 0) {
+      this.rejectAllPending("WebSocket disconnected");
+    }
+  }
+
+  webSocketError(ws) {
+    if (this.ctx.getWebSockets().length === 0) {
+      this.rejectAllPending("WebSocket error");
+    }
+  }
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
@@ -295,13 +476,16 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "35.0.0",
+        version: "36.0.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
         d1Ready: Boolean(env.DB),
+        wsRelayReady: Boolean(env.MCP_RELAY),
         freeModels: [
           "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+          "@cf/google/gemma-4-26b-a4b-it",
+          "@cf/qwen/qwen3.8-27b",
           "@cf/qwen/qwen2.5-coder-32b-instruct",
           "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
           "@cf/qwen/qwq-32b",
@@ -313,17 +497,18 @@ export default {
       });
     }
 
-    // Live OpenAI-compatible model catalog endpoint for AuraGram's dynamic model picker
     if ((path === "/v1/models" || path === "/models") && request.method === "GET") {
       const nowSec = Math.floor(Date.now() / 1000);
       const cfModels = [
         { id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", object: "model", created: nowSec, owned_by: "cloudflare-free" },
-        { id: "@cf/qwen/qwen2.5-coder-32b-instruct", object: "model", created: nowSec - 1, owned_by: "cloudflare-free" },
-        { id: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", object: "model", created: nowSec - 2, owned_by: "cloudflare-free" },
-        { id: "@cf/qwen/qwq-32b", object: "model", created: nowSec - 3, owned_by: "cloudflare-free" },
-        { id: "@cf/mistralai/mistral-small-3.1-24b-instruct", object: "model", created: nowSec - 4, owned_by: "cloudflare-free" },
-        { id: "@cf/google/gemma-3-12b-it", object: "model", created: nowSec - 5, owned_by: "cloudflare-free" },
-        { id: "@cf/meta/llama-3.1-8b-instruct-fast", object: "model", created: nowSec - 6, owned_by: "cloudflare-free" }
+        { id: "@cf/google/gemma-4-26b-a4b-it", object: "model", created: nowSec - 1, owned_by: "cloudflare-free" },
+        { id: "@cf/qwen/qwen3.8-27b", object: "model", created: nowSec - 2, owned_by: "cloudflare-free" },
+        { id: "@cf/qwen/qwen2.5-coder-32b-instruct", object: "model", created: nowSec - 3, owned_by: "cloudflare-free" },
+        { id: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", object: "model", created: nowSec - 4, owned_by: "cloudflare-free" },
+        { id: "@cf/qwen/qwq-32b", object: "model", created: nowSec - 5, owned_by: "cloudflare-free" },
+        { id: "@cf/mistralai/mistral-small-3.1-24b-instruct", object: "model", created: nowSec - 6, owned_by: "cloudflare-free" },
+        { id: "@cf/google/gemma-3-12b-it", object: "model", created: nowSec - 7, owned_by: "cloudflare-free" },
+        { id: "@cf/meta/llama-3.1-8b-instruct-fast", object: "model", created: nowSec - 8, owned_by: "cloudflare-free" }
       ];
       return jsonResp({ object: "list", data: cfModels });
     }
@@ -334,6 +519,20 @@ export default {
         return jsonResp({ error: { message: "Missing or invalid Bearer token (min 12 chars)", type: "authentication_error" } }, 401);
       }
       return jsonResp({ error: "Missing or invalid Bearer token (min 12 chars)" }, 401);
+    }
+
+    // ---- Instant WebSocket Hibernation Endpoint (/phone/ws) ----
+    if (path === "/phone/ws") {
+      if (!env.MCP_RELAY) {
+        return jsonResp({ error: "WebSocket relay binding not available" }, 503);
+      }
+      if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
+        return jsonResp({ error: "Upgrade: websocket required" }, 426);
+      }
+      const stub = env.MCP_RELAY.get(env.MCP_RELAY.idFromName(tokenHash));
+      const doUrl = new URL(request.url);
+      doUrl.pathname = "/ws";
+      return await stub.fetch(new Request(doUrl.toString(), request));
     }
 
     // ---- Built-in Free Cloudflare Flux 1 Schnell Image Generator ----
@@ -361,7 +560,7 @@ export default {
       }
     }
 
-    // ---- Built-in Zero-Key Free Cloudflare Multi-Model AI Gateway (Llama 3.3 / Qwen 2.5 Coder / DeepSeek-R1) ----
+    // ---- Built-in Zero-Key Free Cloudflare Multi-Model AI Gateway ----
     if ((path === "/v1/chat/completions" || path === "/ai/chat/completions") && request.method === "POST") {
       if (!env.AI) {
         return jsonResp({ error: { message: "Workers AI binding not enabled on this Worker." } }, 503);
@@ -481,7 +680,6 @@ export default {
               headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", ...CORS }
             });
           }
-          // Non-stream fallback: still emit SSE chunk when body.stream === true
           const res = cfStream;
           const m0 = res && res.choices && res.choices[0] && res.choices[0].message;
           const text = typeof res === "string"
@@ -549,7 +747,7 @@ export default {
       return jsonResp({ error: "D1 database initialization failed: " + String(dbErr && dbErr.message || dbErr) }, 503);
     }
 
-    // ---- Phone Relay: Poll pending commands (long-poll + D1-write-optimized for 20-30+ devices) ----
+    // ---- Phone Relay: HTTP Long-Poll Fallback ----
     if (path === "/phone/poll" && request.method === "GET") {
       try {
         return await handlePhonePoll(request, env, url, tokenHash);
@@ -577,6 +775,10 @@ export default {
     // ---- Phone Explicit Offline Notification ----
     if (path === "/phone/offline" && request.method === "POST") {
       try {
+        if (env.MCP_RELAY) {
+          const stub = env.MCP_RELAY.get(env.MCP_RELAY.idFromName(tokenHash));
+          await stub.fetch("https://do/offline", { method: "POST" }).catch(() => {});
+        }
         await env.DB.prepare(`DELETE FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).run();
         return jsonResp({ ok: true, phoneOnline: false });
       } catch (dbErr) {
@@ -584,19 +786,42 @@ export default {
       }
     }
 
-    // ---- Phone Status Check ----
+    // ---- Phone Status Check (Instant WS DO first -> D1 Poll fallback) ----
     if (path === "/phone/status" && request.method === "GET") {
       try {
+        if (env.MCP_RELAY) {
+          const stub = env.MCP_RELAY.get(env.MCP_RELAY.idFromName(tokenHash));
+          const stResp = await stub.fetch("https://do/status");
+          const stData = await stResp.json().catch(() => null);
+          if (stData && stData.wsCount > 0) {
+            return jsonResp({
+              ok: true,
+              phoneOnline: true,
+              transport: "websocket",
+              wsClients: stData.wsCount,
+              lastSeenSecAgo: 0,
+              device: stData.device,
+              toolsCount: TOOLS.length,
+              workersAiReady: Boolean(env.AI),
+              d1Ready: true,
+              wsRelayReady: true
+            });
+          }
+        }
         const hb = await env.DB.prepare(`SELECT last_seen_ms, device_info FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).first();
         const ageMs = hb ? (Date.now() - hb.last_seen_ms) : -1;
+        const online = hb != null && ageMs < 135000;
         return jsonResp({
           ok: true,
-          phoneOnline: hb != null && ageMs < 135000,
+          phoneOnline: online,
+          transport: online ? "http-poll" : "offline",
+          wsClients: 0,
           lastSeenSecAgo: hb ? Math.round(ageMs / 1000) : null,
           device: hb ? hb.device_info : null,
           toolsCount: TOOLS.length,
           workersAiReady: Boolean(env.AI),
-          d1Ready: true
+          d1Ready: true,
+          wsRelayReady: Boolean(env.MCP_RELAY)
         });
       } catch (dbErr) {
         return jsonResp({ error: "D1 status error: " + String(dbErr && dbErr.message || dbErr) }, 503);
@@ -658,7 +883,6 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
   if (!rpc || typeof rpc !== "object" || Array.isArray(rpc)) {
     return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC request" } };
   }
-  // Client response -> HTTP 202 Accepted
   if (rpc.method === undefined && Object.prototype.hasOwnProperty.call(rpc, "id")
       && (rpc.result !== undefined || rpc.error !== undefined)) {
     return null;
@@ -679,7 +903,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "35.0.0" }
+        serverInfo: { name: "auragram-mcp", version: "36.0.0" }
       }
     };
   }
@@ -700,7 +924,29 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       return { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid params: arguments must be a JSON object" } };
     }
     const argsObj = rawArgs || {};
+    const cmdId = crypto.randomUUID();
+    const argsJson = JSON.stringify(argsObj);
 
+    // 1. Instant WebSocket Durable Object Push (<50ms, 0 D1 reads/writes)
+    if (env.MCP_RELAY) {
+      try {
+        const stub = env.MCP_RELAY.get(env.MCP_RELAY.idFromName(tokenHash));
+        const doResp = await stub.fetch("https://do/dispatch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: cmdId, tool: toolName, args_json: argsJson })
+        });
+        const doData = await doResp.json().catch(() => null);
+        if (doData && doData.handled) {
+          const outText = doData.result || "(empty result)";
+          const resPayload = { content: [{ type: "text", text: outText }] };
+          if (isToolErrorText(outText)) resPayload.isError = true;
+          return { jsonrpc: "2.0", id, result: resPayload };
+        }
+      } catch (_) {}
+    }
+
+    // 2. HTTP Long-Poll D1 Fallback
     try {
       const hb = await env.DB.prepare(`SELECT last_seen_ms FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).first();
       if (!hb || (Date.now() - hb.last_seen_ms) > 135000) {
@@ -714,11 +960,10 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
         };
       }
 
-      const cmdId = crypto.randomUUID();
       const t0 = Date.now();
       await env.DB.prepare(
         `INSERT INTO commands (id, token_hash, tool, args_json, status, created_ms, updated_ms) VALUES (?, ?, ?, ?, 'pending', ?, ?)`
-      ).bind(cmdId, tokenHash, toolName, JSON.stringify(argsObj), t0, t0).run();
+      ).bind(cmdId, tokenHash, toolName, argsJson, t0, t0).run();
 
       const backoffMs = [300, 500, 800, 1200];
       let checks = 0;

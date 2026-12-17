@@ -3,15 +3,18 @@ package org.auragram;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.OpenableColumns;
 import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
@@ -111,12 +114,14 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private boolean isRunning = false;
     private volatile boolean ttsReady = false;
     private volatile boolean ttsSpeaking = false;
+    private volatile boolean aiVoicePlaying = false;
     private long activeTurnId = 0L;
     private long lastStreamUiMs = 0L;
     private boolean keyboardVisible = false;
     private int lastKeypadHeight = 0;
     private ViewTreeObserver.OnGlobalLayoutListener keyboardListener;
     private volatile TextToSpeech tts;
+    private volatile MediaPlayer aiVoicePlayer;
 
     public AuraAiChatFragment() {
         this(null);
@@ -896,7 +901,18 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("*/*");
-            i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "text/*", "application/json", "application/javascript"});
+            i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                    "image/*",
+                    "text/*",
+                    "application/pdf",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    "text/csv",
+                    "application/xml",
+                    "application/json",
+                    "application/javascript"
+            });
             if (parentTabsActivity != null) {
                 parentTabsActivity.startActivityForResult(i, RC_ATTACH);
             } else {
@@ -984,23 +1000,55 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                             });
                         }
                     } else {
+                        String fileName = resolveDocumentDisplayName(appCtx, uri);
+                        String lowerName = fileName.toLowerCase(Locale.US);
+                        String lowerMime = mime != null ? mime.toLowerCase(Locale.US) : "";
+                        boolean isOfficeOrPdf = lowerMime.contains("pdf") || lowerMime.contains("officedocument")
+                                || lowerMime.contains("opendocument")
+                                || lowerName.endsWith(".pdf") || lowerName.endsWith(".docx")
+                                || lowerName.endsWith(".xlsx") || lowerName.endsWith(".pptx")
+                                || lowerName.endsWith(".ods") || lowerName.endsWith(".odt")
+                                || lowerName.endsWith(".odp");
+
                         try (InputStream is = appCtx.getContentResolver().openInputStream(uri)) {
                             if (is == null) return;
+                            int maxRead = isOfficeOrPdf ? 4_500_000 : 32_768;
                             ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                            byte[] buf = new byte[4096];
+                            byte[] buf = new byte[8192];
                             int n, total = 0;
-                            while ((n = is.read(buf)) > 0 && total < 32768) {
-                                bos.write(buf, 0, n);
-                                total += n;
+                            while ((n = is.read(buf)) > 0 && total < maxRead) {
+                                int take = Math.min(n, maxRead - total);
+                                bos.write(buf, 0, take);
+                                total += take;
                             }
-                            String content = bos.toString("UTF-8");
-                            String name = uri.getLastPathSegment() != null ? uri.getLastPathSegment() : "file.txt";
+                            final String content;
+                            final String chipText;
+                            if (isOfficeOrPdf) {
+                                AndroidUtilities.runOnUIThread(() -> {
+                                    if (getParentActivity() != null) {
+                                        Toast.makeText(getParentActivity(), "Reading " + fileName + "...", Toast.LENGTH_SHORT).show();
+                                    }
+                                });
+                                content = AuraAiKeyRouter.extractDocumentMarkdownSync(appCtx, fileName, bos.toByteArray(), mime);
+                                if (content.startsWith("ERROR:")) {
+                                    AndroidUtilities.runOnUIThread(() -> {
+                                        if (getParentActivity() != null) {
+                                            Toast.makeText(getParentActivity(), content, Toast.LENGTH_LONG).show();
+                                        }
+                                    });
+                                    return;
+                                }
+                                chipText = "Doc: " + fileName + " (Markdown) · Tap to remove";
+                            } else {
+                                content = bos.toString("UTF-8");
+                                chipText = "File attached: " + fileName + " · Tap to remove";
+                            }
                             AndroidUtilities.runOnUIThread(() -> {
                                 if (getParentActivity() == null || attachChip == null) return;
                                 pendingFileText = content;
                                 pendingImageBase64 = null;
-                                pendingAttachLabel = name;
-                                attachChip.setText("File attached: " + name + " · Tap to remove");
+                                pendingAttachLabel = fileName;
+                                attachChip.setText(chipText);
                                 attachChip.setVisibility(View.VISIBLE);
                                 updateSendButtonState();
                             });
@@ -1017,18 +1065,93 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         }
     }
 
-    private void speakText(Context ctx, String text) {
-        if (tts != null && ttsSpeaking) {
-            try {
-                tts.stop();
-            } catch (Throwable ignore) {
+    private static String resolveDocumentDisplayName(Context ctx, Uri uri) {
+        try (Cursor c = ctx.getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                String n = c.getString(0);
+                if (!TextUtils.isEmpty(n)) return n;
             }
-            ttsSpeaking = false;
+        } catch (Throwable ignore) {
+        }
+        String last = uri.getLastPathSegment();
+        return !TextUtils.isEmpty(last) ? last : "document.txt";
+    }
+
+    private void stopAudioPlayback() {
+        ttsSpeaking = false;
+        aiVoicePlaying = false;
+        if (tts != null) {
+            try { tts.stop(); } catch (Throwable ignore) {}
+        }
+        MediaPlayer mp = aiVoicePlayer;
+        aiVoicePlayer = null;
+        if (mp != null) {
+            try { mp.stop(); } catch (Throwable ignore) {}
+            try { mp.release(); } catch (Throwable ignore) {}
+        }
+    }
+
+    private void speakText(Context ctx, String text) {
+        if ((tts != null && ttsSpeaking) || aiVoicePlaying) {
+            stopAudioPlayback();
             Toast.makeText(ctx, "Stopped speaking", Toast.LENGTH_SHORT).show();
             return;
         }
         if (TextUtils.isEmpty(text)) return;
-        String clean = text.length() > 1500 ? text.substring(0, 1500) : text;
+        final String clean = text.length() > 1500 ? text.substring(0, 1500) : text;
+        final Context appCtx = ctx.getApplicationContext();
+        aiVoicePlaying = true;
+        Toast.makeText(ctx, "Synthesizing AI voice...", Toast.LENGTH_SHORT).show();
+        ATTACH_EXEC.execute(() -> {
+            byte[] mp3 = AuraAiKeyRouter.synthesizeSpeechSync(appCtx, clean, "en");
+            if (mp3 != null && mp3.length > 64 && aiVoicePlaying) {
+                try {
+                    File tmp = new File(appCtx.getCacheDir(), "aura_tts_play.mp3");
+                    try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp)) {
+                        fos.write(mp3);
+                    }
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (!aiVoicePlaying || getParentActivity() == null) return;
+                        try {
+                            MediaPlayer old = aiVoicePlayer;
+                            if (old != null) {
+                                try { old.release(); } catch (Throwable ignore) {}
+                            }
+                            MediaPlayer mp = new MediaPlayer();
+                            aiVoicePlayer = mp;
+                            mp.setDataSource(tmp.getAbsolutePath());
+                            mp.setOnCompletionListener(p -> {
+                                aiVoicePlaying = false;
+                                if (aiVoicePlayer == p) aiVoicePlayer = null;
+                                try { p.release(); } catch (Throwable ignore) {}
+                            });
+                            mp.setOnErrorListener((p, what, extra) -> {
+                                aiVoicePlaying = false;
+                                if (aiVoicePlayer == p) aiVoicePlayer = null;
+                                try { p.release(); } catch (Throwable ignore) {}
+                                speakViaSystemTts(appCtx, clean);
+                                return true;
+                            });
+                            mp.prepare();
+                            mp.start();
+                        } catch (Throwable err) {
+                            aiVoicePlaying = false;
+                            speakViaSystemTts(appCtx, clean);
+                        }
+                    });
+                    return;
+                } catch (Throwable ignore) {
+                }
+            }
+            AndroidUtilities.runOnUIThread(() -> {
+                if (!aiVoicePlaying || getParentActivity() == null) return;
+                aiVoicePlaying = false;
+                speakViaSystemTts(appCtx, clean);
+            });
+        });
+    }
+
+    private void speakViaSystemTts(Context ctx, String clean) {
         if (tts == null) {
             ttsReady = false;
             final Context appCtx = ctx.getApplicationContext();
@@ -1123,7 +1246,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             fragmentView.getViewTreeObserver().removeOnGlobalLayoutListener(keyboardListener);
         }
         ttsReady = false;
-        ttsSpeaking = false;
+        stopAudioPlayback();
         if (tts != null) {
             try {
                 tts.stop();

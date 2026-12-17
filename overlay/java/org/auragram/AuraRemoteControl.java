@@ -397,7 +397,7 @@ public final class AuraRemoteControl {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         while (bos.size() < maxBytes) {
             ByteArrayOutputStream lineBuf = new ByteArrayOutputStream(32);
-            int c;
+            int c = -1;
             while (lineBuf.size() < 256 && (c = bis.read()) != -1) {
                 if (c == '\n') break;
                 if (c != '\r') lineBuf.write(c);

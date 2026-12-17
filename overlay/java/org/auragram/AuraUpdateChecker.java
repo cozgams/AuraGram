@@ -167,7 +167,6 @@ public final class AuraUpdateChecker {
                 FileLog.e(e);
                 showToast(activity, "Update check failed: " + e.getMessage());
             } finally {
-                activeConn.set(null);
                 if (conn != null) conn.disconnect();
             }
         });

@@ -942,9 +942,6 @@ public final class AuraAiKeyRouter {
             conn.setReadTimeout(60000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            if (!TextUtils.isEmpty(key.apiKey)) {
-                conn.setRequestProperty("x-goog-api-key", key.apiKey.trim());
-            }
             conn.setRequestProperty("Authorization", "Bearer " + AuraRemoteControl.getOrCreateToken(ctx));
 
             JSONObject body = new JSONObject();
@@ -1395,9 +1392,6 @@ public final class AuraAiKeyRouter {
             conn.setReadTimeout(60000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            if (!TextUtils.isEmpty(key.apiKey)) {
-                conn.setRequestProperty("x-goog-api-key", key.apiKey.trim());
-            }
             if (!TextUtils.isEmpty(key.apiKey)) {
                 conn.setRequestProperty("Authorization", "Bearer " + key.apiKey.trim());
             }

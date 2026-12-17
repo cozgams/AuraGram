@@ -1,5 +1,5 @@
 /**
- * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v30.0.0)
+ * AuraGram Global MCP Relay + Multimodal Free Workers AI Gateway (v32.0.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + Workers AI 10,000 free neurons/day).
  *
  * Endpoints:
@@ -146,7 +146,12 @@ function isToolErrorText(out) {
     || out.startsWith("NOT_FOUND:")
     || out.startsWith("Unsupported ")
     || out.startsWith("Failed to ")
-    || out.startsWith("Workspace backup failed:");
+    || out.startsWith("Workspace backup failed:")
+    || out.startsWith("INVALID_SELECTOR:")
+    || out.startsWith("Plugin error:")
+    || out.startsWith("Custom plugin not found:")
+    || out.startsWith("Shell error:")
+    || out.startsWith("Fetch failed:");
 }
 
 async function getTokenHash(request) {
@@ -196,7 +201,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "31.0.0",
+        version: "32.0.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -236,8 +241,16 @@ export default {
     // ---- Built-in Free Cloudflare Flux 1 Schnell Image Generator ----
     if (path === "/v1/images/generations" && request.method === "POST") {
       if (!env.AI) return jsonResp({ error: { message: "Workers AI binding not enabled." } }, 503);
+      let body;
       try {
-        const body = await request.json();
+        body = await request.json();
+      } catch (_) {
+        return jsonResp({ error: { message: "Invalid JSON body" } }, 400);
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return jsonResp({ error: { message: "Invalid JSON body" } }, 400);
+      }
+      try {
         const prompt = String(body.prompt || "").trim();
         if (!prompt) return jsonResp({ error: { message: "Missing prompt" } }, 400);
         const steps = Math.min(Math.max(Number(body.steps) || 4, 1), 8);
@@ -255,8 +268,16 @@ export default {
       if (!env.AI) {
         return jsonResp({ error: { message: "Workers AI binding not enabled on this Worker." } }, 503);
       }
+      let body;
       try {
-        const body = await request.json();
+        body = await request.json();
+      } catch (_) {
+        return jsonResp({ error: { message: "Invalid JSON body" } }, 400);
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return jsonResp({ error: { message: "Invalid JSON body" } }, 400);
+      }
+      try {
         const model = String(body.model || "@cf/meta/llama-3.3-70b-instruct-fp8-fast").trim();
         if (!ALLOWED_AI_MODELS.has(model)) {
           return jsonResp({ error: { message: "Model not allowed: " + model } }, 400);
@@ -555,7 +576,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "31.0.0" }
+        serverInfo: { name: "auragram-mcp", version: "32.0.0" }
       }
     };
   }

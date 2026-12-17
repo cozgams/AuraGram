@@ -42,7 +42,6 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
 
     @Override
     public View createView(Context context) {
-        AuraVaultManager.syncActiveSlotsFromLive(context);
         View v = super.createView(context);
         refreshSizesAsync(context);
         return v;
@@ -52,6 +51,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
         if (ctx == null) return;
         final Context app = ctx.getApplicationContext();
         SIZE_EXEC.execute(() -> {
+            AuraVaultManager.syncActiveSlotsFromLive(app);
             List<AuraVaultManager.AccountRecord> list = AuraVaultManager.loadAccounts(app);
             for (AuraVaultManager.AccountRecord r : list) {
                 cacheSizeMap.put(r.id, AuraCacheManager.getAccountCacheBytes(app, r));

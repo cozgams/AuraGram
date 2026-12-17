@@ -1428,7 +1428,7 @@ public final class AuraAiKeyRouter {
                                 JSONObject chunk = new JSONObject(jsonStr);
                                 String chunkErr = extractJsonErrorField(chunk);
                                 if (!TextUtils.isEmpty(chunkErr) && full.length() == 0) {
-                                    return new CallOutcome(false, code, "", clipShortError(chunkErr));
+                                    return new CallOutcome(false, extractJsonErrorCode(chunk, code), "", clipShortError(chunkErr));
                                 }
                                 JSONArray choices = chunk.optJSONArray("choices");
                                 if (choices != null && choices.length() > 0) {
@@ -1471,7 +1471,7 @@ public final class AuraAiKeyRouter {
                         JSONObject fbObj = new JSONObject(rawFallback.toString());
                         String fbErr = extractJsonErrorField(fbObj);
                         if (!TextUtils.isEmpty(fbErr)) {
-                            return new CallOutcome(false, code, "", clipShortError(fbErr));
+                            return new CallOutcome(false, extractJsonErrorCode(fbObj, code), "", clipShortError(fbErr));
                         }
                         String parsed = extractOpenAiText(fbObj);
                         if (!parsed.isEmpty()) {
@@ -1494,7 +1494,7 @@ public final class AuraAiKeyRouter {
                 JSONObject root = new JSONObject(raw);
                 String bodyErr = extractJsonErrorField(root);
                 if (!TextUtils.isEmpty(bodyErr)) {
-                    return new CallOutcome(false, code, "", clipShortError(bodyErr));
+                    return new CallOutcome(false, extractJsonErrorCode(root, code), "", clipShortError(bodyErr));
                 }
                 String text = extractOpenAiText(root).trim();
                 if (text.isEmpty()) {
@@ -1506,6 +1506,21 @@ public final class AuraAiKeyRouter {
             if (cancelWatch2 != null) cancelWatch2.cancel(false);
             conn.disconnect();
         }
+    }
+
+    private static int extractJsonErrorCode(JSONObject obj, int fallbackCode) {
+        if (obj == null || !obj.has("error") || obj.isNull("error")) return fallbackCode;
+        JSONObject errObj = obj.optJSONObject("error");
+        if (errObj != null && errObj.has("code") && !errObj.isNull("code")) {
+            int c = errObj.optInt("code", -1);
+            if (c >= 400 && c < 600) return c;
+            try {
+                int parsed = Integer.parseInt(String.valueOf(errObj.opt("code")).trim());
+                if (parsed >= 400 && parsed < 600) return parsed;
+            } catch (Throwable ignore) {
+            }
+        }
+        return fallbackCode;
     }
 
     private static String extractJsonErrorField(JSONObject obj) {

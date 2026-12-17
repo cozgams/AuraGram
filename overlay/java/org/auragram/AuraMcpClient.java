@@ -420,7 +420,7 @@ public final class AuraMcpClient {
             }
         }
         if (target == null) {
-            return "MCP server not found or disabled: " + serverNameOrId;
+            return "MCP_ERROR: Server not found or disabled: " + serverNameOrId;
         }
         String urlKey = target.url != null ? target.url.trim() : "";
         try {
@@ -477,9 +477,9 @@ public final class AuraMcpClient {
                 for (int i = 0; i < content.length(); i++) {
                     JSONObject item = content.optJSONObject(i);
                     if (item == null) continue;
-                    String txt = item.optString("text", "");
+                    String txt = optJsonStr(item, "text", "");
                     if (txt.isEmpty() && item.optJSONObject("resource") != null) {
-                        txt = item.optJSONObject("resource").optString("text", "");
+                        txt = optJsonStr(item.optJSONObject("resource"), "text", "");
                     }
                     if (!txt.isEmpty()) {
                         if (sb.length() > 0) sb.append("\n");

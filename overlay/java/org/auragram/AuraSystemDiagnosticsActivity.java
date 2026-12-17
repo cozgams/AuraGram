@@ -42,7 +42,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
     private static final int ID_OPEN_VAULT = 4;
     private static final int ID_CLEAR_TR_CACHE = 5;
 
-    private static final ExecutorService EXEC = Executors.newFixedThreadPool(4);
+    private static final ExecutorService EXEC = Executors.newFixedThreadPool(6);
 
     private volatile boolean trimming = false;
     private volatile boolean probing = false;
@@ -62,7 +62,6 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
 
     @Override
     public View createView(Context context) {
-        AuraVaultManager.syncActiveSlotsFromLive(context);
         View v = super.createView(context);
         refreshLocalMetricsAsync(context);
         return v;
@@ -81,6 +80,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         final Context app = ctx.getApplicationContext();
         cloudStatus = AuraFirebaseCloud.isSignedIn(app) ? "Signed in" : "Signed out";
         EXEC.execute(() -> {
+            AuraVaultManager.syncActiveSlotsFromLive(app);
             long managed = AuraCacheManager.getTotalManagedCacheBytes(app);
             long ws = AuraAiWorkspace.computeWorkspaceSize(app);
             AndroidUtilities.runOnUIThread(() -> {
@@ -247,7 +247,8 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         final Context app = ctx.getApplicationContext();
         EXEC.execute(() -> {
             try {
-                CountDownLatch latch = new CountDownLatch(3);
+                AuraVaultManager.syncActiveSlotsFromLive(app);
+                CountDownLatch latch = new CountDownLatch(2);
 
                 EXEC.execute(() -> {
                     try {
@@ -265,13 +266,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                         latch.countDown();
                     }
                 });
-                EXEC.execute(() -> {
-                    try {
-                        translateStatus = probeHttpGet("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=hi", false);
-                    } finally {
-                        latch.countDown();
-                    }
-                });
+                translateStatus = probeHttpGet("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=hi", false);
 
                 try {
                     latch.await(12, TimeUnit.SECONDS);

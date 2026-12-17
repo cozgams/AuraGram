@@ -33,6 +33,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * OpenCode / Antigravity Project File Explorer & Code Editor inside AuraGram:
@@ -50,6 +52,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     private static final int ID_NEW_FOLDER = 4;
     private static final int ID_CLEAR_FILTER = 5;
     private static final int ID_FILE_BASE = 100;
+    private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor();
 
     private String currentRelDir;
     private String searchQuery = "";
@@ -368,34 +371,55 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     }
 
     private void shareWorkspaceFile(Context ctx, String relPath, String fileName) {
-        try {
-            File src = AuraAiWorkspace.resolveSafe(ctx, relPath);
-            if (!src.exists() || !src.isFile()) {
-                Toast.makeText(ctx, "File not found", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            File dl = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-            if (dl == null) dl = new File(ctx.getFilesDir(), "cache");
-            if (!dl.exists()) dl.mkdirs();
-            File tmp = new File(dl, fileName);
-            try (FileInputStream fis = new FileInputStream(src);
-                 FileOutputStream fos = new FileOutputStream(tmp)) {
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = fis.read(buf)) > 0) {
-                    fos.write(buf, 0, n);
+        if (ctx == null) return;
+        final Context app = ctx.getApplicationContext();
+        Toast.makeText(ctx, "Preparing " + fileName + "...", Toast.LENGTH_SHORT).show();
+        IO_EXEC.execute(() -> {
+            File tmp = null;
+            String err = null;
+            try {
+                File src = AuraAiWorkspace.resolveSafe(app, relPath);
+                if (!src.exists() || !src.isFile()) {
+                    err = "File not found";
+                } else {
+                    File dl = app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                    if (dl == null) dl = new File(app.getFilesDir(), "cache");
+                    if (!dl.exists()) dl.mkdirs();
+                    tmp = new File(dl, fileName);
+                    try (FileInputStream fis = new FileInputStream(src);
+                         FileOutputStream fos = new FileOutputStream(tmp)) {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = fis.read(buf)) > 0) {
+                            fos.write(buf, 0, n);
+                        }
+                    }
                 }
+            } catch (Throwable e) {
+                err = e.getMessage() != null ? e.getMessage() : "Share failed";
             }
-            Uri uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", tmp);
-            Intent i = new Intent(Intent.ACTION_SEND);
-            i.setType(mimeTypeForFileName(fileName));
-            i.putExtra(Intent.EXTRA_STREAM, uri);
-            i.putExtra(Intent.EXTRA_SUBJECT, fileName);
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            ctx.startActivity(Intent.createChooser(i, "Share " + fileName));
-        } catch (Throwable e) {
-            Toast.makeText(ctx, "Share failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-        }
+            final File shareTarget = tmp;
+            final String finalErr = err;
+            AndroidUtilities.runOnUIThread(() -> {
+                android.app.Activity act = getParentActivity();
+                if (act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
+                if (finalErr != null || shareTarget == null) {
+                    Toast.makeText(act, "Share failed: " + (finalErr != null ? finalErr : "Unknown error"), Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                try {
+                    Uri uri = FileProvider.getUriForFile(act, ApplicationLoader.getApplicationId() + ".provider", shareTarget);
+                    Intent i = new Intent(Intent.ACTION_SEND);
+                    i.setType(mimeTypeForFileName(fileName));
+                    i.putExtra(Intent.EXTRA_STREAM, uri);
+                    i.putExtra(Intent.EXTRA_SUBJECT, fileName);
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    act.startActivity(Intent.createChooser(i, "Share " + fileName));
+                } catch (Throwable e) {
+                    Toast.makeText(act, "Share failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                }
+            });
+        });
     }
 
     private void openEditor(Context ctx, String relPath) {
@@ -406,22 +430,57 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                 return;
             }
             if (isImageExtension(f.getName())) {
-                Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
-                if (bmp == null) {
-                    Toast.makeText(ctx, "Could not decode image", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                ImageView iv = new ImageView(ctx);
-                iv.setImageBitmap(bmp);
-                iv.setAdjustViewBounds(true);
-                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                iv.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12));
-                AlertDialog.Builder ib = new AlertDialog.Builder(ctx);
-                ib.setTitle(relPath + " (" + bmp.getWidth() + "x" + bmp.getHeight() + ")");
-                ib.setView(iv);
-                ib.setPositiveButton("Share", (d, w) -> shareWorkspaceFile(ctx, relPath, f.getName()));
-                ib.setNegativeButton("Close", null);
-                showDialog(ib.create());
+                final String absPath = f.getAbsolutePath();
+                final String fName = f.getName();
+                IO_EXEC.execute(() -> {
+                    Bitmap bmp = null;
+                    int origW = 0;
+                    int origH = 0;
+                    try {
+                        BitmapFactory.Options bounds = new BitmapFactory.Options();
+                        bounds.inJustDecodeBounds = true;
+                        BitmapFactory.decodeFile(absPath, bounds);
+                        origW = bounds.outWidth;
+                        origH = bounds.outHeight;
+                        int sample = 1;
+                        int maxDim = 1024;
+                        if (origW > 0 && origH > 0) {
+                            while ((origW / sample) > maxDim || (origH / sample) > maxDim) {
+                                sample *= 2;
+                            }
+                        }
+                        BitmapFactory.Options opts = new BitmapFactory.Options();
+                        opts.inSampleSize = sample;
+                        opts.inPreferredConfig = Bitmap.Config.RGB_565;
+                        bmp = BitmapFactory.decodeFile(absPath, opts);
+                    } catch (Throwable ignore) {
+                    }
+                    final Bitmap decoded = bmp;
+                    final int wDisp = origW > 0 ? origW : (decoded != null ? decoded.getWidth() : 0);
+                    final int hDisp = origH > 0 ? origH : (decoded != null ? decoded.getHeight() : 0);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        android.app.Activity act = getParentActivity();
+                        if (act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+                            if (decoded != null) decoded.recycle();
+                            return;
+                        }
+                        if (decoded == null) {
+                            Toast.makeText(act, "Could not decode image", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        ImageView iv = new ImageView(act);
+                        iv.setImageBitmap(decoded);
+                        iv.setAdjustViewBounds(true);
+                        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                        iv.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12));
+                        AlertDialog.Builder ib = new AlertDialog.Builder(act);
+                        ib.setTitle(relPath + " (" + wDisp + "x" + hDisp + ")");
+                        ib.setView(iv);
+                        ib.setPositiveButton("Share", (d, w) -> shareWorkspaceFile(act, relPath, fName));
+                        ib.setNegativeButton("Close", null);
+                        showDialog(ib.create());
+                    });
+                });
                 return;
             }
             if (isNonTextBinary(f.getName()) || f.length() > 262_144L) {

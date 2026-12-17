@@ -195,6 +195,7 @@ public final class AuraLoginTools {
         final String[] lastRenderedLink = new String[]{""};
         final boolean[] dismissed = new boolean[]{false};
         final Runnable[] pollTask = new Runnable[1];
+        final int[] activeReqId = new int[]{0};
 
         AlertDialog.Builder b = new AlertDialog.Builder(act);
         b.setTitle("QR Code Login");
@@ -205,6 +206,13 @@ public final class AuraLoginTools {
         dlg.setOnDismissListener(d -> {
             dismissed[0] = true;
             if (pollTask[0] != null) MAIN.removeCallbacks(pollTask[0]);
+            if (activeReqId[0] != 0) {
+                try {
+                    ConnectionsManager.getInstance(currentAccount).cancelRequest(activeReqId[0], true);
+                } catch (Throwable ignore) {
+                }
+                activeReqId[0] = 0;
+            }
         });
         fragment.showDialog(dlg);
         View copyBtn = dlg.getButton(android.content.DialogInterface.BUTTON_NEUTRAL);
@@ -236,7 +244,8 @@ public final class AuraLoginTools {
                     }
                 }
 
-                ConnectionsManager.getInstance(currentAccount).sendRequest(req, (resp, err) -> AndroidUtilities.runOnUIThread(() -> {
+                activeReqId[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (resp, err) -> AndroidUtilities.runOnUIThread(() -> {
+                    activeReqId[0] = 0;
                     if (dismissed[0] || act.isFinishing()) return;
                     if (err != null) {
                         if (err.text != null && err.text.contains("SESSION_PASSWORD_NEEDED")) {
@@ -260,6 +269,8 @@ public final class AuraLoginTools {
                                 MAIN.post(() -> {
                                     if (!dismissed[0] && bmp != null) {
                                         qrIv.setImageBitmap(bmp);
+                                    } else if (bmp != null) {
+                                        bmp.recycle();
                                     }
                                 });
                             });
@@ -274,9 +285,10 @@ public final class AuraLoginTools {
                         ConnectionsManager.getInstance(currentAccount).setDefaultDatacenterId(mig.dc_id);
                         TLRPC.TL_auth_importLoginToken imp = new TLRPC.TL_auth_importLoginToken();
                         imp.token = mig.token;
-                        ConnectionsManager.getInstance(currentAccount).sendRequest(
+                        activeReqId[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(
                                 imp,
                                 (r2, e2) -> AndroidUtilities.runOnUIThread(() -> {
+                                    activeReqId[0] = 0;
                                     if (dismissed[0] || act.isFinishing()) return;
                                     if (e2 != null) {
                                         if (e2.text != null && e2.text.contains("SESSION_PASSWORD_NEEDED")) {

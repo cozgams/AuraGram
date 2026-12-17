@@ -395,35 +395,44 @@ public final class AuraChatTools {
 
         final String exportText = sb.toString();
         final String titleFinal = chatTitle;
+        final Context app = ctx.getApplicationContext();
         new Thread(() -> {
             try {
-                File cacheDir = new File(ctx.getFilesDir(), "cache");
+                File cacheDir = new File(app.getFilesDir(), "cache");
                 if (!cacheDir.exists()) cacheDir.mkdirs();
                 File outFile = new File(cacheDir, "auragram_chat_" + dialogId + "_" + System.currentTimeMillis() + ".txt");
                 try (FileOutputStream fos = new FileOutputStream(outFile)) {
                     fos.write(exportText.getBytes(StandardCharsets.UTF_8));
                 }
                 try {
-                    File kFile = new File(AuraAppKnowledge.getKnowledgeDir(ctx), "chat_" + dialogId + ".txt");
+                    File kFile = new File(AuraAppKnowledge.getKnowledgeDir(app), "chat_" + dialogId + ".txt");
                     AuraAiWorkspace.writeTextRaw(kFile, exportText);
                 } catch (Throwable ignore) {
                 }
                 AndroidUtilities.runOnUIThread(() -> {
+                    android.app.Activity act = chat.getParentActivity();
+                    if (act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+                        return;
+                    }
                     try {
-                        Uri uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", outFile);
+                        Uri uri = FileProvider.getUriForFile(act, ApplicationLoader.getApplicationId() + ".provider", outFile);
                         Intent send = new Intent(Intent.ACTION_SEND);
                         send.setType("text/plain");
                         send.putExtra(Intent.EXTRA_STREAM, uri);
                         send.putExtra(Intent.EXTRA_SUBJECT, "AuraGram Chat Export · " + titleFinal);
                         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        ctx.startActivity(Intent.createChooser(send, "Share Chat Export"));
+                        act.startActivity(Intent.createChooser(send, "Share Chat Export"));
                     } catch (Throwable e) {
-                        Toast.makeText(ctx, "Saved export: " + outFile.getAbsolutePath(), Toast.LENGTH_LONG).show();
+                        Toast.makeText(act, "Saved export: " + outFile.getAbsolutePath(), Toast.LENGTH_LONG).show();
                     }
                 });
             } catch (Throwable e) {
-                AndroidUtilities.runOnUIThread(() ->
-                        Toast.makeText(ctx, "Export failed: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+                AndroidUtilities.runOnUIThread(() -> {
+                    android.app.Activity act = chat.getParentActivity();
+                    if (act != null && !act.isFinishing()) {
+                        Toast.makeText(act, "Export failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                    }
+                });
             }
         }, "AuraChatExport").start();
     }

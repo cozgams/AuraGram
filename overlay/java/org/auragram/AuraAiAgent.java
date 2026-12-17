@@ -2958,15 +2958,15 @@ public final class AuraAiAgent {
             boolean added = AuraWebAppHelper.addRoutineBot(app, title, url);
             return added ? ("Added '" + title + "' (" + url + ") to Daily Bot Routine.") : "Invalid or empty URL.";
         } else if ("remove".equals(act) || "delete".equals(act)) {
-            if (TextUtils.isEmpty(url)) return "Provide Mini App url to remove from Daily Routine.";
+            if (TextUtils.isEmpty(url)) return "ERROR: Provide Mini App url to remove from Daily Routine.";
             boolean rm = AuraWebAppHelper.removeRoutineBot(app, url);
-            return rm ? ("Removed " + url + " from Daily Bot Routine.") : ("Routine bot not found: " + url);
+            return rm ? ("Removed " + url + " from Daily Bot Routine.") : ("ERROR: Routine bot not found: " + url);
         } else if ("reset_today".equals(act) || "reset".equals(act)) {
-            if (TextUtils.isEmpty(accId)) return "No active or matching Vault account found for reset_today.";
+            if (TextUtils.isEmpty(accId)) return "ERROR: No active or matching Vault account found for reset_today.";
             AuraWebAppHelper.resetRoutineTodayForAccount(app, accId);
             return "Reset today's Daily Routine checkmarks for account " + accId + ".";
         } else if ("mark_done".equals(act)) {
-            if (TextUtils.isEmpty(accId) || TextUtils.isEmpty(url)) return "Provide both accountId and url for mark_done.";
+            if (TextUtils.isEmpty(accId) || TextUtils.isEmpty(url)) return "ERROR: Provide both accountId and url for mark_done.";
             AuraWebAppHelper.setRoutineBotDoneToday(app, accId, url, true);
             return "Marked " + url + " done today for " + accId + ".";
         }
@@ -3186,8 +3186,13 @@ public final class AuraAiAgent {
                 + ", disableAutoContactSync=" + AuraConfig.disableAutoContactSync
                 + ", trimSleepingDb=" + AuraConfig.trimSleepingDb
                 + ", translatorProvider=" + AuraConfig.translatorProvider
+                + ", translatorType=" + AuraConfig.translatorType
+                + ", translatorWithOriginal=" + AuraConfig.translatorWithOriginal
                 + ", translatorTargetLang=" + AuraConfig.translatorTargetLang
+                + ", translatorDoNotTranslate=" + AuraConfig.translatorDoNotTranslate
                 + ", translatorAutoTranslate=" + AuraConfig.translatorAutoTranslate
+                + ", nameOrder=" + AuraConfig.nameOrder
+                + ", doubleTapAction=" + AuraConfig.doubleTapAction
                 + ", preferIpv6=" + AuraConfig.preferIpv6
                 + ", aiMode=" + MODE_NAMES[getMode(ctx)]
                 + ", aiFullAccess=" + isFullAccess(ctx)
@@ -3269,6 +3274,9 @@ public final class AuraAiAgent {
             case "translatorAutoTranslate":
                 AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_AUTO, b);
                 return "translatorAutoTranslate set to " + b;
+            case "translatorWithOriginal":
+                AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_WITH_ORIGINAL, b);
+                return "translatorWithOriginal set to " + b;
             case "preferIpv6":
                 AuraConfig.setBoolean(AuraConfig.KEY_PREFER_IPV6, b);
                 return "preferIpv6 set to " + b;
@@ -3304,6 +3312,21 @@ public final class AuraAiAgent {
                 AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_PROVIDER, v);
                 return "translatorProvider set to " + AuraConfig.translatorProvider;
             }
+            case "translatorType": {
+                int v = Math.max(0, Math.min(1, parseIntSafe(val, AuraConfig.translatorType)));
+                AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_TYPE, v);
+                return "translatorType set to " + AuraConfig.translatorType;
+            }
+            case "nameOrder": {
+                int v = Math.max(1, Math.min(2, parseIntSafe(val, AuraConfig.nameOrder)));
+                AuraConfig.setInt(AuraConfig.KEY_NAME_ORDER, v);
+                return "nameOrder set to " + AuraConfig.nameOrder;
+            }
+            case "doubleTapAction": {
+                int v = Math.max(0, Math.min(6, parseIntSafe(val, AuraConfig.doubleTapAction)));
+                AuraConfig.setInt(AuraConfig.KEY_DOUBLE_TAP_ACTION, v);
+                return "doubleTapAction set to " + AuraConfig.doubleTapAction;
+            }
             case "chatIdDisplayMode": {
                 int v = parseIntSafe(val, AuraConfig.chatIdDisplayMode);
                 AuraConfig.setInt(AuraConfig.KEY_CHAT_ID_MODE, v);
@@ -3312,6 +3335,9 @@ public final class AuraAiAgent {
             case "translatorTargetLang":
                 AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_TARGET_LANG, s);
                 return "translatorTargetLang set to " + s;
+            case "translatorDoNotTranslate":
+                AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_DO_NOT_TRANSLATE, s);
+                return "translatorDoNotTranslate set to " + s;
             case "chatSpamKeywords":
                 AuraConfig.setString(AuraConfig.KEY_CHAT_SPAM_KEYWORDS, s);
                 return "chatSpamKeywords updated.";

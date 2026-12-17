@@ -1122,6 +1122,7 @@ public final class AuraFirebaseCloud {
         payload.put("translatorTargetLang", AuraConfig.translatorTargetLang);
         payload.put("translatorAutoTranslate", AuraConfig.translatorAutoTranslate);
         payload.put("chatIdDisplayMode", AuraConfig.chatIdDisplayMode);
+        payload.put("showIdAndDc", AuraConfig.showIdAndDc);
         payload.put("hideStoriesBar", AuraConfig.hideStoriesBar);
         payload.put("disableAttachCamera", AuraConfig.disableAttachCamera);
         payload.put("keepDeletedMessages", AuraConfig.keepDeletedMessages);
@@ -1228,6 +1229,7 @@ public final class AuraFirebaseCloud {
                             if (p.has("anonymousStories")) AuraConfig.setBoolean(AuraConfig.KEY_ANONYMOUS_STORIES, p.optBoolean("anonymousStories", false));
                             if (p.has("downloadSpeedBoost")) AuraConfig.setBoolean(AuraConfig.KEY_DOWNLOAD_SPEED_BOOST, p.optBoolean("downloadSpeedBoost", true));
                             if (p.has("confirmBeforeCalls")) AuraConfig.setBoolean(AuraConfig.KEY_CONFIRM_BEFORE_CALLS, p.optBoolean("confirmBeforeCalls", true));
+                            if (p.has("showIdAndDc")) AuraConfig.setBoolean(AuraConfig.KEY_SHOW_ID_AND_DC, p.optBoolean("showIdAndDc", true));
                             if (p.has("hidePhoneNumber")) AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PHONE_NUMBER, p.optBoolean("hidePhoneNumber", false));
                             if (p.has("disableNextChannelSwipe")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_NEXT_CHANNEL, p.optBoolean("disableNextChannelSwipe", true));
                             if (p.has("exactTimestampsSeconds")) AuraConfig.setBoolean(AuraConfig.KEY_EXACT_TIMESTAMPS, p.optBoolean("exactTimestampsSeconds", false));

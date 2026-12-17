@@ -22,6 +22,7 @@ import org.telegram.ui.Components.UniversalFragment;
 public abstract class AuraBaseFragment extends UniversalFragment {
 
     private View topHeaderScrim;
+    private View.OnLayoutChangeListener headerScrimLayoutListener;
 
     @Override
     protected boolean useSimpleActionBar() {
@@ -76,7 +77,10 @@ public abstract class AuraBaseFragment extends UniversalFragment {
             } else {
                 root.addView(topHeaderScrim, lp);
             }
-            simpleActionBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (headerScrimLayoutListener != null) {
+                simpleActionBar.removeOnLayoutChangeListener(headerScrimLayoutListener);
+            }
+            headerScrimLayoutListener = (v, l, t, r, b, ol, ot, or, ob) -> {
                 if (topHeaderScrim == null) return;
                 int want = b + AndroidUtilities.dp(18);
                 if (want > AndroidUtilities.dp(40)) {
@@ -86,7 +90,8 @@ public abstract class AuraBaseFragment extends UniversalFragment {
                         topHeaderScrim.setLayoutParams(p);
                     }
                 }
-            });
+            };
+            simpleActionBar.addOnLayoutChangeListener(headerScrimLayoutListener);
         }
     }
 
@@ -115,5 +120,15 @@ public abstract class AuraBaseFragment extends UniversalFragment {
         list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
                 this::updateHeaderScrimAppearance, Theme.key_windowBackgroundGray));
         return list;
+    }
+
+    @Override
+    public void onFragmentDestroy() {
+        if (simpleActionBar != null && headerScrimLayoutListener != null) {
+            simpleActionBar.removeOnLayoutChangeListener(headerScrimLayoutListener);
+        }
+        headerScrimLayoutListener = null;
+        topHeaderScrim = null;
+        super.onFragmentDestroy();
     }
 }

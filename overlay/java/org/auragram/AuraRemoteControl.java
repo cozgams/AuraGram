@@ -42,7 +42,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * AuraGram Remote AI Control Engine (v30.0.0):
+ * AuraGram Remote AI Control Engine (v32.0.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -61,7 +61,7 @@ public final class AuraRemoteControl {
     private static final String KEY_RESUME_AFTER_SWAP = "resume_after_swap";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "31.0.0";
+    public static final String SERVER_VERSION = "32.0.0";
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
 
     private static volatile boolean running = false;
@@ -338,7 +338,7 @@ public final class AuraRemoteControl {
         if (!running) return;
         running = false;
         LOCAL_GEN.incrementAndGet();
-        POLLER_GEN.incrementAndGet();
+        final long stopPollGen = POLLER_GEN.incrementAndGet();
         lastRelayStatus = "Stopped";
         final Context app = ApplicationLoader.applicationContext;
         AuraBackgroundService.setRemoteControlActive(app, false);
@@ -358,7 +358,11 @@ public final class AuraRemoteControl {
                     try { ss.close(); } catch (Throwable ignore) {}
                 }
                 if (sendCfOffline && !TextUtils.isEmpty(offlineBase) && !TextUtils.isEmpty(offlineTok)) {
-                    postCloudflareOffline(offlineBase, offlineTok);
+                    // Only mark offline if we are still stopped (or token rotated), so restartIfRunning() never deletes the new heartbeat.
+                    boolean tokenChanged = app != null && !offlineTok.equals(getOrCreateToken(app));
+                    if (!running && (POLLER_GEN.get() == stopPollGen || tokenChanged) || tokenChanged) {
+                        postCloudflareOffline(offlineBase, offlineTok);
+                    }
                 }
             }, "AuraRemoteStop").start();
         }
@@ -506,7 +510,12 @@ public final class AuraRemoteControl {
                 || out.startsWith("NOT_FOUND:")
                 || out.startsWith("Unsupported ")
                 || out.startsWith("Failed to ")
-                || out.startsWith("Workspace backup failed:");
+                || out.startsWith("Workspace backup failed:")
+                || out.startsWith("INVALID_SELECTOR:")
+                || out.startsWith("Plugin error:")
+                || out.startsWith("Custom plugin not found:")
+                || out.startsWith("Shell error:")
+                || out.startsWith("Fetch failed:");
     }
 
     private static void handleLocalHttp(Context ctx, Socket sock) {

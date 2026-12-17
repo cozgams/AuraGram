@@ -33,6 +33,8 @@ import org.telegram.ui.LaunchActivity;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.Locale;
 
 /**
@@ -260,14 +262,8 @@ public final class AuraUiHelper {
         card.setBackground(makeRoundedDrawable(cardBg(), cardBorder(), 16));
         card.setClipToOutline(true);
 
-        // v31: never block SettingsActivity.fillItems with the live-slot sync; refresh it in the background.
-        final Context syncCtx = act.getApplicationContext();
-        new Thread(() -> {
-            try {
-                AuraVaultManager.syncActiveSlotsFromLive(syncCtx);
-            } catch (Throwable ignore) {
-            }
-        }, "aura-acct-sync").start();
+        // v32: throttled background sync so Settings / Quick Switcher never spawn unbounded threads or stall UI.
+        scheduleThrottledVaultSync(act);
         List<AuraVaultManager.AccountRecord> all = AuraVaultManager.loadAccounts(act);
         AuraVaultMonitor.VaultSummary mon = AuraVaultMonitor.scanLightSync(act);
         int warnDays = AuraVaultMonitor.getIdleWarnDays(act);
@@ -547,12 +543,30 @@ public final class AuraUiHelper {
         return outer;
     }
 
+    private static final ExecutorService VAULT_SYNC_EXEC = Executors.newSingleThreadExecutor();
+    private static volatile long lastVaultSyncMs = 0L;
+
+    private static void scheduleThrottledVaultSync(Context ctx) {
+        if (ctx == null) return;
+        long now = System.currentTimeMillis();
+        if (now - lastVaultSyncMs < 5000L) return;
+        lastVaultSyncMs = now;
+        final Context app = ctx.getApplicationContext();
+        VAULT_SYNC_EXEC.execute(() -> {
+            try {
+                AuraVaultManager.syncActiveSlotsFromLive(app);
+            } catch (Throwable ignore) {
+            }
+        });
+    }
+
     // ---- Floating Telegraph Quick Account Switcher Sheet ----
     public static void showQuickAccountSwitcherSheet(Activity act, Runnable onOpenVault) {
         if (act == null || act.isFinishing()) return;
-        AuraVaultManager.syncActiveSlotsFromLive(act);
+        scheduleThrottledVaultSync(act);
         final List<AuraVaultManager.AccountRecord> all = AuraVaultManager.loadAccounts(act);
         final int curSlot = UserConfig.selectedAccount;
+        final String dayKey = AuraVaultManager.getCurrentDayKey(act);
         Collections.sort(all, (a, b) -> {
             boolean aAct = a.activeSlot >= 0;
             boolean bAct = b.activeSlot >= 0;
@@ -637,11 +651,12 @@ public final class AuraUiHelper {
 
                 TextView t2 = new TextView(act);
                 String meta = (rec.activeSlot >= 0 ? ("Slot " + (rec.activeSlot + 1)) : rec.group)
-                        + (AuraVaultManager.isDoneToday(act, rec) ? " · Done" : "");
+                        + (dayKey.equals(rec.dailyDoneKey) ? " · Done" : "");
                 t2.setText(meta);
                 t2.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
                 t2.setTextColor(textSecondary());
                 t2.setSingleLine(true);
+                t2.setEllipsize(TextUtils.TruncateAt.END);
                 txt.addView(t2);
 
                 LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -697,6 +712,7 @@ public final class AuraUiHelper {
                 search.postDelayed(renderRows[0], 120);
             }
         });
+        dialog.setOnDismissListener(d -> search.removeCallbacks(renderRows[0]));
         dialog.show();
     }
 

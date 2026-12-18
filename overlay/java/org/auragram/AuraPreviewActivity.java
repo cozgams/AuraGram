@@ -65,6 +65,7 @@ import java.util.Locale;
  */
 public class AuraPreviewActivity extends BaseFragment {
 
+    private static final int MENU_CONSOLE = 2;
     private static final int MENU_EXPORT = 5;
     private static final int MENU_SHARE = 6;
     private static final int MENU_PUBLISH = 7;

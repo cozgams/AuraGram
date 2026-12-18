@@ -10,6 +10,7 @@ import android.widget.FrameLayout;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UniversalFragment;
@@ -30,6 +31,11 @@ public abstract class AuraBaseFragment extends UniversalFragment {
     }
 
     @Override
+    protected boolean useFadeDrawableForActionBar() {
+        return false;
+    }
+
+    @Override
     protected RecyclerListView getListViewForSimpleGlass() {
         return listView;
     }
@@ -39,9 +45,16 @@ public abstract class AuraBaseFragment extends UniversalFragment {
         AuraConfig.load(context);
         setHasOwnBackground(true);
         View v = super.createView(context);
+        if (v != null) {
+            ThemeBind.backgroundColor(v, Theme.key_windowBackgroundGray);
+        }
         if (listView != null) {
+            if (listView.adapter != null) {
+                listView.adapter.setApplyBackground(false);
+            }
             listView.setSections();
             listView.setSectionsDrawBackground(true);
+            listView.setSectionsDrawingMode(RecyclerListView.SectionsDrawingMode.FULL_BACKGROUND);
         }
         return v;
     }

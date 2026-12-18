@@ -2,6 +2,7 @@ package org.auragram;
 
 import android.app.Activity;
 import android.content.Context;
+import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -26,6 +27,9 @@ import android.widget.Toast;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.BottomSheet;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
@@ -48,7 +52,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
 
     private List<AuraAiKeyRouter.KeyEntry> cachedKeys = new ArrayList<>();
     private boolean testingAll = false;
-    private AlertDialog modelPickerDlg = null;
+    private android.app.Dialog modelPickerDlg = null;
 
     @Override
     public void onFragmentDestroy() {
@@ -88,21 +92,20 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         )));
 
         items.add(UItem.asHeader("Router Strategy"));
-        items.add(UItem.asButton(ID_ROUTING_MODE, R.drawable.aura_ic_sync, "Routing mode", AuraAiKeyRouter.ROUTING_LABELS[mode]));
-        items.add(UItem.asButton(ID_ADD_KEY, R.drawable.msg_add, "Add API Key", AuraAiKeyRouter.PRESETS.length + " providers").accent());
-        items.add(UItem.asButton(ID_TEST_ALL, R.drawable.aura_ic_sparkle, "Test All Keys", cachedKeys.size() + " total"));
-        items.add(UItem.asButton(ID_AI_GATEWAY, R.drawable.aura_ic_globe, "AI Gateway", shortHost(AuraAiKeyRouter.getAiGatewayUrl(ctx))));
+        items.add(AuraUiHelper.colorRow(ID_ROUTING_MODE, IconBackgroundColors.BLUE, R.drawable.aura_ic_sync, "Routing mode", AuraAiKeyRouter.ROUTING_LABELS[mode]));
+        items.add(AuraUiHelper.colorRow(ID_ADD_KEY, IconBackgroundColors.GREEN, R.drawable.msg_add, "Add API Key", AuraAiKeyRouter.PRESETS.length + " providers").accent());
+        items.add(AuraUiHelper.colorRow(ID_TEST_ALL, IconBackgroundColors.PURPLE, R.drawable.aura_ic_sparkle, "Test All Keys", cachedKeys.size() + " total"));
+        items.add(AuraUiHelper.colorRow(ID_AI_GATEWAY, IconBackgroundColors.CYAN, R.drawable.aura_ic_globe, "AI Gateway", shortHost(AuraAiKeyRouter.getAiGatewayUrl(ctx))));
         items.add(UItem.asShadow("Add API keys from " + AuraAiKeyRouter.PRESETS.length + " providers or any custom Base URL (OpenAI proxy, Ollama, vLLM). Live models auto-fetch when you paste a key or URL."));
 
-        items.add(UItem.asHeader("Configured Keys (" + cachedKeys.size() + ")"));
         if (cachedKeys.isEmpty()) {
             items.add(UItem.asShadow("Built-in 3-model Cloudflare Free AI Team is active by default. Tap 'Add API Key' above to add OpenCode Free, Pollinations Free, Gemini, Groq, Chutes, Z.AI, OpenRouter, or a Custom Base URL."));
         } else {
+            items.add(UItem.asHeader("Configured Keys (" + cachedKeys.size() + ")"));
             for (int i = 0; i < cachedKeys.size(); i++) {
                 AuraAiKeyRouter.KeyEntry k = cachedKeys.get(i);
-                int icon = ("opencode".equals(k.providerId) || "cloudflare".equals(k.providerId) || "pollinations".equals(k.providerId))
-                        ? R.drawable.aura_ic_sparkle
-                        : R.drawable.aura_ic_key;
+                boolean free = "opencode".equals(k.providerId) || "cloudflare".equals(k.providerId) || "pollinations".equals(k.providerId);
+                int icon = free ? R.drawable.aura_ic_sparkle : R.drawable.aura_ic_key;
                 String title;
                 if ("opencode".equals(k.providerId)) {
                     title = k.displayName();
@@ -114,7 +117,9 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 String rawStat = k.lastStatus != null ? k.lastStatus : "";
                 String status = (k.enabled ? "" : "[OFF] ") + rawStat;
                 if (status.length() > 20) status = status.substring(0, 19) + "\u2026";
-                items.add(UItem.asButton(ID_KEY_BASE + i, icon, title, status));
+                items.add(AuraUiHelper.colorRow(ID_KEY_BASE + i,
+                        !k.enabled ? IconBackgroundColors.GRAY : (free ? IconBackgroundColors.BLUE_LIGHT : IconBackgroundColors.ORANGE),
+                        icon, title, status));
             }
             items.add(UItem.asShadow("Tap any key to test live latency, switch model, edit Base URL / tier, toggle ON/OFF, or remove."));
         }
@@ -140,11 +145,11 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         } else if (item.id == ID_TEST_ALL) {
             if (testingAll) return;
             if (cachedKeys.isEmpty()) {
-                Toast.makeText(ctx, "Add at least one API key first", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(this, "Add at least one API key first");
                 return;
             }
             testingAll = true;
-            Toast.makeText(ctx, "Testing " + cachedKeys.size() + " key(s)...", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(this, "Testing " + cachedKeys.size() + " key(s)...");
             AuraAiKeyRouter.testAllKeysAsync(ctx,
                     () -> {
                         Activity act = getParentActivity();
@@ -157,7 +162,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                         testingAll = false;
                         Activity act = getParentActivity();
                         if (act != null && !act.isFinishing() && (Build.VERSION.SDK_INT < 17 || !act.isDestroyed())) {
-                            Toast.makeText(act, "All key tests completed", Toast.LENGTH_SHORT).show();
+                            AuraUiHelper.showSuccessBulletin(this, "All key tests completed");
                         }
                     });
         } else if (item.id == ID_AI_GATEWAY) {
@@ -183,13 +188,14 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             ordered.add(0, customPreset);
         }
 
-        LinearLayout wrap = new LinearLayout(ctx);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(8), AndroidUtilities.dp(18), AndroidUtilities.dp(8));
+        LinearLayout wrap = AuraUiHelper.createBottomSheetRoot(
+                ctx, "Choose AI Provider", ordered.size() + " live & free providers");
 
         EditText searchEt = AuraUiHelper.createStyledInput(ctx, "Search " + ordered.size() + " providers (Groq, Gemini, Custom...)...", "", false);
-        wrap.addView(searchEt, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        sLp.topMargin = AndroidUtilities.dp(4);
+        wrap.addView(searchEt, sLp);
 
         final List<AuraAiKeyRouter.ProviderPreset> filtered = new ArrayList<>(ordered);
         ArrayAdapter<AuraAiKeyRouter.ProviderPreset> listAdapter = new ArrayAdapter<AuraAiKeyRouter.ProviderPreset>(ctx, 0, filtered) {
@@ -206,7 +212,8 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 } else {
                     row = new LinearLayout(ctx);
                     row.setOrientation(LinearLayout.VERTICAL);
-                    row.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(4), AndroidUtilities.dp(10));
+                    row.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(10));
+                    row.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 2));
                     nameTv = new TextView(ctx);
                     nameTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
                     nameTv.setTypeface(AndroidUtilities.bold());
@@ -236,8 +243,8 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         ListView lv = new ListView(ctx);
         lv.setAdapter(listAdapter);
         lv.setDividerHeight(1);
-        LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(340));
+        int maxH = Math.min(AndroidUtilities.dp(340), (int) (ctx.getResources().getDisplayMetrics().heightPixels * 0.48f));
+        LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxH);
         lvLp.topMargin = AndroidUtilities.dp(8);
         wrap.addView(lv, lvLp);
 
@@ -259,11 +266,11 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             }
         });
 
-        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-        b.setTitle("Choose AI Provider (" + ordered.size() + ")");
-        b.setView(wrap);
-        b.setNegativeButton("Cancel", null);
-        AlertDialog dlg = b.create();
+        BottomSheet dlg = new BottomSheet.Builder(ctx, true)
+                .setApplyTopPadding(false)
+                .setApplyBottomPadding(false)
+                .setCustomView(wrap)
+                .create();
         lv.setOnItemClickListener((parent, view, pos, id) -> {
             if (pos < 0 || pos >= filtered.size()) return;
             AuraAiKeyRouter.ProviderPreset p = filtered.get(pos);
@@ -286,7 +293,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             fresh.label = p.name + " #" + (countProviderKeys(p.id) + 1);
             showEditKeyDialog(ctx, fresh, true);
         });
-        showDialog(dlg);
+        dlg.show();
     }
 
     private static String shortHost(String url) {
@@ -294,10 +301,11 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         String clean = url.trim().replaceFirst("^https?://", "");
         int slash = clean.indexOf('/');
         if (slash > 0) clean = clean.substring(0, slash);
-        if (clean.endsWith(".workers.dev")) {
-            clean = clean.substring(0, clean.length() - ".workers.dev".length());
+        int dot = clean.indexOf('.');
+        if (clean.endsWith(".workers.dev") && dot > 0) {
+            clean = clean.substring(0, dot);
         }
-        return clean.length() > 18 ? clean.substring(0, 17) + "\u2026" : clean;
+        return clean.length() > 16 ? clean.substring(0, 15) + "\u2026" : clean;
     }
 
     private void showAiGatewayDialog(Context ctx) {
@@ -685,13 +693,13 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
     private void showSearchableModelPicker(Context ctx, String title, List<String> allModels, java.util.function.Consumer<String> onPick) {
         Activity act = getParentActivity();
         if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
-        LinearLayout wrap = new LinearLayout(ctx);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(8), AndroidUtilities.dp(18), AndroidUtilities.dp(8));
+        LinearLayout wrap = AuraUiHelper.createBottomSheetRoot(ctx, title, null);
 
         EditText searchEt = AuraUiHelper.createStyledInput(ctx, "Filter models (e.g. free, flash, r1, coder, gpt)...", "", false);
-        wrap.addView(searchEt, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        sLp.topMargin = AndroidUtilities.dp(6);
+        wrap.addView(searchEt, sLp);
 
         List<String> filtered = new ArrayList<>(allModels);
         ArrayAdapter<String> listAdapter = new ArrayAdapter<String>(ctx, 0, filtered) {
@@ -709,7 +717,8 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                     row = new LinearLayout(ctx);
                     row.setOrientation(LinearLayout.HORIZONTAL);
                     row.setGravity(Gravity.CENTER_VERTICAL);
-                    row.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(11), AndroidUtilities.dp(6), AndroidUtilities.dp(11));
+                    row.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(11), AndroidUtilities.dp(8), AndroidUtilities.dp(11));
+                    row.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 2));
 
                     idTv = new TextView(ctx);
                     idTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
@@ -760,8 +769,8 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         ListView lv = new ListView(ctx);
         lv.setAdapter(listAdapter);
         lv.setDividerHeight(1);
-        LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(320));
+        int maxH = Math.min(AndroidUtilities.dp(320), (int) (ctx.getResources().getDisplayMetrics().heightPixels * 0.46f));
+        LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxH);
         lvLp.topMargin = AndroidUtilities.dp(8);
         wrap.addView(lv, lvLp);
 
@@ -780,11 +789,11 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             }
         });
 
-        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-        b.setTitle(title);
-        b.setView(wrap);
-        b.setNegativeButton("Close", null);
-        AlertDialog dlg = b.create();
+        BottomSheet dlg = new BottomSheet.Builder(ctx, true)
+                .setApplyTopPadding(false)
+                .setApplyBottomPadding(false)
+                .setCustomView(wrap)
+                .create();
         if (modelPickerDlg != null) {
             try {
                 if (modelPickerDlg.isShowing()) modelPickerDlg.dismiss();
@@ -801,7 +810,6 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 dlg.dismiss();
             }
         });
-        // Call dlg.show() directly so the underlying Add / Edit API Key dialog stays open!
         dlg.show();
     }
 

@@ -8,11 +8,10 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.ItemOptions;
-import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
-import org.telegram.ui.Components.UniversalFragment;
 
 import java.util.ArrayList;
 
@@ -95,7 +94,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
         // 5. General & Chat
         items.add(UItem.asHeader("General & Mini Apps"));
         int bmCount = getParentActivity() != null ? AuraWebAppHelper.loadBookmarks(getParentActivity()).size() : 0;
-        items.add(UItem.asButton(ID_MINIAPP_HUB, R.drawable.aura_ic_preview, "Mini App Hub & Bookmarks", bmCount + " pinned").accent());
+        items.add(AuraUiHelper.colorRow(ID_MINIAPP_HUB, IconBackgroundColors.CYAN, R.drawable.aura_ic_preview, "Mini App Hub & Bookmarks", bmCount + " pinned").accent());
         items.add(UItem.asButtonCheck(ID_SHOW_AI_TAB, "Aura AI tab in bottom bar", "Replaces Contacts tab.").setChecked(AuraConfig.showAiBottomTab));
         items.add(UItem.asButtonCheck(ID_MINIAPP_KEEP_ALIVE, "Mini App keep-alive", "Ads keep running in other apps.").setChecked(AuraConfig.miniAppBackgroundKeepAlive));
         items.add(UItem.asButtonCheck(ID_MINIAPP_MUTE_AUDIO, "Mute Mini App audio", "Silent ads while keep-alive runs.").setChecked(AuraConfig.miniAppMuteAudio));
@@ -167,39 +166,17 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 break;
             }
             case ID_TR_TARGET: {
-                Context ctx = getParentActivity();
-                if (ctx == null) break;
-                String[] names = new String[AuraTranslator.LANG_NAMES.length];
-                for (int i = 0; i < names.length; i++) {
-                    names[i] = (AuraTranslator.LANG_CODES[i].equalsIgnoreCase(AuraConfig.translatorTargetLang) ? "\u25CF " : "   ") + AuraTranslator.LANG_NAMES[i];
-                }
-                AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-                b.setTitle("Target language");
-                b.setItems(names, (d, idx) -> {
-                    AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_TARGET_LANG, AuraTranslator.LANG_CODES[idx]);
+                showLanguageSheet("Target language", 0, AuraConfig.translatorTargetLang, code -> {
+                    AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_TARGET_LANG, code);
                     listView.adapter.update(true);
                 });
-                b.setNegativeButton("Cancel", null);
-                showDialog(b.create());
                 break;
             }
             case ID_TR_DNT: {
-                Context ctx = getParentActivity();
-                if (ctx == null) break;
-                int count = AuraTranslator.LANG_NAMES.length - 1;
-                String[] names = new String[count];
-                for (int i = 0; i < count; i++) {
-                    int codeIdx = i + 1;
-                    names[i] = (AuraTranslator.LANG_CODES[codeIdx].equalsIgnoreCase(AuraConfig.translatorDoNotTranslate) ? "\u25CF " : "   ") + AuraTranslator.LANG_NAMES[codeIdx];
-                }
-                AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-                b.setTitle("Do Not Translate");
-                b.setItems(names, (d, which) -> {
-                    AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_DO_NOT_TRANSLATE, AuraTranslator.LANG_CODES[which + 1]);
+                showLanguageSheet("Do Not Translate", 1, AuraConfig.translatorDoNotTranslate, code -> {
+                    AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_DO_NOT_TRANSLATE, code);
                     listView.adapter.update(true);
                 });
-                b.setNegativeButton("Cancel", null);
-                showDialog(b.create());
                 break;
             }
             case ID_TR_AUTO:
@@ -322,9 +299,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
             case ID_SHOW_AI_TAB:
                 AuraConfig.setBoolean(AuraConfig.KEY_SHOW_AI_BOTTOM_TAB, !AuraConfig.showAiBottomTab);
                 listView.adapter.update(true);
-                if (getParentActivity() != null) {
-                    android.widget.Toast.makeText(getParentActivity(), "Restart AuraGram to update bottom bar tab", android.widget.Toast.LENGTH_SHORT).show();
-                }
+                AuraUiHelper.showInfoBulletin(this, "Restart AuraGram to update bottom bar tab");
                 break;
             case ID_SKIP_MINIAPP_CLOSE:
                 AuraConfig.setBoolean(AuraConfig.KEY_SKIP_MINIAPP_CLOSE_CONFIRM, !AuraConfig.skipMiniAppCloseConfirm);
@@ -362,12 +337,67 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 break;
             case ID_MARK_ALL_READ: {
                 String res = AuraAiAgent.markAllDialogsRead(org.telegram.messenger.UserConfig.selectedAccount);
-                if (getParentActivity() != null) {
-                    android.widget.Toast.makeText(getParentActivity(), res, android.widget.Toast.LENGTH_SHORT).show();
-                }
+                AuraUiHelper.showSuccessBulletin(this, res);
                 break;
             }
         }
+    }
+
+    private void showLanguageSheet(String title, int startIndex, String selectedCode, java.util.function.Consumer<String> onPick) {
+        Context ctx = getParentActivity();
+        if (ctx == null) return;
+        android.widget.LinearLayout root = AuraUiHelper.createBottomSheetRoot(ctx, title, null);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(ctx);
+        android.widget.LinearLayout col = new android.widget.LinearLayout(ctx);
+        col.setOrientation(android.widget.LinearLayout.VERTICAL);
+        scroll.addView(col);
+        int maxH = Math.min(org.telegram.messenger.AndroidUtilities.dp(360),
+                (int) (ctx.getResources().getDisplayMetrics().heightPixels * 0.52f));
+        root.addView(scroll, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, maxH));
+
+        org.telegram.ui.ActionBar.BottomSheet sheet = new org.telegram.ui.ActionBar.BottomSheet.Builder(ctx, false)
+                .setApplyTopPadding(false)
+                .setApplyBottomPadding(false)
+                .setCustomView(root)
+                .create();
+
+        for (int i = startIndex; i < AuraTranslator.LANG_NAMES.length; i++) {
+            final String code = AuraTranslator.LANG_CODES[i];
+            boolean sel = code.equalsIgnoreCase(selectedCode);
+            android.widget.LinearLayout row = new android.widget.LinearLayout(ctx);
+            row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(org.telegram.messenger.AndroidUtilities.dp(8), org.telegram.messenger.AndroidUtilities.dp(11),
+                    org.telegram.messenger.AndroidUtilities.dp(8), org.telegram.messenger.AndroidUtilities.dp(11));
+            row.setBackground(org.telegram.ui.ActionBar.Theme.createSelectorDrawable(
+                    org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_listSelector), 2));
+
+            android.widget.TextView nameTv = new android.widget.TextView(ctx);
+            nameTv.setText(AuraTranslator.LANG_NAMES[i]);
+            nameTv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 15);
+            nameTv.setTypeface(sel ? org.telegram.messenger.AndroidUtilities.bold() : android.graphics.Typeface.DEFAULT);
+            nameTv.setTextColor(sel ? AuraUiHelper.accentBlue() : AuraUiHelper.textPrimary());
+            row.addView(nameTv, new android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            android.widget.TextView badge = new android.widget.TextView(ctx);
+            badge.setText(sel ? (code.toUpperCase(java.util.Locale.US) + " \u2713") : code.toUpperCase(java.util.Locale.US));
+            badge.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+            badge.setTypeface(org.telegram.messenger.AndroidUtilities.bold());
+            badge.setTextColor(sel ? AuraUiHelper.softBlueText() : AuraUiHelper.textSecondary());
+            if (sel) {
+                badge.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 8));
+                badge.setPadding(org.telegram.messenger.AndroidUtilities.dp(8), org.telegram.messenger.AndroidUtilities.dp(3),
+                        org.telegram.messenger.AndroidUtilities.dp(8), org.telegram.messenger.AndroidUtilities.dp(3));
+            }
+            row.addView(badge);
+            row.setOnClickListener(v -> {
+                sheet.dismiss();
+                onPick.accept(code);
+            });
+            col.addView(row);
+        }
+        sheet.show();
     }
 
     @Override

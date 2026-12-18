@@ -2,17 +2,26 @@ package org.auragram;
 
 import android.app.Activity;
 import android.content.Context;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.os.Build;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.BottomSheet;
+import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.ItemOptions;
+import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 
@@ -106,26 +115,26 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
         items.add(UItem.asButtonCheck(ID_ENABLE_LOCAL, "Local Wi-Fi / ADB Server", "Port " + AuraRemoteControl.LOCAL_PORT + " (<10 ms).").setChecked(AuraRemoteControl.isLocalEnabled(ctx)));
         items.add(UItem.asShadow("Turn ON whenever you want external AI clients to connect. Turn OFF for 0 MB RAM and 0% battery."));
 
-        // 2. MCP Setup & Testing (uniform monochrome icons on all rows)
+        // 2. MCP Setup & Testing (native Telegram gradient squircles)
         items.add(UItem.asHeader("MCP Setup & Testing"));
-        items.add(UItem.asButton(ID_PERMISSION, R.drawable.aura_ic_shield, "Access Level", AuraRemoteControl.isFullControl(ctx) ? "Full Control" : "Read-Only"));
+        items.add(AuraUiHelper.colorRow(ID_PERMISSION, IconBackgroundColors.GREEN, R.drawable.aura_ic_shield, "Access Level", AuraRemoteControl.isFullControl(ctx) ? "Full Control" : "Read-Only"));
         String devName = AuraRemoteControl.getDeviceName(ctx);
         String devLabel = devName.length() > 16 ? (devName.substring(0, 15) + "\u2026") : devName;
-        items.add(UItem.asButton(ID_DEVICE_NAME, R.drawable.aura_ic_general, "Device Name", devLabel));
+        items.add(AuraUiHelper.colorRow(ID_DEVICE_NAME, IconBackgroundColors.BLUE, R.drawable.aura_ic_general, "Device Name", devLabel));
         int mins = AuraRemoteControl.getAutoOffMinutes(ctx);
-        items.add(UItem.asButton(ID_AUTO_OFF, R.drawable.aura_ic_timer, "Auto-Off Timer", mins == 0 ? "Never" : (mins + " min")));
-        items.add(UItem.asButton(ID_COPY_CF_CONFIG, R.drawable.msg_copy, "Copy Cloudflare MCP", "JSON").accent());
-        items.add(UItem.asButton(ID_TEST_CF, R.drawable.aura_ic_remote, "Test Connection", "Ping"));
-        items.add(UItem.asButton(ID_CF_URL, R.drawable.aura_ic_globe, "Worker URL", "Edit"));
-        items.add(UItem.asButton(ID_COPY_LOCAL_CONFIG, R.drawable.msg_link2, "Copy Local MCP", AuraRemoteControl.getLocalIpAddress()));
+        items.add(AuraUiHelper.colorRow(ID_AUTO_OFF, IconBackgroundColors.ORANGE, R.drawable.aura_ic_timer, "Auto-Off Timer", mins == 0 ? "Never" : (mins + " min")));
+        items.add(AuraUiHelper.colorRow(ID_COPY_CF_CONFIG, IconBackgroundColors.BLUE_ALT, R.drawable.msg_copy, "Copy Cloudflare MCP", "JSON").accent());
+        items.add(AuraUiHelper.colorRow(ID_TEST_CF, IconBackgroundColors.CYAN, R.drawable.aura_ic_remote, "Test Connection", "Ping"));
+        items.add(AuraUiHelper.colorRow(ID_CF_URL, IconBackgroundColors.PURPLE, R.drawable.aura_ic_globe, "Worker URL", "Edit"));
+        items.add(AuraUiHelper.colorRow(ID_COPY_LOCAL_CONFIG, IconBackgroundColors.BLUE_DEEP, R.drawable.msg_link2, "Copy Local MCP", AuraRemoteControl.getLocalIpAddress()));
         items.add(UItem.asShadow("Global Endpoint: " + AuraRemoteControl.getCloudflareUrl(ctx) + "/mcp"));
 
-        // 3. Security & Activity (uniform monochrome icons on all rows)
+        // 3. Security & Activity (native Telegram gradient squircles)
         items.add(UItem.asHeader("Security & Activity"));
-        items.add(UItem.asButton(ID_TOKEN, R.drawable.aura_ic_key, "Copy Bearer Token", masked));
-        items.add(UItem.asButton(ID_REGEN_TOKEN, R.drawable.msg_retry, "Regenerate Secret Token"));
+        items.add(AuraUiHelper.colorRow(ID_TOKEN, IconBackgroundColors.ORANGE_DEEP, R.drawable.aura_ic_key, "Copy Bearer Token", masked));
+        items.add(AuraUiHelper.colorRow(ID_REGEN_TOKEN, IconBackgroundColors.RED, R.drawable.msg_retry, "Regenerate Secret Token", null));
         List<String> logs = AuraRemoteControl.getActivityLog();
-        items.add(UItem.asButton(ID_VIEW_LOG, R.drawable.aura_ic_terminal, "Remote Activity Log", logs.size() + " event(s)"));
+        items.add(AuraUiHelper.colorRow(ID_VIEW_LOG, IconBackgroundColors.GRAY, R.drawable.aura_ic_terminal, "Remote Activity Log", logs.size() + " event(s)"));
         items.add(UItem.asShadow("Each device keeps its own unique Bearer Token (never overwritten by Cloud Restore across multiple phones)."));
     }
 
@@ -137,13 +146,13 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
             case ID_MASTER:
                 if (AuraRemoteControl.isRunning()) {
                     AuraRemoteControl.stop();
-                    Toast.makeText(ctx, "Remote AI Control OFF", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showInfoBulletin(this, "Remote AI Control OFF");
                 } else {
                     AuraRemoteControl.start(ctx);
                     if (AuraRemoteControl.isRunning()) {
-                        Toast.makeText(ctx, "Remote AI Control ON — ready for Antigravity / OpenCode", Toast.LENGTH_LONG).show();
+                        AuraUiHelper.showSuccessBulletin(this, "Remote AI Control ON — ready for Antigravity / OpenCode");
                     } else {
-                        Toast.makeText(ctx, "Enable Cloudflare Global Relay or Local Server first", Toast.LENGTH_LONG).show();
+                        AuraUiHelper.showErrorBulletin(this, "Enable Cloudflare Global Relay or Local Server first");
                     }
                 }
                 if (listView != null && listView.adapter != null) listView.adapter.update(true);
@@ -202,7 +211,14 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 EditText et = AuraUiHelper.createStyledInput(ctx, "https://your-worker.workers.dev", AuraRemoteControl.getCloudflareUrl(ctx), false);
                 AlertDialog.Builder b = new AlertDialog.Builder(ctx);
                 b.setTitle("Cloudflare Worker URL");
+                b.setSubtitle("Relay endpoint used when 4G/5G Global Relay is enabled.");
                 b.setView(AuraUiHelper.wrapDialogField(ctx, et));
+                b.setNeutralButton("Reset Default", (d, w) -> {
+                    AuraRemoteControl.setCloudflareUrl(ctx, AuraRemoteControl.DEFAULT_CLOUDFLARE_URL);
+                    AuraRemoteControl.restartIfRunning(ctx);
+                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    AuraUiHelper.showInfoBulletin(this, "Reset Worker URL to default");
+                });
                 b.setPositiveButton("Save", (d, w) -> {
                     AuraRemoteControl.setCloudflareUrl(ctx, et.getText() != null ? et.getText().toString() : "");
                     AuraRemoteControl.restartIfRunning(ctx);
@@ -214,12 +230,12 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
             }
             case ID_COPY_CF_CONFIG:
                 AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Cloudflare MCP", AuraRemoteControl.buildMcpClientConfigJson(ctx, true));
-                Toast.makeText(ctx, "Copied Cloudflare MCP config JSON", Toast.LENGTH_LONG).show();
+                AuraUiHelper.showCopyBulletin(this, "Copied Cloudflare MCP config JSON");
                 break;
             case ID_TEST_CF:
                 if (testingCf) return;
                 testingCf = true;
-                Toast.makeText(ctx, "Testing Cloudflare Worker...", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(this, "Testing Cloudflare Worker...");
                 final Context app = ctx.getApplicationContext();
                 TEST_EXEC.execute(() -> {
                     String res = AuraRemoteControl.testCloudflareConnection(app);
@@ -244,35 +260,101 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 break;
             case ID_COPY_LOCAL_CONFIG:
                 AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Local MCP", AuraRemoteControl.buildMcpClientConfigJson(ctx, false));
-                Toast.makeText(ctx, "Copied Local MCP config JSON", Toast.LENGTH_LONG).show();
+                AuraUiHelper.showCopyBulletin(this, "Copied Local MCP config JSON");
                 break;
             case ID_TOKEN:
                 AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Bearer Token", AuraRemoteControl.getOrCreateToken(ctx));
-                Toast.makeText(ctx, "Copied Bearer Token", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showCopyBulletin(this, "Copied Bearer Token");
                 break;
-            case ID_REGEN_TOKEN:
-                AuraRemoteControl.regenerateToken(ctx);
-                Toast.makeText(ctx, "Generated new Bearer Token", Toast.LENGTH_SHORT).show();
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
-                break;
-            case ID_VIEW_LOG: {
-                List<String> logs = AuraRemoteControl.getActivityLog();
-                String body = logs.isEmpty() ? "No remote events yet." : TextUtils.join("\n", logs);
+            case ID_REGEN_TOKEN: {
                 AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-                b.setTitle("Remote Activity Log");
-                b.setMessage(body);
-                if (!logs.isEmpty()) {
-                    b.setNeutralButton("Clear Log", (d, w) -> {
-                        AuraRemoteControl.clearActivityLog();
-                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
-                        Toast.makeText(ctx, "Activity log cleared", Toast.LENGTH_SHORT).show();
-                    });
-                }
-                b.setPositiveButton("OK", null);
+                b.setTitle("Regenerate Secret Token?");
+                b.setMessage("Connected MCP clients using the current token will immediately lose access until you copy the new config.");
+                b.setPositiveButton("Regenerate", (d, w) -> {
+                    AuraRemoteControl.regenerateToken(ctx);
+                    AuraUiHelper.showSuccessBulletin(this, "Generated new Bearer Token");
+                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                });
+                b.setNegativeButton("Cancel", null);
+                b.makeRed(AlertDialog.BUTTON_POSITIVE);
                 showDialog(b.create());
                 break;
             }
+            case ID_VIEW_LOG: {
+                showActivityLogSheet(ctx);
+                break;
+            }
         }
+    }
+
+    private void showActivityLogSheet(Context ctx) {
+        List<String> logs = AuraRemoteControl.getActivityLog();
+        final String body = logs.isEmpty() ? "No remote MCP events recorded yet." : TextUtils.join("\n", logs);
+        LinearLayout root = AuraUiHelper.createBottomSheetRoot(
+                ctx, "Remote Activity Log", logs.size() + " event(s) · live MCP telemetry");
+
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.setBackground(AuraUiHelper.makeRoundedDrawable(0xFF0F172A, 0xFF1E293B, 14));
+        scroll.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+        TextView logTv = new TextView(ctx);
+        logTv.setText(body);
+        logTv.setTypeface(Typeface.MONOSPACE);
+        logTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        logTv.setTextColor(0xFFE2E8F0);
+        logTv.setTextIsSelectable(true);
+        scroll.addView(logTv);
+
+        int maxH = Math.min(AndroidUtilities.dp(320), (int) (ctx.getResources().getDisplayMetrics().heightPixels * 0.44f));
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxH);
+        sLp.topMargin = AndroidUtilities.dp(6);
+        root.addView(scroll, sLp);
+
+        BottomSheet sheet = new BottomSheet.Builder(ctx, false)
+                .setApplyTopPadding(false)
+                .setApplyBottomPadding(false)
+                .setCustomView(root)
+                .create();
+
+        LinearLayout footer = new LinearLayout(ctx);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setPadding(0, AndroidUtilities.dp(12), 0, AndroidUtilities.dp(2));
+
+        TextView copyBtn = new TextView(ctx);
+        copyBtn.setText("Copy Log");
+        copyBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        copyBtn.setTypeface(AndroidUtilities.bold());
+        copyBtn.setTextColor(Color.WHITE);
+        copyBtn.setGravity(Gravity.CENTER);
+        copyBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 12));
+        copyBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
+        copyBtn.setOnClickListener(v -> {
+            AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Activity Log", body);
+            AuraUiHelper.showCopyBulletin(this, "Copied activity log");
+        });
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        footer.addView(copyBtn, cLp);
+
+        if (!logs.isEmpty()) {
+            TextView clearBtn = new TextView(ctx);
+            clearBtn.setText("Clear");
+            clearBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+            clearBtn.setTypeface(AndroidUtilities.bold());
+            clearBtn.setTextColor(AuraUiHelper.softRedText());
+            clearBtn.setGravity(Gravity.CENTER);
+            clearBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softRedBg(), 0, 12));
+            clearBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
+            clearBtn.setOnClickListener(v -> {
+                AuraRemoteControl.clearActivityLog();
+                sheet.dismiss();
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                AuraUiHelper.showDeleteBulletin(this, "Activity log cleared");
+            });
+            LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.7f);
+            clLp.leftMargin = AndroidUtilities.dp(8);
+            footer.addView(clearBtn, clLp);
+        }
+        root.addView(footer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        sheet.show();
     }
 
     @Override

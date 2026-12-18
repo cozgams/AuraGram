@@ -3,12 +3,15 @@ package org.auragram;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.method.LinkMovementMethod;
 import android.text.style.BackgroundColorSpan;
 import android.text.style.ForegroundColorSpan;
+import android.text.style.LeadingMarginSpan;
+import android.text.style.QuoteSpan;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.StrikethroughSpan;
 import android.text.style.StyleSpan;
@@ -46,6 +49,11 @@ public final class AuraAiMarkdown {
     private static final Pattern NUMBERED_RE = Pattern.compile("^(\\d+\\.)\\s+(.*)$");
     private static final Pattern HR_RE = Pattern.compile("^([-*_])(?:\\s*\\1){2,}\\s*$");
     private static final Pattern TABLE_SEP_RE = Pattern.compile("^\\|?(?:\\s*:?-{2,}:?\\s*\\|)+\\s*:?-{2,}:?\\s*\\|?\\s*$");
+    private static final Pattern CODE_TAG_RE = Pattern.compile("</?[A-Za-z][A-Za-z0-9:-]*");
+    private static final Pattern CODE_STRING_RE = Pattern.compile("\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|`(?:\\\\.|[^`\\\\])*`");
+    private static final Pattern CODE_COMMENT_RE = Pattern.compile("//[^\\n]*|/\\*[\\s\\S]*?\\*/|#[^\\n]*");
+    private static final Pattern CODE_KW_RE = Pattern.compile("\\b(?:const|let|var|function|return|if|else|for|while|import|export|from|class|public|private|static|void|new|true|false|null|undefined|async|await|def|try|catch|final|int|boolean|String)\\b");
+    private static final Pattern CODE_NUM_RE = Pattern.compile("\\b\\d+(?:\\.\\d+)?\\b");
 
     public interface CodePreviewCallback {
         void onPreviewCode(String langHeader, String code);
@@ -205,12 +213,16 @@ public final class AuraAiMarkdown {
 
         // Header row
         TableRow hdrRow = new TableRow(ctx);
-        hdrRow.setBackgroundColor(AuraUiHelper.surfaceAltBg());
+        hdrRow.setBackgroundColor(AuraUiHelper.isDarkSurface() ? 0xFF1A2433 : 0xFFEFF4FA);
         for (int c = 0; c < colCount; c++) {
             String txt = c < header.size() ? header.get(c) : "";
             hdrRow.addView(buildTableCell(ctx, txt, true));
         }
         table.addView(hdrRow);
+
+        View hdrSep = new View(ctx);
+        hdrSep.setBackgroundColor(AuraUiHelper.cardBorder());
+        table.addView(hdrSep, new TableLayout.LayoutParams(TableLayout.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(1)));
 
         for (int r = 0; r < rows.size(); r++) {
             View sep = new View(ctx);
@@ -349,7 +361,12 @@ public final class AuraAiMarkdown {
         copyBtn.setPadding(AndroidUtilities.dp(9), AndroidUtilities.dp(4), AndroidUtilities.dp(9), AndroidUtilities.dp(4));
         copyBtn.setOnClickListener(v -> {
             AuraWebAppHelper.copyToClipboard(ctx, "Aura AI Code", cleanCode);
-            Toast.makeText(ctx, "Code copied", Toast.LENGTH_SHORT).show();
+            copyBtn.setText("Copied");
+            copyBtn.setTextColor(0xFF4ADE80);
+            copyBtn.postDelayed(() -> {
+                copyBtn.setText("Copy");
+                copyBtn.setTextColor(0xFFE2E8F0);
+            }, 1500);
         });
         header.addView(copyBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
         card.addView(header, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
@@ -359,7 +376,7 @@ public final class AuraAiMarkdown {
         hScroll.setHorizontalScrollBarEnabled(true);
 
         TextView codeTv = new TextView(ctx);
-        codeTv.setText(cleanCode);
+        codeTv.setText(highlightCode(cleanCode));
         codeTv.setTypeface(Typeface.MONOSPACE);
         codeTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
         codeTv.setTextColor(0xFFF1F5F9);
@@ -378,6 +395,29 @@ public final class AuraAiMarkdown {
         }
         lp.bottomMargin = AndroidUtilities.dp(2);
         container.addView(card, lp);
+    }
+
+    private static CharSequence highlightCode(String code) {
+        if (TextUtils.isEmpty(code) || code.length() > 16_000) {
+            return code != null ? code : "";
+        }
+        SpannableStringBuilder ssb = new SpannableStringBuilder(code);
+        try {
+            applyRegexColor(ssb, CODE_TAG_RE, 0xFFF472B6);
+            applyRegexColor(ssb, CODE_KW_RE, 0xFF93C5FD);
+            applyRegexColor(ssb, CODE_NUM_RE, 0xFFFDBA74);
+            applyRegexColor(ssb, CODE_STRING_RE, 0xFF86EFAC);
+            applyRegexColor(ssb, CODE_COMMENT_RE, 0xFF64748B);
+        } catch (Throwable ignore) {
+        }
+        return ssb;
+    }
+
+    private static void applyRegexColor(SpannableStringBuilder ssb, Pattern pat, int color) {
+        Matcher m = pat.matcher(ssb);
+        while (m.find()) {
+            ssb.setSpan(new ForegroundColorSpan(color), m.start(), m.end(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
     }
 
     private static String formatCodeHeader(String raw) {
@@ -424,15 +464,18 @@ public final class AuraAiMarkdown {
 
             // Blockquote (>)
             if (trimmed.startsWith("> ")) {
-                int barStart = out.length();
-                out.append("\u2502 ");
-                out.setSpan(new ForegroundColorSpan(accent), barStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                out.setSpan(new StyleSpan(Typeface.BOLD), barStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                int textStart = out.length();
+                int qStart = out.length();
                 appendInlineFormatted(out, trimmed.substring(2), hasLinks);
-                if (out.length() > textStart) {
-                    out.setSpan(new ForegroundColorSpan(textSecondary), textStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    out.setSpan(new StyleSpan(Typeface.ITALIC), textStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                int qEnd = out.length();
+                if (qEnd > qStart) {
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        out.setSpan(new QuoteSpan(accent, AndroidUtilities.dp(3), AndroidUtilities.dp(10)), qStart, qEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    } else {
+                        out.setSpan(new QuoteSpan(accent), qStart, qEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        out.setSpan(new LeadingMarginSpan.Standard(AndroidUtilities.dp(12)), qStart, qEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                    out.setSpan(new ForegroundColorSpan(textSecondary), qStart, qEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    out.setSpan(new StyleSpan(Typeface.ITALIC), qStart, qEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
                 continue;
             }
@@ -504,7 +547,7 @@ public final class AuraAiMarkdown {
                 if (close > i + 1) {
                     String inner = text.substring(i + 1, close);
                     int s = out.length();
-                    out.append(inner);
+                    out.append('\u2009').append(inner).append('\u2009');
                     int e = out.length();
                     out.setSpan(new TypefaceSpan("monospace"), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     out.setSpan(new BackgroundColorSpan(codeBg), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);

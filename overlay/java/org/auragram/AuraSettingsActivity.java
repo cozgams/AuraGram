@@ -24,6 +24,7 @@ import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.UItem;
@@ -103,6 +104,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
         );
         bg.setCornerRadius(AndroidUtilities.dp(20));
         iconCard.setBackground(bg);
+        iconCard.setClipToOutline(true);
         iconCard.setElevation(AndroidUtilities.dp(4));
 
         ImageView fg = new ImageView(ctx);
@@ -159,23 +161,23 @@ public class AuraSettingsActivity extends AuraBaseFragment {
             statsPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 11));
         }
 
-        // Card 1: Core categories with crisp custom 24dp monochrome outline icons
-        items.add(UItem.asButton(ID_GENERAL, R.drawable.aura_ic_general, "General"));
+        // Card 1: Core categories with native Telegram gradient squircles
+        items.add(AuraUiHelper.colorRow(ID_GENERAL, IconBackgroundColors.BLUE, R.drawable.aura_ic_general, "General"));
         int aiKeys = ctx != null ? AuraAiKeyRouter.getEnabledCount(ctx) : 0;
-        items.add(UItem.asButton(ID_AI_SETTINGS, R.drawable.aura_ic_ai, "Aura AI", aiKeys > 0 ? (aiKeys + " key(s)") : "Free AI"));
-        items.add(UItem.asButton(ID_VAULT, R.drawable.aura_ic_vault, "Account Vault", totalAccounts == 1 ? "1 account" : (totalAccounts + " accounts")));
-        items.add(UItem.asButton(ID_CACHE, R.drawable.msg_clear, "Cache & Auto-Clean", AuraConfig.globalCacheLimitMb > 0 ? AuraConfig.globalCacheLimitMb + " MB" : "Off"));
-        items.add(UItem.asButton(ID_PRIVACY_PERF, R.drawable.msg_secret, "Privacy & Performance"));
+        items.add(AuraUiHelper.colorRow(ID_AI_SETTINGS, IconBackgroundColors.PURPLE, R.drawable.aura_ic_ai, "Aura AI", aiKeys > 0 ? (aiKeys + " key(s)") : "Free AI"));
+        items.add(AuraUiHelper.colorRow(ID_VAULT, IconBackgroundColors.CYAN, R.drawable.aura_ic_vault, "Account Vault", totalAccounts == 1 ? "1 account" : (totalAccounts + " accounts")));
+        items.add(AuraUiHelper.colorRow(ID_CACHE, IconBackgroundColors.ORANGE, R.drawable.msg_clear, "Cache & Auto-Clean", AuraConfig.globalCacheLimitMb > 0 ? AuraConfig.globalCacheLimitMb + " MB" : "Off"));
+        items.add(AuraUiHelper.colorRow(ID_PRIVACY_PERF, IconBackgroundColors.GREEN, R.drawable.msg_secret, "Privacy & Performance"));
         items.add(UItem.asShadow(null));
 
         // Card 2: Cloud Backup, Local ZIP, Updates & Source
         String cloudStatus = (ctx != null && AuraFirebaseCloud.isSignedIn(ctx)) ? "Connected" : "Email / Google";
-        items.add(UItem.asButton(ID_CLOUD, R.drawable.aura_ic_cloud, "AuraGram Cloud", cloudStatus));
-        items.add(UItem.asButton(ID_EXPORT_ALL, R.drawable.aura_ic_cloud_upload, "Export All Sessions", "ZIP"));
-        items.add(UItem.asButton(ID_IMPORT_SESSIONS, R.drawable.aura_ic_cloud_download, "Import Sessions", "Restore"));
-        items.add(UItem.asButton(ID_DIAGNOSTICS, R.drawable.aura_ic_monitor, "System Diagnostics", ctx != null ? AuraCacheManager.formatDeviceFreeStorage(ctx) : "Health"));
-        items.add(UItem.asButton(ID_CHECK_UPDATES, R.drawable.msg_download, "Check for Updates", "GitHub"));
-        items.add(UItem.asButton(ID_SOURCE_CODE, R.drawable.msg_link2, "View source code", "GitHub"));
+        items.add(AuraUiHelper.colorRow(ID_CLOUD, IconBackgroundColors.BLUE_DEEP, R.drawable.aura_ic_cloud, "AuraGram Cloud", cloudStatus));
+        items.add(AuraUiHelper.colorRow(ID_EXPORT_ALL, IconBackgroundColors.BLUE_ALT, R.drawable.aura_ic_cloud_upload, "Export All Sessions", "ZIP"));
+        items.add(AuraUiHelper.colorRow(ID_IMPORT_SESSIONS, IconBackgroundColors.BLUE_LIGHT, R.drawable.aura_ic_cloud_download, "Import Sessions", "Restore"));
+        items.add(AuraUiHelper.colorRow(ID_DIAGNOSTICS, IconBackgroundColors.CYAN, R.drawable.aura_ic_monitor, "System Diagnostics", ctx != null ? AuraCacheManager.formatDeviceFreeStorage(ctx) : "Health"));
+        items.add(AuraUiHelper.colorRow(ID_CHECK_UPDATES, IconBackgroundColors.GREEN, R.drawable.msg_download, "Check for Updates", "GitHub"));
+        items.add(AuraUiHelper.colorRow(ID_SOURCE_CODE, IconBackgroundColors.GRAY, R.drawable.msg_link2, "View source code", "GitHub"));
         items.add(UItem.asShadow(null));
     }
 
@@ -228,13 +230,13 @@ public class AuraSettingsActivity extends AuraBaseFragment {
         if (signedIn) {
             o.add(R.drawable.aura_ic_cloud_upload, "Sync to Cloud", "Upload encrypted vault & settings", () ->
                     AuraFirebaseCloud.syncAllToCloud(ctx, (ok, msg) -> {
-                        Context act = getParentActivity();
-                        if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+                        if (ok) AuraUiHelper.showSuccessBulletin(this, msg);
+                        else AuraUiHelper.showErrorBulletin(this, msg);
                     }));
             o.add(R.drawable.aura_ic_cloud_download, "Restore from Cloud", "Restore accounts & settings", () ->
                     AuraFirebaseCloud.restoreAllFromCloud(ctx, (ok, msg) -> {
-                        Context act = getParentActivity();
-                        if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+                        if (ok) AuraUiHelper.showSuccessBulletin(this, msg);
+                        else AuraUiHelper.showErrorBulletin(this, msg);
                         if (listView != null && listView.adapter != null) listView.adapter.update(true);
                     }));
             o.addGap();
@@ -242,7 +244,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
             o.add(R.drawable.aura_ic_sync, "Auto Sync · " + (autoOn ? "On" : "Off"), () -> {
                 boolean next = !AuraFirebaseCloud.isAutoSyncEnabled(ctx);
                 AuraFirebaseCloud.setAutoSyncEnabled(ctx, next);
-                Toast.makeText(ctx, "Auto Sync: " + (next ? "ON" : "OFF"), Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(this, "Auto Sync: " + (next ? "ON" : "OFF"));
             });
             o.add(R.drawable.aura_ic_cloud, "Cloud Account", AuraFirebaseCloud.getSignedInEmail(ctx), () -> presentFragment(new AuraCloudActivity()));
             o.addText("Encrypted backups stored in Firebase Cloud.", 12);
@@ -258,7 +260,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
 
     private void runExportAll(Context ctx) {
         final Context app = ctx.getApplicationContext();
-        Toast.makeText(ctx, "Exporting all sessions...", Toast.LENGTH_SHORT).show();
+        AuraUiHelper.showInfoBulletin(this, "Exporting all sessions...");
         IO_EXEC.execute(() -> {
             File out = AuraVaultManager.exportVaultBackup(app);
             AndroidUtilities.runOnUIThread(() -> {
@@ -272,7 +274,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
                     b.setPositiveButton("OK", null);
                     showDialog(b.create());
                 } else {
-                    Toast.makeText(act, "Export failed", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showErrorBulletin(this, "Export failed");
                 }
             });
         });

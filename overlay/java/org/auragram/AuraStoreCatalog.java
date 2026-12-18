@@ -67,6 +67,24 @@ public final class AuraStoreCatalog {
     private AuraStoreCatalog() {
     }
 
+    /** Lightens very dark brand colors on dark surfaces so squircle badges stay crisp. */
+    public static int resolveBadgeColor(int accent, boolean darkSurface) {
+        if (!darkSurface) {
+            return accent;
+        }
+        int r = (accent >> 16) & 0xFF;
+        int g = (accent >> 8) & 0xFF;
+        int b = accent & 0xFF;
+        double lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+        if (lum >= 0.28) {
+            return accent;
+        }
+        int nr = Math.min(255, r + (int) ((220 - r) * 0.48f));
+        int ng = Math.min(255, g + (int) ((225 - g) * 0.48f));
+        int nb = Math.min(255, b + (int) ((235 - b) * 0.48f));
+        return (0xFF << 24) | (nr << 16) | (ng << 8) | nb;
+    }
+
     public static List<CatalogItem> getAllItems() {
         List<CatalogItem> list = new ArrayList<>();
 

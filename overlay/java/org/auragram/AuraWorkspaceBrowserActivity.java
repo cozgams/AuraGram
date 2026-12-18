@@ -2,8 +2,7 @@ package org.auragram;
 
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
+import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Environment;
@@ -12,8 +11,9 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
-import android.widget.ImageView;
-import android.widget.Toast;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import androidx.core.content.FileProvider;
 
@@ -21,8 +21,12 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.BottomSheet;
+import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.ItemOptions;
+import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 
@@ -45,17 +49,13 @@ import java.util.concurrent.Executors;
 public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
 
     private static final int MENU_SEARCH = 20;
-    private static final int MENU_EXPORT_ZIP = 21;
-    private static final int ID_UP = 1;
-    private static final int ID_UNDO = 2;
-    private static final int ID_NEW_FILE = 3;
-    private static final int ID_NEW_FOLDER = 4;
-    private static final int ID_CLEAR_FILTER = 5;
+    private static final int MENU_ADD = 21;
     private static final int ID_FILE_BASE = 100;
     private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor();
 
     private String currentRelDir;
     private String searchQuery = "";
+    private boolean searchExpanded = false;
     private final List<File> entries = new ArrayList<>();
 
     public AuraWorkspaceBrowserActivity() {
@@ -70,26 +70,69 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     public View createView(Context context) {
         View v = super.createView(context);
         if (simpleActionBar != null) {
-            simpleActionBar.createMenu().addItem(MENU_EXPORT_ZIP, R.drawable.msg_share);
-            simpleActionBar.createMenu().addItem(MENU_SEARCH, R.drawable.msg_search);
+            ActionBarMenuItem searchItem = simpleActionBar.createMenu().addItem(MENU_SEARCH, R.drawable.msg_search)
+                    .setIsSearchField(true)
+                    .setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
+                        @Override
+                        public void onSearchExpand() {
+                            searchExpanded = true;
+                        }
+
+                        @Override
+                        public void onSearchCollapse() {
+                            searchExpanded = false;
+                            searchQuery = "";
+                            if (listView != null && listView.adapter != null) {
+                                listView.adapter.update(true);
+                            }
+                        }
+
+                        @Override
+                        public void onTextChanged(EditText editText) {
+                            searchQuery = editText != null && editText.getText() != null
+                                    ? editText.getText().toString().trim() : "";
+                            if (listView != null && listView.adapter != null) {
+                                listView.adapter.update(true);
+                            }
+                        }
+                    });
+            searchItem.setSearchFieldHint("Filter files...");
+            final View addAnchor = simpleActionBar.createMenu().addItem(MENU_ADD, R.drawable.msg_add);
             simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
                 @Override
                 public void onItemClick(int id) {
                     if (id == -1) {
+                        if (searchExpanded || (simpleActionBar != null && simpleActionBar.isSearchFieldVisible())) {
+                            simpleActionBar.closeSearchField(true);
+                            return;
+                        }
                         if (!TextUtils.isEmpty(currentRelDir)) {
                             navigateUp();
                         } else {
                             finishFragment();
                         }
-                    } else if (id == MENU_SEARCH) {
-                        promptFilter(context);
-                    } else if (id == MENU_EXPORT_ZIP) {
-                        exportAndShareWorkspaceZip(context);
+                    } else if (id == MENU_ADD) {
+                        showAddMenu(context, addAnchor);
                     }
                 }
             });
         }
         return v;
+    }
+
+    private void showAddMenu(Context ctx, View anchor) {
+        ItemOptions o = ItemOptions.makeOptions(this, anchor);
+        o.add(R.drawable.msg_add, "New File", () -> promptNewFile(ctx));
+        o.add(R.drawable.msg_folders, "New Folder", () -> promptNewFolder(ctx));
+        String lastUndo = AuraAiWorkspace.getLastUndoRelPath(ctx);
+        if (!TextUtils.isEmpty(lastUndo)) {
+            o.add(R.drawable.msg_retry, "Undo Last Edit (" + lastUndo + ")", () -> {
+                AuraUiHelper.showInfoBulletin(this, AuraAiWorkspace.undoLastEdit(ctx));
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            });
+        }
+        o.add(R.drawable.msg_share, "Export Workspace ZIP", () -> exportAndShareWorkspaceZip(ctx));
+        o.setGravity(Gravity.RIGHT).show();
     }
 
     @Override
@@ -99,6 +142,12 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
 
     @Override
     public boolean onBackPressed(boolean invoked) {
+        if (searchExpanded || (simpleActionBar != null && simpleActionBar.isSearchFieldVisible())) {
+            if (invoked && simpleActionBar != null) {
+                simpleActionBar.closeSearchField(true);
+            }
+            return false;
+        }
         if (!TextUtils.isEmpty(currentRelDir)) {
             if (invoked) navigateUp();
             return false;
@@ -107,7 +156,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     }
 
     private void exportAndShareWorkspaceZip(Context ctx) {
-        Toast.makeText(ctx, "Exporting AI workspace ZIP...", Toast.LENGTH_SHORT).show();
+        AuraUiHelper.showInfoBulletin(this, "Exporting AI workspace ZIP...");
         new Thread(() -> {
             try {
                 File zip = AuraAiWorkspace.exportWorkspaceZip(ctx);
@@ -123,24 +172,122 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                         act.startActivity(Intent.createChooser(send, "Share AI Workspace ZIP"));
                     } catch (Throwable e) {
-                        Toast.makeText(act, "ZIP ready: " + zip.getAbsolutePath(), Toast.LENGTH_LONG).show();
+                        AuraUiHelper.showSuccessBulletin(AuraWorkspaceBrowserActivity.this, "ZIP ready: " + zip.getName());
                     }
                 });
             } catch (Throwable e) {
                 AndroidUtilities.runOnUIThread(() -> {
-                    Context act = getParentActivity();
-                    if (act != null) Toast.makeText(act, "Export failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    if (getParentActivity() != null) {
+                        AuraUiHelper.showErrorBulletin(AuraWorkspaceBrowserActivity.this, "Export failed: " + e.getMessage());
+                    }
                 });
             }
         }).start();
     }
 
+    private void navigateToRelDir(String nextRel) {
+        currentRelDir = nextRel != null ? nextRel : "";
+        searchQuery = "";
+        searchExpanded = false;
+        if (simpleActionBar != null) {
+            if (simpleActionBar.isSearchFieldVisible()) {
+                simpleActionBar.closeSearchField(false);
+            }
+            simpleActionBar.setTitle(getTitle());
+        }
+        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+    }
+
     private void navigateUp() {
         int slash = currentRelDir.lastIndexOf('/');
-        currentRelDir = slash > 0 ? currentRelDir.substring(0, slash) : "";
-        searchQuery = "";
-        if (simpleActionBar != null) simpleActionBar.setTitle(getTitle());
-        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+        navigateToRelDir(slash > 0 ? currentRelDir.substring(0, slash) : "");
+    }
+
+    private View buildBreadcrumbStrip(Context ctx) {
+        final HorizontalScrollView hsv = new HorizontalScrollView(ctx);
+        hsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(8), AndroidUtilities.dp(14), AndroidUtilities.dp(6));
+
+        boolean atRoot = TextUtils.isEmpty(currentRelDir);
+        row.addView(makeCrumbChip(ctx, "workspace", atRoot, () -> {
+            if (!atRoot) navigateToRelDir("");
+        }));
+
+        if (!atRoot) {
+            String[] parts = currentRelDir.split("/");
+            StringBuilder acc = new StringBuilder();
+            for (int i = 0; i < parts.length; i++) {
+                String seg = parts[i];
+                if (TextUtils.isEmpty(seg)) continue;
+                if (acc.length() > 0) acc.append('/');
+                acc.append(seg);
+                final String targetRel = acc.toString();
+                final boolean isLast = (i == parts.length - 1);
+
+                TextView sep = new TextView(ctx);
+                sep.setText(" \u203A ");
+                sep.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+                sep.setTextColor(AuraUiHelper.textSecondary());
+                row.addView(sep);
+
+                row.addView(makeCrumbChip(ctx, seg, isLast, () -> {
+                    if (!isLast) navigateToRelDir(targetRel);
+                }));
+            }
+        }
+
+        hsv.addView(row, new HorizontalScrollView.LayoutParams(
+                HorizontalScrollView.LayoutParams.WRAP_CONTENT, HorizontalScrollView.LayoutParams.WRAP_CONTENT));
+        hsv.post(() -> hsv.fullScroll(View.FOCUS_RIGHT));
+        return hsv;
+    }
+
+    private TextView makeCrumbChip(Context ctx, String label, boolean active, Runnable onClick) {
+        TextView tv = new TextView(ctx);
+        tv.setText(label);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        tv.setTypeface(AndroidUtilities.bold());
+        tv.setTextColor(active ? AuraUiHelper.softBlueText() : AuraUiHelper.textSecondary());
+        tv.setBackground(AuraUiHelper.makeRippleRoundedDrawable(
+                active ? AuraUiHelper.softBlueBg() : AuraUiHelper.surfaceAltBg(),
+                active ? 0 : AuraUiHelper.cardBorder(), 12));
+        tv.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(5), AndroidUtilities.dp(10), AndroidUtilities.dp(5));
+        tv.setOnClickListener(v -> onClick.run());
+        return tv;
+    }
+
+    private static IconBackgroundColors resolveEntryColor(File f) {
+        if (f.isDirectory()) return IconBackgroundColors.BLUE;
+        String low = f.getName().toLowerCase(Locale.US);
+        if (low.endsWith(".html") || low.endsWith(".htm") || low.endsWith(".svg")) return IconBackgroundColors.ORANGE;
+        if (low.endsWith(".css")) return IconBackgroundColors.CYAN;
+        if (low.endsWith(".js") || low.endsWith(".ts") || low.endsWith(".jsx") || low.endsWith(".tsx")) {
+            return IconBackgroundColors.ORANGE_DEEP;
+        }
+        if (low.endsWith(".json") || low.endsWith(".yaml") || low.endsWith(".yml") || low.endsWith(".xml")) {
+            return IconBackgroundColors.PURPLE;
+        }
+        if (low.endsWith(".md") || low.endsWith(".txt")) return IconBackgroundColors.BLUE_LIGHT;
+        if (low.endsWith(".py") || low.endsWith(".sh")) return IconBackgroundColors.GREEN;
+        if (isRasterImageFile(low)) return IconBackgroundColors.RED;
+        return IconBackgroundColors.GRAY;
+    }
+
+    private static int resolveEntryIcon(File f) {
+        if (f.isDirectory()) return R.drawable.msg_folders;
+        String low = f.getName().toLowerCase(Locale.US);
+        if (isPreviewableFile(low)) return R.drawable.aura_ic_preview;
+        if (low.endsWith(".js") || low.endsWith(".ts") || low.endsWith(".jsx") || low.endsWith(".tsx")
+                || low.endsWith(".py") || low.endsWith(".sh")) {
+            return R.drawable.aura_ic_terminal;
+        }
+        if (low.endsWith(".json") || low.endsWith(".yaml") || low.endsWith(".yml") || low.endsWith(".xml")) {
+            return R.drawable.aura_ic_general;
+        }
+        return R.drawable.msg_edit;
     }
 
     @Override
@@ -149,19 +296,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         if (ctx == null) return;
         entries.clear();
 
-        items.add(UItem.asHeader("aura_workspace/" + currentRelDir));
-        items.add(UItem.asButton(ID_NEW_FILE, R.drawable.msg_add, "New File").accent());
-        items.add(UItem.asButton(ID_NEW_FOLDER, R.drawable.msg_folders, "New Folder"));
-        if (!TextUtils.isEmpty(searchQuery)) {
-            items.add(UItem.asButton(ID_CLEAR_FILTER, R.drawable.msg_clear, "Clear Filter: \"" + searchQuery + "\""));
-        }
-        if (!TextUtils.isEmpty(currentRelDir)) {
-            items.add(UItem.asButton(ID_UP, R.drawable.ic_ab_back, "Up one folder"));
-        }
-        String lastUndo = AuraAiWorkspace.getLastUndoRelPath(ctx);
-        if (!TextUtils.isEmpty(lastUndo)) {
-            items.add(UItem.asButton(ID_UNDO, R.drawable.msg_retry, "Undo Last Edit", lastUndo));
-        }
+        items.add(UItem.asCustom(buildBreadcrumbStrip(ctx)));
 
         try {
             File dir = AuraAiWorkspace.resolveSafe(ctx, currentRelDir);
@@ -182,15 +317,14 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         }
 
         if (entries.isEmpty()) {
-            items.add(UItem.asShadow(TextUtils.isEmpty(searchQuery) ? "This folder is empty." : ("No files matching \"" + searchQuery + "\".")));
+            items.add(UItem.asShadow(TextUtils.isEmpty(searchQuery) ? "This folder is empty. Tap + above to create a file or folder." : ("No files matching \"" + searchQuery + "\".")));
         } else {
             for (int i = 0; i < entries.size(); i++) {
                 File f = entries.get(i);
-                int icon = f.isDirectory() ? R.drawable.msg_folders : (isPreviewableFile(f.getName()) ? R.drawable.aura_ic_preview : R.drawable.msg_edit);
                 String right = f.isDirectory() ? "Folder" : AuraCacheManager.formatBytes(f.length());
-                items.add(UItem.asButton(ID_FILE_BASE + i, icon, f.getName(), right));
+                items.add(AuraUiHelper.colorRow(ID_FILE_BASE + i, resolveEntryColor(f), resolveEntryIcon(f), f.getName(), right));
             }
-            items.add(UItem.asShadow("Tap a folder to open, or tap any file to edit, preview, rename, share, or delete."));
+            items.add(UItem.asShadow("Tap a folder to browse, or tap any file to edit, preview, rename, share, or delete."));
         }
     }
 
@@ -211,26 +345,11 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     protected void onClick(UItem item, View view, int position, float x, float y) {
         Context ctx = getParentActivity();
         if (ctx == null) return;
-        if (item.id == ID_UP) {
-            navigateUp();
-        } else if (item.id == ID_UNDO) {
-            Toast.makeText(ctx, AuraAiWorkspace.undoLastEdit(ctx), Toast.LENGTH_LONG).show();
-            listView.adapter.update(true);
-        } else if (item.id == ID_NEW_FILE) {
-            promptNewFile(ctx);
-        } else if (item.id == ID_NEW_FOLDER) {
-            promptNewFolder(ctx);
-        } else if (item.id == ID_CLEAR_FILTER) {
-            searchQuery = "";
-            listView.adapter.update(true);
-        } else if (item.id >= ID_FILE_BASE && item.id < ID_FILE_BASE + entries.size()) {
+        if (item.id >= ID_FILE_BASE && item.id < ID_FILE_BASE + entries.size()) {
             File f = entries.get(item.id - ID_FILE_BASE);
             String childRel = TextUtils.isEmpty(currentRelDir) ? f.getName() : (currentRelDir + "/" + f.getName());
             if (f.isDirectory()) {
-                currentRelDir = childRel;
-                searchQuery = "";
-                if (simpleActionBar != null) simpleActionBar.setTitle(getTitle());
-                listView.adapter.update(true);
+                navigateToRelDir(childRel);
             } else {
                 ItemOptions o = ItemOptions.makeOptions(this, view);
                 if (isPreviewableFile(f.getName())) {
@@ -243,32 +362,16 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                 o.add(R.drawable.msg_openin, "Share File", () -> shareWorkspaceFile(ctx, childRel, f.getName()));
                 o.add(R.drawable.msg_copy, "Copy Path", () -> {
                     AuraWebAppHelper.copyToClipboard(ctx, "Path", childRel);
-                    Toast.makeText(ctx, "Copied " + childRel, Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showCopyBulletin(this, "Copied " + childRel);
                 });
                 o.add(R.drawable.msg_delete, "Delete File", true, () -> {
                     AuraAiWorkspace.deleteFile(ctx, childRel);
+                    AuraUiHelper.showDeleteBulletin(this, "Deleted " + f.getName());
                     listView.adapter.update(true);
                 });
                 o.setGravity(Gravity.RIGHT).show();
             }
         }
-    }
-
-    private void promptFilter(Context ctx) {
-        EditText et = AuraUiHelper.createStyledInput(ctx, "Filter by filename...", searchQuery, false);
-        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-        b.setTitle("Search Folder");
-        b.setView(AuraUiHelper.wrapDialogField(ctx, et));
-        b.setPositiveButton("Filter", (d, w) -> {
-            searchQuery = et.getText().toString().trim();
-            listView.adapter.update(true);
-        });
-        b.setNeutralButton("Reset", (d, w) -> {
-            searchQuery = "";
-            listView.adapter.update(true);
-        });
-        b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
     }
 
     private void promptNewFile(Context ctx) {
@@ -284,7 +387,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
             if (rawName.isEmpty()) return;
             String rel = TextUtils.isEmpty(currentRelDir) ? rawName : (currentRelDir + "/" + rawName);
             AuraAiWorkspace.EditResult er = AuraAiWorkspace.writeFile(ctx, rel, contentEt.getText().toString());
-            Toast.makeText(ctx, er.message, Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showSuccessBulletin(this, er.message);
             listView.adapter.update(true);
         });
         b.setNegativeButton("Cancel", null);
@@ -304,13 +407,13 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                 String rel = TextUtils.isEmpty(currentRelDir) ? rawName : (currentRelDir + "/" + rawName);
                 File dir = AuraAiWorkspace.resolveSafe(ctx, rel);
                 if (!dir.exists() && dir.mkdirs()) {
-                    Toast.makeText(ctx, "Created folder " + rawName, Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showSuccessBulletin(this, "Created folder " + rawName);
                 } else {
-                    Toast.makeText(ctx, "Folder ready", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showInfoBulletin(this, "Folder ready");
                 }
                 listView.adapter.update(true);
             } catch (Throwable e) {
-                Toast.makeText(ctx, "Create failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showErrorBulletin(this, "Create failed: " + e.getMessage());
             }
         });
         b.setNegativeButton("Cancel", null);
@@ -330,17 +433,17 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                 File src = AuraAiWorkspace.resolveSafe(ctx, relPath);
                 File dst = AuraAiWorkspace.resolveSafe(ctx, nextRel);
                 if (dst.exists()) {
-                    Toast.makeText(ctx, "Target file already exists", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showErrorBulletin(this, "Target file already exists");
                     return;
                 }
                 if (src.renameTo(dst)) {
-                    Toast.makeText(ctx, "Renamed to " + nextName, Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showSuccessBulletin(this, "Renamed to " + nextName);
                     listView.adapter.update(true);
                 } else {
-                    Toast.makeText(ctx, "Rename failed", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showErrorBulletin(this, "Rename failed");
                 }
             } catch (Throwable e) {
-                Toast.makeText(ctx, "Rename error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showErrorBulletin(this, "Rename error: " + e.getMessage());
             }
         });
         b.setNegativeButton("Cancel", null);
@@ -364,11 +467,6 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         return "application/octet-stream";
     }
 
-    private static boolean isImageExtension(String name) {
-        String lower = name != null ? name.toLowerCase(Locale.US) : "";
-        return lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp");
-    }
-
     private static boolean isNonTextBinary(String name) {
         String lower = name != null ? name.toLowerCase(Locale.US) : "";
         return lower.endsWith(".gif") || lower.endsWith(".mp4") || lower.endsWith(".mp3")
@@ -382,7 +480,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     private void shareWorkspaceFile(Context ctx, String relPath, String fileName) {
         if (ctx == null) return;
         final Context app = ctx.getApplicationContext();
-        Toast.makeText(ctx, "Preparing " + fileName + "...", Toast.LENGTH_SHORT).show();
+        AuraUiHelper.showInfoBulletin(this, "Preparing " + fileName + "...");
         IO_EXEC.execute(() -> {
             File tmp = null;
             String err = null;
@@ -413,7 +511,8 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                 android.app.Activity act = getParentActivity();
                 if (act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
                 if (finalErr != null || shareTarget == null) {
-                    Toast.makeText(act, "Share failed: " + (finalErr != null ? finalErr : "Unknown error"), Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showErrorBulletin(AuraWorkspaceBrowserActivity.this,
+                            "Share failed: " + (finalErr != null ? finalErr : "Unknown error"));
                     return;
                 }
                 try {
@@ -425,96 +524,115 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                     i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     act.startActivity(Intent.createChooser(i, "Share " + fileName));
                 } catch (Throwable e) {
-                    Toast.makeText(act, "Share failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showErrorBulletin(AuraWorkspaceBrowserActivity.this, "Share failed: " + e.getMessage());
                 }
             });
         });
     }
 
     private void openEditor(Context ctx, String relPath) {
+        final File targetFile;
         try {
-            File f = AuraAiWorkspace.resolveSafe(ctx, relPath);
-            if (!f.exists() || !f.isFile()) {
-                Toast.makeText(ctx, "File not found", Toast.LENGTH_SHORT).show();
+            targetFile = AuraAiWorkspace.resolveSafe(ctx, relPath);
+            if (!targetFile.exists() || !targetFile.isFile()) {
+                AuraUiHelper.showErrorBulletin(this, "File not found");
                 return;
             }
-            if (isImageExtension(f.getName())) {
-                final String absPath = f.getAbsolutePath();
-                final String fName = f.getName();
-                IO_EXEC.execute(() -> {
-                    Bitmap bmp = null;
-                    int origW = 0;
-                    int origH = 0;
-                    try {
-                        BitmapFactory.Options bounds = new BitmapFactory.Options();
-                        bounds.inJustDecodeBounds = true;
-                        BitmapFactory.decodeFile(absPath, bounds);
-                        origW = bounds.outWidth;
-                        origH = bounds.outHeight;
-                        int sample = 1;
-                        int maxDim = 1024;
-                        if (origW > 0 && origH > 0) {
-                            while ((origW / sample) > maxDim || (origH / sample) > maxDim) {
-                                sample *= 2;
-                            }
-                        }
-                        BitmapFactory.Options opts = new BitmapFactory.Options();
-                        opts.inSampleSize = sample;
-                        opts.inPreferredConfig = Bitmap.Config.RGB_565;
-                        bmp = BitmapFactory.decodeFile(absPath, opts);
-                    } catch (Throwable ignore) {
-                    }
-                    final Bitmap decoded = bmp;
-                    final int wDisp = origW > 0 ? origW : (decoded != null ? decoded.getWidth() : 0);
-                    final int hDisp = origH > 0 ? origH : (decoded != null ? decoded.getHeight() : 0);
-                    AndroidUtilities.runOnUIThread(() -> {
-                        android.app.Activity act = getParentActivity();
-                        if (act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
-                            if (decoded != null) decoded.recycle();
-                            return;
-                        }
-                        if (decoded == null) {
-                            Toast.makeText(act, "Could not decode image", Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                        ImageView iv = new ImageView(act);
-                        iv.setImageBitmap(decoded);
-                        iv.setAdjustViewBounds(true);
-                        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                        iv.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12));
-                        AlertDialog.Builder ib = new AlertDialog.Builder(act);
-                        ib.setTitle(relPath + " (" + wDisp + "x" + hDisp + ")");
-                        ib.setView(iv);
-                        ib.setPositiveButton("Share", (d, w) -> shareWorkspaceFile(act, relPath, fName));
-                        ib.setNegativeButton("Close", null);
-                        showDialog(ib.create());
-                    });
-                });
-                return;
-            }
-            if (isNonTextBinary(f.getName()) || f.length() > 262_144L) {
-                Toast.makeText(ctx, "Binary or large (>256 KB) files cannot be edited inline", Toast.LENGTH_LONG).show();
+            if (isNonTextBinary(targetFile.getName()) || targetFile.length() > 262_144L) {
+                AuraUiHelper.showInfoBulletin(this, "Binary or large (>256 KB) files cannot be edited inline");
                 return;
             }
         } catch (Throwable e) {
-            Toast.makeText(ctx, "Open failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showErrorBulletin(this, "Open failed: " + e.getMessage());
             return;
         }
         String content = AuraAiWorkspace.readFile(ctx, relPath);
         int lines = content.isEmpty() ? 0 : content.split("\n", -1).length;
-        EditText et = AuraUiHelper.createStyledInput(ctx, "File content...", content, true);
+
+        LinearLayout container = AuraUiHelper.createBottomSheetRoot(ctx,
+                targetFile.getName(),
+                relPath + " \u00B7 " + lines + " lines \u00B7 " + AuraCacheManager.formatBytes(content.length()));
+
+        final EditText et = new EditText(ctx);
+        et.setText(content);
+        et.setHint("Write file contents...");
         et.setTypeface(Typeface.MONOSPACE);
         et.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
-        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-        b.setTitle(relPath + " (" + lines + " lines · " + AuraCacheManager.formatBytes(content.length()) + ")");
-        b.setView(AuraUiHelper.wrapDialogField(ctx, et));
-        b.setPositiveButton("Save", (d, w) -> {
+        et.setTextColor(0xFFE2E8F0);
+        et.setHintTextColor(0xFF64748B);
+        et.setGravity(Gravity.TOP | Gravity.START);
+        et.setHorizontallyScrolling(false);
+        et.setVerticalScrollBarEnabled(true);
+        et.setBackground(AuraUiHelper.makeRoundedDrawable(0xFF0F172A, 0xFF334155, 12));
+        et.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+        int displayH = ctx.getResources().getDisplayMetrics().heightPixels;
+        int editorH = Math.min(AndroidUtilities.dp(360), (int) (displayH * 0.48f));
+        LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, editorH);
+        eLp.topMargin = AndroidUtilities.dp(8);
+        container.addView(et, eLp);
+
+        final BottomSheet sheet = new BottomSheet.Builder(ctx, true)
+                .setApplyTopPadding(false)
+                .setApplyBottomPadding(false)
+                .setCustomView(container)
+                .create();
+
+        LinearLayout footer = new LinearLayout(ctx);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+        footer.setPadding(0, AndroidUtilities.dp(12), 0, AndroidUtilities.dp(2));
+
+        if (isPreviewableFile(targetFile.getName()) && !isRasterImageFile(targetFile.getName())) {
+            TextView prevBtn = new TextView(ctx);
+            prevBtn.setText("Save & Preview");
+            prevBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+            prevBtn.setTypeface(AndroidUtilities.bold());
+            prevBtn.setTextColor(AuraUiHelper.softBlueText());
+            prevBtn.setGravity(Gravity.CENTER);
+            prevBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 11));
+            prevBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+            prevBtn.setOnClickListener(v -> {
+                AuraAiWorkspace.writeFile(ctx, relPath, et.getText().toString());
+                sheet.dismiss();
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                presentFragment(new AuraPreviewActivity(relPath));
+            });
+            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f);
+            pLp.rightMargin = AndroidUtilities.dp(8);
+            footer.addView(prevBtn, pLp);
+        }
+
+        TextView closeBtn = new TextView(ctx);
+        closeBtn.setText("Close");
+        closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        closeBtn.setTypeface(AndroidUtilities.bold());
+        closeBtn.setTextColor(AuraUiHelper.softGrayText());
+        closeBtn.setGravity(Gravity.CENTER);
+        closeBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softGrayBg(), 0, 11));
+        closeBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+        closeBtn.setOnClickListener(v -> sheet.dismiss());
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f);
+        cLp.rightMargin = AndroidUtilities.dp(8);
+        footer.addView(closeBtn, cLp);
+
+        TextView saveBtn = new TextView(ctx);
+        saveBtn.setText("Save");
+        saveBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        saveBtn.setTypeface(AndroidUtilities.bold());
+        saveBtn.setTextColor(Color.WHITE);
+        saveBtn.setGravity(Gravity.CENTER);
+        saveBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 11));
+        saveBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
+        saveBtn.setOnClickListener(v -> {
             AuraAiWorkspace.writeFile(ctx, relPath, et.getText().toString());
-            Toast.makeText(ctx, "Saved " + relPath, Toast.LENGTH_SHORT).show();
-            listView.adapter.update(true);
+            sheet.dismiss();
+            AuraUiHelper.showSuccessBulletin(AuraWorkspaceBrowserActivity.this, "Saved " + targetFile.getName());
+            if (listView != null && listView.adapter != null) listView.adapter.update(true);
         });
-        b.setNegativeButton("Close", null);
-        showDialog(b.create());
+        footer.addView(saveBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        container.addView(footer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        showDialog(sheet);
     }
 
     @Override

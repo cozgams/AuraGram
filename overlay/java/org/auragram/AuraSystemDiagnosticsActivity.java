@@ -12,6 +12,7 @@ import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.R;
+import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 
@@ -137,54 +138,54 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         items.add(UItem.asCustomShadow(AuraUiHelper.createStatusHeroCard(
                 ctx, R.drawable.aura_ic_monitor, g1, g2,
                 heroTitle, heroBadge, sBg, sTxt,
-                Build.MODEL + " · Android " + Build.VERSION.RELEASE + " · " + AuraConfig.getVersionSummary()
+                AuraConfig.formatHardwareModel() + " · Android " + Build.VERSION.RELEASE + " · " + AuraConfig.getVersionSummary()
         )));
 
         // Memory & Performance
         items.add(UItem.asHeader("Memory & Performance"));
-        items.add(UItem.asButton(9101, R.drawable.aura_ic_monitor, "Device RAM",
+        items.add(AuraUiHelper.colorRow(9101, IconBackgroundColors.BLUE, R.drawable.aura_ic_monitor, "Device RAM",
                 totalRamMb > 0 ? (freeRamMb + " / " + totalRamMb + " MB free") : "--"));
-        items.add(UItem.asButton(9102, R.drawable.aura_ic_general, "AuraGram App Heap",
+        items.add(AuraUiHelper.colorRow(9102, IconBackgroundColors.BLUE_DEEP, R.drawable.aura_ic_general, "AuraGram App Heap",
                 heapUsedMb + " / " + heapMaxMb + " MB"));
-        items.add(UItem.asButton(9103, R.drawable.aura_ic_vault, "Active Slots",
+        items.add(AuraUiHelper.colorRow(9103, IconBackgroundColors.CYAN, R.drawable.aura_ic_vault, "Active Slots",
                 mon.activeCount + " / " + AuraConfig.maxActiveSlots + (AuraConfig.lowRamMode ? " · Turbo" : "")));
-        items.add(UItem.asButton(ID_TRIM_NOW, R.drawable.msg_clear,
+        items.add(AuraUiHelper.colorRow(ID_TRIM_NOW, IconBackgroundColors.ORANGE, R.drawable.msg_clear,
                 trimming ? "Trimming RAM & Caches..." : "Trim RAM & Sleeping Caches").accent());
         items.add(UItem.asShadow("Auto-Clean Firewall guarantees your AI projects, skills, memory, and logins are never deleted."));
 
         // Storage & Firewall
         items.add(UItem.asHeader("Storage & Firewall"));
-        items.add(UItem.asButton(9201, R.drawable.settings_data, "Device Free Storage",
+        items.add(AuraUiHelper.colorRow(9201, IconBackgroundColors.ORANGE, R.drawable.aura_ic_general, "Device Free Storage",
                 AuraCacheManager.formatDeviceFreeStorage(ctx)));
-        items.add(UItem.asButton(9202, R.drawable.msg_clear, "Managed Temp Cache",
+        items.add(AuraUiHelper.colorRow(9202, IconBackgroundColors.RED, R.drawable.msg_clear, "Managed Temp Cache",
                 AuraCacheManager.formatBytes(managedCacheBytes)));
-        items.add(UItem.asButton(9203, R.drawable.aura_ic_shield, "AI Workspace",
+        items.add(AuraUiHelper.colorRow(9203, IconBackgroundColors.GREEN, R.drawable.aura_ic_shield, "AI Workspace",
                 AuraCacheManager.formatBytes(workspaceBytes) + " · Safe"));
         items.add(UItem.asShadow(null));
 
         // Account Vault & Services
         items.add(UItem.asHeader("Vault & Background Services"));
-        items.add(UItem.asButton(ID_OPEN_VAULT, R.drawable.aura_ic_vault, "Vault Health",
+        items.add(AuraUiHelper.colorRow(ID_OPEN_VAULT, IconBackgroundColors.BLUE, R.drawable.aura_ic_vault, "Vault Health",
                 mon.totalCount + " · " + (attention > 0 ? (attention + " alert") : "All OK")));
-        items.add(UItem.asButton(9301, R.drawable.aura_ic_keepalive, "Keep-Alive",
+        items.add(AuraUiHelper.colorRow(9301, IconBackgroundColors.GREEN, R.drawable.aura_ic_keepalive, "Keep-Alive",
                 AuraBackgroundService.isServiceRunning() ? "Running" : "Idle · 0 MB"));
-        items.add(UItem.asButton(9302, R.drawable.aura_ic_timer, "Vault Auto Monitor",
+        items.add(AuraUiHelper.colorRow(9302, IconBackgroundColors.PURPLE, R.drawable.aura_ic_timer, "Vault Auto Monitor",
                 AuraVaultMonitor.isAutoMonitorEnabled(ctx) ? ("Every " + AuraVaultMonitor.getScanIntervalHours(ctx) + "h") : "Off"));
-        items.add(UItem.asButton(ID_CLEAR_TR_CACHE, R.drawable.msg_translate, "Translator Cache",
+        items.add(AuraUiHelper.colorRow(ID_CLEAR_TR_CACHE, IconBackgroundColors.CYAN, R.drawable.msg_translate, "Translator Cache",
                 AuraTranslator.getCacheCount() + " cached"));
         items.add(UItem.asShadow(null));
 
         // Live Endpoint Health Check
         items.add(UItem.asHeader("Live Network & Endpoint Self-Test"));
-        items.add(UItem.asButton(ID_RUN_PROBE, R.drawable.aura_ic_sync,
+        items.add(AuraUiHelper.colorRow(ID_RUN_PROBE, IconBackgroundColors.BLUE_ALT, R.drawable.aura_ic_sync,
                 probing ? "Probing Live Endpoints..." : "Run Live Health Check").accent());
-        items.add(UItem.asButton(9400, R.drawable.aura_ic_sparkle, "AI Gateway", aiGatewayStatus));
-        items.add(UItem.asButton(9405, R.drawable.aura_ic_globe, "Cloud Hub", cloudHubStatus));
-        items.add(UItem.asButton(9401, R.drawable.aura_ic_remote, "Cloudflare MCP", cfStatus));
-        items.add(UItem.asButton(9402, R.drawable.aura_ic_mcp, "MCP Registry", registryStatus));
-        items.add(UItem.asButton(9403, R.drawable.aura_ic_globe, "Translate API", translateStatus));
-        items.add(UItem.asButton(9404, R.drawable.aura_ic_cloud, "Cloud Sync", cloudStatus));
-        items.add(UItem.asButton(ID_COPY_REPORT, R.drawable.msg_copy, "Copy Report", "Redacted"));
+        items.add(AuraUiHelper.colorRow(9400, IconBackgroundColors.PURPLE, R.drawable.aura_ic_sparkle, "AI Gateway", aiGatewayStatus));
+        items.add(AuraUiHelper.colorRow(9405, IconBackgroundColors.CYAN, R.drawable.aura_ic_globe, "Cloud Hub", cloudHubStatus));
+        items.add(AuraUiHelper.colorRow(9401, IconBackgroundColors.BLUE, R.drawable.aura_ic_remote, "Cloudflare MCP", cfStatus));
+        items.add(AuraUiHelper.colorRow(9402, IconBackgroundColors.BLUE_DEEP, R.drawable.aura_ic_mcp, "MCP Registry", registryStatus));
+        items.add(AuraUiHelper.colorRow(9403, IconBackgroundColors.ORANGE, R.drawable.aura_ic_globe, "Translate API", translateStatus));
+        items.add(AuraUiHelper.colorRow(9404, IconBackgroundColors.BLUE_LIGHT, R.drawable.aura_ic_cloud, "Cloud Sync", cloudStatus));
+        items.add(AuraUiHelper.colorRow(ID_COPY_REPORT, IconBackgroundColors.GRAY, R.drawable.msg_copy, "Copy Report", "Redacted"));
         items.add(UItem.asShadow("Copies only system health & latency metrics. Strictly excludes API keys, tokens, and phone numbers."));
     }
 
@@ -215,9 +216,8 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                         AndroidUtilities.runOnUIThread(() -> {
                             managedCacheBytes = managed;
                             workspaceBytes = ws;
-                            Context act = getParentActivity();
-                            if (act != null && !isFinished) {
-                                Toast.makeText(act, "Freed " + AuraCacheManager.formatBytes(fFreed) + " & compacted memory", Toast.LENGTH_LONG).show();
+                            if (!isFinished && getParentActivity() != null) {
+                                AuraUiHelper.showSuccessBulletin(this, "Freed " + AuraCacheManager.formatBytes(fFreed) + " & compacted memory");
                             }
                             if (!isFinished && listView != null && listView.adapter != null) listView.adapter.update(true);
                         });
@@ -238,12 +238,12 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 break;
             case ID_CLEAR_TR_CACHE:
                 AuraTranslator.clearCache();
-                Toast.makeText(ctx, "Cleared translator cache", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showSuccessBulletin(this, "Cleared translator cache");
                 listView.adapter.update(true);
                 break;
             case ID_COPY_REPORT:
                 AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Diagnostics", buildRedactedReport(ctx));
-                Toast.makeText(ctx, "Copied redacted diagnostic report", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showCopyBulletin(this, "Copied redacted diagnostic report");
                 break;
         }
     }

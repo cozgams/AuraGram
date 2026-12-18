@@ -2,11 +2,14 @@ package org.auragram;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.text.Editable;
 import android.text.InputType;
@@ -22,13 +25,23 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Cells.TextCell;
+import org.telegram.ui.Components.BulletinFactory;
+import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.RecyclerListView;
+import org.telegram.ui.Components.UItem;
+import org.telegram.ui.Components.UniversalAdapter;
+import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.ui.LaunchActivity;
 
 import java.util.ArrayList;
@@ -76,7 +89,12 @@ public final class AuraUiHelper {
     }
 
     public static int pageBg() {
-        return isDarkSurface() ? 0xFF12161D : 0xFFF3F5F8;
+        try {
+            int c = Theme.getColor(Theme.key_windowBackgroundGray);
+            if (c != 0) return c;
+        } catch (Throwable ignore) {
+        }
+        return isDarkSurface() ? 0xFF12161D : 0xFFF1F1F3;
     }
 
     public static int cardBg() {
@@ -119,7 +137,7 @@ public final class AuraUiHelper {
     }
 
     public static int accentBlue() {
-        return isDarkSurface() ? 0xFF4CA8FF : 0xFF1E88E5;
+        return isDarkSurface() ? 0xFF60A5FA : 0xFF2684E8;
     }
 
     public static int softBlueBg() {
@@ -170,6 +188,159 @@ public final class AuraUiHelper {
             gd.setStroke(AndroidUtilities.dp(1), border);
         }
         return gd;
+    }
+
+    public static Drawable makeRippleRoundedDrawable(int fill, int border, float radiusDp) {
+        GradientDrawable base = new GradientDrawable();
+        base.setColor(fill);
+        base.setCornerRadius(AndroidUtilities.dp(radiusDp));
+        if (border != 0) {
+            base.setStroke(AndroidUtilities.dp(1), border);
+        }
+        if (Build.VERSION.SDK_INT >= 21) {
+            int rippleCol = 0;
+            try {
+                rippleCol = Theme.getColor(Theme.key_listSelector);
+            } catch (Throwable ignore) {
+            }
+            if (rippleCol == 0) {
+                rippleCol = isDarkSurface() ? 0x26FFFFFF : 0x1A000000;
+            }
+            GradientDrawable mask = new GradientDrawable();
+            mask.setColor(Color.WHITE);
+            mask.setCornerRadius(AndroidUtilities.dp(radiusDp));
+            return new RippleDrawable(ColorStateList.valueOf(rippleCol), base, mask);
+        }
+        return base;
+    }
+
+    // ---- Native Telegram Gradient Squircle Row Factory & Bulletin Helpers ----
+    public static class ColorRowFactory extends UItem.UItemFactory<TextCell> {
+        static {
+            setup(new ColorRowFactory());
+        }
+
+        public static UItem of(int id, int topColor, int bottomColor, int iconRes, CharSequence title, CharSequence value) {
+            UItem item = UItem.ofFactory(ColorRowFactory.class);
+            item.id = id;
+            item.iconResId = iconRes;
+            item.text = title;
+            item.textValue = value;
+            item.longValue = ((long) bottomColor << 32) | (topColor & 0xFFFFFFFFL);
+            return item;
+        }
+
+        @Override
+        public TextCell createView(Context context, RecyclerListView listView, int currentAccount, int classGuid, Theme.ResourcesProvider resourcesProvider) {
+            return new TextCell(context, resourcesProvider);
+        }
+
+        @Override
+        public void bindView(View view, UItem item, boolean divider, UniversalAdapter adapter, UniversalRecyclerView listView) {
+            TextCell cell = (TextCell) view;
+            int top = (int) item.longValue;
+            int bottom = (int) (item.longValue >>> 32);
+            String title = item.text != null ? item.text.toString() : "";
+            if (TextUtils.isEmpty(item.textValue)) {
+                cell.setTextAndColorfulIcon(title, item.iconResId, top, divider);
+            } else {
+                cell.setTextAndValueAndColorfulIcon(title, item.textValue, false, item.iconResId, top, bottom, divider);
+            }
+            if (top != bottom) {
+                cell.setColorfulIcon(top, bottom, item.iconResId);
+            }
+            int textKey = item.accent
+                    ? Theme.key_windowBackgroundWhiteBlueText4
+                    : (item.red ? Theme.key_text_RedRegular : Theme.key_windowBackgroundWhiteBlackText);
+            cell.setColors(-1, textKey);
+            cell.setEnabled(item.enabled, true);
+        }
+    }
+
+    public static UItem colorRow(int id, IconBackgroundColors color, int iconRes, CharSequence title) {
+        IconBackgroundColors c = color != null ? color : IconBackgroundColors.BLUE;
+        return ColorRowFactory.of(id, c.top, c.bottom, iconRes, title, null);
+    }
+
+    public static UItem colorRow(int id, IconBackgroundColors color, int iconRes, CharSequence title, CharSequence value) {
+        IconBackgroundColors c = color != null ? color : IconBackgroundColors.BLUE;
+        return ColorRowFactory.of(id, c.top, c.bottom, iconRes, title, value);
+    }
+
+    public static UItem colorRow(int id, int topColor, int bottomColor, int iconRes, CharSequence title, CharSequence value) {
+        return ColorRowFactory.of(id, topColor, bottomColor, iconRes, title, value);
+    }
+
+    public static void showBulletin(BaseFragment frag, int rawIcon, String msg) {
+        if (TextUtils.isEmpty(msg)) return;
+        try {
+            if (frag != null && BulletinFactory.canShowBulletin(frag)) {
+                BulletinFactory.of(frag).createSimpleBulletin(rawIcon, msg).show();
+                return;
+            }
+        } catch (Throwable ignore) {
+        }
+        try {
+            Activity act = frag != null ? frag.getParentActivity() : null;
+            if (act != null && !act.isFinishing() && (Build.VERSION.SDK_INT < 17 || !act.isDestroyed())) {
+                Toast.makeText(act, msg, Toast.LENGTH_SHORT).show();
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
+    public static void showSuccessBulletin(BaseFragment frag, String msg) {
+        showBulletin(frag, R.raw.contact_check, msg);
+    }
+
+    public static void showCopyBulletin(BaseFragment frag, String msg) {
+        showBulletin(frag, R.raw.copy, msg);
+    }
+
+    public static void showInfoBulletin(BaseFragment frag, String msg) {
+        showBulletin(frag, R.raw.chats_infotip, msg);
+    }
+
+    public static void showErrorBulletin(BaseFragment frag, String msg) {
+        showBulletin(frag, R.raw.ic_ban, msg);
+    }
+
+    public static void showDeleteBulletin(BaseFragment frag, String msg) {
+        showBulletin(frag, R.raw.ic_delete, msg);
+    }
+
+    public static LinearLayout createBottomSheetRoot(Context ctx, String title, String subtitle) {
+        LinearLayout root = new LinearLayout(ctx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(10), AndroidUtilities.dp(18), AndroidUtilities.dp(16));
+
+        View handle = new View(ctx);
+        int handleCol = Color.argb(90, Color.red(textSecondary()), Color.green(textSecondary()), Color.blue(textSecondary()));
+        handle.setBackground(makeRoundedDrawable(handleCol, 0, 2));
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(AndroidUtilities.dp(36), AndroidUtilities.dp(4));
+        hLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hLp.bottomMargin = AndroidUtilities.dp(12);
+        root.addView(handle, hLp);
+
+        if (!TextUtils.isEmpty(title)) {
+            TextView tv = new TextView(ctx);
+            tv.setText(title);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+            tv.setTypeface(AndroidUtilities.bold());
+            tv.setTextColor(textPrimary());
+            tv.setSingleLine(true);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            root.addView(tv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        }
+        if (!TextUtils.isEmpty(subtitle)) {
+            TextView sub = new TextView(ctx);
+            sub.setText(subtitle);
+            sub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+            sub.setTextColor(textSecondary());
+            sub.setPadding(0, AndroidUtilities.dp(3), 0, AndroidUtilities.dp(6));
+            root.addView(sub, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        }
+        return root;
     }
 
     // ---- Avatars (Real Profile Photo Thumbnail + Gradient Monogram Fallback) ----
@@ -261,7 +432,7 @@ public final class AuraUiHelper {
 
         LinearLayout card = new LinearLayout(act);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(makeRoundedDrawable(cardBg(), cardBorder(), 16));
+        card.setBackground(makeRoundedDrawable(cardBg(), 0, 16));
         card.setClipToOutline(true);
 
         // v32: throttled background sync so Settings / Quick Switcher never spawn unbounded threads or stall UI.
@@ -285,10 +456,10 @@ public final class AuraUiHelper {
         headerRow.addView(hdr, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView vaultLink = new TextView(act);
-        vaultLink.setText(attentionCount > 0 ? (attentionCount + " Alert \u203A") : ("Vault (" + all.size() + ") \u203A"));
+        vaultLink.setText(attentionCount > 0 ? (attentionCount + " Alert \u203A") : "Manage \u203A");
         vaultLink.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
         vaultLink.setTypeface(AndroidUtilities.bold());
-        vaultLink.setTextColor(attentionCount > 0 ? softAmberText() : textSecondary());
+        vaultLink.setTextColor(attentionCount > 0 ? softAmberText() : accentBlue());
         vaultLink.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2));
         vaultLink.setOnClickListener(v -> {
             if (onOpenVault != null) onOpenVault.run();
@@ -344,7 +515,7 @@ public final class AuraUiHelper {
                 return true;
             });
 
-            FrameLayout avatar = createAccountAvatar(act, rec, 38, rec.activeSlot >= 0, rec.pinned, alertDot);
+            FrameLayout avatar = createAccountAvatar(act, rec, 38, rec.activeSlot >= 0, false, alertDot);
             row.addView(avatar, LayoutHelper.createLinear(38, 38, Gravity.CENTER_VERTICAL));
 
             TextView nameTv = new TextView(act);
@@ -414,7 +585,7 @@ public final class AuraUiHelper {
             TextView chev = new TextView(act);
             chev.setText("\u203A");
             chev.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
-            chev.setTextColor(0xFFB0BAC6);
+            chev.setTextColor(textSecondary());
             LinearLayout.LayoutParams cLp = LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL);
             cLp.leftMargin = AndroidUtilities.dp(6);
             row.addView(chev, cLp);
@@ -497,7 +668,7 @@ public final class AuraUiHelper {
         TextView allChev = new TextView(act);
         allChev.setText("\u203A");
         allChev.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
-        allChev.setTextColor(0xFFB0BAC6);
+        allChev.setTextColor(textSecondary());
         LinearLayout.LayoutParams acLp = LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL);
         acLp.leftMargin = AndroidUtilities.dp(6);
         allRow.addView(allChev, acLp);
@@ -577,32 +748,51 @@ public final class AuraUiHelper {
             return Long.compare(b.lastUsedMs, a.lastUsedMs);
         });
 
-        LinearLayout container = new LinearLayout(act);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(8), AndroidUtilities.dp(16), AndroidUtilities.dp(4));
+        LinearLayout container = createBottomSheetRoot(act,
+                "Quick Account Switcher",
+                all.size() + " accounts in vault · instant swap");
 
         EditText search = createStyledInput(act, "Search " + all.size() + " accounts...", "", false);
-        container.addView(search, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        LinearLayout.LayoutParams sLp = LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT);
+        sLp.topMargin = AndroidUtilities.dp(6);
+        container.addView(search, sLp);
 
         ScrollView scroll = new ScrollView(act);
         LinearLayout listCol = new LinearLayout(act);
         listCol.setOrientation(LinearLayout.VERTICAL);
-        listCol.setPadding(0, AndroidUtilities.dp(8), 0, AndroidUtilities.dp(4));
+        listCol.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(4));
         scroll.addView(listCol, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         int displayH = act.getResources().getDisplayMetrics().heightPixels;
         LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Math.min(AndroidUtilities.dp(290), (int) (displayH * 0.40f)));
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.min(AndroidUtilities.dp(320), (int) (displayH * 0.44f)));
         scLp.topMargin = AndroidUtilities.dp(8);
         container.addView(scroll, scLp);
 
-        AlertDialog.Builder b = new AlertDialog.Builder(act);
-        b.setTitle("Quick Account Switcher (" + all.size() + ")");
-        b.setView(container);
+        final BottomSheet dialog = new BottomSheet.Builder(act, true)
+                .setApplyTopPadding(false)
+                .setApplyBottomPadding(false)
+                .setCustomView(container)
+                .create();
+
+        // Bottom sheet footer buttons
+        LinearLayout footer = new LinearLayout(act);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+        footer.setPadding(0, AndroidUtilities.dp(10), 0, AndroidUtilities.dp(4));
 
         final AuraVaultManager.AccountRecord nextUndone = AuraVaultManager.pickNextUndoneAccount(act, "All");
         if (nextUndone != null && all.size() > 1 && nextUndone.activeSlot != curSlot) {
-            b.setNeutralButton("Next Undone \u203A", (d, w) -> {
+            TextView nextBtn = new TextView(act);
+            nextBtn.setText("Next Undone \u203A");
+            nextBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+            nextBtn.setTypeface(AndroidUtilities.bold());
+            nextBtn.setTextColor(softGreenText());
+            nextBtn.setGravity(Gravity.CENTER);
+            nextBtn.setBackground(makeRippleRoundedDrawable(softGreenBg(), 0, 12));
+            nextBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+            nextBtn.setOnClickListener(v -> {
+                dialog.dismiss();
                 if (nextUndone.activeSlot >= 0) {
                     if (LaunchActivity.instance != null) {
                         LaunchActivity.instance.switchToAccount(nextUndone.activeSlot, true);
@@ -611,13 +801,25 @@ public final class AuraUiHelper {
                     AuraVaultManager.requestActivateAccount(act, nextUndone.id, AuraVaultManager.pickTargetSlot(act));
                 }
             });
+            LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            nLp.rightMargin = AndroidUtilities.dp(8);
+            footer.addView(nextBtn, nLp);
         }
-        b.setPositiveButton("Open Vault", (d, w) -> {
+
+        TextView openBtn = new TextView(act);
+        openBtn.setText("Open Account Vault");
+        openBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        openBtn.setTypeface(AndroidUtilities.bold());
+        openBtn.setTextColor(Color.WHITE);
+        openBtn.setGravity(Gravity.CENTER);
+        openBtn.setBackground(makeRippleRoundedDrawable(accentBlue(), 0, 12));
+        openBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
+        openBtn.setOnClickListener(v -> {
+            dialog.dismiss();
             if (onOpenVault != null) onOpenVault.run();
         });
-        b.setNegativeButton("Close", null);
-
-        final AlertDialog dialog = b.create();
+        footer.addView(openBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        container.addView(footer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         final Runnable[] renderRows = new Runnable[1];
         renderRows[0] = () -> {
@@ -768,91 +970,72 @@ public final class AuraUiHelper {
 
     public static View createLoginShortcutsCard(Context ctx, Runnable onCloudClick, Runnable onRemoteClick) {
         LinearLayout card = new LinearLayout(ctx);
-        card.setOrientation(LinearLayout.VERTICAL);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
         card.setBackground(makeRoundedDrawable(cardBg(), cardBorder(), 14));
+        card.setElevation(AndroidUtilities.dp(2));
         card.setClipToOutline(true);
 
-        card.addView(buildLoginShortcutRow(
+        card.addView(buildCompactLoginTile(
                 ctx, R.drawable.aura_ic_cloud,
-                "AuraGram Cloud", "Email or Google backup",
-                14, 0, onCloudClick
-        ), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+                IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom,
+                "Aura Cloud", onCloudClick
+        ), new LinearLayout.LayoutParams(0, AndroidUtilities.dp(46), 1f));
 
         View divider = new View(ctx);
         divider.setBackgroundColor(dividerCol());
-        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1);
-        divLp.leftMargin = AndroidUtilities.dp(54);
-        divLp.rightMargin = AndroidUtilities.dp(12);
-        card.addView(divider, divLp);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(1, AndroidUtilities.dp(24));
+        divider.setLayoutParams(divLp);
+        card.addView(divider);
 
-        card.addView(buildLoginShortcutRow(
+        card.addView(buildCompactLoginTile(
                 ctx, R.drawable.aura_ic_remote,
-                "Remote AI Control", "Connect via MCP",
-                0, 14, onRemoteClick
-        ), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+                IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom,
+                "Remote AI", onRemoteClick
+        ), new LinearLayout.LayoutParams(0, AndroidUtilities.dp(46), 1f));
 
         return card;
     }
 
-    private static View buildLoginShortcutRow(Context ctx, int iconRes, String title, String subtitle,
-                                              int topRadiusDp, int bottomRadiusDp, Runnable onClick) {
-        LinearLayout row = new LinearLayout(ctx);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
-        row.setBackground(Theme.createRadSelectorDrawable(
-                Theme.getColor(Theme.key_listSelector),
-                AndroidUtilities.dp(topRadiusDp),
-                AndroidUtilities.dp(bottomRadiusDp)
-        ));
-        row.setClickable(true);
-        row.setFocusable(true);
-        row.setOnClickListener(v -> {
+    private static View buildCompactLoginTile(Context ctx, int iconRes, int topColor, int bottomColor,
+                                              String label, Runnable onClick) {
+        LinearLayout tile = new LinearLayout(ctx);
+        tile.setOrientation(LinearLayout.HORIZONTAL);
+        tile.setGravity(Gravity.CENTER);
+        tile.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8), AndroidUtilities.dp(6));
+        tile.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 2));
+        tile.setClickable(true);
+        tile.setFocusable(true);
+        tile.setOnClickListener(v -> {
             if (onClick != null) onClick.run();
         });
 
         FrameLayout badge = new FrameLayout(ctx);
-        badge.setBackground(makeRoundedDrawable(softBlueBg(), 0, 10));
+        GradientDrawable badgeBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{topColor, bottomColor}
+        );
+        badgeBg.setCornerRadius(AndroidUtilities.dp(8));
+        badge.setBackground(badgeBg);
 
         ImageView iv = new ImageView(ctx);
         iv.setImageResource(iconRes);
-        iv.setColorFilter(accentBlue());
-        badge.addView(iv, LayoutHelper.createFrame(17, 17, Gravity.CENTER));
-        row.addView(badge, LayoutHelper.createLinear(32, 32, Gravity.CENTER_VERTICAL));
+        iv.setColorFilter(Color.WHITE);
+        badge.addView(iv, LayoutHelper.createFrame(16, 16, Gravity.CENTER));
+        tile.addView(badge, LayoutHelper.createLinear(26, 26, Gravity.CENTER_VERTICAL));
 
-        LinearLayout textCol = new LinearLayout(ctx);
-        textCol.setOrientation(LinearLayout.VERTICAL);
+        TextView tv = new TextView(ctx);
+        tv.setText(label);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        tv.setTypeface(AndroidUtilities.bold());
+        tv.setTextColor(textPrimary());
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams lp = LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL);
+        lp.leftMargin = AndroidUtilities.dp(8);
+        tile.addView(tv, lp);
 
-        TextView titleTv = new TextView(ctx);
-        titleTv.setText(title);
-        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        titleTv.setTypeface(AndroidUtilities.bold());
-        titleTv.setTextColor(textPrimary());
-        titleTv.setSingleLine(true);
-        titleTv.setEllipsize(TextUtils.TruncateAt.END);
-        textCol.addView(titleTv);
-
-        TextView subTv = new TextView(ctx);
-        subTv.setText(subtitle);
-        subTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
-        subTv.setTextColor(textSecondary());
-        subTv.setSingleLine(true);
-        subTv.setEllipsize(TextUtils.TruncateAt.END);
-        subTv.setPadding(0, AndroidUtilities.dp(1), 0, 0);
-        textCol.addView(subTv);
-
-        LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        textLp.leftMargin = AndroidUtilities.dp(12);
-        textLp.rightMargin = AndroidUtilities.dp(6);
-        row.addView(textCol, textLp);
-
-        TextView chevron = new TextView(ctx);
-        chevron.setText("\u203A");
-        chevron.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
-        chevron.setTextColor(0xFFB0BAC6);
-        row.addView(chevron, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
-
-        return row;
+        return tile;
     }
 
     public static View createStatusHeroCard(Context ctx, int iconRes, int badgeStartColor, int badgeEndColor,
@@ -863,8 +1046,8 @@ public final class AuraUiHelper {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackground(makeRoundedDrawable(cardBg(), cardBorder(), 16));
-        card.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(14), AndroidUtilities.dp(14), AndroidUtilities.dp(14));
+        card.setBackground(makeRoundedDrawable(cardBg(), 0, 16));
+        card.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(14));
 
         FrameLayout badge = new FrameLayout(ctx);
         GradientDrawable badgeBg = new GradientDrawable(

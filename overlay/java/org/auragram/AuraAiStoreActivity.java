@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -23,7 +24,6 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -36,6 +36,7 @@ import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
@@ -155,10 +156,11 @@ public class AuraAiStoreActivity extends BaseFragment {
     public View createView(Context context) {
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setAllowOverlayTitle(false);
-        actionBar.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-        actionBar.setTitleColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
-        actionBar.setSubtitleColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
-        actionBar.setItemsColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText), false);
+        actionBar.setCastShadows(false);
+        actionBar.setBackgroundColor(AuraUiHelper.cardBg());
+        actionBar.setTitleColor(AuraUiHelper.textPrimary());
+        actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
+        actionBar.setItemsColor(AuraUiHelper.textPrimary(), false);
 
         ActionBarMenu menu = actionBar.createMenu();
         final View addAnchor = menu.addItem(MENU_ADD, R.drawable.msg_add);
@@ -171,6 +173,7 @@ public class AuraAiStoreActivity extends BaseFragment {
                         activeCategory = null;
                         rebuildTabs(context);
                         rebuildRows(context);
+                        if (recyclerView != null) recyclerView.scrollToPosition(0);
                     } else {
                         finishFragment();
                     }
@@ -180,48 +183,26 @@ public class AuraAiStoreActivity extends BaseFragment {
             }
         });
 
-        FrameLayout root = new FrameLayout(context);
-        root.setBackgroundColor(AuraUiHelper.pageBg());
-
         LinearLayout content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
+        content.setBackgroundColor(AuraUiHelper.pageBg());
 
-        // Top Pill Tabs (Discover | Connectors | Plugins | Skills)
-        tabsBar = new LinearLayout(context);
-        tabsBar.setOrientation(LinearLayout.HORIZONTAL);
-        tabsBar.setGravity(Gravity.CENTER_VERTICAL);
-        tabsBar.setBackgroundColor(AuraUiHelper.cardBg());
-        tabsBar.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(8), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
-        content.addView(tabsBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        // Integrated Top Search Bar (never covered by IME or overlapping cards)
+        LinearLayout searchWrap = new LinearLayout(context);
+        searchWrap.setOrientation(LinearLayout.VERTICAL);
+        searchWrap.setBackgroundColor(AuraUiHelper.cardBg());
+        searchWrap.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(4), AndroidUtilities.dp(14), AndroidUtilities.dp(8));
 
-        View topDiv = new View(context);
-        topDiv.setBackgroundColor(AuraUiHelper.dividerCol());
-        content.addView(topDiv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1));
-
-        final int navH = AndroidUtilities.navigationBarHeight;
-        recyclerView = new RecyclerView(context);
-        recyclerView.setLayoutManager(new LinearLayoutManager(context));
-        recyclerView.setClipToPadding(false);
-        recyclerView.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(92) + navH);
-        adapter = new StoreAdapter();
-        recyclerView.setAdapter(adapter);
-        content.addView(recyclerView, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        root.addView(content, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-
-        // Floating Bottom Search Pill (matching screenshots)
         final LinearLayout searchPill = new LinearLayout(context);
         searchPill.setOrientation(LinearLayout.HORIZONTAL);
         searchPill.setGravity(Gravity.CENTER_VERTICAL);
-        searchPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 26));
-        searchPill.setElevation(AndroidUtilities.dp(6));
-        searchPill.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(4));
+        searchPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.pageBg(), AuraUiHelper.cardBorder(), 22));
+        searchPill.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(2), AndroidUtilities.dp(8), AndroidUtilities.dp(2));
 
         ImageView sIv = new ImageView(context);
         sIv.setImageResource(R.drawable.msg_search);
-        sIv.setColorFilter(AuraUiHelper.textSecondary());
-        searchPill.addView(sIv, LayoutHelper.createLinear(19, 19, Gravity.CENTER_VERTICAL));
+        sIv.setColorFilter(AuraUiHelper.textSecondary(), PorterDuff.Mode.SRC_IN);
+        searchPill.addView(sIv, LayoutHelper.createLinear(18, 18, Gravity.CENTER_VERTICAL));
 
         searchBox = new EditText(context);
         searchBox.setHint("Search plugins, MCPs & skills...");
@@ -230,7 +211,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         searchBox.setHintTextColor(AuraUiHelper.textSecondary());
         searchBox.setBackground(null);
         searchBox.setSingleLine(true);
-        searchBox.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(9), AndroidUtilities.dp(6), AndroidUtilities.dp(9));
+        searchBox.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8));
         searchBox.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -241,29 +222,52 @@ public class AuraAiStoreActivity extends BaseFragment {
                 }
                 registryResults.clear();
                 registryError = "";
+                rebuildTabs(context);
                 rebuildRows(context);
+                if (recyclerView != null) {
+                    recyclerView.scrollToPosition(0);
+                }
             }
         });
         searchPill.addView(searchBox, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         clearSearchBtn = new TextView(context);
         clearSearchBtn.setText("\u2715");
-        clearSearchBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        clearSearchBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
         clearSearchBtn.setTextColor(AuraUiHelper.textSecondary());
+        clearSearchBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(Color.TRANSPARENT, 0, 12));
         clearSearchBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(4), AndroidUtilities.dp(8), AndroidUtilities.dp(4));
         clearSearchBtn.setVisibility(View.GONE);
         clearSearchBtn.setOnClickListener(v -> {
             if (searchBox != null) searchBox.setText("");
         });
         searchPill.addView(clearSearchBtn);
+        searchWrap.addView(searchPill, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        content.addView(searchWrap, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        FrameLayout.LayoutParams searchLp = LayoutHelper.createFrame(
-                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
-                Gravity.BOTTOM, 16, 0, 16, 14);
-        searchLp.bottomMargin += navH;
-        root.addView(searchPill, searchLp);
+        // Top Pill Tabs (Discover | Connectors | Plugins | Skills)
+        tabsBar = new LinearLayout(context);
+        tabsBar.setOrientation(LinearLayout.HORIZONTAL);
+        tabsBar.setGravity(Gravity.CENTER_VERTICAL);
+        tabsBar.setBackgroundColor(AuraUiHelper.cardBg());
+        tabsBar.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(2), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
+        content.addView(tabsBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        fragmentView = root;
+        View topDiv = new View(context);
+        topDiv.setBackgroundColor(AuraUiHelper.dividerCol());
+        content.addView(topDiv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1));
+
+        final int navH = AndroidUtilities.navigationBarHeight;
+        recyclerView = new RecyclerView(context);
+        recyclerView.setLayoutManager(new LinearLayoutManager(context));
+        recyclerView.setClipToPadding(false);
+        recyclerView.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(18) + navH);
+        adapter = new StoreAdapter();
+        recyclerView.setAdapter(adapter);
+        content.addView(recyclerView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        fragmentView = content;
         rebuildTabs(context);
         rebuildRows(context);
         return fragmentView;
@@ -295,7 +299,7 @@ public class AuraAiStoreActivity extends BaseFragment {
     private void rebuildTabs(Context ctx) {
         if (tabsBar == null) return;
         tabsBar.removeAllViews();
-        if (activeCategory != null) {
+        if (activeCategory != null || !TextUtils.isEmpty(searchQuery)) {
             tabsBar.setVisibility(View.GONE);
             return;
         }
@@ -311,15 +315,15 @@ public class AuraAiStoreActivity extends BaseFragment {
             pill.setText(TAB_LABELS[idx]);
             pill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
             pill.setTypeface(sel ? AndroidUtilities.bold() : Typeface.DEFAULT);
-            pill.setTextColor(sel ? AuraUiHelper.textPrimary() : AuraUiHelper.textSecondary());
-            pill.setBackground(AuraUiHelper.makeRoundedDrawable(
-                    sel ? AuraUiHelper.surfaceAltBg() : Color.TRANSPARENT,
-                    sel ? AuraUiHelper.cardBorder() : 0, 18));
-            pill.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(6), AndroidUtilities.dp(14), AndroidUtilities.dp(6));
+            pill.setTextColor(sel ? Color.WHITE : AuraUiHelper.textSecondary());
+            pill.setBackground(AuraUiHelper.makeRippleRoundedDrawable(
+                    sel ? AuraUiHelper.accentBlue() : Color.TRANSPARENT, 0, 18));
+            pill.setPadding(AndroidUtilities.dp(15), AndroidUtilities.dp(7), AndroidUtilities.dp(15), AndroidUtilities.dp(7));
             pill.setOnClickListener(v -> {
                 currentTab = idx;
                 rebuildTabs(ctx);
                 rebuildRows(ctx);
+                if (recyclerView != null) recyclerView.scrollToPosition(0);
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -610,31 +614,48 @@ public class AuraAiStoreActivity extends BaseFragment {
 
     private class HeaderHolder extends RecyclerView.ViewHolder {
         final TextView titleTv;
+        final TextView seeAllTv;
 
         HeaderHolder(Context ctx) {
-            super(new FrameLayout(ctx));
-            FrameLayout wrap = (FrameLayout) itemView;
+            super(new LinearLayout(ctx));
+            LinearLayout wrap = (LinearLayout) itemView;
+            wrap.setOrientation(LinearLayout.HORIZONTAL);
+            wrap.setGravity(Gravity.CENTER_VERTICAL);
             wrap.setLayoutParams(new RecyclerView.LayoutParams(
                     RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT));
-            wrap.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(6));
+            wrap.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
+
             titleTv = new TextView(ctx);
-            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f);
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
             titleTv.setTypeface(AndroidUtilities.bold());
             titleTv.setTextColor(AuraUiHelper.textSecondary());
-            wrap.addView(titleTv);
+            wrap.addView(titleTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            seeAllTv = new TextView(ctx);
+            seeAllTv.setText("See all \u203A");
+            seeAllTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+            seeAllTv.setTypeface(AndroidUtilities.bold());
+            seeAllTv.setTextColor(AuraUiHelper.accentBlue());
+            seeAllTv.setBackground(AuraUiHelper.makeRippleRoundedDrawable(Color.TRANSPARENT, 0, 10));
+            seeAllTv.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(3), AndroidUtilities.dp(8), AndroidUtilities.dp(3));
+            wrap.addView(seeAllTv, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
         }
 
         void bind(final StoreRow row) {
+            titleTv.setText(row.title);
             if (!TextUtils.isEmpty(row.categoryKey)) {
-                titleTv.setText(row.title + "  \u203A");
-                itemView.setOnClickListener(v -> {
+                seeAllTv.setVisibility(View.VISIBLE);
+                View.OnClickListener drill = v -> {
                     activeCategory = row.categoryKey;
                     Context hCtx = itemView.getContext();
                     rebuildTabs(hCtx);
                     rebuildRows(hCtx);
-                });
+                    if (recyclerView != null) recyclerView.scrollToPosition(0);
+                };
+                itemView.setOnClickListener(drill);
+                seeAllTv.setOnClickListener(drill);
             } else {
-                titleTv.setText(row.title);
+                seeAllTv.setVisibility(View.GONE);
                 itemView.setOnClickListener(null);
             }
         }
@@ -714,29 +735,53 @@ public class AuraAiStoreActivity extends BaseFragment {
             mid.addView(top, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             descTv = new TextView(ctx);
-            descTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
-            descTv.setSingleLine(true);
+            descTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.8f);
+            descTv.setSingleLine(false);
+            descTv.setMaxLines(2);
+            descTv.setLineSpacing(AndroidUtilities.dp(1.5f), 1.0f);
             descTv.setEllipsize(TextUtils.TruncateAt.END);
             descTv.setPadding(0, AndroidUtilities.dp(2), 0, 0);
             mid.addView(descTv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            mLp.leftMargin = AndroidUtilities.dp(14);
+            mLp.leftMargin = AndroidUtilities.dp(13);
             mLp.rightMargin = AndroidUtilities.dp(8);
             cardRow.addView(mid, mLp);
 
             actionBtn = new TextView(ctx);
-            actionBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
+            actionBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
             actionBtn.setTypeface(AndroidUtilities.bold());
             actionBtn.setGravity(Gravity.CENTER);
-            cardRow.addView(actionBtn, LayoutHelper.createLinear(36, 36, Gravity.CENTER_VERTICAL));
+            actionBtn.setMinWidth(AndroidUtilities.dp(50));
+            actionBtn.setPadding(AndroidUtilities.dp(10), 0, AndroidUtilities.dp(10), 0);
+            cardRow.addView(actionBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 30, Gravity.CENTER_VERTICAL));
 
             outer.addView(cardRow, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         }
 
+        private void styleActionPill(String label, boolean installedOrMuted, boolean jump) {
+            actionBtn.setText(label);
+            if (jump) {
+                actionBtn.setMinWidth(AndroidUtilities.dp(36));
+                actionBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f);
+                actionBtn.setTextColor(AuraUiHelper.softBlueText());
+                actionBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 15));
+            } else if (installedOrMuted) {
+                actionBtn.setMinWidth(AndroidUtilities.dp(46));
+                actionBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f);
+                actionBtn.setTextColor(AuraUiHelper.textSecondary());
+                actionBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softGrayBg(), 0, 15));
+            } else {
+                actionBtn.setMinWidth(AndroidUtilities.dp(52));
+                actionBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+                actionBtn.setTextColor(AuraUiHelper.softBlueText());
+                actionBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 15));
+            }
+        }
+
         void bind(final StoreRow row) {
             final Context ctx = cardRow.getContext();
-            cardRow.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 14));
+            cardRow.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 16));
             titleTv.setTextColor(AuraUiHelper.textPrimary());
             descTv.setTextColor(AuraUiHelper.textSecondary());
             titleTv.setSingleLine(true);
@@ -760,8 +805,7 @@ public class AuraAiStoreActivity extends BaseFragment {
                 tagPill.setText("Live");
                 tagPill.setTextColor(AuraUiHelper.softBlueText());
                 tagPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 8));
-                actionBtn.setText("\u203A");
-                actionBtn.setTextColor(AuraUiHelper.accentBlue());
+                styleActionPill("\u203A", false, true);
                 cardRow.setOnClickListener(v -> triggerRegistrySearch(ctx));
                 actionBtn.setOnClickListener(v -> triggerRegistrySearch(ctx));
             } else if (row.type == StoreRow.TYPE_REGISTRY_ITEM) {
@@ -777,8 +821,7 @@ public class AuraAiStoreActivity extends BaseFragment {
                 tagPill.setText(installed ? (existing.tools.size() + " tools") : "v" + ri.version);
                 tagPill.setTextColor(installed ? AuraUiHelper.softGreenText() : AuraUiHelper.softBlueText());
                 tagPill.setBackground(AuraUiHelper.makeRoundedDrawable(installed ? AuraUiHelper.softGreenBg() : AuraUiHelper.softBlueBg(), 0, 8));
-                actionBtn.setText(installed ? "\u2022\u2022\u2022" : "+");
-                actionBtn.setTextColor(installed ? AuraUiHelper.textSecondary() : AuraUiHelper.textPrimary());
+                styleActionPill(installed ? "\u2022\u2022\u2022" : "Get", installed, false);
                 View.OnClickListener click = v -> {
                     if (existing != null) {
                         showMcpOptions(actionBtn, existing);
@@ -810,8 +853,7 @@ public class AuraAiStoreActivity extends BaseFragment {
                     tagPill.setTextColor(isFree ? AuraUiHelper.softGreenText() : AuraUiHelper.softBlueText());
                     tagPill.setBackground(AuraUiHelper.makeRoundedDrawable(isFree ? AuraUiHelper.softGreenBg() : AuraUiHelper.softBlueBg(), 0, 8));
                 }
-                actionBtn.setText(installed ? "\u2022\u2022\u2022" : "+");
-                actionBtn.setTextColor(installed ? AuraUiHelper.textSecondary() : AuraUiHelper.textPrimary());
+                styleActionPill(installed ? "\u2022\u2022\u2022" : "Get", installed, false);
                 View.OnClickListener click = v -> {
                     if (existing != null) {
                         showMcpOptions(actionBtn, existing);
@@ -827,14 +869,13 @@ public class AuraAiStoreActivity extends BaseFragment {
                 tagPill.setText(on ? "Active" : "Free");
                 tagPill.setTextColor(on ? AuraUiHelper.softGreenText() : AuraUiHelper.softBlueText());
                 tagPill.setBackground(AuraUiHelper.makeRoundedDrawable(on ? AuraUiHelper.softGreenBg() : AuraUiHelper.softBlueBg(), 0, 8));
-                actionBtn.setText(on ? "\u2022\u2022\u2022" : "+");
-                actionBtn.setTextColor(on ? AuraUiHelper.textSecondary() : AuraUiHelper.textPrimary());
+                styleActionPill(on ? "\u2022\u2022\u2022" : "Get", on, false);
                 View.OnClickListener click = v -> {
                     if (on) {
                         showBuiltInPluginOptions(ctx, actionBtn, ci);
                     } else {
                         AuraBuiltInPlugins.setEnabled(ctx, ci.endpointOrFile, true);
-                        Toast.makeText(ctx, ci.title + " activated for Aura AI", Toast.LENGTH_SHORT).show();
+                        AuraUiHelper.showSuccessBulletin(AuraAiStoreActivity.this, ci.title + " activated for Aura AI");
                         rebuildRows(ctx);
                     }
                 };
@@ -848,15 +889,14 @@ public class AuraAiStoreActivity extends BaseFragment {
                 tagPill.setText(exists ? (on ? "Active" : "Paused") : "Skill");
                 tagPill.setTextColor(on ? AuraUiHelper.softGreenText() : AuraUiHelper.softGrayText());
                 tagPill.setBackground(AuraUiHelper.makeRoundedDrawable(on ? AuraUiHelper.softGreenBg() : AuraUiHelper.softGrayBg(), 0, 8));
-                actionBtn.setText(exists ? "\u2022\u2022\u2022" : "+");
-                actionBtn.setTextColor(exists ? AuraUiHelper.textSecondary() : AuraUiHelper.textPrimary());
+                styleActionPill(exists ? "\u2022\u2022\u2022" : "Get", exists, false);
                 View.OnClickListener click = v -> {
                     if (exists) {
                         showSkillOptions(ctx, actionBtn, skillFile);
                     } else {
                         AuraAiWorkspace.writeFileInternal(ctx, "skills/" + ci.endpointOrFile, ci.skillContent, false);
                         AuraAiWorkspace.setSkillEnabled(ctx, ci.endpointOrFile, true);
-                        Toast.makeText(ctx, "Installed skill: " + ci.title, Toast.LENGTH_SHORT).show();
+                        AuraUiHelper.showSuccessBulletin(AuraAiStoreActivity.this, "Installed skill: " + ci.title);
                         rebuildRows(ctx);
                     }
                 };
@@ -881,8 +921,7 @@ public class AuraAiStoreActivity extends BaseFragment {
                     tagPill.setTextColor(AuraUiHelper.softBlueText());
                     tagPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 8));
                 }
-                actionBtn.setText("\u203A");
-                actionBtn.setTextColor(AuraUiHelper.accentBlue());
+                styleActionPill("\u203A", false, true);
                 View.OnClickListener click = v -> openBuiltInAction(ctx, ci.endpointOrFile);
                 cardRow.setOnClickListener(click);
                 actionBtn.setOnClickListener(click);
@@ -897,8 +936,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             tagPill.setText(s.enabled ? (s.tools.size() + " tools") : "Off");
             tagPill.setTextColor(s.enabled ? AuraUiHelper.softGreenText() : AuraUiHelper.softGrayText());
             tagPill.setBackground(AuraUiHelper.makeRoundedDrawable(s.enabled ? AuraUiHelper.softGreenBg() : AuraUiHelper.softGrayBg(), 0, 8));
-            actionBtn.setText("\u2022\u2022\u2022");
-            actionBtn.setTextColor(AuraUiHelper.textSecondary());
+            styleActionPill("\u2022\u2022\u2022", true, false);
             View.OnClickListener click = v -> showMcpOptions(actionBtn, s);
             cardRow.setOnClickListener(click);
             actionBtn.setOnClickListener(click);
@@ -912,8 +950,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             tagPill.setText(cp.enabled ? cp.method : "Off");
             tagPill.setTextColor(cp.enabled ? AuraUiHelper.softBlueText() : AuraUiHelper.softGrayText());
             tagPill.setBackground(AuraUiHelper.makeRoundedDrawable(cp.enabled ? AuraUiHelper.softBlueBg() : AuraUiHelper.softGrayBg(), 0, 8));
-            actionBtn.setText("\u2022\u2022\u2022");
-            actionBtn.setTextColor(AuraUiHelper.textSecondary());
+            styleActionPill("\u2022\u2022\u2022", true, false);
             View.OnClickListener click = v -> showCustomPluginOptions(ctx, actionBtn, cp);
             cardRow.setOnClickListener(click);
             actionBtn.setOnClickListener(click);
@@ -928,8 +965,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             tagPill.setText(on ? "Active" : "Paused");
             tagPill.setTextColor(on ? AuraUiHelper.softGreenText() : AuraUiHelper.softGrayText());
             tagPill.setBackground(AuraUiHelper.makeRoundedDrawable(on ? AuraUiHelper.softGreenBg() : AuraUiHelper.softGrayBg(), 0, 8));
-            actionBtn.setText("\u2022\u2022\u2022");
-            actionBtn.setTextColor(AuraUiHelper.textSecondary());
+            styleActionPill("\u2022\u2022\u2022", true, false);
             View.OnClickListener click = v -> showSkillOptions(ctx, actionBtn, f);
             cardRow.setOnClickListener(click);
             actionBtn.setOnClickListener(click);
@@ -943,18 +979,19 @@ public class AuraAiStoreActivity extends BaseFragment {
             tagPill.setText(lt.enabled ? "Active" : "Paused");
             tagPill.setTextColor(lt.enabled ? AuraUiHelper.softGreenText() : AuraUiHelper.softGrayText());
             tagPill.setBackground(AuraUiHelper.makeRoundedDrawable(lt.enabled ? AuraUiHelper.softGreenBg() : AuraUiHelper.softGrayBg(), 0, 8));
-            actionBtn.setText("\u2022\u2022\u2022");
-            actionBtn.setTextColor(AuraUiHelper.textSecondary());
+            styleActionPill("\u2022\u2022\u2022", true, false);
             View.OnClickListener click = v -> showLoopOptions(ctx, actionBtn, lt);
             cardRow.setOnClickListener(click);
             actionBtn.setOnClickListener(click);
         }
 
         private void setIconBadge(int iconRes, int accentColor) {
-            int tintBg = (accentColor & 0x00FFFFFF) | (AuraUiHelper.isDarkSurface() ? 0x33000000 : 0x1A000000);
-            iconBox.setBackground(AuraUiHelper.makeRoundedDrawable(tintBg, AuraUiHelper.cardBorder(), 12));
+            boolean dark = AuraUiHelper.isDarkSurface();
+            int safeColor = AuraStoreCatalog.resolveBadgeColor(accentColor, dark);
+            int tintBg = (safeColor & 0x00FFFFFF) | (dark ? 0x3D000000 : 0x1A000000);
+            iconBox.setBackground(AuraUiHelper.makeRoundedDrawable(tintBg, 0, 13));
             iconIv.setImageResource(iconRes);
-            iconIv.setColorFilter(AuraUiHelper.isDarkSurface() ? Color.WHITE : accentColor);
+            iconIv.setColorFilter(dark ? Color.WHITE : safeColor, PorterDuff.Mode.SRC_IN);
         }
     }
 
@@ -972,11 +1009,15 @@ public class AuraAiStoreActivity extends BaseFragment {
             s.enabled = true;
             AuraMcpClient.upsertServer(ctx, s);
             rebuildRows(ctx);
-            Toast.makeText(ctx, "Connecting " + ci.title + "...", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(this, "Connecting " + ci.title + "...");
             AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
                 Activity act = activeParentActivity();
                 if (act == null) return;
-                Toast.makeText(act, ci.title + ": " + summary, Toast.LENGTH_LONG).show();
+                if (ok) {
+                    AuraUiHelper.showSuccessBulletin(AuraAiStoreActivity.this, ci.title + ": " + summary);
+                } else {
+                    AuraUiHelper.showErrorBulletin(AuraAiStoreActivity.this, ci.title + ": " + summary);
+                }
                 rebuildRows(act);
             });
             return;
@@ -995,15 +1036,17 @@ public class AuraAiStoreActivity extends BaseFragment {
         s.enabled = true;
         AuraMcpClient.upsertServer(ctx, s);
         rebuildRows(ctx);
-        Toast.makeText(ctx, "Testing " + ri.title + "...", Toast.LENGTH_SHORT).show();
+        AuraUiHelper.showInfoBulletin(this, "Testing " + ri.title + "...");
         AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
             Activity act = activeParentActivity();
             if (act == null) return;
             if (!ok && (summary.contains("401") || summary.contains("403"))) {
-                Toast.makeText(act, ri.title + " needs authentication — add API key", Toast.LENGTH_LONG).show();
+                AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, ri.title + " needs authentication — add API key");
                 showEditMcpDialog(act, s, false);
+            } else if (ok) {
+                AuraUiHelper.showSuccessBulletin(AuraAiStoreActivity.this, ri.title + ": " + summary);
             } else {
-                Toast.makeText(act, ri.title + ": " + summary, Toast.LENGTH_LONG).show();
+                AuraUiHelper.showErrorBulletin(AuraAiStoreActivity.this, ri.title + ": " + summary);
             }
             rebuildRows(act);
         });
@@ -1054,7 +1097,8 @@ public class AuraAiStoreActivity extends BaseFragment {
         b.setPositiveButton("Connect & Test", (d, w) -> {
             String tok = tokEt.getText().toString().trim();
             if (tok.isEmpty()) {
-                Toast.makeText(ctx, "oauth".equals(ci.authMode) ? "Paste a key or use Browser OAuth first" : "Paste an API key / token first", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this,
+                        "oauth".equals(ci.authMode) ? "Paste a key or use Browser OAuth first" : "Paste an API key / token first");
                 return;
             }
             s.authType = TextUtils.isEmpty(ci.headerName) || "Authorization".equalsIgnoreCase(ci.headerName) ? "bearer" : "header";
@@ -1065,7 +1109,11 @@ public class AuraAiStoreActivity extends BaseFragment {
             AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
                 Activity act = activeParentActivity();
                 if (act == null) return;
-                Toast.makeText(act, ci.title + ": " + summary, Toast.LENGTH_LONG).show();
+                if (ok) {
+                    AuraUiHelper.showSuccessBulletin(AuraAiStoreActivity.this, ci.title + ": " + summary);
+                } else {
+                    AuraUiHelper.showErrorBulletin(AuraAiStoreActivity.this, ci.title + ": " + summary);
+                }
                 rebuildRows(act);
             });
         });
@@ -1073,7 +1121,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         final AlertDialog dlg = b.create();
         if (oauthBtn != null) {
             oauthBtn.setOnClickListener(v -> {
-                Toast.makeText(ctx, "Checking OAuth metadata...", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Checking OAuth metadata...");
                 AuraMcpClient.startOAuthFlowAsync(ctx, s, new AuraMcpClient.OAuthStartCallback() {
                     @Override
                     public void onLaunchedBrowser() {
@@ -1081,17 +1129,16 @@ public class AuraAiStoreActivity extends BaseFragment {
                             if (dlg.isShowing()) dlg.dismiss();
                         } catch (Throwable ignore) {
                         }
-                        Activity act = activeParentActivity();
-                        if (act != null) {
-                            Toast.makeText(act, "Finish sign-in in browser to connect " + ci.title, Toast.LENGTH_LONG).show();
+                        if (activeParentActivity() != null) {
+                            AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this,
+                                    "Finish sign-in in browser to connect " + ci.title);
                         }
                     }
 
                     @Override
                     public void onNeedsManualKey(String reason) {
-                        Activity act = activeParentActivity();
-                        if (act != null) {
-                            Toast.makeText(act, reason, Toast.LENGTH_LONG).show();
+                        if (activeParentActivity() != null) {
+                            AuraUiHelper.showErrorBulletin(AuraAiStoreActivity.this, reason);
                         }
                     }
                 });
@@ -1100,98 +1147,372 @@ public class AuraAiStoreActivity extends BaseFragment {
         showDialog(dlg);
     }
 
+    private View buildSheetStatTile(Context ctx, int count, String label, Runnable onClick) {
+        LinearLayout tile = new LinearLayout(ctx);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setGravity(Gravity.CENTER);
+        tile.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 14));
+        tile.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(10));
+
+        TextView numTv = new TextView(ctx);
+        numTv.setText(String.valueOf(count));
+        numTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+        numTv.setTypeface(AndroidUtilities.bold());
+        numTv.setTextColor(count > 0 ? AuraUiHelper.accentBlue() : AuraUiHelper.textPrimary());
+        tile.addView(numTv);
+
+        TextView lblTv = new TextView(ctx);
+        lblTv.setText(label);
+        lblTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        lblTv.setTextColor(AuraUiHelper.textSecondary());
+        lblTv.setPadding(0, AndroidUtilities.dp(2), 0, 0);
+        tile.addView(lblTv);
+
+        tile.setOnClickListener(v -> onClick.run());
+        return tile;
+    }
+
+    private View buildSheetActionRow(Context ctx, int iconRes, String title, String subtitle, boolean destructive, Runnable onClick) {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        int bg = destructive ? 0x10DC2626 : AuraUiHelper.pageBg();
+        int border = destructive ? 0x33DC2626 : AuraUiHelper.cardBorder();
+        row.setBackground(AuraUiHelper.makeRippleRoundedDrawable(bg, border, 13));
+        row.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+
+        ImageView iv = new ImageView(ctx);
+        iv.setImageResource(iconRes);
+        iv.setColorFilter(destructive ? 0xFFDC2626 : AuraUiHelper.accentBlue(), PorterDuff.Mode.SRC_IN);
+        row.addView(iv, LayoutHelper.createLinear(20, 20, Gravity.CENTER_VERTICAL));
+
+        LinearLayout col = new LinearLayout(ctx);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView tTv = new TextView(ctx);
+        tTv.setText(title);
+        tTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+        tTv.setTypeface(AndroidUtilities.bold());
+        tTv.setTextColor(destructive ? 0xFFDC2626 : AuraUiHelper.textPrimary());
+        col.addView(tTv);
+
+        if (!TextUtils.isEmpty(subtitle)) {
+            TextView sTv = new TextView(ctx);
+            sTv.setText(subtitle);
+            sTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            sTv.setTextColor(AuraUiHelper.textSecondary());
+            sTv.setSingleLine(true);
+            sTv.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(sTv);
+        }
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        cLp.leftMargin = AndroidUtilities.dp(12);
+        row.addView(col, cLp);
+
+        TextView chev = new TextView(ctx);
+        chev.setText("\u203A");
+        chev.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+        chev.setTypeface(AndroidUtilities.bold());
+        chev.setTextColor(destructive ? 0xFFDC2626 : AuraUiHelper.textSecondary());
+        row.addView(chev);
+
+        row.setOnClickListener(v -> onClick.run());
+        return row;
+    }
+
+    private void showMcpToolsSheet(final Context ctx, final AuraMcpClient.McpServer s) {
+        if (s.tools.isEmpty()) {
+            AuraUiHelper.showInfoBulletin(this, "No tools discovered yet. Tap Test & Refresh first.");
+            return;
+        }
+        LinearLayout container = AuraUiHelper.createBottomSheetRoot(ctx,
+                s.name + " Tools",
+                s.tools.size() + " tool" + (s.tools.size() == 1 ? "" : "s") + " exposed · tap any tool to run live");
+        ScrollView scroll = new ScrollView(ctx);
+        LinearLayout list = new LinearLayout(ctx);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(4));
+        scroll.addView(list, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        int displayH = ctx.getResources().getDisplayMetrics().heightPixels;
+        container.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                Math.min(AndroidUtilities.dp(380), (int) (displayH * 0.55f))));
+
+        final BottomSheet sheet = new BottomSheet.Builder(ctx, true)
+                .setApplyTopPadding(false)
+                .setApplyBottomPadding(false)
+                .setCustomView(container)
+                .create();
+
+        for (final AuraMcpClient.McpTool t : s.tools) {
+            LinearLayout card = new LinearLayout(ctx);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.pageBg(), AuraUiHelper.cardBorder(), 12));
+            card.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+
+            TextView nameTv = new TextView(ctx);
+            nameTv.setText(t.name);
+            nameTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+            nameTv.setTypeface(AndroidUtilities.bold());
+            nameTv.setTextColor(AuraUiHelper.textPrimary());
+            card.addView(nameTv);
+
+            if (!TextUtils.isEmpty(t.inputSchemaSummary)) {
+                TextView schTv = new TextView(ctx);
+                schTv.setText("Args: " + t.inputSchemaSummary);
+                schTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+                schTv.setTypeface(Typeface.MONOSPACE);
+                schTv.setTextColor(AuraUiHelper.softBlueText());
+                schTv.setPadding(0, AndroidUtilities.dp(2), 0, 0);
+                card.addView(schTv);
+            }
+            if (!TextUtils.isEmpty(t.description)) {
+                TextView descTv = new TextView(ctx);
+                descTv.setText(t.description);
+                descTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+                descTv.setTextColor(AuraUiHelper.textSecondary());
+                descTv.setMaxLines(2);
+                descTv.setEllipsize(TextUtils.TruncateAt.END);
+                descTv.setPadding(0, AndroidUtilities.dp(2), 0, 0);
+                card.addView(descTv);
+            }
+            card.setOnClickListener(v -> {
+                sheet.dismiss();
+                if (!s.enabled) {
+                    AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Connector is paused — enable it first");
+                    return;
+                }
+                showSingleMcpToolDialog(ctx, s, t);
+            });
+            list.addView(card, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
+        }
+        showDialog(sheet);
+    }
+
     private void showMcpOptions(View anchor, final AuraMcpClient.McpServer s) {
         final Context ctx = activeParentActivity();
         if (ctx == null) return;
-        String authLabel = TextUtils.isEmpty(s.authType) ? "none" : s.authType.toUpperCase(Locale.US);
-        String headerMsg = "Endpoint: " + s.url + "\n"
-                + "Auth: " + authLabel + " · State: " + (s.enabled ? "Enabled" : "Paused") + "\n"
-                + "Status: " + (TextUtils.isEmpty(s.lastStatus) ? "Not tested" : s.lastStatus) + "\n"
-                + "Capabilities: " + s.tools.size() + " Tools · "
-                + s.resources.size() + " Resources · "
-                + s.prompts.size() + " Prompts";
+        String authLabel = TextUtils.isEmpty(s.authType) ? "KEYLESS" : s.authType.toUpperCase(Locale.US);
 
-        final java.util.List<String> labels = new ArrayList<>();
-        final java.util.List<Runnable> actions = new ArrayList<>();
-        labels.add("Test & Refresh Capabilities");
-        actions.add(() -> {
+        LinearLayout container = AuraUiHelper.createBottomSheetRoot(ctx, null, null);
+        ScrollView outerScroll = new ScrollView(ctx);
+        LinearLayout body = new LinearLayout(ctx);
+        body.setOrientation(LinearLayout.VERTICAL);
+        outerScroll.addView(body, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        container.addView(outerScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        final BottomSheet sheet = new BottomSheet.Builder(ctx, true)
+                .setApplyTopPadding(false)
+                .setApplyBottomPadding(false)
+                .setCustomView(container)
+                .create();
+
+        // Hero Row: 48dp branded squircle + Name + Status & Auth pills
+        LinearLayout heroRow = new LinearLayout(ctx);
+        heroRow.setOrientation(LinearLayout.HORIZONTAL);
+        heroRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        boolean dark = AuraUiHelper.isDarkSurface();
+        int safeColor = AuraStoreCatalog.resolveBadgeColor(s.accentColor != 0 ? s.accentColor : 0xFF2563EB, dark);
+        FrameLayout iconSq = new FrameLayout(ctx);
+        iconSq.setBackground(AuraUiHelper.makeRoundedDrawable(safeColor, 0, 14));
+        ImageView iconIv = new ImageView(ctx);
+        iconIv.setImageResource(R.drawable.aura_ic_mcp);
+        iconIv.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+        iconSq.addView(iconIv, LayoutHelper.createFrame(24, 24, Gravity.CENTER));
+        heroRow.addView(iconSq, LayoutHelper.createLinear(48, 48, Gravity.CENTER_VERTICAL));
+
+        LinearLayout titleCol = new LinearLayout(ctx);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        TextView titleTv = new TextView(ctx);
+        titleTv.setText(s.name);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
+        titleTv.setTypeface(AndroidUtilities.bold());
+        titleTv.setTextColor(AuraUiHelper.textPrimary());
+        titleTv.setSingleLine(true);
+        titleTv.setEllipsize(TextUtils.TruncateAt.END);
+        titleCol.addView(titleTv);
+
+        LinearLayout pillsRow = new LinearLayout(ctx);
+        pillsRow.setOrientation(LinearLayout.HORIZONTAL);
+        pillsRow.setGravity(Gravity.CENTER_VERTICAL);
+        pillsRow.setPadding(0, AndroidUtilities.dp(4), 0, 0);
+
+        TextView statusPill = new TextView(ctx);
+        statusPill.setText(s.enabled ? "Enabled" : "Paused");
+        statusPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+        statusPill.setTypeface(AndroidUtilities.bold());
+        statusPill.setTextColor(s.enabled ? AuraUiHelper.softGreenText() : AuraUiHelper.softGrayText());
+        statusPill.setBackground(AuraUiHelper.makeRoundedDrawable(s.enabled ? AuraUiHelper.softGreenBg() : AuraUiHelper.softGrayBg(), 0, 8));
+        statusPill.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(2), AndroidUtilities.dp(8), AndroidUtilities.dp(2));
+        pillsRow.addView(statusPill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
+
+        TextView authPill = new TextView(ctx);
+        authPill.setText(authLabel);
+        authPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+        authPill.setTypeface(AndroidUtilities.bold());
+        authPill.setTextColor(AuraUiHelper.softBlueText());
+        authPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 8));
+        authPill.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(2), AndroidUtilities.dp(8), AndroidUtilities.dp(2));
+        pillsRow.addView(authPill);
+
+        titleCol.addView(pillsRow);
+        LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        tcLp.leftMargin = AndroidUtilities.dp(12);
+        heroRow.addView(titleCol, tcLp);
+        body.addView(heroRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 10));
+
+        // Tappable Endpoint Chip
+        if (!TextUtils.isEmpty(s.url)) {
+            TextView epChip = new TextView(ctx);
+            epChip.setText(s.url);
+            epChip.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+            epChip.setTypeface(Typeface.MONOSPACE);
+            epChip.setTextColor(AuraUiHelper.textSecondary());
+            epChip.setSingleLine(true);
+            epChip.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            epChip.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 10));
+            epChip.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(7), AndroidUtilities.dp(10), AndroidUtilities.dp(7));
+            epChip.setOnClickListener(v -> {
+                AuraWebAppHelper.copyToClipboard(ctx, "MCP Endpoint", s.url);
+                AuraUiHelper.showCopyBulletin(AuraAiStoreActivity.this, "Endpoint URL copied");
+            });
+            body.addView(epChip, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 6));
+        }
+
+        if (!TextUtils.isEmpty(s.lastStatus)) {
+            TextView lastTv = new TextView(ctx);
+            lastTv.setText("Status: " + s.lastStatus);
+            lastTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            lastTv.setTextColor(AuraUiHelper.textSecondary());
+            lastTv.setMaxLines(2);
+            lastTv.setEllipsize(TextUtils.TruncateAt.END);
+            body.addView(lastTv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 10));
+        }
+
+        // 3 Interactive Capability Stat Tiles (Tools / Resources / Prompts)
+        LinearLayout statsRow = new LinearLayout(ctx);
+        statsRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams t1Lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        t1Lp.rightMargin = AndroidUtilities.dp(6);
+        statsRow.addView(buildSheetStatTile(ctx, s.tools.size(), "Tools", () -> {
+            sheet.dismiss();
+            showMcpToolsSheet(ctx, s);
+        }), t1Lp);
+
+        LinearLayout.LayoutParams t2Lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        t2Lp.rightMargin = AndroidUtilities.dp(6);
+        statsRow.addView(buildSheetStatTile(ctx, s.resources.size(), "Resources", () -> {
+            sheet.dismiss();
+            showMcpResourcesDialog(ctx, s);
+        }), t2Lp);
+
+        statsRow.addView(buildSheetStatTile(ctx, s.prompts.size(), "Prompts", () -> {
+            sheet.dismiss();
+            showMcpPromptsDialog(ctx, s);
+        }), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        body.addView(statsRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
+
+        // Primary Control Pills: Test & Refresh + Pause/Enable
+        LinearLayout primaryRow = new LinearLayout(ctx);
+        primaryRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        TextView testBtn = new TextView(ctx);
+        testBtn.setText("Test & Refresh");
+        testBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        testBtn.setTypeface(AndroidUtilities.bold());
+        testBtn.setTextColor(Color.WHITE);
+        testBtn.setGravity(Gravity.CENTER);
+        testBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 12));
+        testBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+        testBtn.setOnClickListener(v -> {
             if (!s.enabled) {
-                Toast.makeText(ctx, "Connector is paused — enable it first", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Connector is paused — enable it first");
                 return;
             }
-            Toast.makeText(ctx, "Testing " + s.name + "...", Toast.LENGTH_SHORT).show();
+            sheet.dismiss();
+            AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Testing " + s.name + "...");
             AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
                 Activity act = activeParentActivity();
                 if (act == null) return;
-                Toast.makeText(act, s.name + ": " + summary, Toast.LENGTH_LONG).show();
+                if (ok) {
+                    AuraUiHelper.showSuccessBulletin(AuraAiStoreActivity.this, s.name + ": " + summary);
+                } else {
+                    AuraUiHelper.showErrorBulletin(AuraAiStoreActivity.this, s.name + ": " + summary);
+                }
                 rebuildRows(act);
             });
         });
-        labels.add("Browse Tools (" + s.tools.size() + ")");
-        actions.add(() -> {
-            StringBuilder sb = new StringBuilder();
-            for (AuraMcpClient.McpTool t : s.tools) {
-                sb.append("• ").append(t.name);
-                if (!TextUtils.isEmpty(t.inputSchemaSummary)) sb.append("(").append(t.inputSchemaSummary).append(")");
-                if (!TextUtils.isEmpty(t.description)) sb.append("\n  ").append(t.description);
-                sb.append("\n\n");
-            }
-            AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-            b.setTitle(s.name + " Tools");
-            b.setMessage(sb.length() > 0 ? sb.toString().trim() : "No tools discovered yet. Tap 'Test & Refresh'.");
-            b.setPositiveButton("OK", null);
-            showDialog(b.create());
-        });
-        if (!s.tools.isEmpty()) {
-            labels.add("Test Tool Live");
-            actions.add(() -> {
-                if (!s.enabled) {
-                    Toast.makeText(ctx, "Connector is paused — enable it first", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                showTestMcpToolDialog(ctx, s);
-            });
-        }
-        labels.add("Browse Resources (" + s.resources.size() + ")");
-        actions.add(() -> showMcpResourcesDialog(ctx, s));
-        labels.add("Browse Prompts (" + s.prompts.size() + ")");
-        actions.add(() -> showMcpPromptsDialog(ctx, s));
-        labels.add("Edit URL & Credentials");
-        actions.add(() -> showEditMcpDialog(ctx, s, false));
-        labels.add(s.enabled ? "Pause Connector" : "Enable Connector");
-        actions.add(() -> {
+        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.35f);
+        tbLp.rightMargin = AndroidUtilities.dp(8);
+        primaryRow.addView(testBtn, tbLp);
+
+        TextView toggleBtn = new TextView(ctx);
+        toggleBtn.setText(s.enabled ? "Pause" : "Enable");
+        toggleBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        toggleBtn.setTypeface(AndroidUtilities.bold());
+        toggleBtn.setTextColor(s.enabled ? AuraUiHelper.softGrayText() : AuraUiHelper.softGreenText());
+        toggleBtn.setGravity(Gravity.CENTER);
+        toggleBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(
+                s.enabled ? AuraUiHelper.softGrayBg() : AuraUiHelper.softGreenBg(), 0, 12));
+        toggleBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+        toggleBtn.setOnClickListener(v -> {
             s.enabled = !s.enabled;
             AuraMcpClient.upsertServer(ctx, s);
             rebuildRows(ctx);
+            sheet.dismiss();
+            AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, s.name + (s.enabled ? " enabled" : " paused"));
         });
-        labels.add("Uninstall Connector");
-        actions.add(() -> {
-            AlertDialog.Builder cb = new AlertDialog.Builder(ctx);
-            cb.setTitle("Uninstall Connector?");
-            cb.setMessage("Remove \"" + s.name + "\" and its credentials from Aura Store?");
-            cb.setPositiveButton("Uninstall", (d2, w2) -> {
-                AuraMcpClient.deleteServer(ctx, s.id);
-                rebuildRows(ctx);
-            });
-            cb.setNegativeButton("Cancel", null);
-            showDialog(cb.create());
-        });
+        primaryRow.addView(toggleBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f));
+        body.addView(primaryRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
 
-        AlertDialog.Builder dlg = new AlertDialog.Builder(ctx);
-        dlg.setTitle(s.name);
-        dlg.setMessage(headerMsg);
-        dlg.setItems(labels.toArray(new CharSequence[0]), (d, which) -> actions.get(which).run());
-        dlg.setNegativeButton("Close", null);
-        showDialog(dlg.create());
+        // Ripple Action Rows
+        if (!s.tools.isEmpty()) {
+            body.addView(buildSheetActionRow(ctx, R.drawable.aura_ic_terminal, "Test Tool Live",
+                    "Invoke an MCP tool with custom JSON arguments", false, () -> {
+                        sheet.dismiss();
+                        if (!s.enabled) {
+                            AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Connector is paused — enable it first");
+                            return;
+                        }
+                        showTestMcpToolDialog(ctx, s);
+                    }), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
+        }
+
+        body.addView(buildSheetActionRow(ctx, R.drawable.msg_edit, "Edit URL & Credentials",
+                "Update server URL, Bearer key, header, or OAuth", false, () -> {
+                    sheet.dismiss();
+                    showEditMcpDialog(ctx, s, false);
+                }), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
+
+        body.addView(buildSheetActionRow(ctx, R.drawable.msg_delete, "Remove Connector",
+                "Uninstall and clear stored credentials", true, () -> {
+                    sheet.dismiss();
+                    AlertDialog.Builder cb = new AlertDialog.Builder(ctx);
+                    cb.setTitle("Remove Connector?");
+                    cb.setMessage("Remove \"" + s.name + "\" and its credentials from Aura Store?");
+                    cb.setPositiveButton("Remove", (d2, w2) -> {
+                        AuraMcpClient.deleteServer(ctx, s.id);
+                        rebuildRows(ctx);
+                        AuraUiHelper.showDeleteBulletin(AuraAiStoreActivity.this, "Removed " + s.name);
+                    });
+                    cb.setNegativeButton("Cancel", null);
+                    cb.makeRed(AlertDialog.BUTTON_POSITIVE);
+                    showDialog(cb.create());
+                }), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 4));
+
+        showDialog(sheet);
     }
 
     private void showMcpResourcesDialog(final Context ctx, final AuraMcpClient.McpServer s) {
         if (s.resources.isEmpty()) {
             if (!s.enabled) {
-                Toast.makeText(ctx, "Connector is paused — enable it first", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(this, "Connector is paused — enable it first");
                 return;
             }
-            Toast.makeText(ctx, "Checking resources on " + s.name + "...", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(this, "Checking resources on " + s.name + "...");
             final Context app = ctx.getApplicationContext();
             IO_EXEC.execute(() -> {
                 String out = AuraMcpClient.listResourcesSync(app, s.id);
@@ -1222,12 +1543,12 @@ public class AuraAiStoreActivity extends BaseFragment {
         b.setTitle(s.name + " Resources (" + s.resources.size() + ")");
         b.setItems(items, (d, idx) -> {
             if (!s.enabled) {
-                Toast.makeText(ctx, "Connector is paused — enable it first", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Connector is paused — enable it first");
                 return;
             }
             final AuraMcpClient.McpResource res = s.resources.get(idx);
             final String title = !TextUtils.isEmpty(res.name) ? res.name : res.uri;
-            Toast.makeText(ctx, "Reading " + res.uri + "...", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Reading " + res.uri + "...");
             final Context app = ctx.getApplicationContext();
             IO_EXEC.execute(() -> {
                 String content = AuraMcpClient.readResourceSync(app, s.id, res.uri);
@@ -1249,10 +1570,10 @@ public class AuraAiStoreActivity extends BaseFragment {
     private void showMcpPromptsDialog(final Context ctx, final AuraMcpClient.McpServer s) {
         if (s.prompts.isEmpty()) {
             if (!s.enabled) {
-                Toast.makeText(ctx, "Connector is paused — enable it first", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(this, "Connector is paused — enable it first");
                 return;
             }
-            Toast.makeText(ctx, "Checking prompts on " + s.name + "...", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(this, "Checking prompts on " + s.name + "...");
             final Context app = ctx.getApplicationContext();
             IO_EXEC.execute(() -> {
                 String out = AuraMcpClient.listPromptsSync(app, s.id);
@@ -1284,7 +1605,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         b.setTitle(s.name + " Prompts (" + s.prompts.size() + ")");
         b.setItems(items, (d, idx) -> {
             if (!s.enabled) {
-                Toast.makeText(ctx, "Connector is paused — enable it first", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Connector is paused — enable it first");
                 return;
             }
             final AuraMcpClient.McpPrompt pr = s.prompts.get(idx);
@@ -1299,10 +1620,10 @@ public class AuraAiStoreActivity extends BaseFragment {
                     String raw = argsEt.getText().toString().trim();
                     obj = raw.isEmpty() ? new JSONObject() : new JSONObject(raw);
                 } catch (Throwable e) {
-                    Toast.makeText(ctx, "Invalid JSON", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showErrorBulletin(AuraAiStoreActivity.this, "Invalid JSON");
                     return;
                 }
-                Toast.makeText(ctx, "Expanding " + pr.name + "...", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Expanding " + pr.name + "...");
                 final Context app = ctx.getApplicationContext();
                 IO_EXEC.execute(() -> {
                     String out = AuraMcpClient.getPromptSync(app, s.id, pr.name, obj);
@@ -1327,7 +1648,7 @@ public class AuraAiStoreActivity extends BaseFragment {
     private void showBuiltInPluginOptions(final Context ctx, View anchor, final AuraStoreCatalog.CatalogItem ci) {
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.aura_ic_sync, "Test Live", () -> {
-            Toast.makeText(ctx, "Testing " + ci.title + "...", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(this, "Testing " + ci.title + "...");
             AuraBuiltInPlugins.testPluginAsync(ctx, ci.endpointOrFile, "", out -> {
                 Activity act = activeParentActivity();
                 if (act == null) return;
@@ -1357,6 +1678,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         o.add(R.drawable.msg_delete, "Disable Plugin", true, () -> {
             AuraBuiltInPlugins.setEnabled(ctx, ci.endpointOrFile, false);
             rebuildRows(ctx);
+            AuraUiHelper.showInfoBulletin(this, ci.title + " disabled");
         });
         o.setGravity(Gravity.RIGHT).show();
     }
@@ -1370,7 +1692,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         b.setPositiveButton("Save", (d, w) -> {
             String val = et.getText() != null ? et.getText().toString().trim() : "";
             onSave.accept(val);
-            Toast.makeText(ctx, val.isEmpty() ? (title + " cleared") : (title + " saved"), Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showSuccessBulletin(this, val.isEmpty() ? (title + " cleared") : (title + " saved"));
         });
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
@@ -1476,7 +1798,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         } else if ("preview".equals(target)) {
             List<File> projs = AuraAiWorkspace.listProjects(ctx);
             if (projs.isEmpty()) {
-                Toast.makeText(ctx, "Ask Aura AI to build a Mini App or website first!", Toast.LENGTH_LONG).show();
+                AuraUiHelper.showInfoBulletin(this, "Ask Aura AI to build a Mini App or website first!");
             } else {
                 File f = projs.get(0);
                 String rel = f.isDirectory() ? ("projects/" + f.getName() + "/index.html") : ("projects/" + f.getName());
@@ -1519,11 +1841,11 @@ public class AuraAiStoreActivity extends BaseFragment {
         o.add(R.drawable.aura_ic_mcp, "Add Custom MCP Server", () -> showEditMcpDialog(ctx, new AuraMcpClient.McpServer(), true));
         o.add(R.drawable.aura_ic_sync, "Test All Connectors", () -> {
             if (testingAllMcps) {
-                Toast.makeText(ctx, "Connector check already running...", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(this, "Connector check already running...");
                 return;
             }
             testingAllMcps = true;
-            Toast.makeText(ctx, "Testing enabled MCP connectors...", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(this, "Testing enabled MCP connectors...");
             AuraMcpClient.testAllServersAsync(ctx, (okCount, totalCount, report) -> {
                 testingAllMcps = false;
                 Activity act = activeParentActivity();
@@ -1583,7 +1905,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         b.setPositiveButton("Save & Connect", (d, w) -> {
             String u = urlEt.getText().toString().trim();
             if (!u.startsWith("http://") && !u.startsWith("https://")) {
-                Toast.makeText(ctx, "Enter a valid http:// or https:// MCP URL", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showErrorBulletin(this, "Enter a valid http:// or https:// MCP URL");
                 return;
             }
             s.name = TextUtils.isEmpty(nameEt.getText().toString().trim()) ? "MCP Server" : nameEt.getText().toString().trim();
@@ -1605,7 +1927,11 @@ public class AuraAiStoreActivity extends BaseFragment {
             AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
                 Activity act = activeParentActivity();
                 if (act == null) return;
-                Toast.makeText(act, s.name + ": " + summary, Toast.LENGTH_LONG).show();
+                if (ok) {
+                    AuraUiHelper.showSuccessBulletin(AuraAiStoreActivity.this, s.name + ": " + summary);
+                } else {
+                    AuraUiHelper.showErrorBulletin(AuraAiStoreActivity.this, s.name + ": " + summary);
+                }
                 rebuildRows(act);
             });
         });
@@ -1614,13 +1940,13 @@ public class AuraAiStoreActivity extends BaseFragment {
         oauthBtn.setOnClickListener(v -> {
             String u = urlEt.getText().toString().trim();
             if (!u.startsWith("http://") && !u.startsWith("https://")) {
-                Toast.makeText(ctx, "Enter an https:// MCP URL first", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showErrorBulletin(this, "Enter an https:// MCP URL first");
                 return;
             }
             AuraMcpClient.McpServer oauthTarget = copyMcpServer(s);
             oauthTarget.name = TextUtils.isEmpty(nameEt.getText().toString().trim()) ? "MCP Server" : nameEt.getText().toString().trim();
             oauthTarget.url = u;
-            Toast.makeText(ctx, "Checking OAuth metadata...", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(this, "Checking OAuth metadata...");
             AuraMcpClient.startOAuthFlowAsync(ctx, oauthTarget, new AuraMcpClient.OAuthStartCallback() {
                 @Override
                 public void onLaunchedBrowser() {
@@ -1628,17 +1954,15 @@ public class AuraAiStoreActivity extends BaseFragment {
                         if (dlg.isShowing()) dlg.dismiss();
                     } catch (Throwable ignore) {
                     }
-                    Activity act = activeParentActivity();
-                    if (act != null) {
-                        Toast.makeText(act, "Complete sign-in in browser", Toast.LENGTH_LONG).show();
+                    if (activeParentActivity() != null) {
+                        AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Complete sign-in in browser");
                     }
                 }
 
                 @Override
                 public void onNeedsManualKey(String reason) {
-                    Activity act = activeParentActivity();
-                    if (act != null) {
-                        Toast.makeText(act, reason, Toast.LENGTH_LONG).show();
+                    if (activeParentActivity() != null) {
+                        AuraUiHelper.showErrorBulletin(AuraAiStoreActivity.this, reason);
                     }
                 }
             });
@@ -1646,45 +1970,46 @@ public class AuraAiStoreActivity extends BaseFragment {
         showDialog(dlg);
     }
 
+    private void showSingleMcpToolDialog(final Context ctx, final AuraMcpClient.McpServer s, final AuraMcpClient.McpTool t) {
+        String hint = !TextUtils.isEmpty(t.inputSchemaSummary) ? ("JSON Args (" + t.inputSchemaSummary + ")") : "JSON Args ({} or {\"query\":\"...\"})";
+        EditText argsEt = AuraUiHelper.createStyledInput(ctx, hint, "{}", true);
+        AlertDialog.Builder run = new AlertDialog.Builder(ctx);
+        run.setTitle("Run " + t.name);
+        run.setView(AuraUiHelper.wrapDialogField(ctx, argsEt));
+        run.setPositiveButton("Execute", (d2, w2) -> {
+            JSONObject obj;
+            try {
+                String raw = argsEt.getText().toString().trim();
+                obj = raw.isEmpty() ? new JSONObject() : new JSONObject(raw);
+            } catch (Throwable e) {
+                AuraUiHelper.showErrorBulletin(this, "Invalid JSON");
+                return;
+            }
+            AuraUiHelper.showInfoBulletin(this, "Calling " + t.name + "...");
+            AuraMcpClient.callToolAsync(ctx, s.id, t.name, obj, out -> {
+                Activity act = activeParentActivity();
+                if (act == null) return;
+                AlertDialog.Builder res = new AlertDialog.Builder(act);
+                res.setTitle(t.name + " Output");
+                res.setMessage(out);
+                res.setPositiveButton("OK", null);
+                showDialog(res.create());
+            });
+        });
+        run.setNegativeButton("Cancel", null);
+        showDialog(run.create());
+    }
+
     private void showTestMcpToolDialog(final Context ctx, final AuraMcpClient.McpServer s) {
         if (!s.enabled) {
-            Toast.makeText(ctx, "Connector is paused — enable it first", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(this, "Connector is paused — enable it first");
             return;
         }
         String[] tNames = new String[s.tools.size()];
         for (int i = 0; i < s.tools.size(); i++) tNames[i] = s.tools.get(i).name;
         AlertDialog.Builder pick = new AlertDialog.Builder(ctx);
         pick.setTitle("Test Tool on " + s.name);
-        pick.setItems(tNames, (d, idx) -> {
-            final AuraMcpClient.McpTool t = s.tools.get(idx);
-            String hint = !TextUtils.isEmpty(t.inputSchemaSummary) ? ("JSON Args (" + t.inputSchemaSummary + ")") : "JSON Args ({} or {\"query\":\"...\"})";
-            EditText argsEt = AuraUiHelper.createStyledInput(ctx, hint, "{}", true);
-            AlertDialog.Builder run = new AlertDialog.Builder(ctx);
-            run.setTitle("Run " + t.name);
-            run.setView(AuraUiHelper.wrapDialogField(ctx, argsEt));
-            run.setPositiveButton("Execute", (d2, w2) -> {
-                JSONObject obj;
-                try {
-                    String raw = argsEt.getText().toString().trim();
-                    obj = raw.isEmpty() ? new JSONObject() : new JSONObject(raw);
-                } catch (Throwable e) {
-                    Toast.makeText(ctx, "Invalid JSON", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                Toast.makeText(ctx, "Calling " + t.name + "...", Toast.LENGTH_SHORT).show();
-                AuraMcpClient.callToolAsync(ctx, s.id, t.name, obj, out -> {
-                    Activity act = activeParentActivity();
-                    if (act == null) return;
-                    AlertDialog.Builder res = new AlertDialog.Builder(act);
-                    res.setTitle(t.name + " Output");
-                    res.setMessage(out);
-                    res.setPositiveButton("OK", null);
-                    showDialog(res.create());
-                });
-            });
-            run.setNegativeButton("Cancel", null);
-            showDialog(run.create());
-        });
+        pick.setItems(tNames, (d, idx) -> showSingleMcpToolDialog(ctx, s, s.tools.get(idx)));
         showDialog(pick.create());
     }
 
@@ -1729,11 +2054,11 @@ public class AuraAiStoreActivity extends BaseFragment {
             String n = nameEt.getText().toString().trim();
             String u = urlEt.getText().toString().trim();
             if (n.isEmpty()) {
-                Toast.makeText(ctx, "Enter a plugin name", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showErrorBulletin(this, "Enter a plugin name");
                 return;
             }
             if (!u.startsWith("http://") && !u.startsWith("https://")) {
-                Toast.makeText(ctx, "URL must start with http:// or https://", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showErrorBulletin(this, "URL must start with http:// or https://");
                 return;
             }
             List<AuraAiWorkspace.CustomPlugin> all = AuraAiWorkspace.loadCustomPlugins(ctx);
@@ -1772,7 +2097,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         b.setPositiveButton("Parse & Review", (d, w) -> {
             AuraAiWorkspace.CustomPlugin parsed = AuraAiWorkspace.parseCurlToPlugin(curlEt.getText().toString());
             if (parsed == null || TextUtils.isEmpty(parsed.url)) {
-                Toast.makeText(ctx, "Could not find an https:// URL in cURL", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showErrorBulletin(this, "Could not find an https:// URL in cURL");
                 return;
             }
             showCustomPluginDialog(ctx, parsed);
@@ -1790,7 +2115,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         b.setPositiveButton("Save", (d, w) -> {
             String n = nameEt.getText().toString().trim().replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("^\\.+", "");
             if (n.isEmpty()) {
-                Toast.makeText(ctx, "Enter a skill filename", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showErrorBulletin(this, "Enter a skill filename");
                 return;
             }
             if (!n.endsWith(".md")) n += ".md";
@@ -1800,6 +2125,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             }
             AuraAiWorkspace.setSkillEnabled(ctx, n, true);
             rebuildRows(ctx);
+            AuraUiHelper.showSuccessBulletin(this, "Saved skill " + n);
         });
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
@@ -1815,13 +2141,14 @@ public class AuraAiStoreActivity extends BaseFragment {
         b.setPositiveButton("Save", (d, w) -> {
             String pr = promptEt.getText().toString().trim();
             if (pr.isEmpty()) {
-                Toast.makeText(ctx, "Enter an automation prompt", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showErrorBulletin(this, "Enter an automation prompt");
                 return;
             }
             int mins = 60;
             try { mins = Math.max(5, Integer.parseInt(minEt.getText().toString().trim())); } catch (Throwable ignore) {}
             AuraAiWorkspace.addLoop(ctx, pr, mins, AuraAiWorkspace.getActiveWorkspace(ctx), false);
             rebuildRows(ctx);
+            AuraUiHelper.showSuccessBulletin(this, "Scheduled /loop every " + mins + " min");
         });
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());

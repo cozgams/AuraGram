@@ -11,6 +11,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
@@ -111,20 +112,22 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
         items.add(UItem.asButtonCheck(ID_KEEP_ALIVE, "Mini App keep-alive", "Ads keep running in other apps.").setChecked(AuraConfig.miniAppBackgroundKeepAlive));
         items.add(UItem.asButtonCheck(ID_MUTE_AUDIO, "Mute Mini App audio", "Silent ads while keep-alive runs.").setChecked(AuraConfig.miniAppMuteAudio));
         items.add(UItem.asButtonCheck(ID_SKIP_CLOSE, "Skip Mini App close confirm", "Close bots in 1 tap.").setChecked(AuraConfig.skipMiniAppCloseConfirm));
-        items.add(UItem.asButton(ID_PLATFORM, R.drawable.aura_ic_globe, "Platform spoof", AuraWebAppHelper.PLATFORM_LABELS[pIdx]));
-        items.add(UItem.asButton(ID_CLEAR_WEBVIEW, R.drawable.msg_clear, "Clear WebView Cache", AuraCacheManager.formatBytes(webViewBytes)));
+        items.add(AuraUiHelper.colorRow(ID_PLATFORM, IconBackgroundColors.CYAN, R.drawable.aura_ic_globe, "Platform spoof", AuraWebAppHelper.PLATFORM_LABELS[pIdx]));
+        items.add(AuraUiHelper.colorRow(ID_CLEAR_WEBVIEW, IconBackgroundColors.ORANGE, R.drawable.msg_clear, "Clear WebView Cache", AuraCacheManager.formatBytes(webViewBytes)));
         items.add(UItem.asShadow("Bookmarks stay synced across all accounts in your Vault and can be opened anytime."));
 
         items.add(UItem.asHeader("Daily Bot Routine (" + routineBots.size() + ")"));
-        items.add(UItem.asButton(ID_ADD_ROUTINE, R.drawable.msg_add, "Add Routine Bot", "Daily checklist").accent());
+        items.add(AuraUiHelper.colorRow(ID_ADD_ROUTINE, IconBackgroundColors.GREEN, R.drawable.msg_add, "Add Routine Bot", "Daily checklist").accent());
         if (!routineBots.isEmpty()) {
             String activeAccId = getActiveAccountRecordId(ctx);
             int doneCnt = !TextUtils.isEmpty(activeAccId) ? AuraWebAppHelper.countRoutineDoneToday(ctx, activeAccId) : 0;
-            items.add(UItem.asButton(ID_RUN_ROUTINE, R.drawable.aura_ic_skill, "Run Routine for Active Account", doneCnt + "/" + routineBots.size() + " done"));
+            items.add(AuraUiHelper.colorRow(ID_RUN_ROUTINE, IconBackgroundColors.BLUE, R.drawable.aura_ic_skill, "Run Routine for Active Account", doneCnt + "/" + routineBots.size() + " done"));
             for (int i = 0; i < routineBots.size(); i++) {
                 AuraWebAppHelper.RoutineBot rb = routineBots.get(i);
                 boolean d = !TextUtils.isEmpty(activeAccId) && AuraWebAppHelper.isRoutineBotDoneToday(ctx, activeAccId, rb.url);
-                items.add(UItem.asButton(ID_ROUTINE_BASE + i, R.drawable.aura_ic_preview, (d ? "\u2713 " : "\u25CB ") + rb.title, compactUrl(rb.url)));
+                items.add(AuraUiHelper.colorRow(ID_ROUTINE_BASE + i,
+                        d ? IconBackgroundColors.GREEN : IconBackgroundColors.GRAY,
+                        R.drawable.aura_ic_preview, rb.title, (d ? "Done · " : "") + compactUrl(rb.url)));
             }
             items.add(UItem.asShadow("Daily Bot Routine syncs cleanly with Account Vault so every account checks off Bot 1 -> Bot 2 -> Bot 3."));
         } else {
@@ -132,13 +135,13 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
         }
 
         items.add(UItem.asHeader("Pinned Bookmarks (" + bookmarks.size() + ")"));
-        items.add(UItem.asButton(ID_ADD_BOOKMARK, R.drawable.msg_add, "Add Bookmark", "Title & URL").accent());
+        items.add(AuraUiHelper.colorRow(ID_ADD_BOOKMARK, IconBackgroundColors.BLUE, R.drawable.msg_add, "Add Bookmark", "Title & URL").accent());
         if (bookmarks.isEmpty()) {
             items.add(UItem.asShadow("No pinned Mini Apps yet. Tap '+ Add Mini App Bookmark' or pin from any Mini App 3-dot menu."));
         } else {
             for (int i = 0; i < bookmarks.size(); i++) {
                 AuraWebAppHelper.BookmarkEntry b = bookmarks.get(i);
-                items.add(UItem.asButton(ID_BOOKMARK_BASE + i, R.drawable.msg_pin, b.title, compactUrl(b.url)));
+                items.add(AuraUiHelper.colorRow(ID_BOOKMARK_BASE + i, IconBackgroundColors.PURPLE, R.drawable.msg_pin, b.title, compactUrl(b.url)));
             }
             items.add(UItem.asShadow("Tap any bookmark to open, copy WebApp URL or tgWebAppData, send to Aura AI, or remove."));
         }
@@ -149,9 +152,9 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
         } else {
             for (int i = 0; i < recents.size(); i++) {
                 AuraWebAppHelper.WebAppEntry r = recents.get(i);
-                items.add(UItem.asButton(ID_RECENT_BASE + i, R.drawable.aura_ic_preview, r.botTitle, compactUrl(r.fullUrl)));
+                items.add(AuraUiHelper.colorRow(ID_RECENT_BASE + i, IconBackgroundColors.BLUE_LIGHT, R.drawable.aura_ic_preview, r.botTitle, compactUrl(r.fullUrl)));
             }
-            items.add(UItem.asButton(ID_CLEAR_RECENT, R.drawable.msg_delete, "Clear Recent History").red());
+            items.add(AuraUiHelper.colorRow(ID_CLEAR_RECENT, IconBackgroundColors.RED, R.drawable.msg_delete, "Clear Recent History").red());
             items.add(UItem.asShadow(null));
         }
     }
@@ -218,7 +221,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                 break;
             }
             case ID_CLEAR_WEBVIEW: {
-                Toast.makeText(ctx, "Clearing WebView cache & cookies...", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(this, "Clearing WebView cache & cookies...");
                 final Context appCtx = ctx.getApplicationContext();
                 IO_EXEC.execute(() -> {
                     long freed = AuraWebAppHelper.clearWebViewCacheAndCookies(appCtx, true);
@@ -226,7 +229,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                     AndroidUtilities.runOnUIThread(() -> {
                         Context act = getParentActivity();
                         if (act != null) {
-                            Toast.makeText(act, "Cleared WebView cache & cookies (" + AuraCacheManager.formatBytes(freed) + ")", Toast.LENGTH_LONG).show();
+                            AuraUiHelper.showSuccessBulletin(this, "Cleared WebView cache (" + AuraCacheManager.formatBytes(freed) + ")");
                             refreshWebViewSize(act);
                         }
                     });
@@ -245,7 +248,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
             case ID_CLEAR_RECENT:
                 AuraWebAppHelper.clearRecentUrls();
                 listView.adapter.update(true);
-                Toast.makeText(ctx, "Cleared recent Mini App history", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showDeleteBulletin(this, "Cleared recent Mini App history");
                 break;
         }
     }
@@ -265,13 +268,13 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
         }
         o.add(R.drawable.msg_copy, "Copy Full WebApp URL", () -> {
             AuraWebAppHelper.copyToClipboard(ctx, "WebApp URL", url);
-            Toast.makeText(ctx, "Copied WebApp URL", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showCopyBulletin(this, "Copied WebApp URL");
         });
         String initData = AuraWebAppHelper.extractTgWebAppData(url);
         if (!TextUtils.isEmpty(initData)) {
             o.add(R.drawable.aura_ic_key, "Copy tgWebAppData", () -> {
                 AuraWebAppHelper.copyToClipboard(ctx, "tgWebAppData", initData);
-                Toast.makeText(ctx, "Copied tgWebAppData", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showCopyBulletin(this, "Copied tgWebAppData");
             });
         }
         o.add(R.drawable.aura_ic_ai, "Send to Aura AI", () ->

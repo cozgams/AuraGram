@@ -5,14 +5,20 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -54,11 +60,47 @@ public class AuraSwapActivity extends Activity {
 
         final boolean dark = isDarkThemeSafe();
         final float d = getResources().getDisplayMetrics().density;
+        final int bgCol = dark ? 0xFF12161D : 0xFFF1F1F3;
+
+        try {
+            Window w = getWindow();
+            if (w != null) {
+                if (Build.VERSION.SDK_INT >= 21) {
+                    w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                    w.setStatusBarColor(bgCol);
+                    w.setNavigationBarColor(bgCol);
+                }
+                if (Build.VERSION.SDK_INT >= 30) {
+                    WindowInsetsController ic = w.getInsetsController();
+                    if (ic != null) {
+                        int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                        ic.setSystemBarsAppearance(dark ? 0 : mask, mask);
+                    }
+                } else if (Build.VERSION.SDK_INT >= 23) {
+                    View decor = w.getDecorView();
+                    int flags = decor.getSystemUiVisibility();
+                    if (!dark) {
+                        flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                        if (Build.VERSION.SDK_INT >= 26) {
+                            flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                        }
+                    } else {
+                        flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                        if (Build.VERSION.SDK_INT >= 26) {
+                            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                        }
+                    }
+                    decor.setSystemUiVisibility(flags);
+                }
+            }
+        } catch (Throwable ignore) {
+        }
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);
-        root.setBackgroundColor(dark ? 0xFF12161D : 0xFFF8FAFC);
+        root.setBackgroundColor(bgCol);
         int pad = (int) (32 * d);
         root.setPadding(pad, pad, pad, pad);
 
@@ -70,6 +112,7 @@ public class AuraSwapActivity extends Activity {
         );
         iconBg.setCornerRadius(20 * d);
         iconCard.setBackground(iconBg);
+        iconCard.setClipToOutline(true);
         iconCard.setElevation(4 * d);
 
         ImageView fg = new ImageView(this);
@@ -109,6 +152,10 @@ public class AuraSwapActivity extends Activity {
 
         ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
+        if (progress.getIndeterminateDrawable() != null) {
+            progress.getIndeterminateDrawable().mutate().setColorFilter(
+                    dark ? 0xFF60A5FA : 0xFF2684E8, PorterDuff.Mode.SRC_IN);
+        }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 (int) (180 * d), LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = (int) (20 * d);

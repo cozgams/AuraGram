@@ -7,6 +7,7 @@ import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
+import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
@@ -100,21 +101,21 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
         )));
 
         items.add(UItem.asHeader("Isolated Storage"));
-        items.add(UItem.asButton(9001, "Total Cache Used", AuraCacheManager.formatBytes(totalBytes + webViewBytes)));
-        items.add(UItem.asButton(9002, "Active / Sleeping", AuraCacheManager.formatBytes(activeBytes) + " / " + AuraCacheManager.formatBytes(sleepingBytes)));
-        items.add(UItem.asButton(9003, "WebView / DBs", AuraCacheManager.formatBytes(webViewBytes) + " / " + AuraCacheManager.formatBytes(sleepingDbBytes)));
-        items.add(UItem.asButton(ID_CLEAN_SLEEPING, R.drawable.msg_clear, "Clean Sleeping Accounts").accent());
-        items.add(UItem.asButton(ID_RUN_AUTO, R.drawable.msg_reset, "Run Auto-Clean Now"));
-        items.add(UItem.asButton(ID_CLEAN_ALL, R.drawable.msg_delete, "Clean All Temporary Media").red());
+        items.add(AuraUiHelper.colorRow(9001, IconBackgroundColors.BLUE, R.drawable.aura_ic_general, "Total Cache Used", AuraCacheManager.formatBytes(totalBytes + webViewBytes)));
+        items.add(AuraUiHelper.colorRow(9002, IconBackgroundColors.CYAN, R.drawable.aura_ic_vault, "Active / Sleeping", AuraCacheManager.formatBytes(activeBytes) + " / " + AuraCacheManager.formatBytes(sleepingBytes)));
+        items.add(AuraUiHelper.colorRow(9003, IconBackgroundColors.PURPLE, R.drawable.aura_ic_compress, "WebView / DBs", AuraCacheManager.formatBytes(webViewBytes) + " / " + AuraCacheManager.formatBytes(sleepingDbBytes)));
+        items.add(AuraUiHelper.colorRow(ID_CLEAN_SLEEPING, IconBackgroundColors.BLUE_ALT, R.drawable.msg_clear, "Clean Sleeping Accounts").accent());
+        items.add(AuraUiHelper.colorRow(ID_RUN_AUTO, IconBackgroundColors.ORANGE, R.drawable.msg_reset, "Run Auto-Clean Now"));
+        items.add(AuraUiHelper.colorRow(ID_CLEAN_ALL, IconBackgroundColors.RED, R.drawable.msg_delete, "Clean All Temporary Media").red());
         items.add(UItem.asShadow("Auto-Clean Firewall: Never deletes Aura AI projects, chats, skills, memory, API keys, or account login sessions. Lifetime cleaned: " + AuraCacheManager.formatBytes(AuraConfig.getTotalCleanedBytes(ctx)) + "."));
 
         items.add(UItem.asHeader("Automatic Cleanup"));
         items.add(UItem.asButtonCheck(ID_AUTO_ON_SWITCH, "Auto-Clean on Switch", "Clean heavy media, keep avatars.").setChecked(AuraConfig.autoCleanOnSwitch));
         items.add(UItem.asButtonCheck(ID_TRIM_DB, "Trim Bloated Sleeping DBs", "Trim sleeping DBs over 25 MB.").setChecked(AuraConfig.trimSleepingDb));
         items.add(UItem.asButtonCheck(ID_AUTO_WEBVIEW, "Clean Mini App WebView", "Clear HTTP & GPU cache.").setChecked(AuraConfig.autoCleanWebView));
-        items.add(UItem.asButton(ID_PER_CAP, "Per-Account Cache Limit", AuraConfig.perAccountCacheLimitMb == 0 ? "Unlimited" : AuraConfig.perAccountCacheLimitMb + " MB"));
-        items.add(UItem.asButton(ID_GLOBAL_CAP, "Global Storage Guard", AuraConfig.globalCacheLimitMb == 0 ? "Unlimited" : AuraConfig.globalCacheLimitMb + " MB"));
-        items.add(UItem.asButton(ID_MAX_AGE, "Auto-Delete Media Older Than", AuraConfig.autoCleanMaxAgeDays == 0 ? "Off" : AuraConfig.autoCleanMaxAgeDays + " Days"));
+        items.add(AuraUiHelper.colorRow(ID_PER_CAP, IconBackgroundColors.BLUE_DEEP, R.drawable.aura_ic_density, "Per-Account Cache Limit", AuraConfig.perAccountCacheLimitMb == 0 ? "Unlimited" : AuraConfig.perAccountCacheLimitMb + " MB"));
+        items.add(AuraUiHelper.colorRow(ID_GLOBAL_CAP, IconBackgroundColors.GREEN, R.drawable.aura_ic_shield, "Global Storage Guard", AuraConfig.globalCacheLimitMb == 0 ? "Unlimited" : AuraConfig.globalCacheLimitMb + " MB"));
+        items.add(AuraUiHelper.colorRow(ID_MAX_AGE, IconBackgroundColors.ORANGE_DEEP, R.drawable.aura_ic_timer, "Auto-Delete Media Older Than", AuraConfig.autoCleanMaxAgeDays == 0 ? "Off" : AuraConfig.autoCleanMaxAgeDays + " Days"));
         items.add(UItem.asShadow("When total storage exceeds the Global Guard, oldest sleeping accounts are trimmed automatically."));
 
         if (!cachedAccounts.isEmpty()) {
@@ -123,7 +124,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                 AuraVaultManager.AccountRecord rec = cachedAccounts.get(i);
                 Long b = cacheSizeMap.get(rec.id);
                 String tag = rec.activeSlot >= 0 ? "Active" : "Sleeping";
-                items.add(UItem.asButton(ID_ACCOUNT_BASE + i, rec.getEffectiveTitle(), tag + " · " + (b != null ? AuraCacheManager.formatBytes(b) : "...")));
+                items.add(AuraUiHelper.colorRow(ID_ACCOUNT_BASE + i, rec.activeSlot >= 0 ? IconBackgroundColors.GREEN : IconBackgroundColors.GRAY, R.drawable.aura_ic_vault, rec.getEffectiveTitle(), tag + " · " + (b != null ? AuraCacheManager.formatBytes(b) : "...")));
             }
             items.add(UItem.asShadow("Tap any account above to clean its isolated cache individually."));
         }
@@ -140,7 +141,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                 if (cleaning) return;
                 cleaning = true;
                 final Context app = ctx.getApplicationContext();
-                Toast.makeText(ctx, "Cleaning cache...", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(this, "Cleaning cache...");
                 SIZE_EXEC.execute(() -> {
                     try {
                         long freed = AuraCacheManager.cleanAccountCache(app, rec);
@@ -149,7 +150,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                         AndroidUtilities.runOnUIThread(() -> {
                             Context act = getParentActivity();
                             if (act == null) return;
-                            Toast.makeText(act, "Cleaned " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
+                            AuraUiHelper.showSuccessBulletin(this, "Cleaned " + AuraCacheManager.formatBytes(freed));
                             if (listView != null && listView.adapter != null) listView.adapter.update(true);
                         });
                     } finally {
@@ -210,14 +211,14 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                 if (cleaning) return;
                 cleaning = true;
                 final Context app = ctx.getApplicationContext();
-                Toast.makeText(ctx, "Cleaning sleeping accounts...", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(this, "Cleaning sleeping accounts...");
                 SIZE_EXEC.execute(() -> {
                     try {
                         long freed = AuraCacheManager.cleanAllSleepingCaches(app);
                         AndroidUtilities.runOnUIThread(() -> {
                             Context act = getParentActivity();
                             if (act == null) return;
-                            Toast.makeText(act, "Cleaned " + AuraCacheManager.formatBytes(freed) + " from sleeping accounts", Toast.LENGTH_SHORT).show();
+                            AuraUiHelper.showSuccessBulletin(this, "Cleaned " + AuraCacheManager.formatBytes(freed) + " from sleeping accounts");
                             refreshSizesAsync(act);
                         });
                     } finally {
@@ -230,14 +231,14 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                 if (cleaning) return;
                 cleaning = true;
                 final Context app = ctx.getApplicationContext();
-                Toast.makeText(ctx, "Running Auto-Clean...", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(this, "Running Auto-Clean...");
                 SIZE_EXEC.execute(() -> {
                     try {
                         long freed = AuraCacheManager.runAutoCleanupSync(app, true);
                         AndroidUtilities.runOnUIThread(() -> {
                             Context act = getParentActivity();
                             if (act == null) return;
-                            Toast.makeText(act, "Auto-Clean freed " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
+                            AuraUiHelper.showSuccessBulletin(this, "Auto-Clean freed " + AuraCacheManager.formatBytes(freed));
                             refreshSizesAsync(act);
                         });
                     } finally {
@@ -250,14 +251,14 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                 if (cleaning) return;
                 cleaning = true;
                 final Context app = ctx.getApplicationContext();
-                Toast.makeText(ctx, "Cleaning temporary media...", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(this, "Cleaning temporary media...");
                 SIZE_EXEC.execute(() -> {
                     try {
                         long freed = AuraCacheManager.cleanAllCaches(app);
                         AndroidUtilities.runOnUIThread(() -> {
                             Context act = getParentActivity();
                             if (act == null) return;
-                            Toast.makeText(act, "Cleaned " + AuraCacheManager.formatBytes(freed) + " across all accounts", Toast.LENGTH_SHORT).show();
+                            AuraUiHelper.showSuccessBulletin(this, "Cleaned " + AuraCacheManager.formatBytes(freed) + " across all accounts");
                             refreshSizesAsync(act);
                         });
                     } finally {

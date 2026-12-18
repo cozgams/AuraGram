@@ -91,9 +91,7 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
             case ID_LOW_RAM:
                 AuraConfig.setBoolean(AuraConfig.KEY_LOW_RAM_MODE, !AuraConfig.lowRamMode);
                 listView.adapter.update(true);
-                if (getParentActivity() != null) {
-                    Toast.makeText(getParentActivity(), "Restart AuraGram to apply RAM profile", Toast.LENGTH_SHORT).show();
-                }
+                AuraUiHelper.showInfoBulletin(this, "Restart AuraGram to apply RAM profile");
                 break;
             case ID_DOWNLOAD_BOOST:
                 AuraConfig.setBoolean(AuraConfig.KEY_DOWNLOAD_SPEED_BOOST, !AuraConfig.downloadSpeedBoost);

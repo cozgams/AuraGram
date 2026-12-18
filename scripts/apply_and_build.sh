@@ -258,15 +258,15 @@ new_after_lang = '''        items.add(SettingCell.Factory.of(10, IconBackgroundC
         items.add(UItem.asShadow(null));
 
         int vaultTotal = org.auragram.AuraVaultManager.loadAccounts(getParentActivity() != null ? getParentActivity() : ApplicationLoader.applicationContext).size();
-        items.add(SettingCell.Factory.of(903, 0xFF65CAFF, 0xFF1569CF, R.drawable.aura_ic_general, "AuraGram Settings"));
-        items.add(SettingCell.Factory.of(904, 0xFF5B9BFF, 0xFF2563EB, R.drawable.aura_ic_ai, "Aura AI Settings"));
+        items.add(SettingCell.Factory.of(903, 0xFF4F85F6, 0xFF1569CF, R.drawable.aura_ic_general, "AuraGram Settings"));
+        items.add(SettingCell.Factory.of(904, 0xFF8B5CF6, 0xFF6366F1, R.drawable.aura_ic_ai, "Aura AI Settings"));
         items.add(SettingCell.Factory.of(901, IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom, R.drawable.aura_ic_vault, "Account Vault", null, vaultTotal > 0 ? String.valueOf(vaultTotal) : null));
         items.add(UItem.asShadow(null));
 
         items.add(UItem.asHeader("Shortcuts"));
         items.add(SettingCell.Factory.of(910, IconBackgroundColors.RED.top, IconBackgroundColors.RED.bottom, R.drawable.settings_account, "My Profile"));
         items.add(SettingCell.Factory.of(911, IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom, R.drawable.msg_saved, "Saved Messages"));
-        items.add(SettingCell.Factory.of(912, IconBackgroundColors.ORANGE.top, IconBackgroundColors.ORANGE.bottom, R.drawable.msg_archive, "Archived Chats"));
+        items.add(SettingCell.Factory.of(912, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.msg_archive, "Archived Chats"));
         items.add(SettingCell.Factory.of(913, IconBackgroundColors.ORANGE_DEEP.top, IconBackgroundColors.ORANGE_DEEP.bottom, R.drawable.msg_contacts, "Contacts"));
         items.add(SettingCell.Factory.of(914, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.msg_calls, "Calls"));
         items.add(UItem.asShadow(null));'''
@@ -378,7 +378,7 @@ new_la_spacer = '''            if (activityMode == MODE_LOGIN) {
                 addView(org.auragram.AuraUiHelper.createLoginShortcutsCard(context,
                         () -> presentFragment(new org.auragram.AuraCloudActivity()),
                         () -> presentFragment(new org.auragram.AuraRemoteControlActivity())),
-                        LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.TOP, 20, 10, 92, 0));
+                        LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.TOP, 20, 6, 84, 18));
             }
 
             if (bottomMargin > 0 && !AndroidUtilities.isSmallScreen()) {
@@ -793,7 +793,8 @@ new_gtv = """        tab.applyColors();
         tab.resourcesProvider = resourcesProvider;
         tab.textView.setText(label);
         tab.imageView.setImageResource(drawableRes);
-        tab.imageView.setLayoutParams(LayoutHelper.createFrame(24, 24, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 4, 0, 0));
+        tab.imageView.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        tab.imageView.setLayoutParams(LayoutHelper.createFrame(26, 26, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 3, 0, 0));
         tab.colorDefault = Theme.getColor(Theme.key_glass_tabUnselected, resourcesProvider);
         tab.colorSelected = Theme.getColor(Theme.key_glass_tabSelected, resourcesProvider);
         tab.colorSelectedText = Theme.getColor(Theme.key_glass_tabSelectedText, resourcesProvider);

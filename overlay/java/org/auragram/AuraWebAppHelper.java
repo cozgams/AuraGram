@@ -12,6 +12,10 @@ import android.webkit.CookieManager;
 import android.webkit.WebStorage;
 import android.webkit.WebView;
 
+import androidx.webkit.ScriptHandler;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.ApplicationLoader;
@@ -20,6 +24,7 @@ import java.io.File;
 import java.lang.ref.WeakReference;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -210,6 +215,8 @@ public final class AuraWebAppHelper {
     private static final List<WebAppEntry> RECENT = new ArrayList<>();
     private static final WeakHashMap<WebView, String> URL_BY_WEBVIEW = new WeakHashMap<>();
     private static final WeakHashMap<WebView, Boolean> OPEN_WEBVIEWS = new WeakHashMap<>();
+    private static final WeakHashMap<WebView, ScriptHandler> ANTI_PAUSE_HANDLERS = new WeakHashMap<>();
+    private static final WeakHashMap<WebView, ScriptHandler> MUTE_HANDLERS = new WeakHashMap<>();
     private static volatile String lastCapturedUrl = "";
     private static volatile WeakReference<WebView> activeWebViewRef = null;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -224,14 +231,82 @@ public final class AuraWebAppHelper {
         }
     }
 
+    public static void syncDocumentStartScripts(final WebView wv) {
+        if (wv == null) return;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            syncDocumentStartScriptsInternal(wv);
+        } else {
+            MAIN.post(() -> syncDocumentStartScriptsInternal(wv));
+        }
+    }
+
+    private static void syncDocumentStartScriptsInternal(WebView wv) {
+        if (wv == null) return;
+        try {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;
+            ScriptHandler removeAnti = null;
+            ScriptHandler removeMute = null;
+            boolean needAntiAdd = false;
+            boolean needMuteAdd = false;
+            synchronized (AuraWebAppHelper.class) {
+                if (AuraConfig.miniAppBackgroundKeepAlive) {
+                    needAntiAdd = !ANTI_PAUSE_HANDLERS.containsKey(wv);
+                } else {
+                    removeAnti = ANTI_PAUSE_HANDLERS.remove(wv);
+                }
+                if (AuraConfig.miniAppMuteAudio) {
+                    needMuteAdd = !MUTE_HANDLERS.containsKey(wv);
+                } else {
+                    removeMute = MUTE_HANDLERS.remove(wv);
+                }
+            }
+            if (removeAnti != null) {
+                try { removeAnti.remove(); } catch (Throwable ignore) {}
+            }
+            if (removeMute != null) {
+                try { removeMute.remove(); } catch (Throwable ignore) {}
+            }
+            if (needAntiAdd) {
+                ScriptHandler h = WebViewCompat.addDocumentStartJavaScript(wv, ANTI_PAUSE_JS, Collections.singleton("*"));
+                synchronized (AuraWebAppHelper.class) {
+                    if (AuraConfig.miniAppBackgroundKeepAlive && h != null) {
+                        ANTI_PAUSE_HANDLERS.put(wv, h);
+                    } else if (h != null) {
+                        try { h.remove(); } catch (Throwable ignore) {}
+                    }
+                }
+            }
+            if (needMuteAdd) {
+                ScriptHandler h = WebViewCompat.addDocumentStartJavaScript(wv, MUTE_AUDIO_JS, Collections.singleton("*"));
+                synchronized (AuraWebAppHelper.class) {
+                    if (AuraConfig.miniAppMuteAudio && h != null) {
+                        MUTE_HANDLERS.put(wv, h);
+                    } else if (h != null) {
+                        try { h.remove(); } catch (Throwable ignore) {}
+                    }
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
     public static void clearActiveWebView(WebView wv) {
+        final List<ScriptHandler> toRemove = new ArrayList<>();
         synchronized (AuraWebAppHelper.class) {
             if (wv != null) {
                 OPEN_WEBVIEWS.remove(wv);
                 URL_BY_WEBVIEW.remove(wv);
+                ScriptHandler a = ANTI_PAUSE_HANDLERS.remove(wv);
+                ScriptHandler m = MUTE_HANDLERS.remove(wv);
+                if (a != null) toRemove.add(a);
+                if (m != null) toRemove.add(m);
             } else {
                 OPEN_WEBVIEWS.clear();
                 URL_BY_WEBVIEW.clear();
+                toRemove.addAll(ANTI_PAUSE_HANDLERS.values());
+                toRemove.addAll(MUTE_HANDLERS.values());
+                ANTI_PAUSE_HANDLERS.clear();
+                MUTE_HANDLERS.clear();
             }
             WeakReference<WebView> ref = activeWebViewRef;
             if (ref == null || wv == null || ref.get() == wv) {
@@ -242,6 +317,18 @@ public final class AuraWebAppHelper {
                         break;
                     }
                 }
+            }
+        }
+        if (!toRemove.isEmpty()) {
+            Runnable cleanup = () -> {
+                for (ScriptHandler h : toRemove) {
+                    try { h.remove(); } catch (Throwable ignore) {}
+                }
+            };
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                cleanup.run();
+            } else {
+                MAIN.post(cleanup);
             }
         }
         // Call outside AuraWebAppHelper.class lock to prevent ABBA deadlock with AuraBackgroundService
@@ -292,7 +379,10 @@ public final class AuraWebAppHelper {
         MAIN.post(() -> {
             for (WebView wv : targets) {
                 try {
-                    wv.evaluateJavascript(ANTI_PAUSE_JS, null);
+                    syncDocumentStartScriptsInternal(wv);
+                    if (AuraConfig.miniAppBackgroundKeepAlive) {
+                        wv.evaluateJavascript(ANTI_PAUSE_JS, null);
+                    }
                 } catch (Throwable ignore) {
                 }
             }
@@ -306,6 +396,7 @@ public final class AuraWebAppHelper {
         MAIN.post(() -> {
             for (WebView wv : targets) {
                 try {
+                    syncDocumentStartScriptsInternal(wv);
                     wv.evaluateJavascript(js, null);
                 } catch (Throwable ignore) {
                 }

@@ -661,7 +661,9 @@ public final class AuraBuiltInPlugins {
                 double rate = rates.getDouble(to);
                 double converted = amt * rate;
                 String updated = obj.optString("time_last_update_utc", "");
-                return String.format(Locale.US, "%.2f %s = %.2f %s\nRate: 1 %s = %.4f %s%s",
+                String fmt = converted >= 1.0 ? "%.2f" : "%.6f";
+                String rateFmt = rate >= 1.0 ? "%.4f" : "%.6f";
+                return String.format(Locale.US, "%.2f %s = " + fmt + " %s\nRate: 1 %s = " + rateFmt + " %s%s",
                         amt, from, converted, to, from, rate, to,
                         !TextUtils.isEmpty(updated) ? ("\nUpdated: " + updated) : "");
             }
@@ -674,7 +676,9 @@ public final class AuraBuiltInPlugins {
             if (rates != null && rates.has(to)) {
                 double converted = rates.getDouble(to);
                 double rate = converted / amt;
-                return String.format(Locale.US, "%.2f %s = %.2f %s\nRate: 1 %s = %.4f %s (ECB %s)",
+                String fmt = converted >= 1.0 ? "%.2f" : "%.6f";
+                String rateFmt = rate >= 1.0 ? "%.4f" : "%.6f";
+                return String.format(Locale.US, "%.2f %s = " + fmt + " %s\nRate: 1 %s = " + rateFmt + " %s (ECB %s)",
                         amt, from, converted, to, from, rate, to, fObj.optString("date", ""));
             }
             return "ERROR: Currency pair not supported: " + from + " -> " + to;

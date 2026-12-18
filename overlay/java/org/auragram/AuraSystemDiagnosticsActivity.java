@@ -28,10 +28,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Real-Time System Health & Diagnostics Center (v26):
+ * Real-Time System Health & Diagnostics Center (v37):
  * - Live Device RAM, App Java Heap, Active Account Slots, Free Storage & Protected AI Workspace metrics
  * - 1-tap Trim RAM & Sleeping Caches (cleans sleeping media/DBs + WebView cache without touching AI workspace)
- * - Parallel Live Health Check across Cloudflare Worker, Official MCP Registry, Google Translate, and Firebase Cloud
+ * - Parallel 6-Endpoint Health Check across AI Gateway, Cloud Hub, Cloudflare MCP, MCP Registry, Translate API, and Firebase Cloud
  * - 1-tap Copy Redacted Diagnostic Report (zero API keys, tokens, or phone numbers)
  */
 public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
@@ -57,6 +57,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
     private volatile String cfWorkerVersion = "";
     private volatile String registryStatus = "Not tested";
     private volatile String translateStatus = "Not tested";
+    private volatile String firebaseProbeStatus = "Not tested";
     private volatile String cloudStatus = "Checking...";
 
     @Override
@@ -179,9 +180,9 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         items.add(UItem.asButton(9405, R.drawable.aura_ic_globe, "Cloud Hub", cloudHubStatus));
         items.add(UItem.asButton(9401, R.drawable.aura_ic_remote, "Cloudflare MCP", cfStatus));
         items.add(UItem.asButton(9402, R.drawable.aura_ic_mcp, "MCP Registry", registryStatus));
-        items.add(UItem.asButton(9403, R.drawable.aura_ic_globe, "Google Translate", translateStatus));
+        items.add(UItem.asButton(9403, R.drawable.aura_ic_globe, "Translate API", translateStatus));
         items.add(UItem.asButton(9404, R.drawable.aura_ic_cloud, "AuraGram Cloud", cloudStatus));
-        items.add(UItem.asButton(ID_COPY_REPORT, R.drawable.msg_copy, "Copy Redacted Report", "Safe to share"));
+        items.add(UItem.asButton(ID_COPY_REPORT, R.drawable.msg_copy, "Copy Report", "Redacted"));
         items.add(UItem.asShadow("Copies only system health & latency metrics. Strictly excludes API keys, tokens, and phone numbers."));
     }
 
@@ -253,14 +254,16 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         cfStatus = "Checking...";
         registryStatus = "Checking...";
         translateStatus = "Checking...";
-        cloudStatus = AuraFirebaseCloud.isSignedIn(ctx) ? "Signed in" : "Signed out";
+        firebaseProbeStatus = "Checking...";
+        final boolean signedIn = AuraFirebaseCloud.isSignedIn(ctx);
+        cloudStatus = (signedIn ? "Signed in" : "Signed out") + " · Checking...";
         if (listView != null && listView.adapter != null) listView.adapter.update(true);
 
         final Context app = ctx.getApplicationContext();
-        EXEC.execute(() -> {
+        Thread coord = new Thread(() -> {
             try {
                 AuraVaultManager.syncActiveSlotsFromLive(app);
-                CountDownLatch latch = new CountDownLatch(4);
+                CountDownLatch latch = new CountDownLatch(6);
 
                 EXEC.execute(() -> {
                     try {
@@ -296,7 +299,22 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                         latch.countDown();
                     }
                 });
-                translateStatus = probeHttpGet("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=hi", false);
+                EXEC.execute(() -> {
+                    try {
+                        translateStatus = probeHttpGet("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=hi", false);
+                    } finally {
+                        latch.countDown();
+                    }
+                });
+                EXEC.execute(() -> {
+                    try {
+                        String fbRes = probeHttpGet("https://firestore.googleapis.com/$discovery/rest?version=v1", false);
+                        firebaseProbeStatus = fbRes;
+                        cloudStatus = (signedIn ? "Signed in · " : "Signed out · ") + fbRes;
+                    } finally {
+                        latch.countDown();
+                    }
+                });
 
                 boolean allFinished = false;
                 try {
@@ -308,6 +326,11 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                     if ("Checking...".equals(cloudHubStatus)) cloudHubStatus = "Timeout";
                     if ("Checking...".equals(cfStatus)) cfStatus = "Timeout";
                     if ("Checking...".equals(registryStatus)) registryStatus = "Timeout";
+                    if ("Checking...".equals(translateStatus)) translateStatus = "Timeout";
+                    if ("Checking...".equals(firebaseProbeStatus)) {
+                        firebaseProbeStatus = "Timeout";
+                        cloudStatus = (signedIn ? "Signed in · Timeout" : "Signed out · Timeout");
+                    }
                 }
 
                 long managed = AuraCacheManager.getTotalManagedCacheBytes(app);
@@ -316,8 +339,9 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 AndroidUtilities.runOnUIThread(() -> {
                     managedCacheBytes = managed;
                     workspaceBytes = ws;
-                    Context act = getParentActivity();
-                    if (act != null && !isFinished && listView != null && listView.adapter != null) {
+                    android.app.Activity act = getParentActivity();
+                    if (act != null && !act.isFinishing() && (Build.VERSION.SDK_INT < 17 || !act.isDestroyed())
+                            && !isFinished && listView != null && listView.adapter != null) {
                         listView.adapter.update(true);
                         Toast.makeText(act, "Live endpoint check complete", Toast.LENGTH_SHORT).show();
                     }
@@ -328,7 +352,9 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                     if (!isFinished && listView != null && listView.adapter != null) listView.adapter.update(true);
                 });
             }
-        });
+        }, "AuraDiagCoord");
+        coord.setDaemon(true);
+        coord.start();
     }
 
     private static String[] probeWorkerHealth(String urlStr) {
@@ -349,6 +375,22 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 }
                 JSONObject o = new JSONObject(sb.toString());
                 String ver = o.optString("version", "");
+                boolean ok = o.optBoolean("ok", true);
+                if (!ok) {
+                    return new String[]{"Degraded · " + ms + " ms", ver};
+                }
+                boolean hasD1 = o.has("d1Ready");
+                boolean d1Ready = o.optBoolean("d1Ready", false);
+                if (hasD1 && !d1Ready) {
+                    return new String[]{"No D1 · " + ms + " ms", ver};
+                }
+                boolean hasAi = o.has("workersAiReady");
+                boolean aiReady = o.optBoolean("workersAiReady", true);
+                if (hasAi && !aiReady) {
+                    return new String[]{"Degraded · " + ms + " ms", ver};
+                }
+                boolean hasBr = o.has("browserRenderingReady");
+                boolean brReady = o.optBoolean("browserRenderingReady", false);
                 int tools = o.optInt("toolsCount", 0);
                 if (tools > 0) {
                     return new String[]{tools + " tools · " + ms + " ms", ver};
@@ -356,6 +398,9 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 org.json.JSONArray models = o.optJSONArray("freeModels");
                 if (models != null) {
                     return new String[]{models.length() + " models · " + ms + " ms", ver};
+                }
+                if (hasD1) {
+                    return new String[]{(hasBr && brReady ? "D1+BR" : "D1 OK") + " · " + ms + " ms", ver};
                 }
                 return new String[]{"Online · " + ms + " ms", ver};
             }
@@ -405,6 +450,8 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 .append(mon.activeCount).append("/").append(AuraConfig.maxActiveSlots)
                 .append(", alerts ").append(mon.attentionCount()).append(")\n");
         sb.append("Keep-Alive Service: ").append(AuraBackgroundService.isServiceRunning() ? "Running" : "Idle").append("\n");
+        sb.append("Remote MCP Relay: ").append(AuraRemoteControl.isRunning() ? AuraRemoteControl.getLastRelayStatus() : "Off").append("\n");
+        sb.append("AI Providers Configured: ").append(AuraAiKeyRouter.getEnabledCount(ctx)).append(" external key(s) (+ Free Suite)\n");
         sb.append("Translator: ").append(AuraTranslator.getProviderName(AuraConfig.translatorProvider))
                 .append(" (cache ").append(AuraTranslator.getCacheCount()).append(")\n");
         sb.append("AI Gateway: ").append(TextUtils.isEmpty(aiGatewayVersion) ? "" : ("v" + aiGatewayVersion + " · ")).append(aiGatewayStatus).append("\n");
@@ -412,7 +459,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         sb.append("Cloudflare MCP: ").append(TextUtils.isEmpty(cfWorkerVersion) ? "" : ("v" + cfWorkerVersion + " · ")).append(cfStatus).append("\n");
         sb.append("MCP Registry: ").append(registryStatus).append("\n");
         sb.append("Translate API: ").append(translateStatus).append("\n");
-        sb.append("Firebase Cloud: ").append(cloudStatus);
+        sb.append("Firebase Cloud: ").append(cloudStatus).append(" (Probe: ").append(firebaseProbeStatus).append(")");
         return sb.toString();
     }
 

@@ -86,6 +86,39 @@ public class AuraAiStoreActivity extends BaseFragment {
     private final List<AuraMcpClient.RegistryItem> registryResults = new ArrayList<>();
     private boolean registryLoading = false;
     private String registryError = "";
+    private boolean testingAllMcps = false;
+
+    private Activity activeParentActivity() {
+        if (isFinished) return null;
+        Activity act = getParentActivity();
+        if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+            return null;
+        }
+        return act;
+    }
+
+    private static AuraMcpClient.McpServer copyMcpServer(AuraMcpClient.McpServer s) {
+        AuraMcpClient.McpServer c = new AuraMcpClient.McpServer();
+        c.id = s.id;
+        c.name = s.name;
+        c.url = s.url;
+        c.authToken = s.authToken;
+        c.authType = s.authType;
+        c.customHeaderName = s.customHeaderName;
+        c.refreshToken = s.refreshToken;
+        c.tokenEndpoint = s.tokenEndpoint;
+        c.clientId = s.clientId;
+        c.clientSecret = s.clientSecret;
+        c.description = s.description;
+        c.category = s.category;
+        c.accentColor = s.accentColor;
+        c.enabled = s.enabled;
+        c.lastStatus = s.lastStatus;
+        c.tools = new ArrayList<>(s.tools);
+        c.resources = new ArrayList<>(s.resources);
+        c.prompts = new ArrayList<>(s.prompts);
+        return c;
+    }
 
     public AuraAiStoreActivity() {
         this(TAB_DISCOVER);
@@ -165,10 +198,11 @@ public class AuraAiStoreActivity extends BaseFragment {
         topDiv.setBackgroundColor(AuraUiHelper.dividerCol());
         content.addView(topDiv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1));
 
+        final int navH = AndroidUtilities.navigationBarHeight;
         recyclerView = new RecyclerView(context);
         recyclerView.setLayoutManager(new LinearLayoutManager(context));
         recyclerView.setClipToPadding(false);
-        recyclerView.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(92));
+        recyclerView.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(92) + navH);
         adapter = new StoreAdapter();
         recyclerView.setAdapter(adapter);
         content.addView(recyclerView, new LinearLayout.LayoutParams(
@@ -223,9 +257,11 @@ public class AuraAiStoreActivity extends BaseFragment {
         });
         searchPill.addView(clearSearchBtn);
 
-        root.addView(searchPill, LayoutHelper.createFrame(
+        FrameLayout.LayoutParams searchLp = LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
-                Gravity.BOTTOM, 16, 0, 16, 14));
+                Gravity.BOTTOM, 16, 0, 16, 14);
+        searchLp.bottomMargin += navH;
+        root.addView(searchPill, searchLp);
 
         fragmentView = root;
         rebuildTabs(context);
@@ -834,7 +870,9 @@ public class AuraAiStoreActivity extends BaseFragment {
                     tagPill.setTextColor(active ? AuraUiHelper.softGreenText() : AuraUiHelper.softBlueText());
                     tagPill.setBackground(AuraUiHelper.makeRoundedDrawable(active ? AuraUiHelper.softGreenBg() : AuraUiHelper.softBlueBg(), 0, 8));
                 } else if ("action_cloud_sandbox".equals(ci.id)) {
-                    boolean hasSb = !TextUtils.isEmpty(AuraAiWorkspace.getModalSandboxUrl(ctx)) || !TextUtils.isEmpty(AuraAiWorkspace.getE2bApiKey(ctx));
+                    boolean hasSb = !TextUtils.isEmpty(AuraAiWorkspace.getModalSandboxUrl(ctx))
+                            || !TextUtils.isEmpty(AuraAiWorkspace.getE2bApiKey(ctx))
+                            || !TextUtils.isEmpty(AuraBuiltInPlugins.getOnlineCompilerApiKey(ctx));
                     tagPill.setText(hasSb ? "Configured" : "Modal \u00B7 E2B");
                     tagPill.setTextColor(hasSb ? AuraUiHelper.softGreenText() : AuraUiHelper.softBlueText());
                     tagPill.setBackground(AuraUiHelper.makeRoundedDrawable(hasSb ? AuraUiHelper.softGreenBg() : AuraUiHelper.softBlueBg(), 0, 8));
@@ -936,9 +974,10 @@ public class AuraAiStoreActivity extends BaseFragment {
             rebuildRows(ctx);
             Toast.makeText(ctx, "Connecting " + ci.title + "...", Toast.LENGTH_SHORT).show();
             AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
-                if (getParentActivity() == null) return;
-                Toast.makeText(getParentActivity(), ci.title + ": " + summary, Toast.LENGTH_LONG).show();
-                rebuildRows(getParentActivity());
+                Activity act = activeParentActivity();
+                if (act == null) return;
+                Toast.makeText(act, ci.title + ": " + summary, Toast.LENGTH_LONG).show();
+                rebuildRows(act);
             });
             return;
         }
@@ -958,14 +997,15 @@ public class AuraAiStoreActivity extends BaseFragment {
         rebuildRows(ctx);
         Toast.makeText(ctx, "Testing " + ri.title + "...", Toast.LENGTH_SHORT).show();
         AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
-            if (getParentActivity() == null) return;
+            Activity act = activeParentActivity();
+            if (act == null) return;
             if (!ok && (summary.contains("401") || summary.contains("403"))) {
-                Toast.makeText(getParentActivity(), ri.title + " needs authentication — add API key", Toast.LENGTH_LONG).show();
-                showEditMcpDialog(getParentActivity(), s, false);
+                Toast.makeText(act, ri.title + " needs authentication — add API key", Toast.LENGTH_LONG).show();
+                showEditMcpDialog(act, s, false);
             } else {
-                Toast.makeText(getParentActivity(), ri.title + ": " + summary, Toast.LENGTH_LONG).show();
+                Toast.makeText(act, ri.title + ": " + summary, Toast.LENGTH_LONG).show();
             }
-            rebuildRows(getParentActivity());
+            rebuildRows(act);
         });
     }
 
@@ -1023,8 +1063,8 @@ public class AuraAiStoreActivity extends BaseFragment {
             AuraMcpClient.upsertServer(ctx, s);
             rebuildRows(ctx);
             AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
-                Activity act = getParentActivity();
-                if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
+                Activity act = activeParentActivity();
+                if (act == null) return;
                 Toast.makeText(act, ci.title + ": " + summary, Toast.LENGTH_LONG).show();
                 rebuildRows(act);
             });
@@ -1041,16 +1081,16 @@ public class AuraAiStoreActivity extends BaseFragment {
                             if (dlg.isShowing()) dlg.dismiss();
                         } catch (Throwable ignore) {
                         }
-                        Activity act = getParentActivity();
-                        if (act != null && !act.isFinishing() && (Build.VERSION.SDK_INT < 17 || !act.isDestroyed())) {
+                        Activity act = activeParentActivity();
+                        if (act != null) {
                             Toast.makeText(act, "Finish sign-in in browser to connect " + ci.title, Toast.LENGTH_LONG).show();
                         }
                     }
 
                     @Override
                     public void onNeedsManualKey(String reason) {
-                        Activity act = getParentActivity();
-                        if (act != null && !act.isFinishing() && (Build.VERSION.SDK_INT < 17 || !act.isDestroyed())) {
+                        Activity act = activeParentActivity();
+                        if (act != null) {
                             Toast.makeText(act, reason, Toast.LENGTH_LONG).show();
                         }
                     }
@@ -1061,7 +1101,7 @@ public class AuraAiStoreActivity extends BaseFragment {
     }
 
     private void showMcpOptions(View anchor, final AuraMcpClient.McpServer s) {
-        final Context ctx = getParentActivity();
+        final Context ctx = activeParentActivity();
         if (ctx == null) return;
         String authLabel = TextUtils.isEmpty(s.authType) ? "none" : s.authType.toUpperCase(Locale.US);
         String headerMsg = "Endpoint: " + s.url + "\n"
@@ -1075,11 +1115,16 @@ public class AuraAiStoreActivity extends BaseFragment {
         final java.util.List<Runnable> actions = new ArrayList<>();
         labels.add("Test & Refresh (Tools / Resources / Prompts)");
         actions.add(() -> {
+            if (!s.enabled) {
+                Toast.makeText(ctx, "Connector is paused — enable it first", Toast.LENGTH_SHORT).show();
+                return;
+            }
             Toast.makeText(ctx, "Testing " + s.name + "...", Toast.LENGTH_SHORT).show();
             AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
-                if (getParentActivity() == null) return;
-                Toast.makeText(getParentActivity(), s.name + ": " + summary, Toast.LENGTH_LONG).show();
-                rebuildRows(getParentActivity());
+                Activity act = activeParentActivity();
+                if (act == null) return;
+                Toast.makeText(act, s.name + ": " + summary, Toast.LENGTH_LONG).show();
+                rebuildRows(act);
             });
         });
         labels.add("Browse Tools (" + s.tools.size() + ")");
@@ -1099,7 +1144,13 @@ public class AuraAiStoreActivity extends BaseFragment {
         });
         if (!s.tools.isEmpty()) {
             labels.add("Test Tool Live");
-            actions.add(() -> showTestMcpToolDialog(ctx, s));
+            actions.add(() -> {
+                if (!s.enabled) {
+                    Toast.makeText(ctx, "Connector is paused — enable it first", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                showTestMcpToolDialog(ctx, s);
+            });
         }
         labels.add("Browse Resources (" + s.resources.size() + ")");
         actions.add(() -> showMcpResourcesDialog(ctx, s));
@@ -1115,23 +1166,20 @@ public class AuraAiStoreActivity extends BaseFragment {
         });
         labels.add("Uninstall Connector");
         actions.add(() -> {
-            AuraMcpClient.deleteServer(ctx, s.id);
-            rebuildRows(ctx);
+            AlertDialog.Builder cb = new AlertDialog.Builder(ctx);
+            cb.setTitle("Uninstall Connector?");
+            cb.setMessage("Remove \"" + s.name + "\" and its credentials from Aura Store?");
+            cb.setPositiveButton("Uninstall", (d2, w2) -> {
+                AuraMcpClient.deleteServer(ctx, s.id);
+                rebuildRows(ctx);
+            });
+            cb.setNegativeButton("Cancel", null);
+            showDialog(cb.create());
         });
-
-        LinearLayout hdrWrap = new LinearLayout(ctx);
-        hdrWrap.setOrientation(LinearLayout.VERTICAL);
-        hdrWrap.setPadding(AndroidUtilities.dp(22), AndroidUtilities.dp(6), AndroidUtilities.dp(22), AndroidUtilities.dp(8));
-        TextView infoTv = new TextView(ctx);
-        infoTv.setText(headerMsg);
-        infoTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
-        infoTv.setTextColor(AuraUiHelper.textSecondary());
-        infoTv.setLineSpacing(AndroidUtilities.dp(2), 1.05f);
-        hdrWrap.addView(infoTv);
 
         AlertDialog.Builder dlg = new AlertDialog.Builder(ctx);
         dlg.setTitle(s.name);
-        dlg.setView(hdrWrap);
+        dlg.setMessage(headerMsg);
         dlg.setItems(labels.toArray(new CharSequence[0]), (d, which) -> actions.get(which).run());
         dlg.setNegativeButton("Close", null);
         showDialog(dlg.create());
@@ -1139,11 +1187,16 @@ public class AuraAiStoreActivity extends BaseFragment {
 
     private void showMcpResourcesDialog(final Context ctx, final AuraMcpClient.McpServer s) {
         if (s.resources.isEmpty()) {
+            if (!s.enabled) {
+                Toast.makeText(ctx, "Connector is paused — enable it first", Toast.LENGTH_SHORT).show();
+                return;
+            }
             Toast.makeText(ctx, "Checking resources on " + s.name + "...", Toast.LENGTH_SHORT).show();
+            final Context app = ctx.getApplicationContext();
             IO_EXEC.execute(() -> {
-                String out = AuraMcpClient.listResourcesSync(ctx.getApplicationContext(), s.id);
+                String out = AuraMcpClient.listResourcesSync(app, s.id);
                 AndroidUtilities.runOnUIThread(() -> {
-                    Activity act = getParentActivity();
+                    Activity act = activeParentActivity();
                     if (act == null) return;
                     rebuildRows(act);
                     AuraMcpClient.McpServer refreshed = AuraMcpClient.findByUrl(act, s.url);
@@ -1168,15 +1221,21 @@ public class AuraAiStoreActivity extends BaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(s.name + " Resources (" + s.resources.size() + ")");
         b.setItems(items, (d, idx) -> {
+            if (!s.enabled) {
+                Toast.makeText(ctx, "Connector is paused — enable it first", Toast.LENGTH_SHORT).show();
+                return;
+            }
             final AuraMcpClient.McpResource res = s.resources.get(idx);
+            final String title = !TextUtils.isEmpty(res.name) ? res.name : res.uri;
             Toast.makeText(ctx, "Reading " + res.uri + "...", Toast.LENGTH_SHORT).show();
+            final Context app = ctx.getApplicationContext();
             IO_EXEC.execute(() -> {
-                String content = AuraMcpClient.readResourceSync(ctx.getApplicationContext(), s.id, res.uri);
+                String content = AuraMcpClient.readResourceSync(app, s.id, res.uri);
                 AndroidUtilities.runOnUIThread(() -> {
-                    Activity act = getParentActivity();
+                    Activity act = activeParentActivity();
                     if (act == null) return;
                     AlertDialog.Builder rb = new AlertDialog.Builder(act);
-                    rb.setTitle(res.name);
+                    rb.setTitle(title);
                     rb.setMessage(content);
                     rb.setPositiveButton("OK", null);
                     showDialog(rb.create());
@@ -1189,11 +1248,16 @@ public class AuraAiStoreActivity extends BaseFragment {
 
     private void showMcpPromptsDialog(final Context ctx, final AuraMcpClient.McpServer s) {
         if (s.prompts.isEmpty()) {
+            if (!s.enabled) {
+                Toast.makeText(ctx, "Connector is paused — enable it first", Toast.LENGTH_SHORT).show();
+                return;
+            }
             Toast.makeText(ctx, "Checking prompts on " + s.name + "...", Toast.LENGTH_SHORT).show();
+            final Context app = ctx.getApplicationContext();
             IO_EXEC.execute(() -> {
-                String out = AuraMcpClient.listPromptsSync(ctx.getApplicationContext(), s.id);
+                String out = AuraMcpClient.listPromptsSync(app, s.id);
                 AndroidUtilities.runOnUIThread(() -> {
-                    Activity act = getParentActivity();
+                    Activity act = activeParentActivity();
                     if (act == null) return;
                     rebuildRows(act);
                     AuraMcpClient.McpServer refreshed = AuraMcpClient.findByUrl(act, s.url);
@@ -1219,6 +1283,10 @@ public class AuraAiStoreActivity extends BaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(s.name + " Prompts (" + s.prompts.size() + ")");
         b.setItems(items, (d, idx) -> {
+            if (!s.enabled) {
+                Toast.makeText(ctx, "Connector is paused — enable it first", Toast.LENGTH_SHORT).show();
+                return;
+            }
             final AuraMcpClient.McpPrompt pr = s.prompts.get(idx);
             EditText argsEt = AuraUiHelper.createStyledInput(ctx,
                     !TextUtils.isEmpty(pr.argsSummary) ? ("Args (" + pr.argsSummary + ")") : "JSON Args ({})", "{}", true);
@@ -1235,10 +1303,11 @@ public class AuraAiStoreActivity extends BaseFragment {
                     return;
                 }
                 Toast.makeText(ctx, "Expanding " + pr.name + "...", Toast.LENGTH_SHORT).show();
+                final Context app = ctx.getApplicationContext();
                 IO_EXEC.execute(() -> {
-                    String out = AuraMcpClient.getPromptSync(ctx.getApplicationContext(), s.id, pr.name, obj);
+                    String out = AuraMcpClient.getPromptSync(app, s.id, pr.name, obj);
                     AndroidUtilities.runOnUIThread(() -> {
-                        Activity act = getParentActivity();
+                        Activity act = activeParentActivity();
                         if (act == null) return;
                         AlertDialog.Builder rb = new AlertDialog.Builder(act);
                         rb.setTitle("Prompt: " + pr.name);
@@ -1260,8 +1329,9 @@ public class AuraAiStoreActivity extends BaseFragment {
         o.add(R.drawable.aura_ic_sync, "Test Live", () -> {
             Toast.makeText(ctx, "Testing " + ci.title + "...", Toast.LENGTH_SHORT).show();
             AuraBuiltInPlugins.testPluginAsync(ctx, ci.endpointOrFile, "", out -> {
-                if (getParentActivity() == null) return;
-                AlertDialog.Builder b = new AlertDialog.Builder(getParentActivity());
+                Activity act = activeParentActivity();
+                if (act == null) return;
+                AlertDialog.Builder b = new AlertDialog.Builder(act);
                 b.setTitle(ci.title + " Live Test");
                 b.setMessage(out);
                 b.setPositiveButton("OK", null);
@@ -1315,13 +1385,15 @@ public class AuraAiStoreActivity extends BaseFragment {
             b.setView(AuraUiHelper.wrapDialogField(ctx, inp));
             b.setPositiveButton("Run", (d, w) -> {
                 final String q = inp.getText().toString();
+                final Context app = ctx.getApplicationContext();
                 IO_EXEC.execute(() -> {
                     JSONObject pArgs = new JSONObject();
                     try { pArgs.put("query", q); } catch (Throwable ignore) {}
-                    String out = AuraAiWorkspace.runCustomPlugin(ctx, cp.name, pArgs);
+                    String out = AuraAiWorkspace.runCustomPlugin(app, cp.name, pArgs);
                     AndroidUtilities.runOnUIThread(() -> {
-                        if (getParentActivity() == null) return;
-                        AlertDialog.Builder rb = new AlertDialog.Builder(getParentActivity());
+                        Activity act = activeParentActivity();
+                        if (act == null) return;
+                        AlertDialog.Builder rb = new AlertDialog.Builder(act);
                         rb.setTitle(cp.name + " Output");
                         rb.setMessage(out);
                         rb.setPositiveButton("OK", null);
@@ -1419,16 +1491,20 @@ public class AuraAiStoreActivity extends BaseFragment {
         if (registryLoading) return;
         registryLoading = true;
         registryError = "";
+        final String querySnapshot = searchQuery;
         rebuildRows(ctx);
-        AuraMcpClient.searchOfficialRegistryAsync(searchQuery, (ok, error, items) -> {
+        AuraMcpClient.searchOfficialRegistryAsync(querySnapshot, (ok, error, items) -> {
             registryLoading = false;
-            Activity act = getParentActivity();
+            Activity act = activeParentActivity();
             if (act == null) return;
+            if (!TextUtils.equals(querySnapshot, searchQuery)) {
+                return;
+            }
             registryResults.clear();
             if (ok) {
                 registryResults.addAll(items);
                 if (items.isEmpty()) {
-                    registryError = "No remote HTTP servers matched \"" + searchQuery + "\"";
+                    registryError = "No remote HTTP servers matched \"" + querySnapshot + "\"";
                 }
             } else {
                 registryError = error;
@@ -1442,9 +1518,15 @@ public class AuraAiStoreActivity extends BaseFragment {
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.aura_ic_mcp, "Add Custom MCP Server", () -> showEditMcpDialog(ctx, new AuraMcpClient.McpServer(), true));
         o.add(R.drawable.aura_ic_sync, "Test All Connectors", () -> {
+            if (testingAllMcps) {
+                Toast.makeText(ctx, "Connector check already running...", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            testingAllMcps = true;
             Toast.makeText(ctx, "Testing enabled MCP connectors...", Toast.LENGTH_SHORT).show();
             AuraMcpClient.testAllServersAsync(ctx, (okCount, totalCount, report) -> {
-                Activity act = getParentActivity();
+                testingAllMcps = false;
+                Activity act = activeParentActivity();
                 if (act == null) return;
                 rebuildRows(act);
                 AlertDialog.Builder b = new AlertDialog.Builder(act);
@@ -1521,8 +1603,8 @@ public class AuraAiStoreActivity extends BaseFragment {
             AuraMcpClient.upsertServer(ctx, s);
             rebuildRows(ctx);
             AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
-                Activity act = getParentActivity();
-                if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
+                Activity act = activeParentActivity();
+                if (act == null) return;
                 Toast.makeText(act, s.name + ": " + summary, Toast.LENGTH_LONG).show();
                 rebuildRows(act);
             });
@@ -1535,26 +1617,27 @@ public class AuraAiStoreActivity extends BaseFragment {
                 Toast.makeText(ctx, "Enter an https:// MCP URL first", Toast.LENGTH_SHORT).show();
                 return;
             }
-            s.name = TextUtils.isEmpty(nameEt.getText().toString().trim()) ? "MCP Server" : nameEt.getText().toString().trim();
-            s.url = u;
+            AuraMcpClient.McpServer oauthTarget = copyMcpServer(s);
+            oauthTarget.name = TextUtils.isEmpty(nameEt.getText().toString().trim()) ? "MCP Server" : nameEt.getText().toString().trim();
+            oauthTarget.url = u;
             Toast.makeText(ctx, "Checking OAuth metadata...", Toast.LENGTH_SHORT).show();
-            AuraMcpClient.startOAuthFlowAsync(ctx, s, new AuraMcpClient.OAuthStartCallback() {
+            AuraMcpClient.startOAuthFlowAsync(ctx, oauthTarget, new AuraMcpClient.OAuthStartCallback() {
                 @Override
                 public void onLaunchedBrowser() {
                     try {
                         if (dlg.isShowing()) dlg.dismiss();
                     } catch (Throwable ignore) {
                     }
-                    Activity act = getParentActivity();
-                    if (act != null && !act.isFinishing() && (Build.VERSION.SDK_INT < 17 || !act.isDestroyed())) {
+                    Activity act = activeParentActivity();
+                    if (act != null) {
                         Toast.makeText(act, "Complete sign-in in browser", Toast.LENGTH_LONG).show();
                     }
                 }
 
                 @Override
                 public void onNeedsManualKey(String reason) {
-                    Activity act = getParentActivity();
-                    if (act != null && !act.isFinishing() && (Build.VERSION.SDK_INT < 17 || !act.isDestroyed())) {
+                    Activity act = activeParentActivity();
+                    if (act != null) {
                         Toast.makeText(act, reason, Toast.LENGTH_LONG).show();
                     }
                 }
@@ -1564,6 +1647,10 @@ public class AuraAiStoreActivity extends BaseFragment {
     }
 
     private void showTestMcpToolDialog(final Context ctx, final AuraMcpClient.McpServer s) {
+        if (!s.enabled) {
+            Toast.makeText(ctx, "Connector is paused — enable it first", Toast.LENGTH_SHORT).show();
+            return;
+        }
         String[] tNames = new String[s.tools.size()];
         for (int i = 0; i < s.tools.size(); i++) tNames[i] = s.tools.get(i).name;
         AlertDialog.Builder pick = new AlertDialog.Builder(ctx);
@@ -1586,8 +1673,9 @@ public class AuraAiStoreActivity extends BaseFragment {
                 }
                 Toast.makeText(ctx, "Calling " + t.name + "...", Toast.LENGTH_SHORT).show();
                 AuraMcpClient.callToolAsync(ctx, s.id, t.name, obj, out -> {
-                    if (getParentActivity() == null) return;
-                    AlertDialog.Builder res = new AlertDialog.Builder(getParentActivity());
+                    Activity act = activeParentActivity();
+                    if (act == null) return;
+                    AlertDialog.Builder res = new AlertDialog.Builder(act);
                     res.setTitle(t.name + " Output");
                     res.setMessage(out);
                     res.setPositiveButton("OK", null);
@@ -1701,7 +1789,10 @@ public class AuraAiStoreActivity extends BaseFragment {
         b.setView(AuraUiHelper.wrapDialogField(ctx, nameEt, bodyEt));
         b.setPositiveButton("Save", (d, w) -> {
             String n = nameEt.getText().toString().trim().replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("^\\.+", "");
-            if (n.isEmpty()) return;
+            if (n.isEmpty()) {
+                Toast.makeText(ctx, "Enter a skill filename", Toast.LENGTH_SHORT).show();
+                return;
+            }
             if (!n.endsWith(".md")) n += ".md";
             AuraAiWorkspace.writeFileInternal(ctx, "skills/" + n, bodyEt.getText().toString(), false);
             if (!TextUtils.isEmpty(existingName) && !existingName.equals(n)) {
@@ -1723,7 +1814,10 @@ public class AuraAiStoreActivity extends BaseFragment {
         b.setView(AuraUiHelper.wrapDialogField(ctx, promptEt, minEt));
         b.setPositiveButton("Save", (d, w) -> {
             String pr = promptEt.getText().toString().trim();
-            if (pr.isEmpty()) return;
+            if (pr.isEmpty()) {
+                Toast.makeText(ctx, "Enter an automation prompt", Toast.LENGTH_SHORT).show();
+                return;
+            }
             int mins = 60;
             try { mins = Math.max(5, Integer.parseInt(minEt.getText().toString().trim())); } catch (Throwable ignore) {}
             AuraAiWorkspace.addLoop(ctx, pr, mins, AuraAiWorkspace.getActiveWorkspace(ctx), false);

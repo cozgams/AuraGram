@@ -9,7 +9,7 @@ OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist}"
 mkdir -p "$WORK_DIR" "$OUT_DIR"
 
 echo "==> 1. Downloading official Telegram Android APK for native engine libraries..."
-curl -sL -o "$WORK_DIR/official-telegram.apk" "https://telegram.org/dl/android/apk"
+curl -fsSL -o "$WORK_DIR/official-telegram.apk" "https://telegram.org/dl/android/apk"
 
 echo "==> 2. Checking out pinned official Telegram 13.4.6 source code..."
 if [ ! -d "$SRC_DIR/.git" ]; then
@@ -975,24 +975,7 @@ new_bwc_docstart = """        if (WebViewFeature.isFeatureSupported(WebViewFeatu
                     allowedOrigins
             );
             org.auragram.AuraWebAppHelper.setActiveWebView(webView);
-            if (org.auragram.AuraConfig.miniAppBackgroundKeepAlive) {
-                try {
-                    WebViewCompat.addDocumentStartJavaScript(
-                            webView,
-                            org.auragram.AuraWebAppHelper.ANTI_PAUSE_JS,
-                            java.util.Collections.singleton("*")
-                    );
-                } catch (Throwable ignore) {}
-            }
-            if (org.auragram.AuraConfig.miniAppMuteAudio) {
-                try {
-                    WebViewCompat.addDocumentStartJavaScript(
-                            webView,
-                            org.auragram.AuraWebAppHelper.MUTE_AUDIO_JS,
-                            java.util.Collections.singleton("*")
-                    );
-                } catch (Throwable ignore) {}
-            }
+            org.auragram.AuraWebAppHelper.syncDocumentStartScripts(webView);
         }"""
 assert old_bwc_docstart in s, "BotWebViewContainer DOCUMENT_START_SCRIPT hook not found"
 s = s.replace(old_bwc_docstart, new_bwc_docstart, 1)
@@ -1114,8 +1097,11 @@ new_bws_menu = """                webViewContainer.reload();
                 boolean next = !org.auragram.AuraConfig.miniAppBackgroundKeepAlive;
                 org.auragram.AuraConfig.setBoolean(org.auragram.AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, next);
                 org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), webViewContainer, next);
-                if (next && webViewContainer != null && webViewContainer.getWebView() != null) {
-                    webViewContainer.getWebView().evaluateJavascript(org.auragram.AuraWebAppHelper.ANTI_PAUSE_JS, null);
+                if (webViewContainer != null && webViewContainer.getWebView() != null) {
+                    org.auragram.AuraWebAppHelper.syncDocumentStartScripts(webViewContainer.getWebView());
+                    if (next) {
+                        webViewContainer.getWebView().evaluateJavascript(org.auragram.AuraWebAppHelper.ANTI_PAUSE_JS, null);
+                    }
                 }
                 android.widget.Toast.makeText(getContext(), next ? "Mini App Keep-Alive ON (ads keep counting in other apps)" : "Mini App Keep-Alive OFF", android.widget.Toast.LENGTH_SHORT).show();
             })
@@ -1123,6 +1109,7 @@ new_bws_menu = """                webViewContainer.reload();
                 boolean next = !org.auragram.AuraConfig.miniAppMuteAudio;
                 org.auragram.AuraConfig.setBoolean(org.auragram.AuraConfig.KEY_MINIAPP_MUTE_AUDIO, next);
                 if (webViewContainer != null && webViewContainer.getWebView() != null) {
+                    org.auragram.AuraWebAppHelper.syncDocumentStartScripts(webViewContainer.getWebView());
                     webViewContainer.getWebView().evaluateJavascript(next ? org.auragram.AuraWebAppHelper.MUTE_AUDIO_JS : org.auragram.AuraWebAppHelper.UNMUTE_AUDIO_JS, null);
                 }
                 android.widget.Toast.makeText(getContext(), next ? "Mini App Audio Muted (ads keep running silently)" : "Mini App Audio Unmuted", android.widget.Toast.LENGTH_SHORT).show();
@@ -1221,22 +1208,12 @@ with open(bws, "w", encoding="utf-8") as f:
 # 21. Add In-Chat "Ask Aura AI", "Message Details", "Repeat (+1)" & "Export Chat" + Double-Tap Translate in ChatActivity.java
 with open(ca, "r", encoding="utf-8") as f:
     s = f.read()
-old_ca_menu = """                    items.add(LocaleController.getString(R.string.TranslateMessage));
-                    options.add(OPTION_TRANSLATE);
-                    icons.add(R.drawable.msg_translate);
-                }"""
-new_ca_menu = """                    items.add(LocaleController.getString(R.string.TranslateMessage));
-                    options.add(OPTION_TRANSLATE);
-                    icons.add(R.drawable.msg_translate);
-                    items.add("Ask Aura AI");
-                    options.add(909);
-                    icons.add(R.drawable.aura_ic_ai);
-                }"""
-assert old_ca_menu in s, "ChatActivity Ask AI menu hook not found"
-s = s.replace(old_ca_menu, new_ca_menu)
 
 old_ca_edit_group = """                if (message.canEditMessage(currentChat) && message.type != MessageObject.TYPE_POLL || chatMode == MODE_WELCOME_MESSAGES) {"""
-new_ca_edit_group = """                items.add("Message Details");
+new_ca_edit_group = """                items.add("Ask Aura AI");
+                options.add(909);
+                icons.add(R.drawable.aura_ic_ai);
+                items.add("Message Details");
                 options.add(910);
                 icons.add(R.drawable.msg_info);
                 if (allowChatActions && !isInsideContainer && chatMode == MODE_DEFAULT && !selectedObject.isSending()) {
@@ -1252,7 +1229,10 @@ assert old_ca_edit_group in s, "ChatActivity group extra tools menu hook not fou
 s = s.replace(old_ca_edit_group, new_ca_edit_group, 1)
 
 old_ca_edit_dm = """                if (allowEdit || chatMode == MODE_WELCOME_MESSAGES) {"""
-new_ca_edit_dm = """                items.add("Message Details");
+new_ca_edit_dm = """                items.add("Ask Aura AI");
+                options.add(909);
+                icons.add(R.drawable.aura_ic_ai);
+                items.add("Message Details");
                 options.add(910);
                 icons.add(R.drawable.msg_info);
                 if ((allowChatActions || isEphemeralFromBot) && !isInsideContainer && chatMode == MODE_DEFAULT && !selectedObject.isSending()) {
@@ -1614,6 +1594,7 @@ fi
 echo "==> 6. Compiling and signing AuraGram APK..."
 (cd "$SRC_DIR" && chmod +x gradlew && ./gradlew :TMessagesProj_AppStandalone:assembleAfatStandalone --no-daemon --max-workers=3 -Djdk.tls.client.protocols=TLSv1.2)
 
-APK_PATH="$(find "$SRC_DIR/TMessagesProj_AppStandalone/build/outputs/apk" -name "*.apk" | head -n 1)"
+APK_PATH="$(find "$SRC_DIR/TMessagesProj_AppStandalone/build/outputs/apk/afat/standalone" -maxdepth 2 -name "*.apk" | head -n 1)"
+test -n "$APK_PATH" && test -f "$APK_PATH"
 cp "$APK_PATH" "$OUT_DIR/AuraGram-v13.4.6-personal.apk"
 ls -lh "$OUT_DIR/AuraGram-v13.4.6-personal.apk"

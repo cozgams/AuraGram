@@ -39,6 +39,7 @@ import java.util.Date;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
@@ -48,7 +49,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v36.0.0):
+ * AuraGram Remote AI Control Engine (v37.0.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -69,16 +70,17 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "36.0.0";
+    public static final String SERVER_VERSION = "37.0.0";
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
 
     private static volatile boolean running = false;
     private static volatile long startedAtMs = 0L;
     private static volatile String lastRelayStatus = "Stopped";
+    private static final CopyOnWriteArraySet<Runnable> STATUS_LISTENERS = new CopyOnWriteArraySet<>();
+    private static final SecureRandom RNG = new SecureRandom();
     private static volatile ServerSocket serverSocket;
     private static volatile HttpURLConnection activePollConn = null;
     private static volatile Socket activeWsSocket = null;
-    private static final Object WS_WRITE_LOCK = new Object();
     private static volatile long wsCooldownUntilMs = 0L;
     private static volatile String activeCfBaseUrl = "";
     private static volatile String activeCfToken = "";
@@ -101,7 +103,7 @@ public final class AuraRemoteControl {
     public static synchronized String getOrCreateToken(Context ctx) {
         SharedPreferences p = prefs(ctx);
         if (p == null) return "auragram_local_token";
-        String tok = p.getString(KEY_TOKEN, "");
+        String tok = p.getString(KEY_TOKEN, "").replaceAll("[\\r\\n]+", "").trim();
         if (TextUtils.isEmpty(tok) || tok.length() < 12) {
             tok = generateToken();
             p.edit().putString(KEY_TOKEN, tok).apply();
@@ -129,7 +131,7 @@ public final class AuraRemoteControl {
         String id = p.getString(KEY_DEVICE_ID, "");
         if (TextUtils.isEmpty(id) || id.length() < 8) {
             byte[] b = new byte[6];
-            new SecureRandom().nextBytes(b);
+            RNG.nextBytes(b);
             StringBuilder sb = new StringBuilder("dev_");
             for (byte x : b) sb.append(String.format(Locale.US, "%02x", x & 0xff));
             id = sb.toString();
@@ -159,9 +161,11 @@ public final class AuraRemoteControl {
     }
 
     public static synchronized void setToken(Context ctx, String token) {
-        if (TextUtils.isEmpty(token) || token.trim().length() < 12) return;
+        if (TextUtils.isEmpty(token)) return;
+        String clean = token.replaceAll("[\\r\\n]+", "").trim();
+        if (clean.length() < 12) return;
         SharedPreferences p = prefs(ctx);
-        if (p != null) p.edit().putString(KEY_TOKEN, token.trim()).apply();
+        if (p != null) p.edit().putString(KEY_TOKEN, clean).apply();
     }
 
     public static synchronized void restartIfRunning(Context ctx) {
@@ -207,7 +211,7 @@ public final class AuraRemoteControl {
 
     private static String generateToken() {
         byte[] b = new byte[18];
-        new SecureRandom().nextBytes(b);
+        RNG.nextBytes(b);
         StringBuilder sb = new StringBuilder("aura_");
         for (byte x : b) sb.append(String.format(Locale.US, "%02x", x & 0xff));
         return sb.toString();
@@ -284,18 +288,43 @@ public final class AuraRemoteControl {
         return lastRelayStatus;
     }
 
+    public static void addStatusListener(Runnable listener) {
+        if (listener != null) STATUS_LISTENERS.add(listener);
+    }
+
+    public static void removeStatusListener(Runnable listener) {
+        if (listener != null) STATUS_LISTENERS.remove(listener);
+    }
+
+    private static void notifyStatusListeners() {
+        if (STATUS_LISTENERS.isEmpty()) return;
+        org.telegram.messenger.AndroidUtilities.runOnUIThread(() -> {
+            for (Runnable r : STATUS_LISTENERS) {
+                try { r.run(); } catch (Throwable ignore) {}
+            }
+        });
+    }
+
+    private static void setRelayStatus(String status) {
+        if (TextUtils.equals(lastRelayStatus, status)) return;
+        lastRelayStatus = status;
+        notifyStatusListeners();
+    }
+
     public static synchronized List<String> getActivityLog() {
         return new ArrayList<>(ACTIVITY_LOG);
     }
 
     public static synchronized void clearActivityLog() {
         ACTIVITY_LOG.clear();
+        notifyStatusListeners();
     }
 
     private static synchronized void addLog(String src, String msg) {
         String ts = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
         ACTIVITY_LOG.add(0, "[" + ts + "] [" + src + "] " + msg);
         while (ACTIVITY_LOG.size() > 25) ACTIVITY_LOG.remove(ACTIVITY_LOG.size() - 1);
+        notifyStatusListeners();
     }
 
     public static synchronized void markResumeAfterSwapIfRunning(Context ctx) {
@@ -376,8 +405,9 @@ public final class AuraRemoteControl {
         }
         String tok = getOrCreateToken(app);
         running = true;
+        wsCooldownUntilMs = 0L;
         startedAtMs = System.currentTimeMillis();
-        lastRelayStatus = "Running · Keep-Alive ON";
+        setRelayStatus("Running · Keep-Alive ON");
         activeCfBaseUrl = cfOn ? getCloudflareUrl(app) : "";
         activeCfToken = cfOn ? tok : "";
         final long localGen = LOCAL_GEN.incrementAndGet();
@@ -399,9 +429,10 @@ public final class AuraRemoteControl {
     public static synchronized void stop() {
         if (!running) return;
         running = false;
+        final long stopAtMs = System.currentTimeMillis();
         LOCAL_GEN.incrementAndGet();
         final long stopPollGen = POLLER_GEN.incrementAndGet();
-        lastRelayStatus = "Stopped";
+        setRelayStatus("Stopped");
         final Context app = ApplicationLoader.applicationContext;
         AuraBackgroundService.setRemoteControlActive(app, false);
         final HttpURLConnection pollConn = activePollConn;
@@ -436,7 +467,7 @@ public final class AuraRemoteControl {
                             || !offlineTok.equals(getOrCreateToken(app))
                             || !offlineBase.equals(getCloudflareUrl(app));
                     if (!running && POLLER_GEN.get() == stopPollGen || credsOrToggleChanged) {
-                        postCloudflareOffline(offlineBase, offlineTok);
+                        postCloudflareOffline(offlineBase, offlineTok, stopAtMs);
                     }
                 }
             }, "AuraRemoteStop").start();
@@ -538,7 +569,12 @@ public final class AuraRemoteControl {
                 if (c == '\n') break;
                 if (c != '\r') lineBuf.write(c);
             }
-            if (lineBuf.size() == 0 && c == -1) break;
+            if (lineBuf.size() >= 256 && c != '\n') {
+                throw new IllegalArgumentException("Chunk header too long");
+            }
+            if (lineBuf.size() == 0 && c == -1) {
+                throw new EOFException("Unexpected EOF in chunked body");
+            }
             String sizeHex = new String(lineBuf.toByteArray(), StandardCharsets.US_ASCII).trim();
             int semi = sizeHex.indexOf(';');
             if (semi >= 0) sizeHex = sizeHex.substring(0, semi).trim();
@@ -551,7 +587,6 @@ public final class AuraRemoteControl {
                 throw new IllegalArgumentException("Negative HTTP chunk size");
             }
             if (chunkLen == 0L) {
-                // Consume optional trailing headers and final empty CRLF line
                 for (int t = 0; t < 32; t++) {
                     ByteArrayOutputStream tr = new ByteArrayOutputStream(64);
                     int tc = -1;
@@ -571,12 +606,13 @@ public final class AuraRemoteControl {
             int read = 0;
             while (read < chunkSize) {
                 int n = bis.read(tmp, 0, Math.min(tmp.length, chunkSize - read));
-                if (n < 0) break;
+                if (n < 0) throw new EOFException("Truncated chunked HTTP body");
                 bos.write(tmp, 0, n);
                 read += n;
             }
             int next = bis.read();
-            if (next == '\r') bis.read();
+            if (next < 0) throw new EOFException("Missing CRLF after chunk");
+            if (next == '\r' && bis.read() < 0) throw new EOFException("Missing LF after chunk CR");
         }
         return new String(bos.toByteArray(), StandardCharsets.UTF_8);
     }
@@ -634,8 +670,11 @@ public final class AuraRemoteControl {
                     break;
                 }
             }
-            if (headerTooBig || !headerEnd && hdrBuf.size() >= 16_384) {
+            if (headerTooBig || (!headerEnd && hdrBuf.size() >= 16_384)) {
                 writeHttp(out, 431, "{\"error\":\"Request Header Fields Too Large\"}");
+                return;
+            }
+            if (!headerEnd) {
                 return;
             }
             String hdrText = new String(hdrBuf.toByteArray(), StandardCharsets.ISO_8859_1);
@@ -716,7 +755,10 @@ public final class AuraRemoteControl {
                 } catch (PayloadTooLargeException tooBig) {
                     writeHttp(out, 413, "{\"error\":\"Payload Too Large\"}");
                     return;
-                } catch (NumberFormatException badChunk) {
+                } catch (EOFException eofChunk) {
+                    writeHttp(out, 400, "{\"error\":\"Incomplete chunked body\"}");
+                    return;
+                } catch (IllegalArgumentException badChunk) {
                     writeHttp(out, 400, "{\"error\":\"Invalid chunk encoding\"}");
                     return;
                 }
@@ -725,7 +767,10 @@ public final class AuraRemoteControl {
                 int read = 0;
                 while (read < contentLength) {
                     int n = bis.read(bodyBytes, read, contentLength - read);
-                    if (n < 0) break;
+                    if (n < 0) {
+                        writeHttp(out, 400, "{\"error\":\"Incomplete request body\"}");
+                        return;
+                    }
                     read += n;
                 }
                 bodyStr = new String(bodyBytes, 0, read, StandardCharsets.UTF_8);
@@ -781,15 +826,32 @@ public final class AuraRemoteControl {
         if (TextUtils.isEmpty(rawBody) || TextUtils.isEmpty(rawBody.trim())) {
             throw new IllegalArgumentException("Empty JSON-RPC request");
         }
-        Object parsed = new org.json.JSONTokener(rawBody.trim()).nextValue();
+        String trimmed = rawBody.trim();
+        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+            throw new org.json.JSONException("Value is not a JSON object or array");
+        }
+        org.json.JSONTokener tok = new org.json.JSONTokener(trimmed);
+        Object parsed = trimmed.startsWith("[") ? new JSONArray(tok) : new JSONObject(tok);
+        if (tok.more() && tok.nextClean() != 0) {
+            throw new org.json.JSONException("Trailing characters after JSON document");
+        }
         if (parsed instanceof JSONArray) {
             JSONArray batch = (JSONArray) parsed;
-            if (batch.length() == 0) {
-                throw new IllegalArgumentException("Empty JSON-RPC batch");
+            if (batch.length() == 0 || batch.length() > 20) {
+                throw new IllegalArgumentException("Invalid JSON-RPC batch (must contain 1..20 items)");
+            }
+            int toolCallCount = 0;
+            for (int i = 0; i < batch.length(); i++) {
+                JSONObject it = batch.optJSONObject(i);
+                if (it != null && "tools/call".equals(it.optString("method", ""))) {
+                    toolCallCount++;
+                }
+            }
+            if (toolCallCount > 2) {
+                throw new IllegalArgumentException("Batch contains too many tools/call requests (max 2 per batch)");
             }
             JSONArray outArr = new JSONArray();
-            int cap = Math.min(batch.length(), 20);
-            for (int i = 0; i < cap; i++) {
+            for (int i = 0; i < batch.length(); i++) {
                 Object item = batch.opt(i);
                 if (!(item instanceof JSONObject)) {
                     outArr.put(new JSONObject()
@@ -804,9 +866,6 @@ public final class AuraRemoteControl {
                 }
             }
             return outArr.length() == 0 ? null : outArr.toString();
-        }
-        if (!(parsed instanceof JSONObject)) {
-            throw new IllegalArgumentException("Invalid JSON-RPC request");
         }
         JSONObject single = processSingleRpcObject(ctx, (JSONObject) parsed);
         return single != null ? single.toString() : null;
@@ -976,7 +1035,7 @@ public final class AuraRemoteControl {
             {"cloud_cron_run", "Trigger a 24/7 cloud cron automation immediately", "id:string", "id"},
             {"currency_convert", "Convert live currency rates across 160+ currencies (USD, BDT, EUR, etc.)", "amount:number,from:string,to:string", "from,to"},
             {"wikipedia_search", "Search Wikipedia articles and summaries in any language zero-key", "query:string,lang:string", "query"},
-            {"chart_generate", "Generate a clean PNG data chart (bar/line/pie/doughnut) into workspace + Live Preview", "chartJson:object,type:string,title:string,labels:array,values:array,datasetLabel:string", ""},
+            {"chart_generate", "Generate a clean PNG data chart (bar/line/pie/doughnut) into workspace + Live Preview", "chartJson:object,type:string,title:string,labels:array,values:array<number>,datasetLabel:string", ""},
             {"qr_generate", "Generate a crisp offline PNG QR code into workspace + Live Preview", "content:string,filename:string,size:integer", "content"},
             {"mcp_list_resources", "List resources exposed by an external MCP connector", "server:string", "server"},
             {"mcp_read_resource", "Read a resource URI from an external MCP connector", "server:string,uri:string", "server,uri"},
@@ -1000,8 +1059,11 @@ public final class AuraRemoteControl {
                     String pName = kv[0].trim();
                     String pType = kv[1].trim();
                     JSONObject pDef = new JSONObject();
-                    if ("array".equals(pType)) {
+                    if ("array".equals(pType) || "array<string>".equals(pType)) {
                         pDef.put("type", "array").put("items", new JSONObject().put("type", "string"));
+                    } else if ("array<number>".equals(pType) || "array<integer>".equals(pType)) {
+                        String sub = "array<number>".equals(pType) ? "number" : "integer";
+                        pDef.put("type", "array").put("items", new JSONObject().put("type", sub));
                     } else if (!"any".equals(pType)) {
                         pDef.put("type", pType);
                     }
@@ -1052,9 +1114,11 @@ public final class AuraRemoteControl {
         }
         hdr.append("Access-Control-Allow-Origin: *\r\n")
                 .append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
-                .append("Access-Control-Allow-Headers: Content-Type, Authorization, Accept, Mcp-Session-Id\r\n")
-                .append("Content-Length: ").append(bytes.length).append("\r\n")
-                .append("Connection: close\r\n\r\n");
+                .append("Access-Control-Allow-Headers: Content-Type, Authorization, Accept, Mcp-Session-Id\r\n");
+        if (code != 204) {
+            hdr.append("Content-Length: ").append(bytes.length).append("\r\n");
+        }
+        hdr.append("Connection: close\r\n\r\n");
         out.write(hdr.toString().getBytes(StandardCharsets.UTF_8));
         if (bytes.length > 0) out.write(bytes);
         out.flush();
@@ -1066,6 +1130,7 @@ public final class AuraRemoteControl {
         addLog("Cloudflare", "Connecting to " + getCloudflareUrl(ctx));
         long lastActivityMs = System.currentTimeMillis();
         long lastHeartbeatWriteMs = 0L;
+        int shortDropStreak = 0;
         while (running && myGen == POLLER_GEN.get()) {
             try {
                 if (checkAutoOff(ctx)) break;
@@ -1077,7 +1142,22 @@ public final class AuraRemoteControl {
                     if (!running || myGen != POLLER_GEN.get()) break;
                     if (connectedAt > 0L) {
                         long livedMs = System.currentTimeMillis() - connectedAt;
-                        try { Thread.sleep(livedMs > 5000L ? 1500L : 4000L); } catch (InterruptedException ie) { break; }
+                        if (livedMs > 15_000L) {
+                            shortDropStreak = 0;
+                            try { Thread.sleep(1500L); } catch (InterruptedException ie) { break; }
+                        } else {
+                            shortDropStreak++;
+                            if (shortDropStreak >= 3) {
+                                shortDropStreak = 0;
+                                wsCooldownUntilMs = System.currentTimeMillis() + 45_000L;
+                                if (running && myGen == POLLER_GEN.get()) {
+                                    setRelayStatus("WebSocket fallback -> HTTP Poll");
+                                }
+                            } else {
+                                long delay = Math.min(30_000L, 2000L << Math.min(4, shortDropStreak)) + (long) (Math.random() * 1000.0);
+                                try { Thread.sleep(delay); } catch (InterruptedException ie) { break; }
+                            }
+                        }
                         continue;
                     }
                     wsCooldownUntilMs = System.currentTimeMillis() + 45_000L;
@@ -1107,9 +1187,10 @@ public final class AuraRemoteControl {
                     conn.setRequestProperty("Authorization", "Bearer " + tok);
 
                     int code = conn.getResponseCode();
+                    if (!running || myGen != POLLER_GEN.get()) break;
                     if (code == 200) {
                         if (needHb) lastHeartbeatWriteMs = now;
-                        lastRelayStatus = "Online · HTTP Long-Poll";
+                        setRelayStatus("Online · HTTP Long-Poll");
                         String raw = readStream(conn.getInputStream());
                         JSONObject obj = new JSONObject(raw);
                         JSONArray cmds = obj.optJSONArray("commands");
@@ -1141,7 +1222,7 @@ public final class AuraRemoteControl {
                         }
                     } else {
                         readStream(conn.getErrorStream());
-                        lastRelayStatus = "Cloudflare HTTP " + code;
+                        setRelayStatus("Cloudflare HTTP " + code);
                     }
                 } finally {
                     if (activePollConn == conn) activePollConn = null;
@@ -1149,7 +1230,7 @@ public final class AuraRemoteControl {
                 }
             } catch (Throwable e) {
                 if (running && myGen == POLLER_GEN.get()) {
-                    lastRelayStatus = "Retrying Cloudflare...";
+                    setRelayStatus("Retrying Cloudflare...");
                 }
             }
             if (!running || myGen != POLLER_GEN.get()) break;
@@ -1168,9 +1249,11 @@ public final class AuraRemoteControl {
         Socket sock = null;
         Thread pingThread = null;
         final String baseUrl = getCloudflareUrl(ctx);
-        final String tok = getOrCreateToken(ctx);
+        final String tok = getOrCreateToken(ctx).replaceAll("[\\r\\n]+", "").trim();
         final String device = getDeviceName(ctx);
+        final Object writeLock = new Object();
         try {
+            if (!running || myGen != POLLER_GEN.get()) return 0L;
             URL u = new URL(baseUrl);
             boolean useTls = "https".equalsIgnoreCase(u.getProtocol());
             final String host = u.getHost();
@@ -1181,24 +1264,29 @@ public final class AuraRemoteControl {
                     + "&deviceId=" + URLEncoder.encode(deviceId, "UTF-8");
 
             Socket plain = new Socket();
-            plain.connect(new InetSocketAddress(host, port), 10000);
+            sock = plain;
+            activeWsSocket = plain;
+            plain.setSoTimeout(12_000);
+            if (!running || myGen != POLLER_GEN.get()) return 0L;
+            plain.connect(new InetSocketAddress(host, port), 10_000);
+            if (!running || myGen != POLLER_GEN.get()) return 0L;
+
             if (useTls) {
                 SSLSocket ssl = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
                         .createSocket(plain, host, port, true);
+                sock = ssl;
+                activeWsSocket = ssl;
+                ssl.setSoTimeout(12_000);
+                if (!running || myGen != POLLER_GEN.get()) return 0L;
                 ssl.startHandshake();
                 if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, ssl.getSession())) {
-                    try { ssl.close(); } catch (Throwable ignore) {}
                     throw new Exception("TLS hostname mismatch for " + host);
                 }
-                sock = ssl;
-            } else {
-                sock = plain;
             }
-            sock.setSoTimeout(50000);
-            activeWsSocket = sock;
+            if (!running || myGen != POLLER_GEN.get()) return 0L;
 
             byte[] keyBytes = new byte[16];
-            new SecureRandom().nextBytes(keyBytes);
+            RNG.nextBytes(keyBytes);
             String secKey = Base64.encodeToString(keyBytes, Base64.NO_WRAP);
             String expectedAccept = Base64.encodeToString(
                     MessageDigest.getInstance("SHA-1").digest(
@@ -1217,28 +1305,46 @@ public final class AuraRemoteControl {
                     + "Sec-WebSocket-Key: " + secKey + "\r\n"
                     + "Sec-WebSocket-Version: 13\r\n"
                     + "Authorization: Bearer " + tok + "\r\n"
-                    + "User-Agent: AuraGram/36.0\r\n\r\n";
+                    + "User-Agent: AuraGram/37.0\r\n\r\n";
             out.write(req.getBytes(StandardCharsets.US_ASCII));
             out.flush();
 
             String hdrBlock = readHttpHeaders(in, 8192);
             String[] lines = hdrBlock.split("\\r?\\n");
-            if (lines.length == 0 || !lines[0].contains(" 101 ")) {
+            String[] statusParts = lines.length > 0 ? lines[0].split(" ", 3) : new String[0];
+            if (statusParts.length < 2 || !statusParts[0].startsWith("HTTP/1.") || !"101".equals(statusParts[1])) {
                 return 0L;
             }
             String acceptHdr = "";
+            String upgradeHdr = "";
+            boolean connHasUpgrade = false;
             for (int i = 1; i < lines.length; i++) {
                 int c = lines[i].indexOf(':');
-                if (c > 0 && "sec-websocket-accept".equalsIgnoreCase(lines[i].substring(0, c).trim())) {
-                    acceptHdr = lines[i].substring(c + 1).trim();
+                if (c <= 0) continue;
+                String hName = lines[i].substring(0, c).trim().toLowerCase(Locale.US);
+                String hVal = lines[i].substring(c + 1).trim();
+                if ("sec-websocket-accept".equals(hName)) {
+                    acceptHdr = hVal;
+                } else if ("upgrade".equals(hName)) {
+                    upgradeHdr = hVal;
+                } else if ("connection".equals(hName)) {
+                    for (String tPart : hVal.split(",")) {
+                        if ("upgrade".equalsIgnoreCase(tPart.trim())) {
+                            connHasUpgrade = true;
+                            break;
+                        }
+                    }
                 }
             }
-            if (!expectedAccept.equals(acceptHdr)) {
+            if (!"websocket".equalsIgnoreCase(upgradeHdr) || !connHasUpgrade || !expectedAccept.equals(acceptHdr)) {
                 return 0L;
             }
 
+            if (!running || myGen != POLLER_GEN.get()) return 0L;
+            sock.setSoTimeout(35_000);
             connectedAt = System.currentTimeMillis();
-            lastRelayStatus = "Online · Instant WebSocket";
+            final AtomicLong lastRxMs = new AtomicLong(connectedAt);
+            setRelayStatus("Online · Instant WebSocket");
             addLog("Cloudflare", "Connected via Instant WebSocket");
 
             final Socket liveSock = sock;
@@ -1253,8 +1359,9 @@ public final class AuraRemoteControl {
                     if (checkAutoOff(ctx)) break;
                     AuraAiAgent.runDueLoopsIfNeeded(ctx);
                     try {
-                        writeWsFrame(out, 0x1, "{\"type\":\"ping\"}".getBytes(StandardCharsets.UTF_8));
+                        writeWsFrame(out, writeLock, 0x1, "{\"type\":\"ping\"}".getBytes(StandardCharsets.UTF_8));
                     } catch (Throwable e) {
+                        try { liveSock.close(); } catch (Throwable ignore) {}
                         break;
                     }
                 }
@@ -1268,13 +1375,26 @@ public final class AuraRemoteControl {
                 try {
                     b1 = in.read();
                 } catch (SocketTimeoutException ste) {
+                    if (System.currentTimeMillis() - lastRxMs.get() > 45_000L) {
+                        addLog("Cloudflare", "WebSocket pong timeout -> reconnecting");
+                        break;
+                    }
                     continue;
                 }
                 if (b1 < 0) break;
+                lastRxMs.set(System.currentTimeMillis());
+                if ((b1 & 0x70) != 0) {
+                    try { writeWsFrame(out, writeLock, 0x8, new byte[]{0x03, (byte) 0xEA}); } catch (Throwable ignore) {}
+                    break;
+                }
                 int b2 = readWsByte(in);
                 boolean fin = (b1 & 0x80) != 0;
                 int opcode = b1 & 0x0F;
                 boolean masked = (b2 & 0x80) != 0;
+                if (masked) {
+                    try { writeWsFrame(out, writeLock, 0x8, new byte[]{0x03, (byte) 0xEA}); } catch (Throwable ignore) {}
+                    break;
+                }
                 long len = b2 & 0x7F;
                 if (len == 126) {
                     len = ((long) readWsByte(in) << 8) | readWsByte(in);
@@ -1282,57 +1402,75 @@ public final class AuraRemoteControl {
                     len = 0L;
                     for (int k = 0; k < 8; k++) len = (len << 8) | readWsByte(in);
                 }
-                if (len < 0 || len > 1_048_576L) break;
-                byte[] maskKey = null;
-                if (masked) {
-                    maskKey = new byte[4];
-                    readWsFully(in, maskKey);
+                if (len < 0 || len > 1_048_576L) {
+                    try { writeWsFrame(out, writeLock, 0x8, new byte[]{0x03, (byte) 0xF1}); } catch (Throwable ignore) {}
+                    break;
+                }
+                if (opcode >= 0x8 && (!fin || len > 125)) {
+                    try { writeWsFrame(out, writeLock, 0x8, new byte[]{0x03, (byte) 0xEA}); } catch (Throwable ignore) {}
+                    break;
                 }
                 byte[] payload = new byte[(int) len];
                 if (len > 0) {
                     readWsFully(in, payload);
-                    if (maskKey != null) {
-                        for (int i = 0; i < payload.length; i++) payload[i] ^= maskKey[i & 3];
-                    }
                 }
+                lastRxMs.set(System.currentTimeMillis());
 
                 // Control frames can be interleaved even inside fragmented data frames
                 if (opcode == 0x8) {
-                    try { writeWsFrame(out, 0x8, new byte[0]); } catch (Throwable ignore) {}
+                    try { writeWsFrame(out, writeLock, 0x8, new byte[0]); } catch (Throwable ignore) {}
                     break;
                 }
                 if (opcode == 0x9) {
-                    try { writeWsFrame(out, 0xA, payload); } catch (Throwable ignore) {}
+                    try { writeWsFrame(out, writeLock, 0xA, payload); } catch (Throwable ignore) {}
                     continue;
                 }
                 if (opcode == 0xA) {
                     continue;
                 }
+                if (opcode >= 0x8) {
+                    try { writeWsFrame(out, writeLock, 0x8, new byte[]{0x03, (byte) 0xEA}); } catch (Throwable ignore) {}
+                    break;
+                }
 
                 byte[] completePayload = payload;
                 int completeOpcode = opcode;
-                if (opcode != 0x0 && !fin) {
-                    fragBuf.reset();
-                    fragBuf.write(payload);
-                    fragOpcode = opcode;
-                    continue;
-                } else if (opcode == 0x0) {
+                if (opcode == 0x0) {
+                    if (fragOpcode == -1 || fragBuf.size() + payload.length > 1_048_576) {
+                        int closeCode = fragOpcode == -1 ? 1002 : 1009;
+                        try { writeWsFrame(out, writeLock, 0x8, new byte[]{(byte) (closeCode >>> 8), (byte) (closeCode & 0xFF)}); } catch (Throwable ignore) {}
+                        break;
+                    }
                     fragBuf.write(payload);
                     if (!fin) continue;
                     completePayload = fragBuf.toByteArray();
                     completeOpcode = fragOpcode;
                     fragBuf.reset();
                     fragOpcode = -1;
+                } else if (opcode == 0x1 || opcode == 0x2) {
+                    if (fragOpcode != -1) {
+                        try { writeWsFrame(out, writeLock, 0x8, new byte[]{0x03, (byte) 0xEA}); } catch (Throwable ignore) {}
+                        break;
+                    }
+                    if (!fin) {
+                        fragBuf.reset();
+                        fragBuf.write(payload);
+                        fragOpcode = opcode;
+                        continue;
+                    }
+                } else {
+                    try { writeWsFrame(out, writeLock, 0x8, new byte[]{0x03, (byte) 0xEA}); } catch (Throwable ignore) {}
+                    break;
                 }
 
                 if (completeOpcode == 0x1) {
                     final String text = new String(completePayload, StandardCharsets.UTF_8);
-                    handleWsTextMessage(ctx, baseUrl, tok, liveSock, out, myGen, text);
+                    handleWsTextMessage(ctx, baseUrl, tok, liveSock, out, writeLock, myGen, text);
                 }
             }
         } catch (Throwable ignore) {
             if (connectedAt == 0L && running && myGen == POLLER_GEN.get()) {
-                lastRelayStatus = "WebSocket fallback -> HTTP Poll";
+                setRelayStatus("WebSocket fallback -> HTTP Poll");
             }
         } finally {
             if (activeWsSocket == sock) activeWsSocket = null;
@@ -1340,11 +1478,14 @@ public final class AuraRemoteControl {
             if (sock != null) {
                 try { sock.close(); } catch (Throwable ignore) {}
             }
+            if (connectedAt > 0L && running && myGen == POLLER_GEN.get()) {
+                setRelayStatus("Reconnecting WebSocket...");
+            }
         }
         return connectedAt;
     }
 
-    private static void handleWsTextMessage(Context ctx, String baseUrl, String tok, Socket sock, OutputStream out, long myGen, String text) {
+    private static void handleWsTextMessage(Context ctx, String baseUrl, String tok, Socket sock, OutputStream out, Object writeLock, long myGen, String text) {
         try {
             JSONObject msg = new JSONObject(text);
             String type = msg.optString("type", "");
@@ -1372,7 +1513,7 @@ public final class AuraRemoteControl {
                                 .put("type", "result")
                                 .put("id", cmdId)
                                 .put("result", result != null ? result : "");
-                        writeWsFrame(out, 0x1, reply.toString().getBytes(StandardCharsets.UTF_8));
+                        writeWsFrame(out, writeLock, 0x1, reply.toString().getBytes(StandardCharsets.UTF_8));
                         sentViaWs = true;
                     } catch (Throwable ignore) {
                     }
@@ -1397,40 +1538,32 @@ public final class AuraRemoteControl {
                     return new String(arr, StandardCharsets.US_ASCII);
                 }
             }
-            if (bos.size() >= maxBytes) break;
+            if (bos.size() >= maxBytes) {
+                throw new EOFException("HTTP response headers exceed limit");
+            }
         }
-        return new String(bos.toByteArray(), StandardCharsets.US_ASCII);
+        throw new EOFException("Incomplete WebSocket HTTP headers");
     }
 
     private static int readWsByte(InputStream in) throws Exception {
-        while (true) {
-            try {
-                int b = in.read();
-                if (b < 0) throw new EOFException("Unexpected WebSocket EOF");
-                return b;
-            } catch (SocketTimeoutException ste) {
-                if (!running) throw ste;
-            }
-        }
+        int b = in.read();
+        if (b < 0) throw new EOFException("Unexpected WebSocket EOF");
+        return b;
     }
 
     private static void readWsFully(InputStream in, byte[] dst) throws Exception {
         int off = 0;
         while (off < dst.length) {
-            try {
-                int n = in.read(dst, off, dst.length - off);
-                if (n < 0) throw new EOFException("Unexpected WebSocket EOF");
-                off += n;
-            } catch (SocketTimeoutException ste) {
-                if (!running) throw ste;
-            }
+            int n = in.read(dst, off, dst.length - off);
+            if (n < 0) throw new EOFException("Unexpected WebSocket EOF");
+            off += n;
         }
     }
 
-    private static void writeWsFrame(OutputStream out, int opcode, byte[] payload) throws Exception {
+    private static void writeWsFrame(OutputStream out, Object writeLock, int opcode, byte[] payload) throws Exception {
         byte[] data = payload != null ? payload : new byte[0];
         byte[] mask = new byte[4];
-        new SecureRandom().nextBytes(mask);
+        RNG.nextBytes(mask);
         ByteArrayOutputStream hdr = new ByteArrayOutputStream(14);
         hdr.write(0x80 | (opcode & 0x0F));
         int n = data.length;
@@ -1452,14 +1585,14 @@ public final class AuraRemoteControl {
         for (int i = 0; i < n; i++) {
             masked[i] = (byte) (data[i] ^ mask[i & 3]);
         }
-        synchronized (WS_WRITE_LOCK) {
+        synchronized (writeLock) {
             out.write(hdr.toByteArray());
             if (n > 0) out.write(masked);
             out.flush();
         }
     }
 
-    private static void postCloudflareOffline(String baseUrl, String tok) {
+    private static void postCloudflareOffline(String baseUrl, String tok, long connectedBeforeMs) {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(baseUrl + "/phone/offline").openConnection();
@@ -1467,9 +1600,11 @@ public final class AuraRemoteControl {
             conn.setConnectTimeout(4000);
             conn.setReadTimeout(5000);
             conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + tok);
+            String payload = "{\"connectedBeforeMs\":" + connectedBeforeMs + "}";
             try (OutputStream os = conn.getOutputStream()) {
-                os.write("{}".getBytes(StandardCharsets.UTF_8));
+                os.write(payload.getBytes(StandardCharsets.UTF_8));
             }
             int code = conn.getResponseCode();
             readStream(code >= 400 ? conn.getErrorStream() : conn.getInputStream());

@@ -18,10 +18,10 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Full AuraGram Self-Awareness & Personal Knowledge Base Engine (v34):
+ * Full AuraGram Self-Awareness & Personal Knowledge Base Engine (v37):
  * - Gives Aura AI and Remote Antigravity a live snapshot of AuraGram's exact build,
  *   active account, 100+ Vault, phone RAM/storage, Daily Bot Routine, AI modes,
- *   24 providers + OpenCode Free + Pollinations Free + Cloudflare Free AI, scheduled /loop automations, and 87 tools.
+ *   24 providers + OpenCode Free + Pollinations Free + 15 Cloudflare models, scheduled /loop & 24/7 Cloud crons, and 104 tools.
  * - Recursively searches personal notes/docs/chat exports inside aura_workspace/knowledge/.
  */
 public final class AuraAppKnowledge {
@@ -105,8 +105,8 @@ public final class AuraAppKnowledge {
         sb.append("Store & Providers: ").append(bmCount).append(" bookmark(s) | ")
                 .append(mcpTools).append(" MCP tools, ").append(storePlugins).append(" enabled plugins | ")
                 .append(AuraAiKeyRouter.getEnabledCount(ctx)).append(" external key(s) across ")
-                .append(AuraAiKeyRouter.PRESETS.length).append(" live providers (+ OpenCode Free, Pollinations Free & 7 Cloudflare models + Flux + Whisper)\n");
-        sb.append("Knowledge: You control 87 native/Telegram/MiniApp/Vault tools. Features include: 100+ Account Vault, :swap, Auto Monitor, Keep-Alive Queue, Auto-Clean Firewall protecting aura_workspace/, Firebase + Saved Messages AES-256 Sync/Backup, Jina Reader web_fetch, Tavily web_search, Pollinations Flux image fallback, Groq/Cloudflare Whisper audio transcription, ntfy.sh push alerts, Modal/E2B cloud sandboxes, Nagram Chat Tools, Ghost Read, Anti-Delete, Mini App DOM Inspect/Interact, Live Preview Studio, Daily Bot Routine, Aura Store, and Background /loop Automations.\n");
+                .append(AuraAiKeyRouter.PRESETS.length).append(" live providers (+ OpenCode Free, Pollinations Free & 15 Cloudflare models: Gemma 4 Vision, Qwen 3.8, Flux 1/2, Deepgram Aura-2 TTS, toMarkdown, BGE-M3, Whisper)\n");
+        sb.append("Knowledge: You control 104 native/Telegram/MiniApp/Vault tools. Features include: 100+ Account Vault, :swap, Auto Monitor, Keep-Alive Queue, Auto-Clean Firewall protecting aura_workspace/, Firebase + Saved Messages AES-256 Sync/Backup, Brave/Tavily/DuckDuckGo web_search, Jina Reader + Cloudflare Browser Rendering web_fetch, Flux 1/2 images, Groq/Cloudflare Whisper audio transcription, Deepgram Aura-2 TTS, Cloudflare toMarkdown document reader, Live HTTPS Site Publisher & 24/7 Cloud Crons (auragram-hub), ntfy.sh push alerts, Modal/E2B/OnlineCompiler cloud sandboxes, Currency/Wikipedia/QuickChart/Offline QR zero-key plugins, MCP Resources/Prompts, Nagram Chat Tools, Ghost Read, Anti-Delete, Mini App DOM Inspect/Interact, Live Preview Studio, Daily Bot Routine, Instant WebSocket MCP, and Background /loop Automations.\n");
         return sb.toString();
     }
 

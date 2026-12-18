@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v36.0.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v37.0.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -135,10 +135,14 @@ const CORS = {
 let schemaInitialized = false;
 let lastPurgeMs = 0;
 
-function jsonResp(obj, status = 200) {
+const MAX_AI_BODY_BYTES = 7_500_000;
+const aiRateBuckets = new Map();
+let lastAiPruneAt = 0;
+
+function jsonResp(obj, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(obj), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8", ...CORS }
+    headers: { "Content-Type": "application/json; charset=utf-8", ...CORS, ...extraHeaders }
   });
 }
 
@@ -158,6 +162,157 @@ const ALLOWED_AI_MODELS = new Set([
   "@cf/google/gemma-3-12b-it",
   "@cf/meta/llama-3.1-8b-instruct-fast"
 ]);
+
+const VISION_MODELS = new Set([
+  "@cf/google/gemma-4-26b-a4b-it",
+  "@cf/qwen/qwen3.8-27b",
+  "@cf/mistralai/mistral-small-3.1-24b-instruct"
+]);
+
+const ALLOWED_IMAGE_MODELS = new Set([
+  "@cf/black-forest-labs/flux-1-schnell",
+  "@cf/black-forest-labs/flux-2-klein-4b"
+]);
+
+function touchAiBucket(k, arr) {
+  aiRateBuckets.delete(k);
+  aiRateBuckets.set(k, arr);
+}
+
+function pruneAiBuckets(now, force = false) {
+  const cutoff = now - 60_000;
+  if ((force || now - lastAiPruneAt >= 15_000) && aiRateBuckets.size > 128) {
+    lastAiPruneAt = now;
+    for (const [k, arr] of aiRateBuckets.entries()) {
+      const fresh = arr.filter(t => t > cutoff);
+      if (fresh.length === 0) aiRateBuckets.delete(k);
+      else touchAiBucket(k, fresh);
+    }
+  }
+  if (aiRateBuckets.size > 4000 && !force) pruneAiBuckets(now, true);
+  while (aiRateBuckets.size > 4000) {
+    const oldest = aiRateBuckets.keys().next().value;
+    if (oldest === undefined) break;
+    aiRateBuckets.delete(oldest);
+  }
+}
+
+function checkAiRateLimit(bucket, tokenHash, ipHash, maxPerMin) {
+  const now = Date.now();
+  const cutoff = now - 60_000;
+  pruneAiBuckets(now);
+  const k = bucket + ":" + tokenHash;
+  const arr = (aiRateBuckets.get(k) || []).filter(t => t > cutoff);
+  if (arr.length >= maxPerMin) {
+    touchAiBucket(k, arr);
+    return { allowed: false, scope: "token", retryAfterSec: Math.max(1, Math.ceil((arr[0] + 60_000 - now) / 1000)) };
+  }
+  const ipMax = maxPerMin * 4;
+  const ipKey = ipHash && ipHash !== "unknown" ? (bucket + ":ip:" + ipHash) : null;
+  const ipArr = ipKey ? (aiRateBuckets.get(ipKey) || []).filter(t => t > cutoff) : null;
+  if (ipKey && ipArr.length >= ipMax) {
+    touchAiBucket(ipKey, ipArr);
+    return { allowed: false, scope: "ip", retryAfterSec: Math.max(1, Math.ceil((ipArr[0] + 60_000 - now) / 1000)) };
+  }
+  arr.push(now);
+  touchAiBucket(k, arr);
+  if (ipKey) {
+    ipArr.push(now);
+    touchAiBucket(ipKey, ipArr);
+  }
+  return { allowed: true, scope: "ok", retryAfterSec: 0 };
+}
+
+async function getIpHash(request) {
+  const ip = (request.headers.get("CF-Connecting-IP") || "").trim();
+  if (!ip) return "unknown";
+  return (await sha256Hex("auragram_mcp_ip_v1:" + ip)).slice(0, 24);
+}
+
+async function readBoundedJson(request, maxBytes, allowArray = false) {
+  const clHdr = request.headers.get("Content-Length");
+  if (clHdr !== null) {
+    const cl = Number(clHdr);
+    if (Number.isFinite(cl) && cl > maxBytes) return { ok: false, status: 413, error: "Payload too large" };
+  }
+  let rawText;
+  try {
+    if (request.body && typeof request.body.getReader === "function") {
+      const reader = request.body.getReader();
+      const chunks = [];
+      let total = 0;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          try { await reader.cancel(); } catch (_) {}
+          return { ok: false, status: 413, error: "Payload too large" };
+        }
+        chunks.push(value);
+      }
+      const joined = new Uint8Array(total);
+      let off = 0;
+      for (const c of chunks) {
+        joined.set(c, off);
+        off += c.byteLength;
+      }
+      rawText = new TextDecoder("utf-8", { fatal: false }).decode(joined);
+    } else {
+      rawText = await request.text();
+      if (new TextEncoder().encode(rawText).byteLength > maxBytes) {
+        return { ok: false, status: 413, error: "Payload too large" };
+      }
+    }
+  } catch (_) {
+    return { ok: false, status: 400, error: "Failed to read request body", parseErr: true };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (_) {
+    return { ok: false, status: 400, error: "Parse error", parseErr: true };
+  }
+  if (!parsed || typeof parsed !== "object" || (!allowArray && Array.isArray(parsed))) {
+    return { ok: false, status: 400, error: "Invalid JSON body" };
+  }
+  return { ok: true, data: parsed };
+}
+
+function messagesHaveMedia(messages) {
+  if (!Array.isArray(messages)) return false;
+  for (const m of messages) {
+    if (m && Array.isArray(m.content) && m.content.some(p => p && (p.type === "image_url" || p.image_url))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function normalizeBinaryOutput(res) {
+  if (!res) return null;
+  if (res instanceof Response) return new Uint8Array(await res.arrayBuffer());
+  if (res instanceof ReadableStream) return new Uint8Array(await new Response(res).arrayBuffer());
+  if (res instanceof ArrayBuffer) return new Uint8Array(res);
+  if (ArrayBuffer.isView(res)) return new Uint8Array(res.buffer, res.byteOffset, res.byteLength);
+  return null;
+}
+
+function encodeBytesToBase64(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 8192) {
+    bin += String.fromCharCode(...bytes.subarray(i, Math.min(bytes.length, i + 8192)));
+  }
+  return btoa(bin);
+}
+
+async function ensureD1(env) {
+  if (!env.DB) {
+    throw new Error("D1 database binding (DB) not enabled on this Worker.");
+  }
+  await ensureSchemaOnce(env.DB);
+}
 
 function isToolErrorText(out) {
   if (!out) return false;
@@ -311,6 +466,15 @@ export class McpRelayDO extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.pending = new Map();
+    if (typeof this.ctx.setWebSocketAutoResponse === "function") {
+      this.ctx.setWebSocketAutoResponse(
+        new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}')
+      );
+    }
+  }
+
+  getOpenSockets() {
+    return this.ctx.getWebSockets().filter(s => s.readyState === WebSocket.OPEN);
   }
 
   async fetch(request) {
@@ -323,23 +487,31 @@ export class McpRelayDO extends DurableObject {
       }
       const rawDevice = url.searchParams.get("device") || "AuraGram Android";
       const deviceId = (url.searchParams.get("deviceId") || "").trim().slice(0, 24);
+      const tag = deviceId || "default";
       const deviceLabel = deviceId ? (rawDevice.slice(0, 48) + " [" + deviceId + "]") : rawDevice.slice(0, 64);
 
-      if (deviceId) {
-        for (const oldWs of this.ctx.getWebSockets(deviceId)) {
-          try { oldWs.close(1000, "Replaced by newer connection"); } catch (_) {}
-        }
+      for (const oldWs of this.ctx.getWebSockets(tag)) {
+        try { oldWs.close(1000, "Replaced by newer connection"); } catch (_) {}
+        this.rejectPendingForSocket(oldWs, "Replaced by newer connection");
+      }
+
+      const openNow = this.getOpenSockets();
+      while (openNow.length >= 8) {
+        const oldest = openNow.shift();
+        if (!oldest) break;
+        try { oldest.close(1000, "Socket cap reached"); } catch (_) {}
+        this.rejectPendingForSocket(oldest, "Closed by socket limit");
       }
 
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
-      this.ctx.acceptWebSocket(server, deviceId ? [deviceId] : []);
+      this.ctx.acceptWebSocket(server, [tag]);
       server.serializeAttachment({ device: deviceLabel, deviceId, connectedAt: Date.now() });
       return new Response(null, { status: 101, webSocket: client });
     }
 
     if (path === "/status") {
-      const sockets = this.ctx.getWebSockets();
+      const sockets = this.getOpenSockets();
       let device = null;
       let connectedAt = null;
       if (sockets.length > 0) {
@@ -355,65 +527,133 @@ export class McpRelayDO extends DurableObject {
     }
 
     if (path === "/offline") {
+      const body = await request.json().catch(() => ({}));
+      const connectedBeforeMs = Number(body && body.connectedBeforeMs) || 0;
       for (const ws of this.ctx.getWebSockets()) {
+        if (connectedBeforeMs > 0) {
+          let att = null;
+          try { att = ws.deserializeAttachment(); } catch (_) {}
+          if (att && att.connectedAt && att.connectedAt > connectedBeforeMs) {
+            continue;
+          }
+        }
         try { ws.close(1000, "Phone went offline"); } catch (_) {}
+        this.rejectPendingForSocket(ws, "AuraGram phone went offline.");
       }
-      this.rejectAllPending("AuraGram phone went offline.");
       return jsonResp({ ok: true });
     }
 
+    if (path === "/result" && request.method === "POST") {
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return jsonResp({ resolved: false });
+      }
+      const id = String(body.id || "");
+      const entry = id ? this.pending.get(id) : null;
+      if (!entry) {
+        return jsonResp({ resolved: false });
+      }
+      entry.resolve(String(body.result != null ? body.result : "").slice(0, 60000));
+      return jsonResp({ resolved: true });
+    }
+
     if (path === "/dispatch" && request.method === "POST") {
-      const sockets = this.ctx.getWebSockets();
+      const sockets = this.getOpenSockets();
       if (!sockets || sockets.length === 0) {
         return jsonResp({ handled: false });
       }
-      const body = await request.json().catch(() => ({}));
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return jsonResp({ handled: false });
+      }
       const id = String(body.id || "");
       const tool = String(body.tool || "");
       const argsJson = String(body.args_json || "{}");
       if (!id || !tool) {
         return jsonResp({ handled: false });
       }
+      if (request.signal && request.signal.aborted) {
+        return jsonResp({ handled: true, aborted: true, result: "ERROR: Client disconnected before dispatch." });
+      }
 
-      const ws = sockets[sockets.length - 1];
+      const payload = JSON.stringify({ type: "cmd", id, tool, args_json: argsJson });
+      let chosenWs = null;
+      for (let i = sockets.length - 1; i >= 0; i--) {
+        const cand = sockets[i];
+        try {
+          cand.send(payload);
+          chosenWs = cand;
+          break;
+        } catch (_) {
+          this.rejectPendingForSocket(cand, "WebSocket send failed");
+        }
+      }
+      if (!chosenWs) {
+        return jsonResp({ handled: false, reason: "All WebSocket sockets failed to send" });
+      }
+
       return await new Promise(resolve => {
-        const timer = setTimeout(() => {
+        let settled = false;
+        let onAbort = null;
+        const cleanup = () => {
+          clearTimeout(timer);
           this.pending.delete(id);
+          if (request.signal && onAbort) {
+            try { request.signal.removeEventListener("abort", onAbort); } catch (_) {}
+          }
+        };
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
           resolve(jsonResp({ handled: true, result: "Timed out waiting for AuraGram phone response (28s)." }));
         }, 28000);
 
-        this.pending.set(id, {
+        const entry = {
+          ws: chosenWs,
+          delivered: true,
+          timer,
           resolve: (outText) => {
-            clearTimeout(timer);
-            this.pending.delete(id);
-            resolve(jsonResp({ handled: true, result: outText }));
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolve(jsonResp({ handled: true, result: String(outText || "").slice(0, 60000) }));
           },
           reject: (reason) => {
-            clearTimeout(timer);
-            this.pending.delete(id);
-            resolve(jsonResp({ handled: false, reason: String(reason || "WebSocket closed") }));
-          },
-          timer
-        });
+            if (settled) return;
+            settled = true;
+            cleanup();
+            if (entry.delivered) {
+              resolve(jsonResp({
+                handled: true,
+                result: "ERROR: " + String(reason || "WebSocket disconnected") + " while running command; result unknown."
+              }));
+            } else {
+              resolve(jsonResp({ handled: false, reason: String(reason || "WebSocket closed") }));
+            }
+          }
+        };
 
-        try {
-          ws.send(JSON.stringify({ type: "cmd", id, tool, args_json: argsJson }));
-        } catch (err) {
-          clearTimeout(timer);
-          this.pending.delete(id);
-          resolve(jsonResp({ handled: false, reason: String(err && err.message || err) }));
+        if (request.signal) {
+          onAbort = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolve(jsonResp({ handled: true, aborted: true, result: "ERROR: Client disconnected before tool completed." }));
+          };
+          request.signal.addEventListener("abort", onAbort, { once: true });
         }
+        this.pending.set(id, entry);
       });
     }
 
     return new Response("Not found", { status: 404 });
   }
 
-  rejectAllPending(reason) {
+  rejectPendingForSocket(targetWs, reason) {
     for (const [id, entry] of this.pending.entries()) {
-      clearTimeout(entry.timer);
+      if (targetWs && entry.ws !== targetWs) continue;
       entry.reject(reason);
-      this.pending.delete(id);
     }
   }
 
@@ -434,33 +674,31 @@ export class McpRelayDO extends DurableObject {
     }
     if (!msg || typeof msg !== "object") return;
     if (msg.type === "ping") {
-      try { ws.send(JSON.stringify({ type: "pong", t: Date.now() })); } catch (_) {}
+      try { ws.send('{"type":"pong"}'); } catch (_) {}
       return;
     }
     if (msg.type === "offline") {
       try { ws.close(1000, "Client requested offline"); } catch (_) {}
-      this.rejectAllPending("Phone closed WebSocket connection.");
+      this.rejectPendingForSocket(ws, "Phone closed WebSocket connection");
       return;
     }
     if (msg.type === "result" && msg.id) {
       const id = String(msg.id);
       const entry = this.pending.get(id);
       if (entry) {
-        entry.resolve(String(msg.result != null ? msg.result : ""));
+        entry.resolve(String(msg.result != null ? msg.result : "").slice(0, 60000));
       }
     }
   }
 
-  webSocketClose(ws) {
-    if (this.ctx.getWebSockets().length === 0) {
-      this.rejectAllPending("WebSocket disconnected");
-    }
+  webSocketClose(ws, code, reason) {
+    try { ws.close(code || 1000, reason || ""); } catch (_) {}
+    this.rejectPendingForSocket(ws, "WebSocket disconnected");
   }
 
   webSocketError(ws) {
-    if (this.ctx.getWebSockets().length === 0) {
-      this.rejectAllPending("WebSocket error");
-    }
+    try { ws.close(1011, "WebSocket error"); } catch (_) {}
+    this.rejectPendingForSocket(ws, "WebSocket error");
   }
 }
 
@@ -476,7 +714,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "36.0.0",
+        version: "37.0.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -535,26 +773,45 @@ export default {
       return await stub.fetch(new Request(doUrl.toString(), request));
     }
 
-    // ---- Built-in Free Cloudflare Flux 1 Schnell Image Generator ----
+    // ---- Built-in Free Cloudflare Flux 1 Schnell / Flux 2 Klein Image Generator ----
     if (path === "/v1/images/generations" && request.method === "POST") {
       if (!env.AI) return jsonResp({ error: { message: "Workers AI binding not enabled." } }, 503);
-      let body;
-      try {
-        body = await request.json();
-      } catch (_) {
-        return jsonResp({ error: { message: "Invalid JSON body" } }, 400);
+      const ipHash = await getIpHash(request);
+      const preRl = checkAiRateLimit("pre_img", tokenHash, ipHash, 30);
+      if (!preRl.allowed) {
+        return jsonResp({ error: { message: `Rate limit reached. Wait ${preRl.retryAfterSec}s.` } }, 429, { "Retry-After": String(preRl.retryAfterSec) });
       }
-      if (!body || typeof body !== "object" || Array.isArray(body)) {
-        return jsonResp({ error: { message: "Invalid JSON body" } }, 400);
+      const parsed = await readBoundedJson(request, 65_536);
+      if (!parsed.ok) return jsonResp({ error: { message: parsed.error } }, parsed.status);
+      const body = parsed.data;
+      const prompt = String(body.prompt || "").trim();
+      if (!prompt) return jsonResp({ error: { message: "Missing prompt" } }, 400);
+      const reqModel = String(body.model || "@cf/black-forest-labs/flux-1-schnell").trim();
+      const imgModel = ALLOWED_IMAGE_MODELS.has(reqModel) ? reqModel : "@cf/black-forest-labs/flux-1-schnell";
+      const rl = checkAiRateLimit("img", tokenHash, ipHash, 4);
+      if (!rl.allowed) {
+        return jsonResp({ error: { message: `Image rate limit reached (${rl.scope}). Wait ${rl.retryAfterSec}s.` } }, 429, { "Retry-After": String(rl.retryAfterSec) });
       }
       try {
-        const prompt = String(body.prompt || "").trim();
-        if (!prompt) return jsonResp({ error: { message: "Missing prompt" } }, 400);
-        const steps = Math.min(Math.max(Number(body.steps) || 4, 1), 8);
-        const res = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", { prompt, steps });
-        const b64 = res && res.image ? String(res.image) : "";
+        const steps = Math.round(Math.min(Math.max(Number(body.steps) || 4, 1), 8));
+        let res;
+        if (imgModel.includes("flux-2-klein")) {
+          const form = new FormData();
+          form.append("prompt", prompt);
+          const formResp = new Response(form);
+          res = await env.AI.run(imgModel, {
+            multipart: { body: formResp.body, contentType: formResp.headers.get("content-type") }
+          });
+        } else {
+          res = await env.AI.run(imgModel, { prompt, steps });
+        }
+        let b64 = res && res.image ? String(res.image) : "";
+        if (!b64) {
+          const bin = await normalizeBinaryOutput(res);
+          if (bin && bin.length > 100) b64 = encodeBytesToBase64(bin);
+        }
         if (!b64) return jsonResp({ error: { message: "Empty image output from Flux" } }, 500);
-        return jsonResp({ created: Math.floor(Date.now() / 1000), data: [{ b64_json: b64 }] });
+        return jsonResp({ created: Math.floor(Date.now() / 1000), model: imgModel, data: [{ b64_json: b64 }] });
       } catch (err) {
         return jsonResp({ error: { message: "Flux error: " + String(err && err.message || err) } }, 500);
       }
@@ -565,24 +822,31 @@ export default {
       if (!env.AI) {
         return jsonResp({ error: { message: "Workers AI binding not enabled on this Worker." } }, 503);
       }
-      let body;
-      try {
-        body = await request.json();
-      } catch (_) {
-        return jsonResp({ error: { message: "Invalid JSON body" } }, 400);
+      const ipHash = await getIpHash(request);
+      const preRl = checkAiRateLimit("pre_chat", tokenHash, ipHash, 45);
+      if (!preRl.allowed) {
+        return jsonResp({ error: { message: `Rate limit reached. Wait ${preRl.retryAfterSec}s.` } }, 429, { "Retry-After": String(preRl.retryAfterSec) });
       }
-      if (!body || typeof body !== "object" || Array.isArray(body)) {
-        return jsonResp({ error: { message: "Invalid JSON body" } }, 400);
-      }
+      const parsed = await readBoundedJson(request, MAX_AI_BODY_BYTES);
+      if (!parsed.ok) return jsonResp({ error: { message: parsed.error } }, parsed.status);
+      const body = parsed.data;
       try {
-        const model = String(body.model || "@cf/meta/llama-3.3-70b-instruct-fp8-fast").trim();
-        if (!ALLOWED_AI_MODELS.has(model)) {
-          return jsonResp({ error: { message: "Model not allowed: " + model } }, 400);
+        const requestedModel = String(body.model || "@cf/meta/llama-3.3-70b-instruct-fp8-fast").trim();
+        if (!ALLOWED_AI_MODELS.has(requestedModel)) {
+          return jsonResp({ error: { message: "Model not allowed: " + requestedModel } }, 400);
         }
         if (!Array.isArray(body.messages) || body.messages.length === 0
             || !body.messages.every(m => m && typeof m === "object" && !Array.isArray(m))) {
           return jsonResp({ error: { message: "messages must be a non-empty array of message objects" } }, 400);
         }
+        const rl = checkAiRateLimit("chat", tokenHash, ipHash, 15);
+        if (!rl.allowed) {
+          return jsonResp({ error: { message: `AI rate limit reached (${rl.scope}). Wait ${rl.retryAfterSec}s.` } }, 429, { "Retry-After": String(rl.retryAfterSec) });
+        }
+        const hasMedia = messagesHaveMedia(body.messages);
+        const model = (hasMedia && !VISION_MODELS.has(requestedModel))
+          ? "@cf/google/gemma-4-26b-a4b-it"
+          : requestedModel;
         const messages = body.messages;
         const aiReq = {
           messages: messages.map(m => {
@@ -590,20 +854,20 @@ export default {
             if (typeof m.content === "string") {
               outMsg.content = m.content;
             } else if (Array.isArray(m.content)) {
-              const hasMedia = m.content.some(p => p && (p.type === "image_url" || p.image_url));
-              if (hasMedia) {
+              const msgHasMedia = m.content.some(p => p && (p.type === "image_url" || p.image_url));
+              if (msgHasMedia) {
                 outMsg.content = m.content;
               } else {
                 outMsg.content = m.content.map(p => (p && typeof p.text === "string" ? p.text : "")).join("\n");
               }
             } else {
-              outMsg.content = JSON.stringify(m.content || "");
+              outMsg.content = m.content == null ? "" : JSON.stringify(m.content);
             }
             if (Array.isArray(m.tool_calls)) outMsg.tool_calls = m.tool_calls;
             if (m.tool_call_id !== undefined) outMsg.tool_call_id = m.tool_call_id;
             return outMsg;
           }),
-          max_tokens: Math.min(Math.max(Number(body.max_tokens) || 2400, 1), 4096)
+          max_tokens: Math.trunc(Math.min(Math.max(Number(body.max_tokens) || 2400, 1), 4096))
         };
         if (Array.isArray(body.tools) && body.tools.length > 0) {
           aiReq.tools = body.tools;
@@ -738,31 +1002,42 @@ export default {
       }
     }
 
-    if (!env.DB) {
-      return jsonResp({ error: "D1 database binding (DB) not enabled on this Worker." }, 503);
-    }
-    try {
-      await ensureSchemaOnce(env.DB);
-    } catch (dbErr) {
-      return jsonResp({ error: "D1 database initialization failed: " + String(dbErr && dbErr.message || dbErr) }, 503);
-    }
-
     // ---- Phone Relay: HTTP Long-Poll Fallback ----
     if (path === "/phone/poll" && request.method === "GET") {
       try {
+        await ensureD1(env);
         return await handlePhonePoll(request, env, url, tokenHash);
       } catch (dbErr) {
         return jsonResp({ error: "D1 poll error: " + String(dbErr && dbErr.message || dbErr) }, 503);
       }
     }
 
-    // ---- Phone Relay: Deliver tool execution result ----
+    // ---- Phone Relay: Deliver tool execution result (DO WS fallback first -> D1) ----
     if (path === "/phone/result" && request.method === "POST") {
-      const body = await request.json().catch(() => ({}));
+      const parsed = await readBoundedJson(request, 262_144);
+      if (!parsed.ok) return jsonResp({ error: parsed.error }, parsed.status);
+      const body = parsed.data;
       const id = String(body.id || "");
-      const resultText = String(body.result || "");
+      const resultText = String(body.result != null ? body.result : "");
       if (!id) return jsonResp({ error: "Missing id" }, 400);
+
+      if (env.MCP_RELAY) {
+        try {
+          const stub = env.MCP_RELAY.get(env.MCP_RELAY.idFromName(tokenHash));
+          const doResp = await stub.fetch("https://do/result", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id, result: resultText.slice(0, 60000) })
+          });
+          const doData = await doResp.json().catch(() => null);
+          if (doData && doData.resolved) {
+            return jsonResp({ ok: true, transport: "websocket-fallback" });
+          }
+        } catch (_) {}
+      }
+
       try {
+        await ensureD1(env);
         await env.DB.prepare(
           `UPDATE commands SET status = 'done', result_text = ?, updated_ms = ? WHERE id = ? AND token_hash = ?`
         ).bind(resultText.slice(0, 60000), Date.now(), id, tokenHash).run();
@@ -774,22 +1049,37 @@ export default {
 
     // ---- Phone Explicit Offline Notification ----
     if (path === "/phone/offline" && request.method === "POST") {
-      try {
-        if (env.MCP_RELAY) {
+      const body = await request.json().catch(() => null);
+      const connectedBeforeMs = (body && typeof body === "object" && !Array.isArray(body))
+        ? (Number(body.connectedBeforeMs) || 0) : 0;
+      if (env.MCP_RELAY) {
+        try {
           const stub = env.MCP_RELAY.get(env.MCP_RELAY.idFromName(tokenHash));
-          await stub.fetch("https://do/offline", { method: "POST" }).catch(() => {});
-        }
-        await env.DB.prepare(`DELETE FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).run();
-        return jsonResp({ ok: true, phoneOnline: false });
-      } catch (dbErr) {
-        return jsonResp({ error: "D1 offline error: " + String(dbErr && dbErr.message || dbErr) }, 503);
+          await stub.fetch("https://do/offline", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ connectedBeforeMs })
+          });
+        } catch (_) {}
       }
+      if (env.DB) {
+        try {
+          await ensureSchemaOnce(env.DB);
+          if (connectedBeforeMs > 0) {
+            await env.DB.prepare(`DELETE FROM heartbeats WHERE token_hash = ? AND last_seen_ms <= ?`)
+              .bind(tokenHash, connectedBeforeMs).run();
+          } else {
+            await env.DB.prepare(`DELETE FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).run();
+          }
+        } catch (_) {}
+      }
+      return jsonResp({ ok: true, phoneOnline: false });
     }
 
     // ---- Phone Status Check (Instant WS DO first -> D1 Poll fallback) ----
     if (path === "/phone/status" && request.method === "GET") {
-      try {
-        if (env.MCP_RELAY) {
+      if (env.MCP_RELAY) {
+        try {
           const stub = env.MCP_RELAY.get(env.MCP_RELAY.idFromName(tokenHash));
           const stResp = await stub.fetch("https://do/status");
           const stData = await stResp.json().catch(() => null);
@@ -803,11 +1093,14 @@ export default {
               device: stData.device,
               toolsCount: TOOLS.length,
               workersAiReady: Boolean(env.AI),
-              d1Ready: true,
+              d1Ready: Boolean(env.DB),
               wsRelayReady: true
             });
           }
-        }
+        } catch (_) {}
+      }
+      try {
+        await ensureD1(env);
         const hb = await env.DB.prepare(`SELECT last_seen_ms, device_info FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).first();
         const ageMs = hb ? (Date.now() - hb.last_seen_ms) : -1;
         const online = hb != null && ageMs < 135000;
@@ -836,18 +1129,19 @@ export default {
       });
     }
     if (path === "/mcp" && request.method === "POST") {
-      let parsed;
-      try {
-        parsed = await request.json();
-      } catch (_) {
+      const bounded = await readBoundedJson(request, 1_048_576, true);
+      if (!bounded.ok) {
+        if (bounded.status === 413) {
+          return jsonResp({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request body exceeds 1 MB limit" } }, 413);
+        }
         return jsonResp({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
       }
+      const parsed = bounded.data;
       if (Array.isArray(parsed)) {
-        if (parsed.length === 0) {
-          return jsonResp({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC batch" } }, 400);
+        if (parsed.length === 0 || parsed.length > 20) {
+          return jsonResp({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC batch (must contain 1..20 items)" } }, 400);
         }
-        const batch = parsed.slice(0, 20);
-        const toolCallCount = batch.filter(it => it && typeof it === "object" && it.method === "tools/call").length;
+        const toolCallCount = parsed.filter(it => it && typeof it === "object" && it.method === "tools/call").length;
         if (toolCallCount > 2) {
           return jsonResp({
             jsonrpc: "2.0",
@@ -856,7 +1150,7 @@ export default {
           }, 400);
         }
         const results = [];
-        for (const item of batch) {
+        for (const item of parsed) {
           const out = await handleSingleMcpRpc(item, env, tokenHash, request.signal);
           if (out !== null) results.push(out);
         }
@@ -903,7 +1197,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "36.0.0" }
+        serverInfo: { name: "auragram-mcp", version: "37.0.0" }
       }
     };
   }
@@ -933,11 +1227,15 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
         const stub = env.MCP_RELAY.get(env.MCP_RELAY.idFromName(tokenHash));
         const doResp = await stub.fetch("https://do/dispatch", {
           method: "POST",
+          signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ id: cmdId, tool: toolName, args_json: argsJson })
         });
         const doData = await doResp.json().catch(() => null);
         if (doData && doData.handled) {
+          if (doData.aborted) {
+            return { jsonrpc: "2.0", id, error: { code: -32000, message: "Client disconnected before tool completed" } };
+          }
           const outText = doData.result || "(empty result)";
           const resPayload = { content: [{ type: "text", text: outText }] };
           if (isToolErrorText(outText)) resPayload.isError = true;
@@ -948,6 +1246,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
 
     // 2. HTTP Long-Poll D1 Fallback
     try {
+      await ensureD1(env);
       const hb = await env.DB.prepare(`SELECT last_seen_ms FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).first();
       if (!hb || (Date.now() - hb.last_seen_ms) > 135000) {
         return {

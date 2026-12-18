@@ -671,10 +671,12 @@ public final class AuraMcpClient {
                     }
                 }
             }
-            target.resources = list;
-            upsertServer(ctx, target);
-            if (list.isEmpty()) return "Server '" + target.name + "' exposes 0 resources.";
-            StringBuilder sb = new StringBuilder("Resources on " + target.name + " (" + list.size() + "):\n");
+            McpServer latest = findEnabledServer(ctx, serverNameOrId);
+            if (latest == null) latest = target;
+            latest.resources = list;
+            upsertServer(ctx, latest);
+            if (list.isEmpty()) return "Server '" + latest.name + "' exposes 0 resources.";
+            StringBuilder sb = new StringBuilder("Resources on " + latest.name + " (" + list.size() + "):\n");
             for (McpResource r : list) {
                 sb.append("- ").append(r.uri);
                 if (!TextUtils.isEmpty(r.name) && !r.name.equals(r.uri)) sb.append(" (").append(r.name).append(")");
@@ -735,10 +737,12 @@ public final class AuraMcpClient {
                     }
                 }
             }
-            target.prompts = list;
-            upsertServer(ctx, target);
-            if (list.isEmpty()) return "Server '" + target.name + "' exposes 0 prompts.";
-            StringBuilder sb = new StringBuilder("Prompts on " + target.name + " (" + list.size() + "):\n");
+            McpServer latest = findEnabledServer(ctx, serverNameOrId);
+            if (latest == null) latest = target;
+            latest.prompts = list;
+            upsertServer(ctx, latest);
+            if (list.isEmpty()) return "Server '" + latest.name + "' exposes 0 prompts.";
+            StringBuilder sb = new StringBuilder("Prompts on " + latest.name + " (" + list.size() + "):\n");
             for (McpPrompt p : list) {
                 sb.append("- ").append(p.name);
                 if (!TextUtils.isEmpty(p.argsSummary)) sb.append("(").append(p.argsSummary).append(")");

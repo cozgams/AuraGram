@@ -15,6 +15,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.webkit.ConsoleMessage;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -28,6 +30,10 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
+
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
@@ -78,6 +84,8 @@ public class AuraPreviewActivity extends BaseFragment {
     private final List<String> errors = new ArrayList<>();
     private boolean consoleVisible = false;
     private int viewportMode = VIEWPORT_FULL;
+    private boolean publishing = false;
+    private volatile File previewProjectDir = null;
 
     public interface FixErrorCallback {
         void onSendErrorToAi(String prompt);
@@ -106,10 +114,9 @@ public class AuraPreviewActivity extends BaseFragment {
 
         org.telegram.ui.ActionBar.ActionBarMenu menu = actionBar.createMenu();
         menu.addItem(MENU_PUBLISH, R.drawable.aura_ic_cloud_upload);
-        menu.addItem(MENU_RELOAD, R.drawable.msg_retry);
         menu.addItem(MENU_CONSOLE, R.drawable.aura_ic_terminal);
         org.telegram.ui.ActionBar.ActionBarMenuItem more = menu.addItem(0, R.drawable.ic_ab_other);
-        more.addSubItem(MENU_PUBLISH, R.drawable.aura_ic_cloud_upload, "Publish Live (Free HTTPS)");
+        more.addSubItem(MENU_RELOAD, R.drawable.msg_retry, "Reload Preview");
         more.addSubItem(MENU_VIEWPORT, R.drawable.aura_ic_density, "Switch Viewport (Full / Mobile / Tablet)");
         more.addSubItem(MENU_SOURCE, R.drawable.msg_edit, "View Source Code");
         more.addSubItem(MENU_SHARE, R.drawable.msg_openin, "Share HTML File");
@@ -188,7 +195,9 @@ public class AuraPreviewActivity extends BaseFragment {
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
         ws.setAllowFileAccess(true);
-        ws.setAllowFileAccessFromFileURLs(true);
+        ws.setAllowFileAccessFromFileURLs(false);
+        ws.setAllowUniversalAccessFromFileURLs(false);
+        ws.setAllowContentAccess(false);
         ws.setDatabaseEnabled(true);
         ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
@@ -197,6 +206,38 @@ public class AuraPreviewActivity extends BaseFragment {
         }
 
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (request != null && !isAllowedFileUri(request.getUrl())) {
+                    Context c = getParentActivity();
+                    if (c != null) Toast.makeText(c, "Blocked file access outside preview folder", Toast.LENGTH_SHORT).show();
+                    return true;
+                }
+                return super.shouldOverrideUrlLoading(view, request);
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                if (!TextUtils.isEmpty(url) && !isAllowedFileUri(Uri.parse(url))) {
+                    Context c = getParentActivity();
+                    if (c != null) Toast.makeText(c, "Blocked file access outside preview folder", Toast.LENGTH_SHORT).show();
+                    return true;
+                }
+                return super.shouldOverrideUrlLoading(view, url);
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                if (request != null && !isAllowedFileUri(request.getUrl())) {
+                    return new WebResourceResponse(
+                            "text/plain", "UTF-8", 403, "Forbidden",
+                            Collections.emptyMap(),
+                            new ByteArrayInputStream("Forbidden".getBytes(StandardCharsets.UTF_8)));
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
@@ -352,9 +393,25 @@ public class AuraPreviewActivity extends BaseFragment {
         }
     }
 
+    private boolean isAllowedFileUri(Uri uri) {
+        if (uri == null || !"file".equalsIgnoreCase(uri.getScheme())) return true;
+        File dir = previewProjectDir;
+        String path = uri.getPath();
+        if (dir == null || TextUtils.isEmpty(path)) return false;
+        try {
+            String cand = new File(path).getCanonicalPath();
+            String base = dir.getCanonicalPath();
+            return cand.equals(base) || cand.startsWith(base.endsWith(File.separator) ? base : (base + File.separator));
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
     private File resolvePreviewFile(Context ctx) throws Exception {
         File f = AuraAiWorkspace.resolveSafe(ctx, relPath);
         if (f.isDirectory()) f = new File(f, "index.html");
+        File parent = f.getParentFile();
+        previewProjectDir = parent != null ? parent.getCanonicalFile() : f.getCanonicalFile();
         return f;
     }
 
@@ -550,9 +607,27 @@ public class AuraPreviewActivity extends BaseFragment {
     }
 
     private void promptPublishLive(final Context ctx) {
+        if (publishing) {
+            Toast.makeText(ctx, "Publish already in progress...", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            File f = resolvePreviewFile(ctx);
+            if (!f.exists() || !f.isFile()) {
+                Toast.makeText(ctx, "No HTML project file found to publish", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (f.length() > 524_288L) {
+                Toast.makeText(ctx, "HTML file exceeds 512 KB publish limit", Toast.LENGTH_LONG).show();
+                return;
+            }
+        } catch (Throwable err) {
+            Toast.makeText(ctx, "Cannot read project file: " + err.getMessage(), Toast.LENGTH_SHORT).show();
+            return;
+        }
         final String html = readResolvedPreviewText(ctx);
-        if (TextUtils.isEmpty(html) || html.startsWith("File not found")) {
-            Toast.makeText(ctx, "No HTML project content to publish", Toast.LENGTH_SHORT).show();
+        if (TextUtils.isEmpty(html) || html.startsWith("File not found") || html.startsWith("Error: ")) {
+            Toast.makeText(ctx, "No valid HTML project content to publish", Toast.LENGTH_SHORT).show();
             return;
         }
         String baseSlug = relPath.replaceFirst("^projects/", "")
@@ -560,30 +635,44 @@ public class AuraPreviewActivity extends BaseFragment {
                 .replaceAll("[^a-zA-Z0-9-]+", "-")
                 .toLowerCase(java.util.Locale.US)
                 .replaceAll("^-+|-+$", "");
-        if (baseSlug.length() > 36) baseSlug = baseSlug.substring(0, 36);
-        final EditText titleEt = AuraUiHelper.createStyledInput(ctx, "App / Site Title", baseSlug.isEmpty() ? "AuraGram App" : baseSlug, false);
-        final EditText slugEt = AuraUiHelper.createStyledInput(ctx, "Custom URL slug (optional, e.g. my-app)", baseSlug, false);
+        if (baseSlug.length() > 36) baseSlug = baseSlug.substring(0, 36).replaceAll("-+$", "");
+        if (baseSlug.length() < 3) baseSlug = "auragram-app";
+        final EditText titleEt = AuraUiHelper.createStyledInput(ctx, "App / Site Title", baseSlug, false);
+        final EditText slugEt = AuraUiHelper.createStyledInput(ctx, "URL slug (3-48 lowercase letters/digits/hyphens)", baseSlug, false);
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Publish Live (Free HTTPS)");
         b.setMessage("Hosts this Mini App / website on a public HTTPS URL via AuraGram Cloud Hub.");
         b.setView(AuraUiHelper.wrapDialogField(ctx, titleEt, slugEt));
         b.setPositiveButton("Publish Now", (d, w) -> {
+            if (publishing) return;
             final String title = titleEt.getText() != null ? titleEt.getText().toString().trim() : "";
-            final String slug = slugEt.getText() != null ? slugEt.getText().toString().trim() : "";
+            final String slug = slugEt.getText() != null ? slugEt.getText().toString().trim().toLowerCase(java.util.Locale.US) : "";
+            if (!slug.matches("^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$")) {
+                Toast.makeText(ctx, "Enter a valid slug (3-48 chars: a-z, 0-9, hyphens; cannot start/end with '-')", Toast.LENGTH_LONG).show();
+                return;
+            }
+            publishing = true;
             final Context app = ctx.getApplicationContext();
             Toast.makeText(ctx, "Publishing to Cloudflare Hub...", Toast.LENGTH_SHORT).show();
             new Thread(() -> {
-                String res = AuraAiKeyRouter.publishSiteSync(app, html, title, slug);
+                String res;
+                try {
+                    res = AuraAiKeyRouter.publishSiteSync(app, html, title, slug);
+                } catch (Throwable err) {
+                    res = "ERROR: " + err.getMessage();
+                }
+                final String finalRes = res;
                 AndroidUtilities.runOnUIThread(() -> {
+                    publishing = false;
                     android.app.Activity act = getParentActivity();
                     if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
-                    if (res.startsWith("ERROR:")) {
-                        Toast.makeText(act, res, Toast.LENGTH_LONG).show();
+                    if (finalRes.startsWith("ERROR:")) {
+                        Toast.makeText(act, finalRes, Toast.LENGTH_LONG).show();
                         return;
                     }
                     String liveUrl = "";
-                    for (String line : res.split("\\n")) {
+                    for (String line : finalRes.split("\\n")) {
                         if (line.startsWith("Published live site: ")) {
                             liveUrl = line.substring("Published live site: ".length()).trim();
                             break;
@@ -592,10 +681,14 @@ public class AuraPreviewActivity extends BaseFragment {
                     final String fUrl = liveUrl;
                     AlertDialog.Builder okDlg = new AlertDialog.Builder(act);
                     okDlg.setTitle("Site Live on HTTPS!");
-                    okDlg.setMessage(res);
+                    okDlg.setMessage(finalRes);
                     if (!TextUtils.isEmpty(fUrl)) {
                         okDlg.setPositiveButton("Open in Browser", (d2, w2) -> {
-                            try { act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(fUrl))); } catch (Throwable ignore) {}
+                            try {
+                                act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(fUrl)));
+                            } catch (Throwable ignore) {
+                                Toast.makeText(act, "No browser available to open URL", Toast.LENGTH_SHORT).show();
+                            }
                         });
                         okDlg.setNeutralButton("Copy URL", (d2, w2) -> {
                             AuraWebAppHelper.copyToClipboard(act, "Published Site URL", fUrl);
@@ -611,6 +704,22 @@ public class AuraPreviewActivity extends BaseFragment {
         });
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        if (webView != null && !AuraConfig.miniAppBackgroundKeepAlive) {
+            try { webView.onPause(); } catch (Throwable ignore) {}
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (webView != null) {
+            try { webView.onResume(); } catch (Throwable ignore) {}
+        }
     }
 
     @Override

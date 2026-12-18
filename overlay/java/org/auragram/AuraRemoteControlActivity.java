@@ -45,6 +45,11 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
 
     private static final ExecutorService TEST_EXEC = Executors.newSingleThreadExecutor();
     private boolean testingCf = false;
+    private final Runnable statusListener = () -> {
+        if (!isFinished && getParentActivity() != null && listView != null && listView.adapter != null) {
+            listView.adapter.update(true);
+        }
+    };
 
     @Override
     protected CharSequence getTitle() {
@@ -54,9 +59,22 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
     @Override
     public void onResume() {
         super.onResume();
+        AuraRemoteControl.addStatusListener(statusListener);
         if (listView != null && listView.adapter != null) {
             listView.adapter.update(false);
         }
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        AuraRemoteControl.removeStatusListener(statusListener);
+    }
+
+    @Override
+    public void onFragmentDestroy() {
+        AuraRemoteControl.removeStatusListener(statusListener);
+        super.onFragmentDestroy();
     }
 
     @Override
@@ -66,7 +84,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
         boolean on = AuraRemoteControl.isRunning();
         int toolCount = AuraRemoteControl.getLocalToolsCount();
         String tok = AuraRemoteControl.getOrCreateToken(ctx);
-        String masked = tok.length() > 12 ? (tok.substring(0, 9) + "••••" + tok.substring(tok.length() - 4)) : tok;
+        String masked = tok.length() > 12 ? (tok.substring(0, 6) + "•••" + tok.substring(tok.length() - 4)) : tok;
 
         // 0. Status Hero Card
         items.add(UItem.asCustomShadow(AuraUiHelper.createStatusHeroCard(
@@ -186,7 +204,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 b.setTitle("Cloudflare Worker URL");
                 b.setView(AuraUiHelper.wrapDialogField(ctx, et));
                 b.setPositiveButton("Save", (d, w) -> {
-                    AuraRemoteControl.setCloudflareUrl(ctx, et.getText().toString());
+                    AuraRemoteControl.setCloudflareUrl(ctx, et.getText() != null ? et.getText().toString() : "");
                     AuraRemoteControl.restartIfRunning(ctx);
                     if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 });

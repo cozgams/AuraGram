@@ -674,16 +674,19 @@ public final class AuraFirebaseCloud {
                     }
                 }
 
+                token = ensureFreshIdToken(app);
                 restoreSettingsInternal(app, token, uid, projectId);
+                String aiNote = "";
                 try {
                     restoreAiBackupInternal(app, token, uid, projectId);
-                } catch (Throwable ignore) {
+                } catch (Throwable aiErr) {
+                    aiNote = " (AI restore note: " + aiErr.getMessage() + ")";
                 }
                 prefs(app).edit()
                         .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
                         .putInt(KEY_CLOUD_COUNT, totalCloudDocs)
                         .apply();
-                post(cb, true, "Restored " + restored + " new account(s) (" + totalCloudDocs + " in Cloud), settings & AI");
+                post(cb, true, "Restored " + restored + " new account(s) (" + totalCloudDocs + " in Cloud), settings & AI" + aiNote);
             } catch (Throwable e) {
                 FileLog.e(e);
                 post(cb, false, "Cloud restore failed: " + e.getMessage());
@@ -757,7 +760,11 @@ public final class AuraFirebaseCloud {
         for (AuraAiWorkspace.CustomPlugin p : AuraAiWorkspace.loadCustomPlugins(app)) plugArr.put(p.toJson());
         bundle.put("plugins", plugArr);
         JSONArray loopArr = new JSONArray();
-        for (AuraAiWorkspace.LoopTask l : AuraAiWorkspace.loadLoops(app)) loopArr.put(l.toJson());
+        for (AuraAiWorkspace.LoopTask l : AuraAiWorkspace.loadLoops(app)) {
+            JSONObject lo = l.toJson();
+            lo.remove("lastRunOutput");
+            loopArr.put(lo);
+        }
         bundle.put("loops", loopArr);
         bundle.put("remoteBridgeUrl", AuraAiWorkspace.getRemoteBridgeUrl(app));
         bundle.put("remoteBridgeToken", AuraAiWorkspace.getRemoteBridgeToken(app));
@@ -765,7 +772,13 @@ public final class AuraFirebaseCloud {
         bundle.put("modalSandboxUrl", AuraAiWorkspace.getModalSandboxUrl(app));
         bundle.put("modalSandboxToken", AuraAiWorkspace.getModalSandboxToken(app));
         bundle.put("remoteMcpCloudflareUrl", AuraRemoteControl.getCloudflareUrl(app));
+        bundle.put("remoteFullControl", AuraRemoteControl.isFullControl(app));
+        bundle.put("remoteEnableLocal", AuraRemoteControl.isLocalEnabled(app));
+        bundle.put("remoteEnableCf", AuraRemoteControl.isCloudflareEnabled(app));
+        bundle.put("remoteAutoOffMin", AuraRemoteControl.getAutoOffMinutes(app));
         bundle.put("aiGatewayUrl", AuraAiKeyRouter.getAiGatewayUrl(app));
+        bundle.put("hubGatewayUrl", AuraAiKeyRouter.getHubGatewayUrl(app));
+        bundle.put("aiGatewayToken", AuraAiKeyRouter.getOrCreateAiGatewayToken(app));
         bundle.put("customPersona", AuraAiAgent.getCustomPersona(app));
         bundle.put("aiMode", AuraAiAgent.getMode(app));
         bundle.put("fullAccess", AuraAiAgent.isFullAccess(app));
@@ -800,11 +813,16 @@ public final class AuraFirebaseCloud {
         bundle.put("memoryMd", memMd);
         bundle.put("userMd", usrMd);
         JSONObject skillsObj = new JSONObject();
+        JSONArray disabledSkillsArr = new JSONArray();
         for (File sf : AuraAiWorkspace.listSkillFiles(app)) {
             String txt = AuraAiWorkspace.readTextRaw(sf, 4096);
             skillsObj.put(sf.getName(), txt);
+            if (!AuraAiWorkspace.isSkillEnabled(app, sf.getName())) {
+                disabledSkillsArr.put(sf.getName());
+            }
         }
         bundle.put("skills", skillsObj);
+        bundle.put("disabledSkills", disabledSkillsArr);
         return bundle;
     }
 
@@ -868,8 +886,19 @@ public final class AuraFirebaseCloud {
         if (bundle.has("remoteMcpCloudflareUrl")) {
             AuraRemoteControl.setCloudflareUrl(app, bundle.optString("remoteMcpCloudflareUrl", ""));
         }
+        if (bundle.has("remoteFullControl")) AuraRemoteControl.setFullControl(app, bundle.optBoolean("remoteFullControl", true));
+        if (bundle.has("remoteEnableLocal")) AuraRemoteControl.setLocalEnabled(app, bundle.optBoolean("remoteEnableLocal", true));
+        if (bundle.has("remoteEnableCf")) AuraRemoteControl.setCloudflareEnabled(app, bundle.optBoolean("remoteEnableCf", true));
+        if (bundle.has("remoteAutoOffMin")) AuraRemoteControl.setAutoOffMinutes(app, bundle.optInt("remoteAutoOffMin", 120));
         if (bundle.has("aiGatewayUrl")) {
             AuraAiKeyRouter.setAiGatewayUrl(app, bundle.optString("aiGatewayUrl", ""));
+        }
+        if (bundle.has("hubGatewayUrl")) {
+            AuraAiKeyRouter.setHubGatewayUrl(app, bundle.optString("hubGatewayUrl", ""));
+        }
+        if (bundle.has("aiGatewayToken")) {
+            String gt = bundle.optString("aiGatewayToken", "");
+            if (!TextUtils.isEmpty(gt)) AuraAiKeyRouter.setAiGatewayToken(app, gt);
         }
         if (bundle.has("customPersona")) AuraAiAgent.setCustomPersona(app, bundle.optString("customPersona", ""));
         if (bundle.has("aiMode")) AuraAiAgent.setMode(app, bundle.optInt("aiMode", 0));
@@ -919,7 +948,31 @@ public final class AuraFirebaseCloud {
                 }
             }
         }
+        if (bundle.has("disabledSkills")) {
+            Set<String> disabledSet = new HashSet<>();
+            JSONArray disArr = bundle.optJSONArray("disabledSkills");
+            if (disArr != null) {
+                for (int i = 0; i < disArr.length(); i++) {
+                    String fn = disArr.optString(i, "");
+                    if (!TextUtils.isEmpty(fn)) disabledSet.add(fn);
+                }
+            }
+            for (File sf : AuraAiWorkspace.listSkillFiles(app)) {
+                AuraAiWorkspace.setSkillEnabled(app, sf.getName(), !disabledSet.contains(sf.getName()));
+            }
+        }
         return kCount + " key(s), " + mCount + " MCP, " + sCount + " skill(s)";
+    }
+
+    private static String encryptAiEnvelope(JSONObject bundle, String uid) throws Exception {
+        byte[] plain = gzipBytes(bundle.toString().getBytes(StandardCharsets.UTF_8));
+        EncryptedBlob enc = encryptAesGcm(plain, uid + "_aura_ai");
+        JSONObject envelope = new JSONObject();
+        envelope.put("gz", true);
+        envelope.put("c", enc.cipherB64);
+        envelope.put("s", enc.saltB64);
+        envelope.put("i", enc.ivB64);
+        return envelope.toString();
     }
 
     private static String syncAiBackupInternal(Context app, String token, String uid, String projectId) throws Exception {
@@ -928,14 +981,22 @@ public final class AuraFirebaseCloud {
         int mcps = bundle.optJSONArray("mcps") != null ? bundle.optJSONArray("mcps").length() : 0;
         int skills = bundle.optJSONObject("skills") != null ? bundle.optJSONObject("skills").length() : 0;
 
-        byte[] plain = gzipBytes(bundle.toString().getBytes(StandardCharsets.UTF_8));
-        EncryptedBlob enc = encryptAesGcm(plain, uid + "_aura_ai");
-        JSONObject envelope = new JSONObject();
-        envelope.put("gz", true);
-        envelope.put("c", enc.cipherB64);
-        envelope.put("s", enc.saltB64);
-        envelope.put("i", enc.ivB64);
-        String payloadStr = envelope.toString();
+        String payloadStr = encryptAiEnvelope(bundle, uid);
+        if (payloadStr.length() > 60_000) {
+            // Strip cached MCP tools/resources/prompts schemas so 15+ connectors fit under Firestore's 64 KB limit.
+            JSONArray mcpsArr = bundle.optJSONArray("mcps");
+            if (mcpsArr != null) {
+                for (int i = 0; i < mcpsArr.length(); i++) {
+                    JSONObject mo = mcpsArr.optJSONObject(i);
+                    if (mo != null) {
+                        mo.remove("tools");
+                        mo.remove("resources");
+                        mo.remove("prompts");
+                    }
+                }
+                payloadStr = encryptAiEnvelope(bundle, uid);
+            }
+        }
         if (payloadStr.length() > 64000) {
             throw new Exception("AI backup exceeds 64 KB limit (" + payloadStr.length() + " chars)");
         }
@@ -948,7 +1009,7 @@ public final class AuraFirebaseCloud {
 
         String url = "https://firestore.googleapis.com/v1/projects/" + projectId
                 + "/databases/(default)/documents/users/" + uid + "/settings/aura_ai";
-        HttpResult res = httpJson("PATCH", url, token, doc.toString());
+        HttpResult res = httpJsonAuthRetry(app, "PATCH", url, token, doc.toString());
         if (res.code < 200 || res.code >= 300) {
             throw new Exception(parseFirebaseError(res.body, "HTTP " + res.code));
         }
@@ -958,7 +1019,7 @@ public final class AuraFirebaseCloud {
     private static String restoreAiBackupInternal(Context app, String token, String uid, String projectId) throws Exception {
         String url = "https://firestore.googleapis.com/v1/projects/" + projectId
                 + "/databases/(default)/documents/users/" + uid + "/settings/aura_ai";
-        HttpResult res = httpJson("GET", url, token, null);
+        HttpResult res = httpJsonAuthRetry(app, "GET", url, token, null);
         if (res.code == 404) {
             return "No AI Cloud backup found yet.";
         }
@@ -1136,6 +1197,41 @@ public final class AuraFirebaseCloud {
                 tokenPayload = extractSavedBackupPayload(remoteTexts);
             }
 
+            // 1b. Search deeper in Saved Messages for #AuraGramBackup if latest 100 didn't contain it
+            if (TextUtils.isEmpty(tokenPayload)) {
+                final List<String> searchTexts = new ArrayList<>();
+                CountDownLatch searchLatch = new CountDownLatch(1);
+                TLRPC.TL_messages_search sReq = new TLRPC.TL_messages_search();
+                sReq.peer = new TLRPC.TL_inputPeerSelf();
+                sReq.q = "#AuraGramBackup";
+                sReq.filter = new TLRPC.TL_inputMessagesFilterEmpty();
+                sReq.limit = 50;
+                int searchReqId = cm.sendRequest(sReq, (response, error) -> {
+                    try {
+                        if (response instanceof TLRPC.messages_Messages) {
+                            TLRPC.messages_Messages mm = (TLRPC.messages_Messages) response;
+                            if (mm.messages != null) {
+                                synchronized (searchTexts) {
+                                    for (TLRPC.Message m : mm.messages) {
+                                        if (m != null && !TextUtils.isEmpty(m.message)) {
+                                            searchTexts.add(m.message);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } finally {
+                        searchLatch.countDown();
+                    }
+                });
+                if (!searchLatch.await(12, TimeUnit.SECONDS) && searchReqId != 0) {
+                    cm.cancelRequest(searchReqId, true);
+                }
+                synchronized (searchTexts) {
+                    tokenPayload = extractSavedBackupPayload(searchTexts);
+                }
+            }
+
             // 2. Fallback to local SQLite Saved Messages if offline or MTProto returned empty
             if (TextUtils.isEmpty(tokenPayload)) {
                 final List<String> localTexts = new ArrayList<>();
@@ -1305,7 +1401,7 @@ public final class AuraFirebaseCloud {
         long prevGen = 0L;
         int prevChunks = 0;
         try {
-            String prevPayload = readSettingsDocPayload(projectId, uid, token, "aura_workspace");
+            String prevPayload = readSettingsDocPayload(app, projectId, uid, token, "aura_workspace");
             if (!TextUtils.isEmpty(prevPayload)) {
                 JSONObject prevMan = new JSONObject(prevPayload);
                 prevGen = prevMan.optLong("gen", 0L);
@@ -1333,17 +1429,17 @@ public final class AuraFirebaseCloud {
                 int start = idx * chunkSize;
                 int end = Math.min(enc.cipherB64.length(), start + chunkSize);
                 String slice = enc.cipherB64.substring(start, end);
-                patchSettingsDoc(projectId, uid, token, "aura_workspace_g" + now + "_c" + idx, slice, now, 2);
+                patchSettingsDoc(app, projectId, uid, token, "aura_workspace_g" + now + "_c" + idx, slice, now, 2);
             }
         }
-        patchSettingsDoc(projectId, uid, token, "aura_workspace", manifest.toString(), now, 2);
+        patchSettingsDoc(app, projectId, uid, token, "aura_workspace", manifest.toString(), now, 2);
         if (prevGen > 0 && prevChunks > 1 && prevGen != now) {
             for (int idx = 0; idx < prevChunks; idx++) {
                 try {
                     String delUrl = "https://firestore.googleapis.com/v1/projects/" + projectId
                             + "/databases/(default)/documents/users/" + uid + "/settings/"
                             + URLEncoder.encode("aura_workspace_g" + prevGen + "_c" + idx, "UTF-8");
-                    httpJson("DELETE", delUrl, token, null);
+                    httpJsonAuthRetry(app, "DELETE", delUrl, token, null);
                 } catch (Throwable ignore) {
                 }
             }
@@ -1371,7 +1467,7 @@ public final class AuraFirebaseCloud {
         String uid = getSignedInUid(app);
         String projectId = getFirebaseProjectId(app);
 
-        String manifestPayload = readSettingsDocPayload(projectId, uid, token, "aura_workspace");
+        String manifestPayload = readSettingsDocPayload(app, projectId, uid, token, "aura_workspace");
         if (TextUtils.isEmpty(manifestPayload)) {
             return "No Workspace Cloud backup found yet.";
         }
@@ -1385,7 +1481,7 @@ public final class AuraFirebaseCloud {
             StringBuilder joined = new StringBuilder();
             for (int idx = 0; idx < chunks; idx++) {
                 String docKey = gen > 0 ? ("aura_workspace_g" + gen + "_c" + idx) : ("aura_workspace_c" + idx);
-                String part = readSettingsDocPayload(projectId, uid, token, docKey);
+                String part = readSettingsDocPayload(app, projectId, uid, token, docKey);
                 if (TextUtils.isEmpty(part)) {
                     throw new Exception("Missing workspace chunk " + idx);
                 }
@@ -1400,7 +1496,7 @@ public final class AuraFirebaseCloud {
         return "Restored " + restored + " workspace file(s) from Cloud";
     }
 
-    private static void patchSettingsDoc(String projectId, String uid, String token, String docId, String payloadStr, long updatedAt, int version) throws Exception {
+    private static void patchSettingsDoc(Context app, String projectId, String uid, String token, String docId, String payloadStr, long updatedAt, int version) throws Exception {
         JSONObject fields = new JSONObject();
         fields.put("payload", fsString(payloadStr));
         fields.put("updatedAt", fsInt(updatedAt));
@@ -1408,16 +1504,16 @@ public final class AuraFirebaseCloud {
         JSONObject doc = new JSONObject().put("fields", fields);
         String url = "https://firestore.googleapis.com/v1/projects/" + projectId
                 + "/databases/(default)/documents/users/" + uid + "/settings/" + URLEncoder.encode(docId, "UTF-8");
-        HttpResult res = httpJson("PATCH", url, token, doc.toString());
+        HttpResult res = httpJsonAuthRetry(app, "PATCH", url, token, doc.toString());
         if (res.code < 200 || res.code >= 300) {
             throw new Exception(parseFirebaseError(res.body, "HTTP " + res.code));
         }
     }
 
-    private static String readSettingsDocPayload(String projectId, String uid, String token, String docId) throws Exception {
+    private static String readSettingsDocPayload(Context app, String projectId, String uid, String token, String docId) throws Exception {
         String url = "https://firestore.googleapis.com/v1/projects/" + projectId
                 + "/databases/(default)/documents/users/" + uid + "/settings/" + URLEncoder.encode(docId, "UTF-8");
-        HttpResult res = httpJson("GET", url, token, null);
+        HttpResult res = httpJsonAuthRetry(app, "GET", url, token, null);
         if (res.code == 404) return "";
         if (res.code < 200 || res.code >= 300) {
             throw new Exception(parseFirebaseError(res.body, "HTTP " + res.code));
@@ -1585,7 +1681,7 @@ public final class AuraFirebaseCloud {
 
         String url = "https://firestore.googleapis.com/v1/projects/" + projectId
                 + "/databases/(default)/documents/users/" + uid + "/settings/auragram";
-        HttpResult res = httpJson("PATCH", url, token, doc.toString());
+        HttpResult res = httpJsonAuthRetry(app, "PATCH", url, token, doc.toString());
         if (res.code < 200 || res.code >= 300) {
             throw new IllegalStateException(parseFirebaseError(res.body, "Settings sync failed (" + res.code + ")"));
         }
@@ -1595,7 +1691,7 @@ public final class AuraFirebaseCloud {
         try {
             String url = "https://firestore.googleapis.com/v1/projects/" + projectId
                     + "/databases/(default)/documents/users/" + uid + "/settings/auragram";
-            HttpResult res = httpJson("GET", url, token, null);
+            HttpResult res = httpJsonAuthRetry(app, "GET", url, token, null);
             if (res.code >= 200 && res.code < 300) {
                 JSONObject fields = new JSONObject(res.body).optJSONObject("fields");
                 if (fields != null) {
@@ -1785,6 +1881,16 @@ public final class AuraFirebaseCloud {
     private static final class HttpResult {
         int code;
         String body;
+    }
+
+    private static HttpResult httpJsonAuthRetry(Context app, String method, String urlStr, String bearerToken, String jsonBody) throws Exception {
+        HttpResult res = httpJson(method, urlStr, bearerToken, jsonBody);
+        if (res.code == 401 && app != null && isSignedIn(app)) {
+            prefs(app).edit().remove(KEY_ID_TOKEN).apply();
+            String freshToken = ensureFreshIdToken(app);
+            res = httpJson(method, urlStr, freshToken, jsonBody);
+        }
+        return res;
     }
 
     private static HttpResult httpJson(String method, String urlStr, String bearerToken, String jsonBody) throws Exception {

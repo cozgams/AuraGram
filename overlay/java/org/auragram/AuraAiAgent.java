@@ -1508,7 +1508,10 @@ public final class AuraAiAgent {
                             ByteArrayOutputStream bos = new ByteArrayOutputStream();
                             byte[] buf = new byte[8192];
                             int n;
-                            while ((n = fis.read(buf)) > 0 && bos.size() < 524_289) bos.write(buf, 0, n);
+                            while ((n = fis.read(buf)) > 0 && bos.size() <= 524_288) bos.write(buf, 0, n);
+                            if (bos.size() > 524_288) {
+                                return new ToolOutcome("ERROR: HTML file exceeds 512 KB publish limit.", "", "");
+                            }
                             html = new String(bos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
                         }
                     }

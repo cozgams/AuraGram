@@ -586,32 +586,39 @@ public final class AuraAiWorkspace {
             else if ("java".equals(lang)) compiler = "openjdk-21";
 
             conn = (HttpURLConnection) new URL("https://api.onlinecompiler.io/api/run-code-sync/").openConnection();
-            conn.setRequestMethod("POST");
-            conn.setConnectTimeout(12000);
-            conn.setReadTimeout(30000);
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("Authorization", apiKey.trim());
-            conn.setRequestProperty("User-Agent", "AuraGram/36.0");
+            final AtomicBoolean stepDone = new AtomicBoolean(false);
+            startCancelWatcher(conn, stepDone, cancelled);
+            try {
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(12000);
+                conn.setReadTimeout(30000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                conn.setRequestProperty("Authorization", apiKey.trim());
+                conn.setRequestProperty("User-Agent", "AuraGram/37.0");
 
-            JSONObject body = new JSONObject()
-                    .put("compiler", compiler)
-                    .put("code", code)
-                    .put("input", "");
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                JSONObject body = new JSONObject()
+                        .put("compiler", compiler)
+                        .put("code", code)
+                        .put("input", "");
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                int c = conn.getResponseCode();
+                if (cancelled != null && cancelled.get()) return "[OnlineCompiler cancelled]";
+                String raw = readStream(c >= 200 && c < 300 ? conn.getInputStream() : conn.getErrorStream(), 65_536);
+                if (c < 200 || c >= 300) {
+                    return "Sandbox failed (OnlineCompiler HTTP " + c + "): " + raw;
+                }
+                JSONObject obj = new JSONObject(raw);
+                String out = obj.optString("output", "");
+                String err = obj.optString("error", "");
+                return "[OnlineCompiler " + compiler + "]\n"
+                        + (!TextUtils.isEmpty(out) ? out : "")
+                        + (!TextUtils.isEmpty(err) ? ("\n[stderr] " + err) : "");
+            } finally {
+                stepDone.set(true);
             }
-            int c = conn.getResponseCode();
-            String raw = readStream(c >= 200 && c < 300 ? conn.getInputStream() : conn.getErrorStream(), 65_536);
-            if (c < 200 || c >= 300) {
-                return "Sandbox failed (OnlineCompiler HTTP " + c + "): " + raw;
-            }
-            JSONObject obj = new JSONObject(raw);
-            String out = obj.optString("output", "");
-            String err = obj.optString("error", "");
-            return "[OnlineCompiler " + compiler + "]\n"
-                    + (!TextUtils.isEmpty(out) ? out : "")
-                    + (!TextUtils.isEmpty(err) ? ("\n[stderr] " + err) : "");
         } catch (Throwable e) {
             return "Sandbox failed (OnlineCompiler): " + e.getMessage();
         } finally {

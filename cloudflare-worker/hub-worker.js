@@ -1,5 +1,5 @@
 /**
- * AuraGram Cloud Hub Worker (v36.0.0)
+ * AuraGram Cloud Hub Worker (v37.0.0)
  * 100% Free Tier (Workers + D1 + Cron Triggers + Workers AI + optional Browser Rendering)
  *
  * Endpoints:
@@ -45,6 +45,7 @@ const COIN_ALIASES = {
 };
 
 const rateBuckets = new Map();
+let lastPruneAt = 0;
 let schemaInitialized = false;
 
 function jsonResp(obj, status = 200, extraHeaders = {}) {
@@ -67,19 +68,115 @@ async function getOwnerHash(request) {
   return await sha256Hex("auragram_hub_v1:" + raw);
 }
 
-function checkRate(bucket, ownerHash, maxPerMin) {
+async function getIpHash(request) {
+  const ip = (request.headers.get("CF-Connecting-IP") || "").trim();
+  if (!ip) return "unknown";
+  return (await sha256Hex("auragram_hub_ip_v1:" + ip)).slice(0, 24);
+}
+
+function touchRate(k, arr) {
+  rateBuckets.delete(k);
+  rateBuckets.set(k, arr);
+}
+
+function pruneRates(now, force = false) {
+  const cutoff = now - 60_000;
+  if ((force || now - lastPruneAt >= 15_000) && rateBuckets.size > 128) {
+    lastPruneAt = now;
+    for (const [k, arr] of rateBuckets.entries()) {
+      const fresh = arr.filter(t => t > cutoff);
+      if (fresh.length === 0) rateBuckets.delete(k);
+      else touchRate(k, fresh);
+    }
+  }
+  if (rateBuckets.size > 4000 && !force) pruneRates(now, true);
+  while (rateBuckets.size > 4000) {
+    const oldest = rateBuckets.keys().next().value;
+    if (oldest === undefined) break;
+    rateBuckets.delete(oldest);
+  }
+}
+
+function checkRate(bucket, ownerHash, maxPerMin, ipHash = "unknown") {
   const now = Date.now();
   const cutoff = now - 60_000;
-  if (rateBuckets.size > 4000) rateBuckets.clear();
+  pruneRates(now);
+
   const k = bucket + ":" + ownerHash;
   const arr = (rateBuckets.get(k) || []).filter(t => t > cutoff);
   if (arr.length >= maxPerMin) {
-    rateBuckets.set(k, arr);
+    touchRate(k, arr);
     return Math.max(1, Math.ceil((arr[0] + 60_000 - now) / 1000));
   }
+
+  const ipMax = maxPerMin * 4;
+  const ipKey = ipHash && ipHash !== "unknown" ? (bucket + ":ip:" + ipHash) : null;
+  const ipArr = ipKey ? (rateBuckets.get(ipKey) || []).filter(t => t > cutoff) : null;
+  if (ipKey && ipArr.length >= ipMax) {
+    touchRate(ipKey, ipArr);
+    return Math.max(1, Math.ceil((ipArr[0] + 60_000 - now) / 1000));
+  }
+
   arr.push(now);
-  rateBuckets.set(k, arr);
+  touchRate(k, arr);
+  if (ipKey) {
+    ipArr.push(now);
+    touchRate(ipKey, ipArr);
+  }
   return 0;
+}
+
+async function readJsonObject(request, maxBytes = 600_000) {
+  const clHdr = request.headers.get("Content-Length");
+  if (clHdr !== null) {
+    const cl = Number(clHdr);
+    if (Number.isFinite(cl) && cl > maxBytes) {
+      return { ok: false, resp: jsonResp({ ok: false, error: `Payload exceeds ${Math.round(maxBytes / 1024)} KB limit` }, 413) };
+    }
+  }
+  let rawText;
+  try {
+    if (request.body && typeof request.body.getReader === "function") {
+      const reader = request.body.getReader();
+      const chunks = [];
+      let total = 0;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          try { await reader.cancel(); } catch (_) {}
+          return { ok: false, resp: jsonResp({ ok: false, error: `Payload exceeds ${Math.round(maxBytes / 1024)} KB limit` }, 413) };
+        }
+        chunks.push(value);
+      }
+      const joined = new Uint8Array(total);
+      let off = 0;
+      for (const c of chunks) {
+        joined.set(c, off);
+        off += c.byteLength;
+      }
+      rawText = new TextDecoder("utf-8", { fatal: false }).decode(joined);
+    } else {
+      rawText = await request.text();
+      if (new TextEncoder().encode(rawText).byteLength > maxBytes) {
+        return { ok: false, resp: jsonResp({ ok: false, error: `Payload exceeds ${Math.round(maxBytes / 1024)} KB limit` }, 413) };
+      }
+    }
+  } catch (_) {
+    return { ok: false, resp: jsonResp({ ok: false, error: "Failed to read request body" }, 400) };
+  }
+  let body;
+  try {
+    body = JSON.parse(rawText);
+  } catch (_) {
+    return { ok: false, resp: jsonResp({ ok: false, error: "Invalid JSON body" }, 400) };
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, resp: jsonResp({ ok: false, error: "Invalid JSON body" }, 400) };
+  }
+  return { ok: true, body };
 }
 
 async function ensureSchemaOnce(db) {
@@ -126,8 +223,16 @@ function isPublicHttpUrl(rawUrl) {
     if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
       return false;
     }
-    if (host === "::1" || host === "::" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) {
-      return false;
+    if (host.includes(":")) {
+      if (host === "::1" || host === "::" || /^(0+:){1,7}0*1?$/.test(host)
+          || /^fe[89ab][0-9a-f]{0,2}:/.test(host) || /^f[cd][0-9a-f]{0,2}:/.test(host)) {
+        return false;
+      }
+      if (host.startsWith("::ffff:")) {
+        const mapped = host.slice(7);
+        if (!isPublicHttpUrl("http://" + mapped + "/")) return false;
+      }
+      return true;
     }
     const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
     if (ipv4) {
@@ -145,6 +250,63 @@ function isPublicHttpUrl(rawUrl) {
   } catch (_) {
     return false;
   }
+}
+
+async function safeFetchText(rawUrl, maxBytes = 128_000, timeoutMs = 10_000) {
+  let current = String(rawUrl || "").trim();
+  for (let hop = 0; hop < 5; hop++) {
+    if (!isPublicHttpUrl(current)) {
+      throw new Error(hop === 0 ? "URL blocked or invalid" : "Redirect target blocked or invalid");
+    }
+    const res = await fetch(current, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { "User-Agent": "AuraGram-Hub/37.0.0" }
+    });
+    if (res.status >= 300 && res.status < 400) {
+      try { await res.body?.cancel(); } catch (_) {}
+      const loc = res.headers.get("Location");
+      if (!loc) throw new Error("Redirect missing Location");
+      current = new URL(loc, current).toString();
+      continue;
+    }
+    if (!res.ok) {
+      try { await res.body?.cancel(); } catch (_) {}
+      throw new Error("Fetch HTTP " + res.status);
+    }
+    if (!res.body || typeof res.body.getReader !== "function") {
+      return (await res.text()).slice(0, maxBytes);
+    }
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      const room = maxBytes - total;
+      if (room <= 0) {
+        try { await reader.cancel(); } catch (_) {}
+        break;
+      }
+      if (value.byteLength > room) {
+        chunks.push(value.subarray(0, room));
+        total += room;
+        try { await reader.cancel(); } catch (_) {}
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+    const out = new Uint8Array(total);
+    let off = 0;
+    for (const c of chunks) {
+      out.set(c, off);
+      off += c.byteLength;
+    }
+    return new TextDecoder("utf-8", { fatal: false }).decode(out);
+  }
+  throw new Error("Too many redirects");
 }
 
 function isValidNtfyTopic(topic) {
@@ -175,21 +337,26 @@ function stripHtmlSimple(html) {
 
 async function sendNtfy(topic, title, message, priority = 3) {
   if (!isValidNtfyTopic(topic) || !message) return false;
-  const resp = await fetch("https://ntfy.sh", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      "User-Agent": "AuraGram-Hub/36.0.0"
-    },
-    body: JSON.stringify({
-      topic: topic.trim(),
-      title: String(title || "AuraGram Cloud Cron").slice(0, 120),
-      message: String(message).slice(0, 3800),
-      priority,
-      tags: ["robot", "cloud"]
-    })
-  });
-  return resp.ok;
+  try {
+    const resp = await fetch("https://ntfy.sh", {
+      method: "POST",
+      signal: AbortSignal.timeout(8000),
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "User-Agent": "AuraGram-Hub/37.0.0"
+      },
+      body: JSON.stringify({
+        topic: topic.trim(),
+        title: String(title || "AuraGram Cloud Cron").slice(0, 120),
+        message: String(message).slice(0, 3800),
+        priority,
+        tags: ["robot", "cloud"]
+      })
+    });
+    return resp.ok;
+  } catch (_) {
+    return false;
+  }
 }
 
 async function executeCronJob(env, job) {
@@ -209,7 +376,10 @@ async function executeCronJob(env, job) {
       const ids = tokens.map(t => COIN_ALIASES[t.toLowerCase()] || t.toLowerCase()).join(",");
       if (!ids) throw new Error("No coin specified");
       const cgUrl = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=usd&include_24hr_change=true`;
-      const res = await fetch(cgUrl, { headers: { "User-Agent": "AuraGram-Hub/36.0.0" } });
+      const res = await fetch(cgUrl, {
+        signal: AbortSignal.timeout(10000),
+        headers: { "User-Agent": "AuraGram-Hub/37.0.0" }
+      });
       if (!res.ok) throw new Error("CoinGecko HTTP " + res.status);
       const data = await res.json();
       const firstId = ids.split(",")[0];
@@ -222,17 +392,22 @@ async function executeCronJob(env, job) {
       const lines = [];
       for (const cid of Object.keys(data)) {
         const p = data[cid];
+        if (!p || typeof p.usd !== "number") continue;
         const chg = typeof p.usd_24h_change === "number" ? ` (${p.usd_24h_change >= 0 ? "+" : ""}${p.usd_24h_change.toFixed(2)}%)` : "";
         lines.push(`${cid}: $${p.usd}${chg}`);
       }
       const lowerCond = cond.toLowerCase();
       if (lowerCond.startsWith("above:")) {
-        const thresh = Number(lowerCond.slice(6).trim());
-        triggered = Number.isFinite(thresh) && price > thresh;
+        const rawVal = lowerCond.slice(6).trim();
+        const thresh = rawVal ? Number(rawVal) : NaN;
+        if (!Number.isFinite(thresh)) throw new Error("Invalid price threshold");
+        triggered = price > thresh;
         statusText = triggered ? `Triggered > ${thresh} ($${price})` : `Holding $${price} (target > ${thresh})`;
       } else if (lowerCond.startsWith("below:")) {
-        const thresh = Number(lowerCond.slice(6).trim());
-        triggered = Number.isFinite(thresh) && price < thresh;
+        const rawVal = lowerCond.slice(6).trim();
+        const thresh = rawVal ? Number(rawVal) : NaN;
+        if (!Number.isFinite(thresh)) throw new Error("Invalid price threshold");
+        triggered = price < thresh;
         statusText = triggered ? `Triggered < ${thresh} ($${price})` : `Holding $${price} (target < ${thresh})`;
       } else {
         triggered = true;
@@ -240,13 +415,7 @@ async function executeCronJob(env, job) {
       }
       alertBody = `${statusText}\n${lines.join("\n")}`;
     } else if (jobType === "url_watch") {
-      if (!isPublicHttpUrl(target)) throw new Error("URL blocked or invalid");
-      const res = await fetch(target, {
-        redirect: "follow",
-        headers: { "User-Agent": "AuraGram-Hub/36.0.0" }
-      });
-      if (!res.ok) throw new Error("Fetch HTTP " + res.status);
-      const raw = (await res.text()).slice(0, 128_000);
+      const raw = await safeFetchText(target, 128_000, 10_000);
       const text = stripHtmlSimple(raw);
       newState = await sha256Hex(text);
       const lowerCond = cond.toLowerCase();
@@ -269,14 +438,8 @@ async function executeCronJob(env, job) {
         }
       }
     } else if (jobType === "ai_digest") {
-      if (!isPublicHttpUrl(target)) throw new Error("URL blocked or invalid");
       if (!env.AI) throw new Error("Workers AI not enabled");
-      const res = await fetch(target, {
-        redirect: "follow",
-        headers: { "User-Agent": "AuraGram-Hub/36.0.0" }
-      });
-      if (!res.ok) throw new Error("Fetch HTTP " + res.status);
-      const raw = (await res.text()).slice(0, 96_000);
+      const raw = await safeFetchText(target, 96_000, 10_000);
       const text = stripHtmlSimple(raw).slice(0, 6000);
       const hash = await sha256Hex(text);
       newState = hash;
@@ -289,14 +452,23 @@ async function executeCronJob(env, job) {
       });
       const summary = String((aiRes && aiRes.response) || "").trim();
       triggered = Boolean(summary);
-      statusText = "AI digest sent";
+      statusText = summary ? (job.ntfy_topic ? "AI digest sent" : "AI digest ready (no ntfy topic)") : "Empty AI summary";
       alertBody = `${target}\n\n${summary}`;
     } else {
       throw new Error("Unsupported job type: " + jobType);
     }
 
     if (triggered && alertBody && job.ntfy_topic) {
-      await sendNtfy(job.ntfy_topic, alertTitle, alertBody, 3);
+      const sent = await sendNtfy(job.ntfy_topic, alertTitle, alertBody, 3);
+      if (!sent) {
+        return {
+          ok: false,
+          triggered: false,
+          newState: prevState,
+          statusText: "Alert delivery failed (ntfy)",
+          detail: "ntfy.sh delivery failed"
+        };
+      }
     }
     return { ok: true, triggered, newState, statusText, detail: alertBody || statusText };
   } catch (err) {
@@ -316,7 +488,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-hub",
-        version: "36.0.0",
+        version: "37.0.0",
         d1Ready: Boolean(env.DB),
         aiReady: Boolean(env.AI),
         browserRenderingReady: Boolean(env.CF_BR_TOKEN && env.CF_ACCOUNT_ID)
@@ -345,7 +517,8 @@ export default {
           "Cache-Control": "public, max-age=30",
           "X-Content-Type-Options": "nosniff",
           "Referrer-Policy": "no-referrer",
-          "Content-Security-Policy": "default-src 'self' 'unsafe-inline' 'unsafe-eval' https: data: blob:; frame-ancestors https://web.telegram.org https://*.telegram.org 'self';"
+          "Cross-Origin-Opener-Policy": "same-origin",
+          "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads; default-src 'self' 'unsafe-inline' 'unsafe-eval' https: data: blob:; frame-ancestors https://web.telegram.org https://*.telegram.org;"
         }
       });
     }
@@ -355,6 +528,7 @@ export default {
     if (!ownerHash) {
       return jsonResp({ ok: false, error: "Missing or invalid Bearer token (min 12 chars)" }, 401);
     }
+    const ipHash = await getIpHash(request);
     if (!env.DB) {
       return jsonResp({ ok: false, error: "D1 binding not available" }, 503);
     }
@@ -362,15 +536,12 @@ export default {
 
     // ---- Publish Site / Mini App ----
     if (path === "/sites/publish" && request.method === "POST") {
-      const waitSec = checkRate("site_pub", ownerHash, 15);
-      if (waitSec > 0) return jsonResp({ ok: false, error: `Rate limit reached. Retry in ${waitSec}s.` }, 429);
+      const waitSec = checkRate("site_pub", ownerHash, 15, ipHash);
+      if (waitSec > 0) return jsonResp({ ok: false, error: `Rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
 
-      let body;
-      try {
-        body = await request.json();
-      } catch (_) {
-        return jsonResp({ ok: false, error: "Invalid JSON body" }, 400);
-      }
+      const parsed = await readJsonObject(request, MAX_SITE_BYTES + 32_768);
+      if (!parsed.ok) return parsed.resp;
+      const body = parsed.body;
       const html = typeof body.html === "string" ? body.html : "";
       if (!html.trim()) return jsonResp({ ok: false, error: "Missing HTML content" }, 400);
       const byteLen = new TextEncoder().encode(html).length;
@@ -399,10 +570,14 @@ export default {
       }
 
       const now = Date.now();
-      await env.DB.prepare(
+      const upRes = await env.DB.prepare(
         `INSERT INTO sites (slug, owner_hash, title, html, size_bytes, created_ms, updated_ms) VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(slug) DO UPDATE SET title = excluded.title, html = excluded.html, size_bytes = excluded.size_bytes, updated_ms = excluded.updated_ms`
+         ON CONFLICT(slug) DO UPDATE SET title = excluded.title, html = excluded.html, size_bytes = excluded.size_bytes, updated_ms = excluded.updated_ms
+         WHERE sites.owner_hash = excluded.owner_hash`
       ).bind(slug, ownerHash, title, html, byteLen, now, now).run();
+      if (!upRes || !upRes.meta || (upRes.meta.changes || 0) === 0) {
+        return jsonResp({ ok: false, error: `Slug '${slug}' is already claimed by another device.` }, 409);
+      }
 
       return jsonResp({
         ok: true,
@@ -438,18 +613,18 @@ export default {
 
     // ---- 24/7 Cloud Cron Automations ----
     if (path === "/cron/create" && request.method === "POST") {
-      let body;
-      try {
-        body = await request.json();
-      } catch (_) {
-        return jsonResp({ ok: false, error: "Invalid JSON body" }, 400);
-      }
+      const waitSec = checkRate("cron_create", ownerHash, 10, ipHash);
+      if (waitSec > 0) return jsonResp({ ok: false, error: `Rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
+
+      const parsed = await readJsonObject(request, 32_768);
+      if (!parsed.ok) return parsed.resp;
+      const body = parsed.body;
       const name = String(body.name || "").replace(/[\r\n]+/g, " ").trim().slice(0, 64);
       const jobType = String(body.type || "").trim().toLowerCase();
       const target = String(body.target || "").trim().slice(0, 500);
       const condition = String(body.condition || "").trim().slice(0, 120);
       const ntfyTopic = String(body.ntfyTopic || "").trim();
-      const intervalMin = Math.min(1440, Math.max(15, Number(body.intervalMinutes) || 60));
+      const intervalMin = Math.round(Math.min(1440, Math.max(15, Number(body.intervalMinutes) || 60)));
 
       if (!name || !target) return jsonResp({ ok: false, error: "name and target are required" }, 400);
       if (jobType !== "url_watch" && jobType !== "crypto_alert" && jobType !== "ai_digest") {
@@ -460,6 +635,16 @@ export default {
       }
       if (ntfyTopic && !isValidNtfyTopic(ntfyTopic)) {
         return jsonResp({ ok: false, error: "Invalid ntfyTopic format" }, 400);
+      }
+      if (jobType === "crypto_alert") {
+        const lc = condition.toLowerCase();
+        if (lc.startsWith("above:") || lc.startsWith("below:")) {
+          const rawVal = lc.slice(6).trim();
+          const thresh = rawVal ? Number(rawVal) : NaN;
+          if (!Number.isFinite(thresh)) {
+            return jsonResp({ ok: false, error: "Condition 'above:<num>' / 'below:<num>' requires a numeric threshold" }, 400);
+          }
+        }
       }
 
       const cnt = await env.DB.prepare(`SELECT COUNT(*) AS c FROM crons WHERE owner_hash = ?`).bind(ownerHash).first();
@@ -495,12 +680,15 @@ export default {
     }
 
     if (path.startsWith("/cron/run/") && request.method === "POST") {
+      const waitSec = checkRate("cron_run", ownerHash, 6, ipHash);
+      if (waitSec > 0) return jsonResp({ ok: false, error: `Cron run rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
+
       const id = path.slice(10).trim();
       const job = await env.DB.prepare(`SELECT * FROM crons WHERE id = ? AND owner_hash = ?`).bind(id, ownerHash).first();
       if (!job) return jsonResp({ ok: false, error: "Cloud cron not found" }, 404);
       const outcome = await executeCronJob(env, job);
       const now = Date.now();
-      const nextMs = now + (Number(job.interval_minutes) || 60) * 60_000;
+      const nextMs = now + Math.max(15, Number(job.interval_minutes) || 60) * 60_000;
       await env.DB.prepare(
         `UPDATE crons SET last_state = ?, last_status = ?, last_run_ms = ?, next_run_ms = ? WHERE id = ?`
       ).bind(outcome.newState, outcome.statusText.slice(0, 160), now, nextMs, job.id).run();
@@ -521,15 +709,12 @@ export default {
       if (!env.CF_BR_TOKEN || !env.CF_ACCOUNT_ID) {
         return jsonResp({ ok: false, error: "Browser Rendering not enabled" }, 503);
       }
-      const waitSec = checkRate("br", ownerHash, 10);
-      if (waitSec > 0) return jsonResp({ ok: false, error: `Browser Rendering rate limit reached. Retry in ${waitSec}s.` }, 429);
+      const waitSec = checkRate("br", ownerHash, 10, ipHash);
+      if (waitSec > 0) return jsonResp({ ok: false, error: `Browser Rendering rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
 
-      let body;
-      try {
-        body = await request.json();
-      } catch (_) {
-        return jsonResp({ ok: false, error: "Invalid JSON body" }, 400);
-      }
+      const parsed = await readJsonObject(request, 16_384);
+      if (!parsed.ok) return parsed.resp;
+      const body = parsed.body;
       const targetUrl = String(body.url || "").trim();
       if (!isPublicHttpUrl(targetUrl)) {
         return jsonResp({ ok: false, error: "Invalid or blocked URL" }, 400);
@@ -539,6 +724,7 @@ export default {
           `https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/browser-rendering/markdown`,
           {
             method: "POST",
+            signal: AbortSignal.timeout(20000),
             headers: {
               "Authorization": `Bearer ${env.CF_BR_TOKEN}`,
               "Content-Type": "application/json"
@@ -567,12 +753,23 @@ export default {
       `SELECT * FROM crons WHERE enabled = 1 AND next_run_ms <= ? ORDER BY next_run_ms ASC LIMIT 12`
     ).bind(now).all();
     const jobs = due.results || [];
-    for (const job of jobs) {
-      const outcome = await executeCronJob(env, job);
-      const nextMs = Date.now() + Math.max(15, Number(job.interval_minutes) || 60) * 60_000;
-      await env.DB.prepare(
-        `UPDATE crons SET last_state = ?, last_status = ?, last_run_ms = ?, next_run_ms = ? WHERE id = ?`
-      ).bind(outcome.newState, outcome.statusText.slice(0, 160), Date.now(), nextMs, job.id).run();
+    if (jobs.length === 0) return;
+
+    // Advance next_run_ms up front so a hanging or crashing target cannot starve other users' crons.
+    await env.DB.batch(jobs.map(job => {
+      const nextMs = now + Math.max(15, Number(job.interval_minutes) || 60) * 60_000;
+      return env.DB.prepare(`UPDATE crons SET next_run_ms = ? WHERE id = ?`).bind(nextMs, job.id);
+    }));
+
+    for (let i = 0; i < jobs.length; i += 4) {
+      const chunk = jobs.slice(i, i + 4);
+      await Promise.allSettled(chunk.map(async job => {
+        const outcome = await executeCronJob(env, job);
+        const finishMs = Date.now();
+        await env.DB.prepare(
+          `UPDATE crons SET last_state = ?, last_status = ?, last_run_ms = ? WHERE id = ?`
+        ).bind(outcome.newState, outcome.statusText.slice(0, 160), finishMs, job.id).run();
+      }));
     }
   }
 };

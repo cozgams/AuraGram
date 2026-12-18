@@ -1,5 +1,5 @@
 /**
- * AuraGram Dedicated Free AI Gateway Worker (v36.0.0)
+ * AuraGram Dedicated Free AI Gateway Worker (v37.0.0)
  *
  * Strictly isolated from Telegram / Remote MCP relay (zero D1 binding, zero MCP tools):
  *   - Built-in Free Cloudflare Workers AI:
@@ -94,15 +94,23 @@ async function getIpHash(request) {
   return (await sha256Hex("auragram_ip_v1:" + ip)).slice(0, 24);
 }
 
-function pruneRateBucketsIfNeeded(now) {
+function touchRateBucket(key, stamps) {
+  rateBuckets.delete(key);
+  rateBuckets.set(key, stamps);
+}
+
+function pruneRateBucketsIfNeeded(now, forceSweep = false) {
   const cutoff = now - WINDOW_MS;
-  if (now - lastPruneAt >= PRUNE_INTERVAL_MS && rateBuckets.size > 128) {
+  if ((forceSweep || now - lastPruneAt >= PRUNE_INTERVAL_MS) && rateBuckets.size > 128) {
     lastPruneAt = now;
     for (const [k, stamps] of rateBuckets.entries()) {
       const fresh = stamps.filter(t => t > cutoff);
       if (fresh.length === 0) rateBuckets.delete(k);
-      else rateBuckets.set(k, fresh);
+      else touchRateBucket(k, fresh);
     }
+  }
+  if (rateBuckets.size > MAX_RATE_BUCKETS && !forceSweep) {
+    pruneRateBucketsIfNeeded(now, true);
   }
   while (rateBuckets.size > MAX_RATE_BUCKETS) {
     const oldestKey = rateBuckets.keys().next().value;
@@ -119,7 +127,7 @@ function checkRateLimit(bucket, tokenHash, ipHash, maxPerMin) {
   const tokKey = bucket + ":" + tokenHash;
   const tokStamps = (rateBuckets.get(tokKey) || []).filter(t => t > cutoff);
   if (tokStamps.length >= maxPerMin) {
-    rateBuckets.set(tokKey, tokStamps);
+    touchRateBucket(tokKey, tokStamps);
     const retryAfterSec = Math.max(1, Math.ceil((tokStamps[0] + WINDOW_MS - now) / 1000));
     return { allowed: false, scope: "token", retryAfterSec };
   }
@@ -128,16 +136,16 @@ function checkRateLimit(bucket, tokenHash, ipHash, maxPerMin) {
   const ipKey = ipHash && ipHash !== "unknown" ? (bucket + ":ip:" + ipHash) : null;
   const ipStamps = ipKey ? (rateBuckets.get(ipKey) || []).filter(t => t > cutoff) : null;
   if (ipKey && ipStamps.length >= ipMax) {
-    rateBuckets.set(ipKey, ipStamps);
+    touchRateBucket(ipKey, ipStamps);
     const retryAfterSec = Math.max(1, Math.ceil((ipStamps[0] + WINDOW_MS - now) / 1000));
     return { allowed: false, scope: "ip", retryAfterSec };
   }
 
   tokStamps.push(now);
-  rateBuckets.set(tokKey, tokStamps);
+  touchRateBucket(tokKey, tokStamps);
   if (ipKey) {
     ipStamps.push(now);
-    rateBuckets.set(ipKey, ipStamps);
+    touchRateBucket(ipKey, ipStamps);
   }
   return { allowed: true, scope: "ok", retryAfterSec: 0 };
 }
@@ -152,12 +160,36 @@ async function readValidatedJsonBody(request) {
   }
   let rawText;
   try {
-    rawText = await request.text();
+    if (request.body && typeof request.body.getReader === "function") {
+      const reader = request.body.getReader();
+      const chunks = [];
+      let totalBytes = 0;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_BODY_BYTES) {
+          try { await reader.cancel(); } catch (_) {}
+          return { ok: false, resp: jsonResp({ error: { message: "Payload exceeds 7.5 MB limit" } }, 413) };
+        }
+        chunks.push(value);
+      }
+      const combined = new Uint8Array(totalBytes);
+      let off = 0;
+      for (const c of chunks) {
+        combined.set(c, off);
+        off += c.byteLength;
+      }
+      rawText = new TextDecoder("utf-8", { fatal: false }).decode(combined);
+    } else {
+      rawText = await request.text();
+      if (new TextEncoder().encode(rawText).byteLength > MAX_BODY_BYTES) {
+        return { ok: false, resp: jsonResp({ error: { message: "Payload exceeds 7.5 MB limit" } }, 413) };
+      }
+    }
   } catch (_) {
     return { ok: false, resp: jsonResp({ error: { message: "Failed to read request body" } }, 400) };
-  }
-  if (rawText.length > MAX_BODY_BYTES) {
-    return { ok: false, resp: jsonResp({ error: { message: "Payload exceeds 7.5 MB limit" } }, 413) };
   }
   let body;
   try {
@@ -169,6 +201,21 @@ async function readValidatedJsonBody(request) {
     return { ok: false, resp: jsonResp({ error: { message: "Invalid JSON body" } }, 400) };
   }
   return { ok: true, body };
+}
+
+function normalizeAndValidateBase64(input) {
+  let clean = String(input || "").trim().replace(/\s+/g, "");
+  if (!clean) return null;
+  const rem = clean.length % 4;
+  if (rem === 1) return null;
+  if (!clean.includes("=") && (rem === 2 || rem === 3)) {
+    clean += rem === 2 ? "==" : "=";
+  }
+  if (clean.length % 4 !== 0) return null;
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(clean)) {
+    return null;
+  }
+  return clean;
 }
 
 function decodeBase64ToBytes(b64) {
@@ -250,7 +297,7 @@ export default {
         ok: true,
         service: "auragram-ai",
         role: "ai-gateway",
-        version: "36.0.0",
+        version: "37.0.0",
         workersAiReady: Boolean(env.AI),
         capabilities: {
           chat: true,
@@ -301,6 +348,10 @@ export default {
     // ---- Free Cloudflare Image Generator (Flux 1 Schnell / Flux 2 Klein 4B) ----
     if (path === "/v1/images/generations" && request.method === "POST") {
       if (!env.AI) return jsonResp({ error: { message: "Workers AI binding not enabled." } }, 503);
+      const preRl = checkRateLimit("pre_img", tokenHash, ipHash, 30);
+      if (!preRl.allowed) {
+        return jsonResp({ error: { message: `Rate limit reached. Wait ${preRl.retryAfterSec}s.` } }, 429, { "Retry-After": String(preRl.retryAfterSec) });
+      }
       const parsed = await readValidatedJsonBody(request);
       if (!parsed.ok) return parsed.resp;
       const body = parsed.body;
@@ -318,10 +369,18 @@ export default {
         );
       }
       try {
-        const steps = Math.min(Math.max(Number(body.steps) || 4, 1), 8);
+        const steps = Math.round(Math.min(Math.max(Number(body.steps) || 4, 1), 8));
         let res;
         if (imgModel.includes("flux-2-klein")) {
-          res = await env.AI.run(imgModel, { prompt, steps });
+          const form = new FormData();
+          form.append("prompt", prompt);
+          const formResp = new Response(form);
+          res = await env.AI.run(imgModel, {
+            multipart: {
+              body: formResp.body,
+              contentType: formResp.headers.get("content-type")
+            }
+          });
         } else {
           res = await env.AI.run(imgModel, { prompt, steps });
         }
@@ -342,6 +401,10 @@ export default {
     // ---- Free Cloudflare Natural AI Voice TTS (Deepgram Aura-2) ----
     if (path === "/v1/audio/speech" && request.method === "POST") {
       if (!env.AI) return jsonResp({ error: { message: "Workers AI binding not enabled." } }, 503);
+      const preRl = checkRateLimit("pre_tts", tokenHash, ipHash, 45);
+      if (!preRl.allowed) {
+        return jsonResp({ error: { message: `Rate limit reached. Wait ${preRl.retryAfterSec}s.` } }, 429, { "Retry-After": String(preRl.retryAfterSec) });
+      }
       const parsed = await readValidatedJsonBody(request);
       if (!parsed.ok) return parsed.resp;
       const body = parsed.body;
@@ -389,18 +452,22 @@ export default {
     // ---- Free Cloudflare Document-to-Markdown Converter (PDF/DOCX/XLSX/PPTX/CSV/HTML/Images) ----
     if (path === "/v1/documents/markdown" && request.method === "POST") {
       if (!env.AI) return jsonResp({ error: { message: "Workers AI binding not enabled." } }, 503);
+      const preRl = checkRateLimit("pre_doc", tokenHash, ipHash, 36);
+      if (!preRl.allowed) {
+        return jsonResp({ error: { message: `Rate limit reached. Wait ${preRl.retryAfterSec}s.` } }, 429, { "Retry-After": String(preRl.retryAfterSec) });
+      }
       const parsed = await readValidatedJsonBody(request);
       if (!parsed.ok) return parsed.resp;
       const body = parsed.body;
       const filename = String(body.filename || "document.txt").replace(/[/\\]+/g, "_").slice(0, 120) || "document.txt";
-      const rawB64 = String(body.data_base64 || body.base64 || "").trim()
-        .replace(/^data:[^;,]+(?:;[^;,]+)*;base64,/i, "")
-        .replace(/\s+/g, "");
-      if (!rawB64) return jsonResp({ error: { message: "Missing data_base64" } }, 400);
-      if (rawB64.length > 6_800_000) {
+      const rawStripped = String(body.data_base64 || body.base64 || "").trim()
+        .replace(/^data:[^;,]+(?:;[^;,]+)*;base64,/i, "");
+      if (!rawStripped) return jsonResp({ error: { message: "Missing data_base64" } }, 400);
+      if (rawStripped.length > 6_900_000) {
         return jsonResp({ error: { message: "Document exceeds 5 MB limit" } }, 413);
       }
-      if (rawB64.length % 4 === 1 || !/^[A-Za-z0-9+/]+=*$/.test(rawB64)) {
+      const rawB64 = normalizeAndValidateBase64(rawStripped);
+      if (!rawB64) {
         return jsonResp({ error: { message: "Invalid base64 payload" } }, 400);
       }
 
@@ -448,6 +515,10 @@ export default {
     // ---- Free Cloudflare Multilingual Embeddings (BAAI BGE-M3) ----
     if (path === "/v1/embeddings" && request.method === "POST") {
       if (!env.AI) return jsonResp({ error: { message: "Workers AI binding not enabled." } }, 503);
+      const preRl = checkRateLimit("pre_embed", tokenHash, ipHash, 90);
+      if (!preRl.allowed) {
+        return jsonResp({ error: { message: `Rate limit reached. Wait ${preRl.retryAfterSec}s.` } }, 429, { "Retry-After": String(preRl.retryAfterSec) });
+      }
       const parsed = await readValidatedJsonBody(request);
       if (!parsed.ok) return parsed.resp;
       const body = parsed.body;
@@ -484,6 +555,10 @@ export default {
     // ---- Free Cloudflare Whisper Large v3 Turbo Audio Transcription ----
     if (path === "/v1/audio/transcriptions" && request.method === "POST") {
       if (!env.AI) return jsonResp({ error: { message: "Workers AI binding not enabled." } }, 503);
+      const preRl = checkRateLimit("pre_audio", tokenHash, ipHash, 30);
+      if (!preRl.allowed) {
+        return jsonResp({ error: { message: `Rate limit reached. Wait ${preRl.retryAfterSec}s.` } }, 429, { "Retry-After": String(preRl.retryAfterSec) });
+      }
       const parsed = await readValidatedJsonBody(request);
       if (!parsed.ok) return parsed.resp;
       const body = parsed.body;
@@ -494,14 +569,14 @@ export default {
       if (!rawAudio.trim()) {
         return jsonResp({ error: { message: "Missing base64 audio" } }, 400);
       }
-      const cleanB64 = rawAudio
+      const strippedAudio = rawAudio
         .trim()
-        .replace(/^data:audio\/[^;,]+(?:;[^;,]+)*;base64,/i, "")
-        .replace(/\s+/g, "");
-      if (cleanB64.length > 6_000_000) {
+        .replace(/^data:audio\/[^;,]+(?:;[^;,]+)*;base64,/i, "");
+      if (strippedAudio.length > 6_000_000) {
         return jsonResp({ error: { message: "Audio payload exceeds 6 MB limit" } }, 413);
       }
-      if (cleanB64.length < 16 || cleanB64.length % 4 === 1 || !/^[A-Za-z0-9+/]+=*$/.test(cleanB64)) {
+      const cleanB64 = normalizeAndValidateBase64(strippedAudio);
+      if (!cleanB64 || cleanB64.length < 16) {
         return jsonResp({ error: { message: "Invalid base64 audio payload" } }, 400);
       }
 
@@ -540,6 +615,10 @@ export default {
     if ((path === "/v1/chat/completions" || path === "/ai/chat/completions") && request.method === "POST") {
       if (!env.AI) {
         return jsonResp({ error: { message: "Workers AI binding not enabled on this Worker." } }, 503);
+      }
+      const preRl = checkRateLimit("pre_chat", tokenHash, ipHash, 45);
+      if (!preRl.allowed) {
+        return jsonResp({ error: { message: `Rate limit reached. Wait ${preRl.retryAfterSec}s.` } }, 429, { "Retry-After": String(preRl.retryAfterSec) });
       }
       const parsed = await readValidatedJsonBody(request);
       if (!parsed.ok) return parsed.resp;
@@ -582,13 +661,13 @@ export default {
                 outMsg.content = m.content.map(p => (p && typeof p.text === "string" ? p.text : "")).join("\n");
               }
             } else {
-              outMsg.content = JSON.stringify(m.content || "");
+              outMsg.content = m.content == null ? "" : JSON.stringify(m.content);
             }
             if (Array.isArray(m.tool_calls)) outMsg.tool_calls = m.tool_calls;
             if (m.tool_call_id !== undefined) outMsg.tool_call_id = m.tool_call_id;
             return outMsg;
           }),
-          max_tokens: Math.min(Math.max(Number(body.max_tokens) || 2400, 1), 4096)
+          max_tokens: Math.trunc(Math.min(Math.max(Number(body.max_tokens) || 2400, 1), 4096))
         };
         if (Array.isArray(body.tools) && body.tools.length > 0) {
           aiReq.tools = body.tools;

@@ -66,9 +66,26 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     private static final int ID_PUBLISHED_SITES = 29;
     private static final int RC_WS_IMPORT_ZIP = 9442;
 
-    private boolean cloudBusy = false;
+    private int busyCloudRowId = 0;
     private volatile long cachedWorkspaceSize = -1L;
     private volatile boolean loadingWorkspaceSize = false;
+    private static volatile boolean loadingCrons = false;
+    private static volatile boolean loadingSites = false;
+
+    private static Activity activeParent(BaseFragment frag) {
+        if (frag == null) return null;
+        Activity act = frag.getParentActivity();
+        if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+            return null;
+        }
+        return act;
+    }
+
+    private void safeUpdateList() {
+        if (!isFinished && getParentActivity() != null && listView != null && listView.adapter != null) {
+            listView.adapter.update(true);
+        }
+    }
 
     @Override
     protected CharSequence getTitle() {
@@ -134,7 +151,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         String p = AuraAiAgent.getCustomPersona(ctx);
         items.add(UItem.asButton(ID_PERSONA, R.drawable.msg_edit, "Custom Persona", TextUtils.isEmpty(p) ? "Default" : "Custom"));
         items.add(UItem.asButton(ID_REMOTE_CONTROL, R.drawable.aura_ic_remote, "Remote AI Control", AuraRemoteControl.isRunning() ? "ON" : "Off"));
-        items.add(UItem.asShadow("Built-in 3-model free Cloudflare AI works out of the box. Add keys from " + AuraAiKeyRouter.PRESETS.length + " presets or connect Antigravity / OpenCode remotely."));
+        items.add(UItem.asShadow("Built-in 15-model free Cloudflare AI works out of the box. Add keys from " + AuraAiKeyRouter.PRESETS.length + " presets or connect Antigravity / OpenCode remotely."));
 
         // 2. Safety & Context (toggles grouped cleanly in one card)
         items.add(UItem.asHeader("Safety & Context"));
@@ -157,14 +174,14 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asButton(ID_STORE, R.drawable.aura_ic_store, "Aura Store · MCP", (mcpCount + plugCount + skillCount) + " active").accent());
         int loopCount = AuraAiWorkspace.loadLoops(ctx).size();
         items.add(UItem.asButton(ID_LOOPS, R.drawable.aura_ic_timer, "Automations (/loop)", loopCount + " saved"));
-        items.add(UItem.asButton(ID_CLOUD_CRONS, R.drawable.aura_ic_cloud, "24/7 Cloud Automations", "Cloudflare"));
+        items.add(UItem.asButton(ID_CLOUD_CRONS, R.drawable.aura_ic_cloud, "Cloud Automations", "24/7"));
         items.add(UItem.asButton(ID_PUBLISHED_SITES, R.drawable.aura_ic_globe, "Published Live Sites", "HTTPS"));
         String bUrl = AuraAiWorkspace.getRemoteBridgeUrl(ctx);
         items.add(UItem.asButton(ID_BRIDGE_URL, R.drawable.aura_ic_terminal, "Compute Bridge", TextUtils.isEmpty(bUrl) ? "Local sh" : "Connected"));
         items.add(UItem.asButton(ID_BRIDGE_SCRIPT, R.drawable.msg_copy, "Copy Colab Bridge", "Script"));
         String ntfyTopic = AuraBuiltInPlugins.getNtfyTopic(ctx);
         String ntfyShort = TextUtils.isEmpty(ntfyTopic) ? "Off" : (ntfyTopic.length() > 14 ? ntfyTopic.substring(0, 13) + "\u2026" : ntfyTopic);
-        items.add(UItem.asButton(ID_NTFY_PUSH, R.drawable.aura_ic_remote, "Push Alerts (ntfy.sh)", ntfyShort));
+        items.add(UItem.asButton(ID_NTFY_PUSH, R.drawable.aura_ic_remote, "Push Alerts", ntfyShort));
         boolean hasSandbox = !TextUtils.isEmpty(AuraAiWorkspace.getModalSandboxUrl(ctx))
                 || !TextUtils.isEmpty(AuraAiWorkspace.getE2bApiKey(ctx))
                 || !TextUtils.isEmpty(AuraBuiltInPlugins.getOnlineCompilerApiKey(ctx));
@@ -180,19 +197,19 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asButton(ID_WORKSPACE_BROWSER, R.drawable.msg_folders, "Workspace Files", "Explore"));
         String wsName = AuraAiWorkspace.getActiveWorkspace(ctx);
         String wsShort = wsName.length() > 16 ? wsName.substring(0, 15) + "\u2026" : wsName;
-        items.add(UItem.asButton(ID_MEMORY, R.drawable.msg_edit, "Workspace MEMORY.md", wsShort));
+        items.add(UItem.asButton(ID_MEMORY, R.drawable.msg_edit, "Workspace Memory", wsShort));
         items.add(UItem.asButton(ID_USER_MD, R.drawable.aura_ic_sparkle, "Global USER.md", "Preferences"));
-        items.add(UItem.asButton(ID_WS_EXPORT_ZIP, R.drawable.msg_share, "Export Workspace (.zip)",
+        items.add(UItem.asButton(ID_WS_EXPORT_ZIP, R.drawable.msg_share, "Export Workspace",
                 cachedWorkspaceSize >= 0 ? AuraCacheManager.formatBytes(cachedWorkspaceSize) : "Calculating..."));
-        items.add(UItem.asButton(ID_WS_IMPORT_ZIP, R.drawable.msg_add, "Import Workspace (.zip)", "Restore"));
+        items.add(UItem.asButton(ID_WS_IMPORT_ZIP, R.drawable.msg_add, "Import Workspace", "Restore"));
         items.add(UItem.asShadow("Auto-Clean never deletes AI projects, sessions, skills, memory, or API keys."));
 
         // 5. Encrypted AI Cloud Backup
         items.add(UItem.asHeader("Encrypted AI Cloud Backup"));
-        items.add(UItem.asButton(ID_CLOUD_BACKUP, R.drawable.aura_ic_cloud_upload, "Backup AI to Cloud", cloudBusy ? "Syncing..." : "AES-256"));
-        items.add(UItem.asButton(ID_CLOUD_RESTORE, R.drawable.aura_ic_cloud_download, "Restore AI from Cloud", cloudBusy ? "Restoring..." : "Decrypt"));
-        items.add(UItem.asButton(ID_WS_CLOUD_BACKUP, R.drawable.aura_ic_cloud_upload, "Backup Workspace Files", cloudBusy ? "Syncing..." : "GZIP+AES"));
-        items.add(UItem.asButton(ID_WS_CLOUD_RESTORE, R.drawable.aura_ic_cloud_download, "Restore Workspace Files", cloudBusy ? "Restoring..." : "Decrypt"));
+        items.add(UItem.asButton(ID_CLOUD_BACKUP, R.drawable.aura_ic_cloud_upload, "Backup AI to Cloud", busyCloudRowId == ID_CLOUD_BACKUP ? "Syncing..." : "AES-256"));
+        items.add(UItem.asButton(ID_CLOUD_RESTORE, R.drawable.aura_ic_cloud_download, "Restore AI from Cloud", busyCloudRowId == ID_CLOUD_RESTORE ? "Restoring..." : "Decrypt"));
+        items.add(UItem.asButton(ID_WS_CLOUD_BACKUP, R.drawable.aura_ic_cloud_upload, "Backup Workspace", busyCloudRowId == ID_WS_CLOUD_BACKUP ? "Syncing..." : "GZIP+AES"));
+        items.add(UItem.asButton(ID_WS_CLOUD_RESTORE, R.drawable.aura_ic_cloud_download, "Restore Workspace", busyCloudRowId == ID_WS_CLOUD_RESTORE ? "Restoring..." : "Decrypt"));
         items.add(UItem.asShadow("Encrypts API keys, MCP servers, skills, plugins, loops, memory, and workspace files locally before uploading to Firebase."));
     }
 
@@ -321,48 +338,48 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 break;
             }
             case ID_CLOUD_BACKUP:
-                if (cloudBusy) return;
-                cloudBusy = true;
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                if (busyCloudRowId != 0) return;
+                busyCloudRowId = ID_CLOUD_BACKUP;
+                safeUpdateList();
                 AuraFirebaseCloud.syncAiBackupToCloud(ctx, (ok, msg) -> {
-                    cloudBusy = false;
-                    Context act = getParentActivity();
+                    busyCloudRowId = 0;
+                    Activity act = activeParent(this);
                     if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
-                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    safeUpdateList();
                 });
                 break;
             case ID_CLOUD_RESTORE:
-                if (cloudBusy) return;
-                cloudBusy = true;
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                if (busyCloudRowId != 0) return;
+                busyCloudRowId = ID_CLOUD_RESTORE;
+                safeUpdateList();
                 AuraFirebaseCloud.restoreAiBackupFromCloud(ctx, (ok, msg) -> {
-                    cloudBusy = false;
-                    Context act = getParentActivity();
+                    busyCloudRowId = 0;
+                    Activity act = activeParent(this);
                     if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
-                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    safeUpdateList();
                 });
                 break;
             case ID_WS_CLOUD_BACKUP:
-                if (cloudBusy) return;
-                cloudBusy = true;
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                if (busyCloudRowId != 0) return;
+                busyCloudRowId = ID_WS_CLOUD_BACKUP;
+                safeUpdateList();
                 AuraFirebaseCloud.syncWorkspaceFilesToCloud(ctx, (ok, msg) -> {
-                    cloudBusy = false;
-                    Context act = getParentActivity();
+                    busyCloudRowId = 0;
+                    Activity act = activeParent(this);
                     if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
-                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    safeUpdateList();
                 });
                 break;
             case ID_WS_CLOUD_RESTORE:
-                if (cloudBusy) return;
-                cloudBusy = true;
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                if (busyCloudRowId != 0) return;
+                busyCloudRowId = ID_WS_CLOUD_RESTORE;
+                safeUpdateList();
                 AuraFirebaseCloud.restoreWorkspaceFilesFromCloud(ctx, (ok, msg) -> {
-                    cloudBusy = false;
-                    Context act = getParentActivity();
+                    busyCloudRowId = 0;
+                    Activity act = activeParent(this);
                     if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
                     if (ok) refreshWorkspaceSizeAsync();
-                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    safeUpdateList();
                 });
                 break;
             case ID_WS_EXPORT_ZIP:
@@ -683,7 +700,8 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     }
 
     public static void showCloudCronsManagerDialog(final BaseFragment frag, final Context ctx) {
-        if (frag == null || ctx == null) return;
+        if (frag == null || ctx == null || loadingCrons) return;
+        loadingCrons = true;
         Toast.makeText(ctx, "Loading 24/7 Cloud Automations...", Toast.LENGTH_SHORT).show();
         final Context app = ctx.getApplicationContext();
         new Thread(() -> {
@@ -697,40 +715,73 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             final org.json.JSONArray fArr = arr;
             final String fErr = err;
             AndroidUtilities.runOnUIThread(() -> {
-                Activity act = frag.getParentActivity();
-                if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
+                loadingCrons = false;
+                Activity act = activeParent(frag);
+                if (act == null) return;
+                final List<org.json.JSONObject> validItems = new ArrayList<>();
+                if (fArr != null) {
+                    for (int i = 0; i < fArr.length(); i++) {
+                        org.json.JSONObject c = fArr.optJSONObject(i);
+                        if (c != null) validItems.add(c);
+                    }
+                }
                 AlertDialog.Builder b = new AlertDialog.Builder(act);
                 b.setTitle("24/7 Cloud Automations");
                 if (!TextUtils.isEmpty(fErr)) {
                     b.setMessage("Could not load cloud automations: " + fErr);
-                } else if (fArr == null || fArr.length() == 0) {
+                } else if (validItems.isEmpty()) {
                     b.setMessage("No 24/7 cloud triggers yet.\nThese run in Cloudflare every 15+ min even when your phone is OFF, pushing alerts via ntfy.sh.");
                 } else {
-                    CharSequence[] rows = new CharSequence[fArr.length()];
-                    for (int i = 0; i < fArr.length(); i++) {
-                        org.json.JSONObject c = fArr.optJSONObject(i);
+                    CharSequence[] rows = new CharSequence[validItems.size()];
+                    for (int i = 0; i < validItems.size(); i++) {
+                        org.json.JSONObject c = validItems.get(i);
                         rows[i] = c.optString("name", c.optString("id"))
                                 + " (" + c.optString("job_type") + " · " + c.optInt("interval_minutes") + "m)\n"
                                 + c.optString("last_status", "Scheduled");
                     }
                     b.setItems(rows, (d, which) -> {
-                        org.json.JSONObject item = fArr.optJSONObject(which);
-                        if (item == null) return;
+                        if (which < 0 || which >= validItems.size()) return;
+                        org.json.JSONObject item = validItems.get(which);
                         final String cid = item.optString("id", "");
+                        final String cname = item.optString("name", cid);
                         CharSequence[] acts = new CharSequence[]{"Run Now", "Delete Trigger"};
                         AlertDialog.Builder ab = new AlertDialog.Builder(act);
-                        ab.setTitle(item.optString("name", cid));
+                        ab.setTitle(cname);
                         ab.setItems(acts, (d2, w2) -> {
-                            new Thread(() -> {
-                                String res = w2 == 0
-                                        ? AuraAiKeyRouter.runCloudCronSync(app, cid)
-                                        : AuraAiKeyRouter.deleteCloudCronSync(app, cid);
-                                AndroidUtilities.runOnUIThread(() -> {
-                                    Activity a2 = frag.getParentActivity();
-                                    if (a2 == null) return;
-                                    Toast.makeText(a2, res, Toast.LENGTH_LONG).show();
+                            if (w2 == 0) {
+                                Toast.makeText(act, "Running " + cname + "...", Toast.LENGTH_SHORT).show();
+                                new Thread(() -> {
+                                    String res = AuraAiKeyRouter.runCloudCronSync(app, cid);
+                                    AndroidUtilities.runOnUIThread(() -> {
+                                        Activity a2 = activeParent(frag);
+                                        if (a2 == null) return;
+                                        AlertDialog.Builder rb = new AlertDialog.Builder(a2);
+                                        rb.setTitle(cname + " Result");
+                                        rb.setMessage(res);
+                                        rb.setPositiveButton("OK", null);
+                                        frag.showDialog(rb.create());
+                                    });
+                                }, "AuraCloudCronRun").start();
+                            } else {
+                                AlertDialog.Builder cb = new AlertDialog.Builder(act);
+                                cb.setTitle("Delete Trigger?");
+                                cb.setMessage("Remove 24/7 cloud automation \"" + cname + "\"?");
+                                cb.setPositiveButton("Delete", (d3, w3) -> {
+                                    new Thread(() -> {
+                                        String res = AuraAiKeyRouter.deleteCloudCronSync(app, cid);
+                                        AndroidUtilities.runOnUIThread(() -> {
+                                            Activity a2 = activeParent(frag);
+                                            if (a2 == null) return;
+                                            Toast.makeText(a2, res, Toast.LENGTH_LONG).show();
+                                            if (!res.startsWith("ERROR:")) {
+                                                showCloudCronsManagerDialog(frag, a2);
+                                            }
+                                        });
+                                    }, "AuraCloudCronDel").start();
                                 });
-                            }).start();
+                                cb.setNegativeButton("Cancel", null);
+                                frag.showDialog(cb.create());
+                            }
                         });
                         ab.setNegativeButton("Close", null);
                         frag.showDialog(ab.create());
@@ -777,28 +828,70 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         b.setTitle("New 24/7 Cloud Automation");
         b.setView(sv);
         b.setPositiveButton("Create", (d, w) -> {
-            String n = nameEt.getText().toString().trim();
-            String tg = targetEt.getText().toString().trim();
-            String cd = condEt.getText().toString().trim();
-            String tp = topicEt.getText().toString().trim();
+            String n = nameEt.getText() != null ? nameEt.getText().toString().trim() : "";
+            String tg = targetEt.getText() != null ? targetEt.getText().toString().trim() : "";
+            String cd = condEt.getText() != null ? condEt.getText().toString().trim() : "";
+            String tp = topicEt.getText() != null ? topicEt.getText().toString().trim() : "";
+            String jType = types[typeIdx[0]];
+
+            if (n.isEmpty()) {
+                Toast.makeText(ctx, "Enter a trigger name", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (tg.isEmpty()) {
+                Toast.makeText(ctx, "Enter a target (coin ID, URL, or digest topic)", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if ("url_watch".equals(jType) && !tg.startsWith("http://") && !tg.startsWith("https://")) {
+                Toast.makeText(ctx, "url_watch target must start with http:// or https://", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if ("crypto_alert".equals(jType) && !cd.isEmpty()) {
+                String lowerCd = cd.toLowerCase(java.util.Locale.US);
+                if (!lowerCd.startsWith("above:") && !lowerCd.startsWith("below:")) {
+                    Toast.makeText(ctx, "Condition must be empty or 'above:<price>' / 'below:<price>'", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                String numPart = lowerCd.substring(6).trim();
+                try {
+                    double v = Double.parseDouble(numPart);
+                    if (Double.isNaN(v) || Double.isInfinite(v) || v <= 0d) throw new NumberFormatException();
+                } catch (Throwable ex) {
+                    Toast.makeText(ctx, "Enter a valid positive number after above:/below:", Toast.LENGTH_LONG).show();
+                    return;
+                }
+            }
+            if (!tp.isEmpty() && !AuraBuiltInPlugins.isValidNtfyTopic(tp)) {
+                Toast.makeText(ctx, "ntfy topic must be 2-64 letters/numbers/._- (no '..')", Toast.LENGTH_LONG).show();
+                return;
+            }
+
             int mins = 60;
-            try { mins = Math.max(15, Integer.parseInt(minEt.getText().toString().trim())); } catch (Throwable ignore) {}
+            try {
+                mins = Math.min(1440, Math.max(15, Integer.parseInt(minEt.getText().toString().trim())));
+            } catch (Throwable ignore) {
+            }
             final Context app = ctx.getApplicationContext();
             final int fMins = mins;
             new Thread(() -> {
-                String res = AuraAiKeyRouter.createCloudCronSync(app, n, types[typeIdx[0]], tg, cd, tp, fMins);
+                String res = AuraAiKeyRouter.createCloudCronSync(app, n, jType, tg, cd, tp, fMins);
                 AndroidUtilities.runOnUIThread(() -> {
-                    Activity act = frag.getParentActivity();
-                    if (act != null) Toast.makeText(act, res, Toast.LENGTH_LONG).show();
+                    Activity act = activeParent(frag);
+                    if (act == null) return;
+                    Toast.makeText(act, res, Toast.LENGTH_LONG).show();
+                    if (!res.startsWith("ERROR:")) {
+                        showCloudCronsManagerDialog(frag, act);
+                    }
                 });
-            }).start();
+            }, "AuraCloudCronCreate").start();
         });
         b.setNegativeButton("Cancel", null);
         frag.showDialog(b.create());
     }
 
     public static void showPublishedSitesManagerDialog(final BaseFragment frag, final Context ctx) {
-        if (frag == null || ctx == null) return;
+        if (frag == null || ctx == null || loadingSites) return;
+        loadingSites = true;
         Toast.makeText(ctx, "Loading Published Sites...", Toast.LENGTH_SHORT).show();
         final Context app = ctx.getApplicationContext();
         new Thread(() -> {
@@ -812,44 +905,66 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             final org.json.JSONArray fArr = arr;
             final String fErr = err;
             AndroidUtilities.runOnUIThread(() -> {
-                Activity act = frag.getParentActivity();
-                if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
+                loadingSites = false;
+                Activity act = activeParent(frag);
+                if (act == null) return;
+                final List<org.json.JSONObject> validSites = new ArrayList<>();
+                if (fArr != null) {
+                    for (int i = 0; i < fArr.length(); i++) {
+                        org.json.JSONObject s = fArr.optJSONObject(i);
+                        if (s != null) validSites.add(s);
+                    }
+                }
                 AlertDialog.Builder b = new AlertDialog.Builder(act);
                 b.setTitle("Live Published Sites");
                 if (!TextUtils.isEmpty(fErr)) {
                     b.setMessage("Could not load sites: " + fErr);
-                } else if (fArr == null || fArr.length() == 0) {
+                } else if (validSites.isEmpty()) {
                     b.setMessage("No published sites yet.\nOpen any Mini App in Live Preview Studio and tap the Cloud Upload button to publish it live to HTTPS!");
                 } else {
-                    CharSequence[] rows = new CharSequence[fArr.length()];
-                    for (int i = 0; i < fArr.length(); i++) {
-                        org.json.JSONObject s = fArr.optJSONObject(i);
+                    CharSequence[] rows = new CharSequence[validSites.size()];
+                    for (int i = 0; i < validSites.size(); i++) {
+                        org.json.JSONObject s = validSites.get(i);
                         rows[i] = s.optString("title", s.optString("slug")) + "\n" + s.optString("url", "");
                     }
                     b.setItems(rows, (d, which) -> {
-                        org.json.JSONObject s = fArr.optJSONObject(which);
-                        if (s == null) return;
+                        if (which < 0 || which >= validSites.size()) return;
+                        org.json.JSONObject s = validSites.get(which);
                         final String siteUrl = s.optString("url", "");
                         final String slug = s.optString("slug", "");
+                        final String title = s.optString("title", slug);
                         CharSequence[] acts = new CharSequence[]{"Open in Browser", "Copy Live URL", "Delete Site"};
                         AlertDialog.Builder ab = new AlertDialog.Builder(act);
-                        ab.setTitle(s.optString("title", slug));
+                        ab.setTitle(title);
                         ab.setItems(acts, (d2, w2) -> {
                             if (w2 == 0) {
                                 try {
                                     act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(siteUrl)));
-                                } catch (Throwable ignore) {}
+                                } catch (Throwable ignore) {
+                                    Toast.makeText(act, "No browser available to open URL", Toast.LENGTH_SHORT).show();
+                                }
                             } else if (w2 == 1) {
                                 AuraWebAppHelper.copyToClipboard(act, "Published URL", siteUrl);
                                 Toast.makeText(act, "Copied: " + siteUrl, Toast.LENGTH_SHORT).show();
                             } else {
-                                new Thread(() -> {
-                                    String res = AuraAiKeyRouter.deleteSiteSync(app, slug);
-                                    AndroidUtilities.runOnUIThread(() -> {
-                                        Activity a2 = frag.getParentActivity();
-                                        if (a2 != null) Toast.makeText(a2, res, Toast.LENGTH_LONG).show();
-                                    });
-                                }).start();
+                                AlertDialog.Builder cb = new AlertDialog.Builder(act);
+                                cb.setTitle("Delete Published Site?");
+                                cb.setMessage("Unpublish \"" + title + "\" (" + slug + ") from Cloudflare Hub?");
+                                cb.setPositiveButton("Delete", (d3, w3) -> {
+                                    new Thread(() -> {
+                                        String res = AuraAiKeyRouter.deleteSiteSync(app, slug);
+                                        AndroidUtilities.runOnUIThread(() -> {
+                                            Activity a2 = activeParent(frag);
+                                            if (a2 == null) return;
+                                            Toast.makeText(a2, res, Toast.LENGTH_LONG).show();
+                                            if (!res.startsWith("ERROR:")) {
+                                                showPublishedSitesManagerDialog(frag, a2);
+                                            }
+                                        });
+                                    }, "AuraSiteDelete").start();
+                                });
+                                cb.setNegativeButton("Cancel", null);
+                                frag.showDialog(cb.create());
                             }
                         });
                         ab.setNegativeButton("Close", null);

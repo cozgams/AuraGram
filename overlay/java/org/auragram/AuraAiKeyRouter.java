@@ -7,6 +7,7 @@ import android.os.Looper;
 import android.text.TextUtils;
 
 import android.util.Base64;
+import android.util.Base64OutputStream;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.ApplicationLoader;
@@ -732,6 +733,13 @@ public final class AuraAiKeyRouter {
         return u.trim().replaceAll("/+$", "");
     }
 
+    public static synchronized void setHubGatewayUrl(Context ctx, String url) {
+        SharedPreferences p = prefs(ctx);
+        if (p == null) return;
+        String clean = url != null ? url.trim().replaceAll("/+$", "") : "";
+        p.edit().putString(KEY_HUB_GATEWAY_URL, TextUtils.isEmpty(clean) ? DEFAULT_HUB_GATEWAY_URL : clean).apply();
+    }
+
     public static synchronized String getOrCreateAiGatewayToken(Context ctx) {
         SharedPreferences p = prefs(ctx);
         if (p == null) return "aura_ai_default_token";
@@ -899,8 +907,10 @@ public final class AuraAiKeyRouter {
 
     private static boolean isVisionCapable(KeyEntry e) {
         if (e == null) return false;
-        if (e.isGemini || "gemini".equals(e.providerId)) return true;
-        return !"opencode".equals(e.providerId);
+        if (e.isGemini || "gemini".equals(e.providerId) || "cloudflare".equals(e.providerId)) return true;
+        if ("opencode".equals(e.providerId)) return false;
+        String m = e.model != null ? e.model.toLowerCase(Locale.US) : "";
+        return m.matches(".*(gemma-4|gemma-3|qwen3\\.8|qwen.*vl|vision|gpt-4o|gpt-4\\.1|claude-3|claude-4|pixtral|mistral-small-3\\.1|llama-4|omni).*");
     }
 
     private static long cooldownForHttpCode(int httpCode) {
@@ -977,7 +987,11 @@ public final class AuraAiKeyRouter {
                     statusTag = out.shortError;
                 }
                 if (key.id == null || !key.id.startsWith("builtin_cloudflare_")) {
-                    updateKeyHealth(ctx, key.id, elapsed, statusTag, cooldown, false);
+                    boolean visionReject = hasImage && out.httpCode == 400
+                            && (!isVisionCapable(key) || (out.shortError != null && out.shortError.toLowerCase(Locale.US).matches(".*(image|vision|multimodal|unsupported).*")));
+                    if (!visionReject) {
+                        updateKeyHealth(ctx, key.id, elapsed, statusTag, cooldown, false);
+                    }
                 }
                 if (errorTrail.length() > 0) errorTrail.append(" | ");
                 errorTrail.append(key.displayName()).append(": ").append(out.shortError);
@@ -1031,6 +1045,13 @@ public final class AuraAiKeyRouter {
         if ("pollinations".equals(mode)) {
             String pRes = generatePollinationsImage(ctx, prompt);
             return new String[]{pRes, "Pollinations Flux"};
+        }
+        if ("flux2".equals(mode) || "flux-2".equals(mode)) {
+            String f2Res = generateCloudflareImage(ctx, prompt, "@cf/black-forest-labs/flux-2-klein-4b");
+            if (!f2Res.startsWith("ERROR:")) {
+                return new String[]{f2Res, "Cloudflare Flux 2 Klein 4B"};
+            }
+            return new String[]{f2Res, ""};
         }
         if ("cloudflare".equals(mode)) {
             String cRes = generateCloudflareImage(ctx, prompt);
@@ -1112,6 +1133,10 @@ public final class AuraAiKeyRouter {
      * Returns relative path (e.g. "projects/images/img_12345.jpg") on success, or "ERROR: ..." on failure.
      */
     public static String generateCloudflareImage(Context ctx, String prompt) {
+        return generateCloudflareImage(ctx, prompt, "@cf/black-forest-labs/flux-1-schnell");
+    }
+
+    public static String generateCloudflareImage(Context ctx, String prompt, String modelId) {
         if (TextUtils.isEmpty(prompt)) return "ERROR: Prompt is required.";
         HttpURLConnection conn = null;
         try {
@@ -1123,10 +1148,14 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
+            conn.setRequestProperty("User-Agent", "AuraGram/37.0");
 
             JSONObject body = new JSONObject();
             body.put("prompt", prompt.trim());
             body.put("steps", 4);
+            if (!TextUtils.isEmpty(modelId)) {
+                body.put("model", modelId.trim());
+            }
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }
@@ -1303,7 +1332,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/36.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/37.0");
 
             String clean = text.trim();
             if (clean.length() > 1500) clean = clean.substring(0, 1500);
@@ -1355,18 +1384,24 @@ public final class AuraAiKeyRouter {
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(45000);
             conn.setDoOutput(true);
+            conn.setChunkedStreamingMode(16384);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/36.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/37.0");
 
-            JSONObject body = new JSONObject();
-            body.put("filename", !TextUtils.isEmpty(filename) ? filename : "document.pdf");
-            body.put("data_base64", Base64.encodeToString(fileBytes, Base64.NO_WRAP));
+            String safeFn = !TextUtils.isEmpty(filename) ? filename : "document.pdf";
+            StringBuilder prefix = new StringBuilder();
+            prefix.append("{\"filename\":").append(JSONObject.quote(safeFn));
             if (!TextUtils.isEmpty(mimeType)) {
-                body.put("mime_type", mimeType);
+                prefix.append(",\"mime_type\":").append(JSONObject.quote(mimeType));
             }
+            prefix.append(",\"data_base64\":\"");
             try (OutputStream os = conn.getOutputStream()) {
-                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                os.write(prefix.toString().getBytes(StandardCharsets.UTF_8));
+                Base64OutputStream b64 = new Base64OutputStream(os, Base64.NO_WRAP | Base64.NO_CLOSE);
+                b64.write(fileBytes);
+                b64.close();
+                os.write("\"}".getBytes(StandardCharsets.UTF_8));
             }
             int code = conn.getResponseCode();
             String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 262_144);
@@ -1393,7 +1428,7 @@ public final class AuraAiKeyRouter {
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(30000);
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/36.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/37.0");
             if (payload != null) {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -1427,6 +1462,9 @@ public final class AuraAiKeyRouter {
 
     public static String publishSiteSync(Context ctx, String html, String title, String slug) {
         if (TextUtils.isEmpty(html)) return "ERROR: HTML content is empty.";
+        if (html.getBytes(StandardCharsets.UTF_8).length > 524_288) {
+            return "ERROR: HTML content exceeds 512 KB publish limit.";
+        }
         try {
             JSONObject req = new JSONObject().put("html", html);
             if (!TextUtils.isEmpty(title)) req.put("title", title.trim());
@@ -1493,7 +1531,7 @@ public final class AuraAiKeyRouter {
                     .put("name", name.trim())
                     .put("type", type.trim())
                     .put("target", target.trim())
-                    .put("intervalMinutes", Math.max(15, intervalMinutes));
+                    .put("intervalMinutes", Math.min(1440, Math.max(15, intervalMinutes)));
             if (!TextUtils.isEmpty(condition)) req.put("condition", condition.trim());
             if (!TextUtils.isEmpty(ntfyTopic)) req.put("ntfyTopic", ntfyTopic.trim());
             JSONObject res = hubRequestJson(ctx, "POST", "/cron/create", req);

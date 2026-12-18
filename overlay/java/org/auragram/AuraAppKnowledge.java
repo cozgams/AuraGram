@@ -18,7 +18,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Full AuraGram Self-Awareness & Personal Knowledge Base Engine (v37):
+ * Full AuraGram Self-Awareness & Personal Knowledge Base Engine (v38):
  * - Gives Aura AI and Remote Antigravity a live snapshot of AuraGram's exact build,
  *   active account, 100+ Vault, phone RAM/storage, Daily Bot Routine, AI modes,
  *   24 providers + OpenCode Free + Pollinations Free + 15 Cloudflare models, scheduled /loop & 24/7 Cloud crons, and 104 tools.
@@ -106,7 +106,7 @@ public final class AuraAppKnowledge {
                 .append(mcpTools).append(" MCP tools, ").append(storePlugins).append(" enabled plugins | ")
                 .append(AuraAiKeyRouter.getEnabledCount(ctx)).append(" external key(s) across ")
                 .append(AuraAiKeyRouter.PRESETS.length).append(" live providers (+ OpenCode Free, Pollinations Free & 15 Cloudflare models: Gemma 4 Vision, Qwen 3.8, Flux 1/2, Deepgram Aura-2 TTS, toMarkdown, BGE-M3, Whisper)\n");
-        sb.append("Knowledge: You control 104 native/Telegram/MiniApp/Vault tools. Features include: 100+ Account Vault, :swap, Auto Monitor, Keep-Alive Queue, Auto-Clean Firewall protecting aura_workspace/, Firebase + Saved Messages AES-256 Sync/Backup, Brave/Tavily/DuckDuckGo web_search, Jina Reader + Cloudflare Browser Rendering web_fetch, Flux 1/2 images, Groq/Cloudflare Whisper audio transcription, Deepgram Aura-2 TTS, Cloudflare toMarkdown document reader, Live HTTPS Site Publisher & 24/7 Cloud Crons (auragram-hub), ntfy.sh push alerts, Modal/E2B/OnlineCompiler cloud sandboxes, Currency/Wikipedia/QuickChart/Offline QR zero-key plugins, MCP Resources/Prompts, Nagram Chat Tools, Ghost Read, Anti-Delete, Mini App DOM Inspect/Interact, Live Preview Studio, Daily Bot Routine, Instant WebSocket MCP, and Background /loop Automations.\n");
+        sb.append("Knowledge: You control 104 native/Telegram/MiniApp/Vault tools. Features include: 100+ Account Vault, :swap, Auto Monitor, Keep-Alive Queue, Auto-Clean Firewall protecting aura_workspace/, Firebase + Saved Messages AES-256 Sync/Backup, Brave/Tavily/DuckDuckGo web_search, Jina Reader + Cloudflare Browser Rendering web_fetch, Flux 1/2 images, Groq/Cloudflare Whisper audio transcription (chat mic + in-chat voice messages), Deepgram Aura-2 TTS, Cloudflare toMarkdown document reader, Live HTTPS Site Publisher & 24/7 Cloud Crons (auragram-hub), ntfy.sh push alerts, Modal/E2B/OnlineCompiler cloud sandboxes, Currency/Wikipedia/QuickChart/Offline QR zero-key plugins, MCP Resources/Prompts, Nagram Chat Tools, Ghost Read, Anti-Delete, Mini App DOM Inspect/Interact, Live Preview Studio (HTML + pinch-zoom raster images), Daily Bot Routine, Instant WebSocket MCP, Hybrid Lexical + BGE-M3 Semantic Knowledge Search, and Background /loop Automations.\n");
         return sb.toString();
     }
 
@@ -177,18 +177,25 @@ public final class AuraAppKnowledge {
         if (files.isEmpty()) {
             return "No files in aura_workspace/knowledge/ yet. Export any chat via Export Chat (.txt) or save notes there so Aura AI can search them.";
         }
+        Collections.sort(files, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
         String fullQ = query.toLowerCase(Locale.US).trim();
         String[] tokens = fullQ.split("\\s+");
         File root = getKnowledgeDir(ctx);
-        List<int[]> matchIdxScore = new ArrayList<>();
-        List<String> matchLines = new ArrayList<>();
+        String rootPrefix = root.getAbsolutePath() + "/";
+
+        List<String> candRel = new ArrayList<>();
+        List<String> candTxt = new ArrayList<>();
+        List<String> candEmbDocs = new ArrayList<>();
+        List<Integer> candLexScore = new ArrayList<>();
+        List<Integer> candFirstHit = new ArrayList<>();
+
         for (File f : files) {
             if (f.length() > 512_000L) continue;
             String txt = AuraAiWorkspace.readTextRaw(f, 49_152);
             if (txt.indexOf('\0') >= 0) continue;
             String lower = txt.toLowerCase(Locale.US);
-            String rel = f.getAbsolutePath().startsWith(root.getAbsolutePath() + "/")
-                    ? f.getAbsolutePath().substring(root.getAbsolutePath().length() + 1)
+            String rel = f.getAbsolutePath().startsWith(rootPrefix)
+                    ? f.getAbsolutePath().substring(rootPrefix.length())
                     : f.getName();
             String relLower = rel.toLowerCase(Locale.US);
             int firstHit = lower.indexOf(fullQ);
@@ -204,14 +211,58 @@ public final class AuraAppKnowledge {
                     if (firstHit < 0 && p >= 0) firstHit = p;
                 }
             }
-            if (matchedTokens > 0) {
-                int start = firstHit >= 0 ? Math.max(0, firstHit - 100) : 0;
-                int end = firstHit >= 0 ? Math.min(txt.length(), firstHit + 240) : Math.min(220, txt.length());
-                String snippet = txt.substring(start, end).replace('\n', ' ');
-                matchIdxScore.add(new int[]{matchLines.size(), score});
-                matchLines.add("- " + rel + ": " + snippet);
+            candRel.add(rel);
+            candTxt.add(txt);
+            candEmbDocs.add(rel + "\n" + (txt.length() > 1600 ? txt.substring(0, 1600) : txt));
+            candLexScore.add(matchedTokens > 0 ? score : 0);
+            candFirstHit.add(firstHit);
+        }
+
+        if (candRel.isEmpty()) {
+            return "No searchable text files in aura_workspace/knowledge/ yet.";
+        }
+
+        // Hybrid Lexical + BGE-M3 Semantic Ranking (up to 30 most recent files; graceful offline fallback)
+        float[] semanticCos = new float[candRel.size()];
+        if (ctx != null) {
+            int maxToEmbed = Math.min(30, candRel.size());
+            for (int offset = 0; offset < maxToEmbed; offset += 15) {
+                int end = Math.min(maxToEmbed, offset + 15);
+                List<String> batch = new ArrayList<>();
+                batch.add(query.trim());
+                for (int i = offset; i < end; i++) {
+                    batch.add(candEmbDocs.get(i));
+                }
+                float[][] vecs = AuraAiKeyRouter.computeEmbeddingsSync(ctx, batch);
+                if (vecs == null || vecs.length != batch.size()) {
+                    break;
+                }
+                float[] qVec = vecs[0];
+                for (int i = offset; i < end; i++) {
+                    semanticCos[i] = cosineSimilarity(qVec, vecs[1 + (i - offset)]);
+                }
             }
         }
+
+        List<int[]> matchIdxScore = new ArrayList<>();
+        List<String> matchLines = new ArrayList<>();
+        for (int i = 0; i < candRel.size(); i++) {
+            int lex = candLexScore.get(i);
+            float cos = semanticCos[i];
+            boolean semMatch = cos >= 0.36f;
+            if (lex <= 0 && !semMatch) continue;
+            int semPts = semMatch ? Math.round((cos - 0.30f) * 30f) : 0;
+            int totalScore = lex + semPts;
+            String txt = candTxt.get(i);
+            int firstHit = candFirstHit.get(i);
+            int start = firstHit >= 0 ? Math.max(0, firstHit - 100) : 0;
+            int end = firstHit >= 0 ? Math.min(txt.length(), firstHit + 240) : Math.min(220, txt.length());
+            String snippet = txt.substring(start, end).replace('\n', ' ').trim();
+            String tag = semMatch ? String.format(Locale.US, " [semantic %.2f]", cos) : "";
+            matchIdxScore.add(new int[]{matchLines.size(), totalScore});
+            matchLines.add("- " + candRel.get(i) + tag + ": " + snippet);
+        }
+
         if (matchLines.isEmpty()) {
             return "No matches in aura_workspace/knowledge/ for '" + query + "'.";
         }
@@ -223,5 +274,21 @@ public final class AuraAppKnowledge {
             sb.append(matchLines.get(matchIdxScore.get(i)[0]));
         }
         return sb.toString().trim();
+    }
+
+    private static float cosineSimilarity(float[] a, float[] b) {
+        if (a == null || b == null || a.length == 0 || a.length != b.length) return 0f;
+        double dot = 0.0;
+        double na = 0.0;
+        double nb = 0.0;
+        for (int i = 0; i < a.length; i++) {
+            double va = a[i];
+            double vb = b[i];
+            dot += va * vb;
+            na += va * va;
+            nb += vb * vb;
+        }
+        if (na <= 0.0 || nb <= 0.0) return 0f;
+        return (float) (dot / (Math.sqrt(na) * Math.sqrt(nb)));
     }
 }

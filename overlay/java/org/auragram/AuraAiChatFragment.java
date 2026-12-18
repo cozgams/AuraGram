@@ -1,8 +1,10 @@
 package org.auragram;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -16,6 +18,7 @@ import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.ExifInterface;
 import android.media.MediaPlayer;
+import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -28,6 +31,7 @@ import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.Base64;
+import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -88,9 +92,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private static final int MENU_SETTINGS = 4;
     private static final int RC_VOICE = 9601;
     private static final int RC_ATTACH = 9602;
+    private static final int RC_PERM_AUDIO = 9603;
     private static final Pattern CODE_BLOCK_RE = Pattern.compile("```(?:[a-zA-Z0-9_-]+)?\\n([\\s\\S]*?)```");
     private static final java.util.concurrent.ExecutorService ATTACH_EXEC = Executors.newSingleThreadExecutor();
     private static final java.util.concurrent.ExecutorService TTS_EXEC = Executors.newSingleThreadExecutor();
+    private static final LruCache<String, Bitmap> PREVIEW_THUMB_CACHE = new LruCache<>(16);
 
     private final boolean hasMainTabs;
     private MainTabsActivity parentTabsActivity;
@@ -111,7 +117,12 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private LinearLayout inputDock;
     private LinearLayout composerPill;
     private EditText inputBox;
+    private ImageView micBtn;
     private ImageView sendBtn;
+
+    private MediaRecorder voiceRecorder = null;
+    private volatile boolean voiceRecording = false;
+    private File activeMicFile = null;
 
     private String pendingImageBase64 = null;
     private String pendingImageMime = null;
@@ -404,12 +415,22 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         });
         composerPill.addView(inputBox, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Voice Mic button
-        ImageView micBtn = new ImageView(context);
+        // Voice Mic button (tap = system voice w/ Whisper fallback, long-press = direct Free Whisper recorder)
+        micBtn = new ImageView(context);
         micBtn.setImageResource(R.drawable.aura_ic_mic);
         micBtn.setColorFilter(AuraUiHelper.textSecondary());
         micBtn.setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(7), AndroidUtilities.dp(7), AndroidUtilities.dp(7));
-        micBtn.setOnClickListener(v -> startVoiceInput(context));
+        micBtn.setOnClickListener(v -> {
+            if (voiceRecording) {
+                stopAndTranscribeMic(context);
+            } else {
+                startVoiceInput(context);
+            }
+        });
+        micBtn.setOnLongClickListener(v -> {
+            toggleWhisperMicRecording(context);
+            return true;
+        });
         composerPill.addView(micBtn, LayoutHelper.createLinear(36, 36, Gravity.BOTTOM, 2, 0, 2, 0));
 
         // Send / Stop circular button
@@ -841,6 +862,10 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     // ---- Voice Input & Multimodal Image/File Attachment ----
     private void startVoiceInput(Context ctx) {
+        if (voiceRecording) {
+            stopAndTranscribeMic(ctx);
+            return;
+        }
         try {
             Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
@@ -851,7 +876,137 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 startActivityForResult(i, RC_VOICE);
             }
         } catch (Throwable e) {
-            Toast.makeText(ctx, "Voice input unavailable on this device", Toast.LENGTH_SHORT).show();
+            toggleWhisperMicRecording(ctx);
+        }
+    }
+
+    private void toggleWhisperMicRecording(Context ctx) {
+        if (voiceRecording) {
+            stopAndTranscribeMic(ctx);
+            return;
+        }
+        Activity act = getParentActivity();
+        if (act == null || ctx == null) return;
+        if (act.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            try {
+                if (parentTabsActivity != null) {
+                    parentTabsActivity.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, RC_PERM_AUDIO);
+                } else {
+                    act.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, RC_PERM_AUDIO);
+                }
+            } catch (Throwable ignore) {
+            }
+            Toast.makeText(act, "Grant Microphone permission, then tap Mic again", Toast.LENGTH_LONG).show();
+            return;
+        }
+        startWhisperRecordingWithPermission(ctx);
+    }
+
+    private void startWhisperRecordingWithPermission(Context ctx) {
+        Activity act = getParentActivity();
+        if (act == null || ctx == null || voiceRecording) return;
+        stopMicRecordingQuietly();
+        File f = new File(ctx.getApplicationContext().getCacheDir(), "aura_mic_" + System.currentTimeMillis() + ".m4a");
+        MediaRecorder mr = new MediaRecorder();
+        try {
+            mr.setAudioSource(MediaRecorder.AudioSource.MIC);
+            mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            mr.setAudioSamplingRate(16000);
+            mr.setAudioEncodingBitRate(32000);
+            mr.setMaxDuration(60_000);
+            mr.setOutputFile(f.getAbsolutePath());
+            mr.setOnInfoListener((r, what, extra) -> {
+                if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED && voiceRecording) {
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (getParentActivity() != null && voiceRecording) {
+                            stopAndTranscribeMic(getParentActivity());
+                        }
+                    });
+                }
+            });
+            mr.prepare();
+            mr.start();
+            voiceRecorder = mr;
+            activeMicFile = f;
+            voiceRecording = true;
+            if (micBtn != null) micBtn.setColorFilter(0xFFDC2626);
+            Toast.makeText(act, "Recording voice... tap Mic to transcribe (Free Whisper)", Toast.LENGTH_SHORT).show();
+        } catch (Throwable e) {
+            try { mr.release(); } catch (Throwable ignore) {}
+            deleteFileQuietly(f);
+            voiceRecorder = null;
+            activeMicFile = null;
+            voiceRecording = false;
+            if (micBtn != null) micBtn.setColorFilter(AuraUiHelper.textSecondary());
+            Toast.makeText(act, "Microphone unavailable: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void stopAndTranscribeMic(Context ctx) {
+        MediaRecorder mr = voiceRecorder;
+        voiceRecorder = null;
+        voiceRecording = false;
+        File f = activeMicFile;
+        activeMicFile = null;
+        if (micBtn != null) micBtn.setColorFilter(AuraUiHelper.textSecondary());
+        if (mr != null) {
+            try { mr.stop(); } catch (Throwable ignore) {}
+            try { mr.release(); } catch (Throwable ignore) {}
+        }
+        if (f == null || !f.exists() || f.length() < 256) {
+            deleteFileQuietly(f);
+            if (ctx != null) Toast.makeText(ctx, "Voice recording too short", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final Context appCtx = (ctx != null ? ctx : ApplicationLoader.applicationContext).getApplicationContext();
+        Toast.makeText(ctx != null ? ctx : appCtx, "Transcribing with Free Whisper AI...", Toast.LENGTH_SHORT).show();
+        ATTACH_EXEC.execute(() -> {
+            String out;
+            try {
+                out = AuraAiKeyRouter.transcribeAudioFile(appCtx, f, "");
+            } finally {
+                deleteFileQuietly(f);
+            }
+            AndroidUtilities.runOnUIThread(() -> {
+                Activity act = getParentActivity();
+                if (act == null || isFinished) return;
+                if (TextUtils.isEmpty(out) || out.startsWith("ERROR:")) {
+                    Toast.makeText(act, TextUtils.isEmpty(out) ? "Could not transcribe audio" : out, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                String clean = out.replaceFirst("^\\[[^\\]]+\\]\\s*", "").trim();
+                if (!clean.isEmpty() && inputBox != null) {
+                    String cur = inputBox.getText().toString();
+                    inputBox.setText((cur.isEmpty() ? "" : (cur + " ")) + clean);
+                    inputBox.setSelection(inputBox.getText().length());
+                }
+            });
+        });
+    }
+
+    private void stopMicRecordingQuietly() {
+        voiceRecording = false;
+        MediaRecorder mr = voiceRecorder;
+        voiceRecorder = null;
+        if (mr != null) {
+            try { mr.stop(); } catch (Throwable ignore) {}
+            try { mr.release(); } catch (Throwable ignore) {}
+        }
+        File f = activeMicFile;
+        activeMicFile = null;
+        deleteFileQuietly(f);
+        if (micBtn != null) {
+            try { micBtn.setColorFilter(AuraUiHelper.textSecondary()); } catch (Throwable ignore) {}
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResultFragment(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResultFragment(requestCode, permissions, grantResults);
+        if (requestCode == RC_PERM_AUDIO && grantResults != null && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED && getParentActivity() != null) {
+            startWhisperRecordingWithPermission(getParentActivity());
         }
     }
 
@@ -1530,8 +1685,15 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     }
 
     @Override
+    public void onPause() {
+        super.onPause();
+        stopMicRecordingQuietly();
+    }
+
+    @Override
     public void onFragmentDestroy() {
         cancelActiveTurnIfAny(getParentActivity());
+        stopMicRecordingQuietly();
         if (hasMainTabs && parentTabsActivity != null) {
             parentTabsActivity.setTabsVisibleByTab(true);
         }
@@ -1730,8 +1892,44 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             }
             bubble.addView(bodyWrap, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-            // Live Mini App / Website Preview Card
+            // Inline Image / Chart / QR Thumbnail + Live Mini App / Website Preview Card
             if (!TextUtils.isEmpty(msg.previewRelPath)) {
+                final String thumbPath = msg.previewRelPath;
+                final File thumbFile = resolvePreviewImageFile(ctx, thumbPath);
+                if (thumbFile != null) {
+                    final ImageView thumbIv = new ImageView(ctx);
+                    thumbIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    thumbIv.setAdjustViewBounds(true);
+                    thumbIv.setMaxHeight(AndroidUtilities.dp(220));
+                    thumbIv.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 12));
+                    thumbIv.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2));
+                    thumbIv.setClipToOutline(true);
+
+                    final String cacheKey = thumbFile.getAbsolutePath() + ":" + thumbFile.lastModified();
+                    Bitmap cached = PREVIEW_THUMB_CACHE.get(cacheKey);
+                    if (cached != null && !cached.isRecycled()) {
+                        thumbIv.setImageBitmap(cached);
+                    } else {
+                        thumbIv.setTag(cacheKey);
+                        ATTACH_EXEC.execute(() -> {
+                            Bitmap bmp = decodePreviewThumbnail(thumbFile, 512);
+                            if (bmp != null) {
+                                PREVIEW_THUMB_CACHE.put(cacheKey, bmp);
+                                AndroidUtilities.runOnUIThread(() -> {
+                                    if (!isFinished && cacheKey.equals(thumbIv.getTag())) {
+                                        thumbIv.setImageBitmap(bmp);
+                                    }
+                                });
+                            }
+                        });
+                    }
+                    thumbIv.setOnClickListener(v -> openSubFragment(new AuraPreviewActivity(
+                            thumbPath,
+                            fixPrompt -> sendUserPrompt(ctx, fixPrompt, null, null)
+                    )));
+                    bubble.addView(thumbIv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 10, 0, 0));
+                }
+
                 LinearLayout prevBtn = new LinearLayout(ctx);
                 prevBtn.setOrientation(LinearLayout.HORIZONTAL);
                 prevBtn.setGravity(Gravity.CENTER);
@@ -1924,6 +2122,56 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 super(root);
                 this.root = root;
             }
+        }
+    }
+
+    private static File resolvePreviewImageFile(Context ctx, String relPath) {
+        if (ctx == null || TextUtils.isEmpty(relPath)) return null;
+        try {
+            File f = AuraAiWorkspace.resolveSafe(ctx, relPath);
+            if (f.isFile() && isRasterImageRel(f.getName())) {
+                return f;
+            }
+            String low = relPath.toLowerCase(Locale.US);
+            if ((low.startsWith("projects/images/") || low.startsWith("projects/charts/") || low.startsWith("projects/qr/"))
+                    && low.endsWith(".html")) {
+                String stem = relPath.substring(0, relPath.length() - 5);
+                for (String ext : new String[]{".png", ".jpg", ".jpeg", ".webp"}) {
+                    File sibling = AuraAiWorkspace.resolveSafe(ctx, stem + ext);
+                    if (sibling.isFile()) return sibling;
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+        return null;
+    }
+
+    private static boolean isRasterImageRel(String name) {
+        if (TextUtils.isEmpty(name)) return false;
+        String low = name.toLowerCase(Locale.US);
+        return low.endsWith(".png") || low.endsWith(".jpg") || low.endsWith(".jpeg")
+                || low.endsWith(".webp") || low.endsWith(".gif");
+    }
+
+    private static Bitmap decodePreviewThumbnail(File f, int maxPx) {
+        if (f == null || !f.isFile() || f.length() > 8_000_000L) return null;
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(f.getAbsolutePath(), bounds);
+            int w = bounds.outWidth;
+            int h = bounds.outHeight;
+            if (w <= 0 || h <= 0) return null;
+            int sample = 1;
+            while ((w / sample) > maxPx || (h / sample) > maxPx) {
+                sample *= 2;
+            }
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            return BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+        } catch (Throwable ignore) {
+            return null;
         }
     }
 }

@@ -767,7 +767,7 @@ public final class AuraBuiltInPlugins {
             conn.setReadTimeout(20000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/36.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/38.0");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(req.toString().getBytes(StandardCharsets.UTF_8));
             }

@@ -1113,7 +1113,7 @@ public class AuraAiStoreActivity extends BaseFragment {
 
         final java.util.List<String> labels = new ArrayList<>();
         final java.util.List<Runnable> actions = new ArrayList<>();
-        labels.add("Test & Refresh (Tools / Resources / Prompts)");
+        labels.add("Test & Refresh Capabilities");
         actions.add(() -> {
             if (!s.enabled) {
                 Toast.makeText(ctx, "Connector is paused — enable it first", Toast.LENGTH_SHORT).show();

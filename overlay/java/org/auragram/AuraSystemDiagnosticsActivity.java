@@ -28,7 +28,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Real-Time System Health & Diagnostics Center (v37):
+ * Real-Time System Health & Diagnostics Center (v38):
  * - Live Device RAM, App Java Heap, Active Account Slots, Free Storage & Protected AI Workspace metrics
  * - 1-tap Trim RAM & Sleeping Caches (cleans sleeping media/DBs + WebView cache without touching AI workspace)
  * - Parallel 6-Endpoint Health Check across AI Gateway, Cloud Hub, Cloudflare MCP, MCP Registry, Translate API, and Firebase Cloud
@@ -83,7 +83,9 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
     private void refreshLocalMetricsAsync(Context ctx) {
         if (ctx == null) return;
         final Context app = ctx.getApplicationContext();
-        cloudStatus = AuraFirebaseCloud.isSignedIn(app) ? "Signed in" : "Signed out";
+        if (!probing && "Not tested".equals(firebaseProbeStatus)) {
+            cloudStatus = AuraFirebaseCloud.isSignedIn(app) ? "Signed in" : "Signed out";
+        }
         EXEC.execute(() -> {
             AuraVaultManager.syncActiveSlotsFromLive(app);
             long managed = AuraCacheManager.getTotalManagedCacheBytes(app);
@@ -181,7 +183,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         items.add(UItem.asButton(9401, R.drawable.aura_ic_remote, "Cloudflare MCP", cfStatus));
         items.add(UItem.asButton(9402, R.drawable.aura_ic_mcp, "MCP Registry", registryStatus));
         items.add(UItem.asButton(9403, R.drawable.aura_ic_globe, "Translate API", translateStatus));
-        items.add(UItem.asButton(9404, R.drawable.aura_ic_cloud, "AuraGram Cloud", cloudStatus));
+        items.add(UItem.asButton(9404, R.drawable.aura_ic_cloud, "Cloud Sync", cloudStatus));
         items.add(UItem.asButton(ID_COPY_REPORT, R.drawable.msg_copy, "Copy Report", "Redacted"));
         items.add(UItem.asShadow("Copies only system health & latency metrics. Strictly excludes API keys, tokens, and phone numbers."));
     }
@@ -310,7 +312,8 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                     try {
                         String fbRes = probeHttpGet("https://firestore.googleapis.com/$discovery/rest?version=v1", false);
                         firebaseProbeStatus = fbRes;
-                        cloudStatus = (signedIn ? "Signed in · " : "Signed out · ") + fbRes;
+                        String fbShort = fbRes.startsWith("Online · ") ? fbRes.substring("Online · ".length()) : fbRes;
+                        cloudStatus = (signedIn ? "Signed in · " : "Signed out · ") + fbShort;
                     } finally {
                         latch.countDown();
                     }
@@ -439,7 +442,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         StringBuilder sb = new StringBuilder();
         sb.append("AuraGram Diagnostics (Redacted)\n");
         sb.append("Version: ").append(AuraConfig.getVersionSummary()).append("\n");
-        sb.append("Device: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
+        sb.append("Device: ").append(AuraConfig.formatHardwareModel())
                 .append(" (Android ").append(Build.VERSION.RELEASE).append(", SDK ").append(Build.VERSION.SDK_INT).append(")\n");
         sb.append("Device RAM: ").append(AuraCacheManager.formatDeviceRam(ctx)).append("\n");
         sb.append("App Heap: ").append(heapUsedMb).append(" / ").append(heapMaxMb).append(" MB\n");

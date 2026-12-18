@@ -1224,6 +1224,11 @@ new_ca_edit_group = """                items.add("Ask Aura AI");
                 items.add("Export Chat");
                 options.add(912);
                 icons.add(R.drawable.msg_share);
+                if (selectedObject != null && (selectedObject.isVoice() || selectedObject.isRoundVideo() || selectedObject.isMusic())) {
+                    items.add("Transcribe (Free AI)");
+                    options.add(913);
+                    icons.add(R.drawable.aura_ic_mic);
+                }
                 if (message.canEditMessage(currentChat) && message.type != MessageObject.TYPE_POLL || chatMode == MODE_WELCOME_MESSAGES) {"""
 assert old_ca_edit_group in s, "ChatActivity group extra tools menu hook not found"
 s = s.replace(old_ca_edit_group, new_ca_edit_group, 1)
@@ -1243,6 +1248,11 @@ new_ca_edit_dm = """                items.add("Ask Aura AI");
                 items.add("Export Chat");
                 options.add(912);
                 icons.add(R.drawable.msg_share);
+                if (selectedObject != null && (selectedObject.isVoice() || selectedObject.isRoundVideo() || selectedObject.isMusic())) {
+                    items.add("Transcribe (Free AI)");
+                    options.add(913);
+                    icons.add(R.drawable.aura_ic_mic);
+                }
                 if (allowEdit || chatMode == MODE_WELCOME_MESSAGES) {"""
 assert old_ca_edit_dm in s, "ChatActivity dm extra tools menu hook not found"
 s = s.replace(old_ca_edit_dm, new_ca_edit_dm, 1)
@@ -1273,6 +1283,10 @@ new_ca_proc = """        switch (option) {
             }
             case 912: {
                 org.auragram.AuraChatTools.exportVisibleChat(ChatActivity.this, currentAccount);
+                break;
+            }
+            case 913: {
+                org.auragram.AuraChatTools.transcribeVoiceMessage(ChatActivity.this, currentAccount, selectedObject);
                 break;
             }
             case OPTION_RETRY: {"""
@@ -1538,7 +1552,7 @@ assert old_ms in s, "MessagesStorage fresh DB resetStaleDialogOffsets hook not f
 with open(ms_p, "w", encoding="utf-8") as f:
     f.write(s.replace(old_ms, new_ms, 1))
 
-print("Applied AuraGram v36 (Free Cloud Suite, 104-Tool Instant WebSocket MCP, Pro Connectors & 100+ Vault) cleanly!")
+print("Applied AuraGram v38 (Image Live Studio, Built-in Whisper Mic & In-Chat Transcription, BGE-M3 Semantic Search & 720px Polish) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

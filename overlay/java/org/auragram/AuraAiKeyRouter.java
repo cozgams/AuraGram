@@ -1148,7 +1148,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/37.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/38.0");
 
             JSONObject body = new JSONObject();
             body.put("prompt", prompt.trim());
@@ -1332,7 +1332,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/37.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/38.0");
 
             String clean = text.trim();
             if (clean.length() > 1500) clean = clean.substring(0, 1500);
@@ -1387,7 +1387,7 @@ public final class AuraAiKeyRouter {
             conn.setChunkedStreamingMode(16384);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/37.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/38.0");
 
             String safeFn = !TextUtils.isEmpty(filename) ? filename : "document.pdf";
             StringBuilder prefix = new StringBuilder();
@@ -1428,7 +1428,7 @@ public final class AuraAiKeyRouter {
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(30000);
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/37.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/38.0");
             if (payload != null) {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -1597,6 +1597,66 @@ public final class AuraAiKeyRouter {
                     + (!TextUtils.isEmpty(res.optString("detail", "")) ? ("\n" + res.optString("detail")) : "");
         } catch (Throwable e) {
             return "ERROR: " + e.getMessage();
+        }
+    }
+
+    public static float[][] computeEmbeddingsSync(Context ctx, List<String> texts) {
+        if (ctx == null || texts == null || texts.isEmpty()) return null;
+        int n = Math.min(16, texts.size());
+        HttpURLConnection conn = null;
+        try {
+            JSONArray inputs = new JSONArray();
+            for (int i = 0; i < n; i++) {
+                String t = texts.get(i);
+                String s = t != null ? t.trim() : "";
+                if (s.isEmpty()) s = " ";
+                if (s.length() > 2000) s = s.substring(0, 2000);
+                inputs.put(s);
+            }
+            String urlStr = getAiGatewayUrl(ctx) + "/v1/embeddings";
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(10_000);
+            conn.setReadTimeout(20_000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
+            conn.setRequestProperty("User-Agent", "AuraGram/38.0");
+
+            JSONObject body = new JSONObject().put("input", inputs);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                return null;
+            }
+            String raw = readAllLimited(conn.getInputStream(), 1_500_000);
+            JSONObject root = new JSONObject(raw);
+            JSONArray data = root.optJSONArray("data");
+            if (data == null || data.length() < n) return null;
+            float[][] out = new float[n][];
+            for (int i = 0; i < data.length(); i++) {
+                JSONObject item = data.optJSONObject(i);
+                if (item == null) continue;
+                int idx = item.optInt("index", i);
+                if (idx < 0 || idx >= n) continue;
+                JSONArray vec = item.optJSONArray("embedding");
+                if (vec == null || vec.length() == 0) continue;
+                float[] fv = new float[vec.length()];
+                for (int j = 0; j < vec.length(); j++) {
+                    fv[j] = (float) vec.optDouble(j, 0.0);
+                }
+                out[idx] = fv;
+            }
+            for (int i = 0; i < n; i++) {
+                if (out[i] == null || out[i].length == 0) return null;
+            }
+            return out;
+        } catch (Throwable ignore) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
         }
     }
 

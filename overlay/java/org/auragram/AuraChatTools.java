@@ -12,6 +12,7 @@ import androidx.core.content.FileProvider;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.ChatObject;
+import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
@@ -447,5 +448,57 @@ public final class AuraChatTools {
                 });
             }
         }, "AuraChatExport").start();
+    }
+
+    /**
+     * Transcribes any voice message, video note, or audio file cleanly via Cloudflare Whisper (free, 0-key)
+     * or Groq Whisper if configured.
+     */
+    public static void transcribeVoiceMessage(final ChatActivity chat, final int currentAccount, final MessageObject msg) {
+        if (chat == null || msg == null || chat.getParentActivity() == null || msg.messageOwner == null) return;
+        final Context ctx = chat.getParentActivity();
+        File f = FileLoader.getInstance(currentAccount).getPathToMessage(msg.messageOwner);
+        if (f == null || !f.exists() || f.length() == 0L) {
+            TLRPC.Document doc = msg.getDocument();
+            if (doc != null) {
+                FileLoader.getInstance(currentAccount).loadFile(doc, msg, FileLoader.PRIORITY_HIGH, 0);
+            }
+            Toast.makeText(ctx, "Downloading audio — tap Transcribe again in a moment", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (f.length() > 3_500_000L) {
+            Toast.makeText(ctx, "Audio exceeds 3.5 MB free Whisper limit", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(ctx, "Transcribing with Free Whisper AI...", Toast.LENGTH_SHORT).show();
+        final Context app = ctx.getApplicationContext();
+        final File targetFile = f;
+        Thread t = new Thread(() -> {
+            String raw = AuraAiKeyRouter.transcribeAudioFile(app, targetFile, "");
+            AndroidUtilities.runOnUIThread(() -> {
+                android.app.Activity act = chat.getParentActivity();
+                if (act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+                    return;
+                }
+                if (TextUtils.isEmpty(raw) || raw.startsWith("ERROR:")) {
+                    Toast.makeText(act, TextUtils.isEmpty(raw) ? "Transcription failed" : raw, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                final String clean = raw.replaceFirst("^\\[[^\\]]+\\]\\s*", "").trim();
+                AlertDialog.Builder b = new AlertDialog.Builder(act);
+                b.setTitle("Voice Transcription (Free AI)");
+                b.setMessage(raw);
+                b.setPositiveButton("Copy", (d, w) -> {
+                    AuraWebAppHelper.copyToClipboard(act, "Transcription", clean);
+                    Toast.makeText(act, "Copied transcription", Toast.LENGTH_SHORT).show();
+                });
+                b.setNeutralButton("Ask Aura AI", (d, w) ->
+                        AuraAiChatFragment.openWithContext(chat, "Help me with this voice transcription:\n\n" + clean));
+                b.setNegativeButton("Close", null);
+                chat.showDialog(b.create());
+            });
+        }, "AuraVoiceTranscribe");
+        t.setDaemon(true);
+        t.start();
     }
 }

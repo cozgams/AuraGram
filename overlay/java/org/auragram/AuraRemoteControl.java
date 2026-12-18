@@ -49,7 +49,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v37.0.0):
+ * AuraGram Remote AI Control Engine (v38.0.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -70,7 +70,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "37.0.0";
+    public static final String SERVER_VERSION = "38.0.0";
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
 
     private static volatile boolean running = false;
@@ -144,8 +144,7 @@ public final class AuraRemoteControl {
         SharedPreferences p = prefs(ctx);
         String name = p != null ? p.getString(KEY_DEVICE_NAME, "") : "";
         if (!TextUtils.isEmpty(name)) return name.trim();
-        String fallback = ((Build.MANUFACTURER != null ? Build.MANUFACTURER : "") + " " + (Build.MODEL != null ? Build.MODEL : "")).trim();
-        return TextUtils.isEmpty(fallback) ? "AuraGram Phone" : fallback;
+        return AuraConfig.formatHardwareModel();
     }
 
     public static synchronized void setDeviceName(Context ctx, String name) {
@@ -1305,7 +1304,7 @@ public final class AuraRemoteControl {
                     + "Sec-WebSocket-Key: " + secKey + "\r\n"
                     + "Sec-WebSocket-Version: 13\r\n"
                     + "Authorization: Bearer " + tok + "\r\n"
-                    + "User-Agent: AuraGram/37.0\r\n\r\n";
+                    + "User-Agent: AuraGram/38.0\r\n\r\n";
             out.write(req.getBytes(StandardCharsets.US_ASCII));
             out.flush();
 

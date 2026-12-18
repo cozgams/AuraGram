@@ -3,6 +3,7 @@ package org.auragram;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -45,8 +46,11 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.LayoutHelper;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Full-screen Mini App & Website Preview Studio inside AuraGram (Light & Dark adaptive):
@@ -415,6 +419,28 @@ public class AuraPreviewActivity extends BaseFragment {
         return f;
     }
 
+    private static boolean isRasterImageName(String name) {
+        if (TextUtils.isEmpty(name)) return false;
+        String low = name.toLowerCase(Locale.US);
+        return low.endsWith(".png") || low.endsWith(".jpg") || low.endsWith(".jpeg")
+                || low.endsWith(".webp") || low.endsWith(".gif");
+    }
+
+    private static String guessImageMime(String name) {
+        if (TextUtils.isEmpty(name)) return "image/png";
+        String low = name.toLowerCase(Locale.US);
+        if (low.endsWith(".jpg") || low.endsWith(".jpeg")) return "image/jpeg";
+        if (low.endsWith(".webp")) return "image/webp";
+        if (low.endsWith(".gif")) return "image/gif";
+        return "image/png";
+    }
+
+    private static String escHtml(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\"", "&quot;").replace("'", "&#39;");
+    }
+
     private void loadProject() {
         Context ctx = getParentActivity();
         if (ctx == null || webView == null) return;
@@ -424,11 +450,46 @@ public class AuraPreviewActivity extends BaseFragment {
         try {
             File f = resolvePreviewFile(ctx);
             if (!f.exists()) {
-                webView.loadDataWithBaseURL(null, "<html><body style='font-family:sans-serif;padding:24px'><h3>File not found</h3><p>" + relPath + "</p></body></html>", "text/html", "UTF-8", null);
+                webView.loadDataWithBaseURL(null, "<html><body style='font-family:sans-serif;padding:24px'><h3>File not found</h3><p>" + escHtml(relPath) + "</p></body></html>", "text/html", "UTF-8", null);
                 return;
             }
+            WebSettings ws = webView.getSettings();
+            if (isRasterImageName(f.getName())) {
+                ws.setSupportZoom(true);
+                ws.setBuiltInZoomControls(true);
+                ws.setDisplayZoomControls(false);
+
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+                String dims = (opts.outWidth > 0 && opts.outHeight > 0) ? (opts.outWidth + "\u00D7" + opts.outHeight + " \u00B7 ") : "";
+                String sizeTxt = AuraCacheManager.formatBytes(f.length());
+
+                boolean dark = AuraUiHelper.isDarkSurface();
+                String bg = dark ? "#12161d" : "#f4f7fb";
+                String cardBg = dark ? "#19202b" : "#ffffff";
+                String border = dark ? "#2b3544" : "#e2e8f0";
+                String textCol = dark ? "#e2e8f0" : "#334155";
+                String imgUrl = "file://" + f.getAbsolutePath();
+                String baseUrl = "file://" + f.getParentFile().getAbsolutePath() + "/";
+
+                String imgHtml = "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=5,user-scalable=yes'>"
+                        + "<style>body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;"
+                        + "background:" + bg + ";font-family:system-ui,sans-serif;padding:16px;box-sizing:border-box;gap:12px}"
+                        + "img{max-width:100%;max-height:78vh;height:auto;border-radius:14px;border:1px solid " + border + ";"
+                        + "background:" + cardBg + ";box-shadow:0 8px 24px rgba(15,23,42,.12)}"
+                        + ".cap{background:" + cardBg + ";color:" + textCol + ";border:1px solid " + border + ";padding:7px 14px;"
+                        + "border-radius:999px;font-size:12.5px;font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style></head>"
+                        + "<body><img src=\"" + escHtml(imgUrl) + "\" alt=\"" + escHtml(f.getName()) + "\"/>"
+                        + "<div class='cap'>" + escHtml(f.getName()) + " \u00B7 " + escHtml(dims + sizeTxt) + "</div></body></html>";
+                webView.loadDataWithBaseURL(baseUrl, imgHtml, "text/html", "UTF-8", null);
+                return;
+            }
+            ws.setSupportZoom(false);
+            ws.setBuiltInZoomControls(false);
+
             String html = AuraAiWorkspace.readTextRaw(f, 524_288);
-            if (f.getName().toLowerCase().endsWith(".svg") && !html.toLowerCase().contains("<html")) {
+            if (f.getName().toLowerCase(Locale.US).endsWith(".svg") && !html.toLowerCase(Locale.US).contains("<html")) {
                 String bgHex = AuraUiHelper.isDarkSurface() ? "#12161d" : "#f8fafc";
                 html = "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>"
                         + "<body style='margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:" + bgHex + ";'>"
@@ -535,6 +596,32 @@ public class AuraPreviewActivity extends BaseFragment {
     }
 
     private void showSourceDialog(Context ctx) {
+        try {
+            File resolved = resolvePreviewFile(ctx);
+            if (resolved.exists() && resolved.isFile() && isRasterImageName(resolved.getName())) {
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(resolved.getAbsolutePath(), opts);
+                String dims = (opts.outWidth > 0 && opts.outHeight > 0) ? (opts.outWidth + " \u00D7 " + opts.outHeight) : "Unknown";
+                String info = "File: " + resolved.getName() + "\n"
+                        + "Path: " + relPath + "\n"
+                        + "Type: " + guessImageMime(resolved.getName()) + "\n"
+                        + "Dimensions: " + dims + "\n"
+                        + "Size: " + AuraCacheManager.formatBytes(resolved.length());
+                AlertDialog.Builder ib = new AlertDialog.Builder(ctx);
+                ib.setTitle("Image Details");
+                ib.setMessage(info);
+                ib.setPositiveButton("Copy Path", (d, w) -> {
+                    AuraWebAppHelper.copyToClipboard(ctx, "Image Path", relPath);
+                    Toast.makeText(ctx, "Copied " + relPath, Toast.LENGTH_SHORT).show();
+                });
+                ib.setNeutralButton("Workspace", (d, w) -> presentFragment(new AuraWorkspaceBrowserActivity()));
+                ib.setNegativeButton("Close", null);
+                showDialog(ib.create());
+                return;
+            }
+        } catch (Throwable ignore) {
+        }
         final String fullSrc = readResolvedPreviewText(ctx);
         String display = fullSrc.length() > 16000 ? (fullSrc.substring(0, 16000) + "\n... [truncated]") : fullSrc;
 
@@ -564,12 +651,25 @@ public class AuraPreviewActivity extends BaseFragment {
 
     private File writeExportFile(Context ctx) throws Exception {
         File resolved = resolvePreviewFile(ctx);
-        String src = (resolved.exists() && resolved.isFile())
-                ? AuraAiWorkspace.readTextRaw(resolved, 524_288)
-                : AuraAiWorkspace.readFile(ctx, relPath);
         File dl = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
         if (dl == null) dl = new File(ctx.getFilesDir(), "cache");
         if (!dl.exists()) dl.mkdirs();
+        if (resolved.exists() && resolved.isFile() && isRasterImageName(resolved.getName())) {
+            String safeImg = resolved.getName().replaceAll("[^a-zA-Z0-9._-]", "_");
+            File out = new File(dl, safeImg);
+            byte[] buf = new byte[8192];
+            try (FileInputStream fis = new FileInputStream(resolved);
+                 FileOutputStream fos = new FileOutputStream(out)) {
+                int n;
+                while ((n = fis.read(buf)) > 0) {
+                    fos.write(buf, 0, n);
+                }
+            }
+            return out;
+        }
+        String src = (resolved.exists() && resolved.isFile())
+                ? AuraAiWorkspace.readTextRaw(resolved, 524_288)
+                : AuraAiWorkspace.readFile(ctx, relPath);
         String safeName = resolved.getName();
         if (TextUtils.isEmpty(safeName) || "index.html".equals(safeName)) {
             safeName = relPath.replace('/', '_');
@@ -596,7 +696,10 @@ public class AuraPreviewActivity extends BaseFragment {
             File out = writeExportFile(ctx);
             Uri uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", out);
             Intent i = new Intent(Intent.ACTION_SEND);
-            i.setType(out.getName().endsWith(".svg") ? "image/svg+xml" : "text/html");
+            String shareMime = isRasterImageName(out.getName())
+                    ? guessImageMime(out.getName())
+                    : (out.getName().toLowerCase(Locale.US).endsWith(".svg") ? "image/svg+xml" : "text/html");
+            i.setType(shareMime);
             i.putExtra(Intent.EXTRA_STREAM, uri);
             i.putExtra(Intent.EXTRA_SUBJECT, out.getName());
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -615,6 +718,10 @@ public class AuraPreviewActivity extends BaseFragment {
             File f = resolvePreviewFile(ctx);
             if (!f.exists() || !f.isFile()) {
                 Toast.makeText(ctx, "No HTML project file found to publish", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (isRasterImageName(f.getName())) {
+                Toast.makeText(ctx, "Publish Live is for HTML Mini Apps — use Export or Share for images", Toast.LENGTH_LONG).show();
                 return;
             }
             if (f.length() > 524_288L) {

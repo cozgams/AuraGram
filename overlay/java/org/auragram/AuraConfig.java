@@ -16,6 +16,18 @@ public final class AuraConfig {
                 : (BuildVars.BUILD_VERSION_STRING + " (7421)");
     }
 
+    public static String formatHardwareModel() {
+        String mfg = android.os.Build.MANUFACTURER != null ? android.os.Build.MANUFACTURER.trim() : "";
+        String mdl = android.os.Build.MODEL != null ? android.os.Build.MODEL.trim() : "";
+        if (mfg.isEmpty() && mdl.isEmpty()) return "AuraGram Phone";
+        if (mdl.isEmpty()) return mfg;
+        if (mfg.isEmpty()) return mdl;
+        if (mdl.toLowerCase(java.util.Locale.US).startsWith(mfg.toLowerCase(java.util.Locale.US))) {
+            return mdl;
+        }
+        return mfg + " " + mdl;
+    }
+
     private static final String PREFS_NAME = "auragram_config";
 
     public static final String KEY_MAX_ACTIVE_SLOTS = "max_active_slots";

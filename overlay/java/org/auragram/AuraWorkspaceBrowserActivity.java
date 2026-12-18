@@ -194,10 +194,17 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         }
     }
 
+    private static boolean isRasterImageFile(String name) {
+        if (TextUtils.isEmpty(name)) return false;
+        String low = name.toLowerCase(Locale.US);
+        return low.endsWith(".png") || low.endsWith(".jpg") || low.endsWith(".jpeg")
+                || low.endsWith(".webp") || low.endsWith(".gif");
+    }
+
     private static boolean isPreviewableFile(String name) {
         if (TextUtils.isEmpty(name)) return false;
         String low = name.toLowerCase(Locale.US);
-        return low.endsWith(".html") || low.endsWith(".htm") || low.endsWith(".svg");
+        return low.endsWith(".html") || low.endsWith(".htm") || low.endsWith(".svg") || isRasterImageFile(low);
     }
 
     @Override
@@ -229,7 +236,9 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                 if (isPreviewableFile(f.getName())) {
                     o.add(R.drawable.aura_ic_preview, "Open in Live Preview", () -> presentFragment(new AuraPreviewActivity(childRel)));
                 }
-                o.add(R.drawable.msg_edit, "View / Edit File", () -> openEditor(ctx, childRel));
+                if (!isRasterImageFile(f.getName())) {
+                    o.add(R.drawable.msg_edit, "View / Edit File", () -> openEditor(ctx, childRel));
+                }
                 o.add(R.drawable.aura_ic_general, "Rename File", () -> promptRenameFile(ctx, childRel, f.getName()));
                 o.add(R.drawable.msg_openin, "Share File", () -> shareWorkspaceFile(ctx, childRel, f.getName()));
                 o.add(R.drawable.msg_copy, "Copy Path", () -> {

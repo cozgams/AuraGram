@@ -886,17 +886,14 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             return;
         }
         Activity act = getParentActivity();
+        if (act == null && parentTabsActivity != null) act = parentTabsActivity.getParentActivity();
         if (act == null || ctx == null) return;
-        if (act.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (Build.VERSION.SDK_INT >= 23 && act.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             try {
-                if (parentTabsActivity != null) {
-                    parentTabsActivity.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, RC_PERM_AUDIO);
-                } else {
-                    act.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, RC_PERM_AUDIO);
-                }
+                act.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, RC_PERM_AUDIO);
             } catch (Throwable ignore) {
             }
-            Toast.makeText(act, "Grant Microphone permission, then tap Mic again", Toast.LENGTH_LONG).show();
+            Toast.makeText(act, "Grant Microphone permission to record voice", Toast.LENGTH_LONG).show();
             return;
         }
         startWhisperRecordingWithPermission(ctx);
@@ -1004,9 +1001,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     @Override
     public void onRequestPermissionsResultFragment(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResultFragment(requestCode, permissions, grantResults);
+        Activity act = getParentActivity();
+        if (act == null && parentTabsActivity != null) act = parentTabsActivity.getParentActivity();
         if (requestCode == RC_PERM_AUDIO && grantResults != null && grantResults.length > 0
-                && grantResults[0] == PackageManager.PERMISSION_GRANTED && getParentActivity() != null) {
-            startWhisperRecordingWithPermission(getParentActivity());
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED && act != null) {
+            startWhisperRecordingWithPermission(act);
         }
     }
 

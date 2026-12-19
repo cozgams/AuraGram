@@ -492,6 +492,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         o.add(R.drawable.msg_folders, "Sessions & Branches", () -> showSessionsDialog(ctx));
         o.add(R.drawable.aura_ic_store, "Aura Store · MCP", () -> openSubFragment(new AuraAiStoreActivity()));
         o.add(R.drawable.aura_ic_preview, "Live Preview Projects", () -> showProjectsPicker(ctx));
+        o.add(R.drawable.aura_ic_globe, "Browser", () -> openSubFragment(new AuraBrowserActivity()));
         o.add(R.drawable.msg_folders, "Browse Workspace Files", () -> openSubFragment(new AuraWorkspaceBrowserActivity()));
         o.add(R.drawable.msg_settings, "AI Settings", () -> openSubFragment(new AuraAiSettingsActivity()));
         o.setGravity(Gravity.RIGHT).show();
@@ -1148,6 +1149,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             }
         });
         o.add(R.drawable.aura_ic_preview, "Mini App Hub & Bookmarks", () -> openSubFragment(new AuraMiniAppsActivity()));
+        o.add(R.drawable.aura_ic_globe, "Browser", () -> openSubFragment(new AuraBrowserActivity()));
         o.add(R.drawable.msg_folders, "Mention Workspace File (@file)", () -> showMentionFilePicker(ctx));
         o.add(R.drawable.aura_ic_sync, "Compress Context (/compact)", () -> sendUserPrompt(ctx, "/compact", null, null));
         o.add(R.drawable.msg_folders, "Browse Workspace Files", () -> openSubFragment(new AuraWorkspaceBrowserActivity()));

@@ -1,0 +1,452 @@
+package org.auragram;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.DownloadManager;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.PorterDuff;
+import android.net.Uri;
+import android.os.Environment;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.webkit.CookieManager;
+import android.webkit.DownloadListener;
+import android.webkit.URLUtil;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.R;
+import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.Components.LayoutHelper;
+
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+
+/**
+ * Muse-style in-app browser:
+ * - Real WebView with URL bar, back/forward, reload, downloads, share and external open
+ * - Registers the active WebView with AuraWebAppHelper so Aura AI can inspect/click/type/scroll
+ * - Aura AI opens it with aura_navigate { screen: "browser", path: "https://..." }
+ */
+public class AuraBrowserActivity extends BaseFragment {
+
+    private static final int MENU_RELOAD = 1;
+    private static final int MENU_SHARE = 2;
+    private static final int MENU_EXTERNAL = 3;
+    private static final int MENU_HOME = 4;
+    private static final String HOME_URL = "https://duckduckgo.com/";
+
+    private final String initialUrl;
+    private Context hostContext;
+    private WebView webView;
+    private EditText urlInput;
+    private ProgressBar loadProgress;
+    private TextView backBtn;
+    private TextView forwardBtn;
+    private TextView goBtn;
+
+    public AuraBrowserActivity() {
+        this("");
+    }
+
+    public AuraBrowserActivity(String url) {
+        this.initialUrl = url != null ? url.trim() : "";
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    public View createView(Context context) {
+        hostContext = context;
+        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        actionBar.setAllowOverlayTitle(false);
+        actionBar.setCastShadows(false);
+        actionBar.setTitle("Browser");
+        actionBar.setSubtitle("Aura AI can control this page");
+        actionBar.setBackgroundColor(AuraUiHelper.cardBg());
+        actionBar.setTitleColor(AuraUiHelper.textPrimary());
+        actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
+        actionBar.setItemsColor(AuraUiHelper.textPrimary(), false);
+
+        org.telegram.ui.ActionBar.ActionBarMenu menu = actionBar.createMenu();
+        menu.addItem(MENU_RELOAD, R.drawable.msg_retry);
+        menu.addItem(MENU_SHARE, R.drawable.msg_share);
+        org.telegram.ui.ActionBar.ActionBarMenuItem more = menu.addItem(0, R.drawable.ic_ab_other);
+        more.addSubItem(MENU_HOME, R.drawable.aura_ic_globe, "Home");
+        more.addSubItem(MENU_EXTERNAL, R.drawable.msg_openin, "Open in Browser");
+
+        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+            @Override
+            public void onItemClick(int id) {
+                if (id == -1) {
+                    finishFragment();
+                } else if (id == MENU_RELOAD) {
+                    if (webView != null) webView.reload();
+                } else if (id == MENU_SHARE) {
+                    shareCurrentUrl();
+                } else if (id == MENU_EXTERNAL) {
+                    openCurrentExternal();
+                } else if (id == MENU_HOME) {
+                    loadUrl(HOME_URL);
+                }
+            }
+        });
+
+        LinearLayout root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(AuraUiHelper.pageBg());
+
+        loadProgress = new ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal);
+        loadProgress.setMax(100);
+        if (loadProgress.getProgressDrawable() != null) {
+            loadProgress.getProgressDrawable().setColorFilter(AuraUiHelper.accentBlue(), PorterDuff.Mode.SRC_IN);
+        }
+        loadProgress.setVisibility(View.GONE);
+        root.addView(loadProgress, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 2));
+
+        LinearLayout navBar = new LinearLayout(context);
+        navBar.setOrientation(LinearLayout.HORIZONTAL);
+        navBar.setGravity(Gravity.CENTER_VERTICAL);
+        navBar.setBackgroundColor(AuraUiHelper.cardBg());
+        navBar.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8), AndroidUtilities.dp(6));
+
+        backBtn = makeNavButton(context, "Back");
+        backBtn.setOnClickListener(v -> {
+            if (webView != null && webView.canGoBack()) webView.goBack();
+        });
+        navBar.addView(backBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 34));
+
+        forwardBtn = makeNavButton(context, "Fwd");
+        forwardBtn.setOnClickListener(v -> {
+            if (webView != null && webView.canGoForward()) webView.goForward();
+        });
+        navBar.addView(forwardBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 34, 0, 0, 4, 0));
+
+        urlInput = new EditText(context);
+        urlInput.setSingleLine(true);
+        urlInput.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        urlInput.setTextColor(AuraUiHelper.textPrimary());
+        urlInput.setHintTextColor(AuraUiHelper.textSecondary());
+        urlInput.setHint("Search or enter URL");
+        urlInput.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 10));
+        urlInput.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(5), AndroidUtilities.dp(10), AndroidUtilities.dp(5));
+        urlInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        urlInput.setImeOptions(EditorInfo.IME_ACTION_GO);
+        urlInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_GO) {
+                loadUrlFromInput();
+                return true;
+            }
+            return false;
+        });
+        navBar.addView(urlInput, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(34), 1f));
+
+        goBtn = makeNavButton(context, "Go");
+        goBtn.setTextColor(AuraUiHelper.softBlueText());
+        goBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 10));
+        goBtn.setOnClickListener(v -> loadUrlFromInput());
+        navBar.addView(goBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 34, 0, 0, 6, 0));
+
+        root.addView(navBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        View divider = new View(context);
+        divider.setBackgroundColor(AuraUiHelper.dividerCol());
+        root.addView(divider, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1));
+
+        webView = new WebView(context);
+        WebSettings ws = webView.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setDatabaseEnabled(true);
+        ws.setLoadWithOverviewMode(true);
+        ws.setUseWideViewPort(true);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+        ws.setAllowFileAccessFromFileURLs(false);
+        ws.setAllowUniversalAccessFromFileURLs(false);
+        ws.setJavaScriptCanOpenWindowsAutomatically(false);
+        ws.setSupportMultipleWindows(false);
+        ws.setMediaPlaybackRequiresUserGesture(true);
+        ws.setBuiltInZoomControls(true);
+        ws.setDisplayZoomControls(false);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        try {
+            ws.setSafeBrowsingEnabled(true);
+        } catch (Throwable ignore) {
+        }
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (request == null || request.getUrl() == null) return false;
+                return handleUrl(view, request.getUrl());
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                if (TextUtils.isEmpty(url)) return false;
+                return handleUrl(view, Uri.parse(url));
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                if (loadProgress != null) loadProgress.setVisibility(View.VISIBLE);
+                updateUrlBar(url);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (loadProgress != null) loadProgress.setVisibility(View.GONE);
+                updateUrlBar(url);
+                updateNavigationButtons();
+                AuraWebAppHelper.setActiveWebView(view);
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (request != null && request.isForMainFrame()) {
+                    String msg = error != null && error.getDescription() != null
+                            ? error.getDescription().toString() : "Page failed to load";
+                    AuraUiHelper.showErrorBulletin(AuraBrowserActivity.this, msg);
+                    if (loadProgress != null) loadProgress.setVisibility(View.GONE);
+                }
+            }
+        });
+
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                if (loadProgress == null) return;
+                if (newProgress >= 100) {
+                    loadProgress.setVisibility(View.GONE);
+                } else {
+                    loadProgress.setVisibility(View.VISIBLE);
+                    loadProgress.setProgress(newProgress);
+                }
+            }
+
+            @Override
+            public void onReceivedTitle(WebView view, String title) {
+                if (actionBar != null && !TextUtils.isEmpty(title)) {
+                    actionBar.setSubtitle(title);
+                }
+            }
+        });
+
+        webView.setDownloadListener(new DownloadListener() {
+            @Override
+            public void onDownloadStart(String url, String userAgent, String contentDisposition,
+                                        String mimeType, long contentLength) {
+                try {
+                    DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+                    req.setMimeType(mimeType);
+                    String fileName = URLUtil.guessFileName(url, contentDisposition, mimeType);
+                    req.setTitle(fileName);
+                    req.setDescription("Downloaded from AuraGram Browser");
+                    req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                    req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
+                    if (!TextUtils.isEmpty(userAgent)) req.addRequestHeader("User-Agent", userAgent);
+                    String cookies = CookieManager.getInstance().getCookie(url);
+                    if (!TextUtils.isEmpty(cookies)) req.addRequestHeader("Cookie", cookies);
+                    DownloadManager dm = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
+                    if (dm != null) {
+                        dm.enqueue(req);
+                        AuraUiHelper.showInfoBulletin(AuraBrowserActivity.this, "Downloading " + fileName);
+                    }
+                } catch (Throwable e) {
+                    AuraUiHelper.showErrorBulletin(AuraBrowserActivity.this, "Download failed: " + e.getMessage());
+                }
+            }
+        });
+
+        root.addView(webView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        AuraWebAppHelper.setActiveWebView(webView);
+        loadUrl(TextUtils.isEmpty(initialUrl) ? HOME_URL : initialUrl);
+        return root;
+    }
+
+    private TextView makeNavButton(Context context, String label) {
+        TextView tv = new TextView(context);
+        tv.setText(label);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        tv.setTypeface(AndroidUtilities.bold());
+        tv.setTextColor(AuraUiHelper.textPrimary());
+        tv.setGravity(Gravity.CENTER);
+        tv.setSingleLine(true);
+        tv.setPadding(AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), 0);
+        tv.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 10));
+        return tv;
+    }
+
+    private boolean handleUrl(WebView view, Uri uri) {
+        if (uri == null) return false;
+        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
+        if ("http".equals(scheme) || "https".equals(scheme) || "about".equals(scheme)) {
+            return false;
+        }
+        try {
+            launchExternal(new Intent(Intent.ACTION_VIEW, uri));
+        } catch (Throwable ignore) {
+            AuraUiHelper.showErrorBulletin(this, "No app can open this link");
+        }
+        return true;
+    }
+
+    private void loadUrlFromInput() {
+        if (urlInput == null) return;
+        String raw = urlInput.getText() != null ? urlInput.getText().toString() : "";
+        loadUrl(normalizeUrl(raw));
+    }
+
+    private void loadUrl(String url) {
+        if (webView == null) return;
+        String target = normalizeUrl(url);
+        if (urlInput != null) urlInput.setText(target);
+        webView.loadUrl(target);
+    }
+
+    private String normalizeUrl(String raw) {
+        String s = raw != null ? raw.trim() : "";
+        if (s.isEmpty()) return HOME_URL;
+        String l = s.toLowerCase(Locale.US);
+        if (l.startsWith("http://") || l.startsWith("https://") || l.startsWith("about:")) return s;
+        if (l.startsWith("www.") || l.matches("^[a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+)+(/.*)?$")
+                || l.startsWith("localhost:")) {
+            return "https://" + s;
+        }
+        try {
+            return "https://duckduckgo.com/?q=" + URLEncoder.encode(s, StandardCharsets.UTF_8.name());
+        } catch (Throwable ignore) {
+            return "https://duckduckgo.com/?q=" + s;
+        }
+    }
+
+    private void updateUrlBar(String url) {
+        if (urlInput == null || TextUtils.isEmpty(url)) return;
+        if ("about:blank".equals(url)) return;
+        urlInput.setText(url);
+        if (urlInput.getText() != null) urlInput.setSelection(urlInput.getText().length());
+    }
+
+    private void updateNavigationButtons() {
+        if (webView == null) return;
+        if (backBtn != null) backBtn.setEnabled(webView.canGoBack());
+        if (forwardBtn != null) forwardBtn.setEnabled(webView.canGoForward());
+        if (backBtn != null) backBtn.setAlpha(webView.canGoBack() ? 1f : 0.4f);
+        if (forwardBtn != null) forwardBtn.setAlpha(webView.canGoForward() ? 1f : 0.4f);
+        if (actionBar != null) {
+            String u = webView.getUrl();
+            actionBar.setSubtitle(!TextUtils.isEmpty(u) ? u : "Aura AI can control this page");
+        }
+    }
+
+    private String currentUrl() {
+        if (webView == null) return "";
+        String u = webView.getUrl();
+        return !TextUtils.isEmpty(u) ? u : (urlInput != null && urlInput.getText() != null ? urlInput.getText().toString() : "");
+    }
+
+    private void shareCurrentUrl() {
+        String url = currentUrl();
+        if (TextUtils.isEmpty(url)) return;
+        try {
+            Intent share = new Intent(Intent.ACTION_SEND);
+            share.setType("text/plain");
+            share.putExtra(Intent.EXTRA_TEXT, url);
+            launchExternal(Intent.createChooser(share, "Share page"));
+        } catch (Throwable ignore) {
+        }
+    }
+
+    private void openCurrentExternal() {
+        String url = currentUrl();
+        if (TextUtils.isEmpty(url)) return;
+        try {
+            launchExternal(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Throwable ignore) {
+            AuraUiHelper.showErrorBulletin(this, "No browser available");
+        }
+    }
+
+    private void launchExternal(Intent intent) {
+        Activity act = getParentActivity();
+        if (act != null) {
+            act.startActivity(intent);
+            return;
+        }
+        if (hostContext != null) hostContext.startActivity(intent);
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (webView != null) {
+            try {
+                webView.onResume();
+                AuraWebAppHelper.setActiveWebView(webView);
+            } catch (Throwable ignore) {
+            }
+        }
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        if (webView != null) {
+            try {
+                webView.onPause();
+            } catch (Throwable ignore) {
+            }
+        }
+    }
+
+    @Override
+    public boolean onBackPressed(boolean invoked) {
+        if (webView != null && webView.canGoBack()) {
+            if (invoked) webView.goBack();
+            return false;
+        }
+        return super.onBackPressed(invoked);
+    }
+
+    @Override
+    public void onFragmentDestroy() {
+        super.onFragmentDestroy();
+        if (webView != null) {
+            AuraWebAppHelper.clearActiveWebView(webView);
+            try {
+                if (webView.getParent() instanceof android.view.ViewGroup) {
+                    ((android.view.ViewGroup) webView.getParent()).removeView(webView);
+                }
+                webView.setWebChromeClient(null);
+                webView.setWebViewClient(new WebViewClient());
+                webView.stopLoading();
+                webView.loadUrl("about:blank");
+                webView.clearHistory();
+                webView.removeAllViews();
+                webView.destroy();
+            } catch (Throwable ignore) {
+            }
+            webView = null;
+        }
+    }
+}

@@ -1,0 +1,38 @@
+# AuraGram Browser (Muse-style agent browser)
+
+Added a general in-app browser to AuraGram. It provides the browser part of the Muse feature set
+without depending on Meta's account/backend or copying proprietary Muse code.
+
+## What it does
+
+- Full-screen WebView browser inside AuraGram (`AuraBrowserActivity`)
+- URL/search bar (URLs or DuckDuckGo search), Back/Forward, Reload, Home
+- Downloads through Android `DownloadManager`
+- Share page URL, Open in external browser
+- External schemes (`mailto:`, `tel:`, `intent:`, etc.) open the proper Android app
+- Registers the WebView as AuraGram's active WebView with `AuraWebAppHelper`, so Aura AI can
+  inspect and control the page with:
+  - `tg_webapp_inspect`
+  - `tg_webapp_interact` (click / fill / select / scroll / wait / reload)
+  - `tg_webapp_eval_js`
+- Aura AI opens a page with:
+  - `aura_navigate { "screen": "browser", "path": "https://example.com" }`
+- Available manually from Aura AI header menu and Aura AI `+` menu -> **Browser**
+
+## Files
+
+- New: `overlay/java/org/auragram/AuraBrowserActivity.java`
+- Modified: `overlay/java/org/auragram/AuraAiAgent.java` (`aura_navigate` browser screen + prompt)
+- Modified: `overlay/java/org/auragram/AuraAiChatFragment.java` (Browser menu entries)
+
+## Muse mapping
+
+Muse's `LocalBrowser*` / `HatchBrowser*` feature set is a Meta-native browser + cloud task engine.
+AuraGram now has the equivalent local foundation:
+- live WebView page
+- user takeover via the browser UI
+- agent access to the active page
+- safe external-link handling
+
+Not copied: Muse's proprietary native engine, Meta account auth, CVM/cloud browser task leases, and
+Muse's backend endpoints.

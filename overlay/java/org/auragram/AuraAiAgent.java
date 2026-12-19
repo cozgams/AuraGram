@@ -909,7 +909,7 @@ public final class AuraAiAgent {
             sb.append("- tg_webapp_interact {action:\"click\"|\"fill\"|\"scroll\"|\"select\"|\"wait\", selector?:string, text?:string, value?:string, waitMs?:number}\n");
             sb.append("- tg_webapp_eval_js {script:string} (runs JS/Promises inside active Mini App WebView)\n");
             sb.append("- aura_app_context {}, aura_ui_state {} (inspect active account, fragment stack, visible tab, open Mini Apps)\n");
-            sb.append("- aura_navigate {screen:\"chats\"|\"ai\"|\"settings\"|\"profile\"|\"chat\"|\"vault\"|\"aura_settings\"|\"ai_settings\"|\"ai_keys\"|\"ai_store\"|\"mini_apps\"|\"cloud\"|\"cache\"|\"privacy\"|\"general\"|\"remote_control\"|\"diagnostics\"|\"workspace\"|\"preview\"|\"back\", dialogId?:number, username?:string, path?:string}\n");
+            sb.append("- aura_navigate {screen:\"chats\"|\"ai\"|\"settings\"|\"profile\"|\"chat\"|\"vault\"|\"aura_settings\"|\"ai_settings\"|\"ai_keys\"|\"ai_store\"|\"mini_apps\"|\"cloud\"|\"cache\"|\"privacy\"|\"general\"|\"remote_control\"|\"diagnostics\"|\"workspace\"|\"preview\"|\"browser\"|\"back\", dialogId?:number, username?:string, path?:string} (browser path is the URL; then use tg_webapp_inspect/interact/eval_js)\n");
             sb.append("- aura_team_run {task:string} (run Architect + Builder + Reviewer multi-model AI Team)\n");
             sb.append("- aura_get_settings {}, aura_set_setting {key:string, value:boolean|number|string}\n");
             sb.append("- aura_vault_list {group?:string}, aura_vault_switch {accountId:string, targetSlot?:number}, aura_vault_next {group?:string}, aura_vault_prepare_new_slot {label?:string, group?:string, targetSlot?:number}\n");
@@ -2861,8 +2861,14 @@ public final class AuraAiAgent {
                         resRef.set("Opened Live Preview for " + p + ".");
                         break;
                     }
+                    case "browser": {
+                        String u = path != null ? path : "";
+                        act.presentFragment(new AuraBrowserActivity(u));
+                        resRef.set("Opened Browser" + (TextUtils.isEmpty(u) ? "." : " at " + u + "."));
+                        break;
+                    }
                     default:
-                        resRef.set("ERROR: Unknown screen '" + target + "'. Use chats, ai, settings, profile, chat, vault, aura_settings, ai_settings, ai_keys, ai_store, mini_apps, cloud, cache, privacy, general, remote_control, diagnostics, workspace, preview, or back.");
+                        resRef.set("ERROR: Unknown screen '" + target + "'. Use chats, ai, settings, profile, chat, vault, aura_settings, ai_settings, ai_keys, ai_store, mini_apps, cloud, cache, privacy, general, remote_control, diagnostics, workspace, preview, browser, or back.");
                         break;
                 }
             } catch (Throwable e) {

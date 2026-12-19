@@ -23,6 +23,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -33,6 +34,7 @@ import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.Components.LayoutHelper;
 
+import java.lang.ref.WeakReference;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
@@ -51,7 +53,10 @@ public class AuraBrowserActivity extends BaseFragment {
     private static final int MENU_HOME = 4;
     private static final String HOME_URL = "https://duckduckgo.com/";
 
+    private static WeakReference<AuraBrowserActivity> CURRENT = new WeakReference<>(null);
+
     private final String initialUrl;
+    private boolean userInControl;
     private Context hostContext;
     private WebView webView;
     private EditText urlInput;
@@ -59,19 +64,28 @@ public class AuraBrowserActivity extends BaseFragment {
     private TextView backBtn;
     private TextView forwardBtn;
     private TextView goBtn;
+    private TextView statusSubtitle;
+    private TextView controlLabel;
+    private TextView controlButton;
 
     public AuraBrowserActivity() {
-        this("");
+        this("", false);
     }
 
     public AuraBrowserActivity(String url) {
+        this(url, false);
+    }
+
+    public AuraBrowserActivity(String url, boolean aiControl) {
         this.initialUrl = url != null ? url.trim() : "";
+        this.userInControl = !aiControl;
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     public View createView(Context context) {
         hostContext = context;
+        CURRENT = new WeakReference<>(this);
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setAllowOverlayTitle(false);
         actionBar.setCastShadows(false);
@@ -278,11 +292,113 @@ public class AuraBrowserActivity extends BaseFragment {
             }
         });
 
-        root.addView(webView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        FrameLayout webWrap = new FrameLayout(context);
+        webWrap.addView(webView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
+        // Top status pill (Muse-style browser task header)
+        LinearLayout statusChip = new LinearLayout(context);
+        statusChip.setOrientation(LinearLayout.VERTICAL);
+        statusChip.setGravity(Gravity.CENTER);
+        statusChip.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 18));
+        statusChip.setElevation(AndroidUtilities.dp(3));
+        statusChip.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(6), AndroidUtilities.dp(16), AndroidUtilities.dp(6));
+
+        TextView statusTitle = new TextView(context);
+        statusTitle.setText("Aura Browser");
+        statusTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        statusTitle.setTypeface(AndroidUtilities.bold());
+        statusTitle.setTextColor(AuraUiHelper.textPrimary());
+        statusTitle.setSingleLine(true);
+        statusChip.addView(statusTitle, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+
+        statusSubtitle = new TextView(context);
+        statusSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+        statusSubtitle.setTextColor(AuraUiHelper.textSecondary());
+        statusSubtitle.setSingleLine(true);
+        statusSubtitle.setEllipsize(TextUtils.TruncateAt.END);
+        statusSubtitle.setMaxWidth(AndroidUtilities.dp(240));
+        statusChip.addView(statusSubtitle, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+
+        FrameLayout.LayoutParams chipLp = LayoutHelper.createFrame(
+                LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL, 12, 10, 12, 0);
+        webWrap.addView(statusChip, chipLp);
+
+        // Bottom takeover / hand-back control bar (Muse-style)
+        LinearLayout controlBar = new LinearLayout(context);
+        controlBar.setOrientation(LinearLayout.HORIZONTAL);
+        controlBar.setGravity(Gravity.CENTER_VERTICAL);
+        controlBar.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 26));
+        controlBar.setElevation(AndroidUtilities.dp(6));
+        controlBar.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
+
+        TextView avatar = new TextView(context);
+        avatar.setText("A");
+        avatar.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        avatar.setTypeface(AndroidUtilities.bold());
+        avatar.setTextColor(0xFFFFFFFF);
+        avatar.setGravity(Gravity.CENTER);
+        avatar.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.accentBlue(), 0, 16));
+        controlBar.addView(avatar, new LinearLayout.LayoutParams(AndroidUtilities.dp(32), AndroidUtilities.dp(32)));
+
+        controlLabel = new TextView(context);
+        controlLabel.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        controlLabel.setTextColor(AuraUiHelper.textPrimary());
+        controlLabel.setSingleLine(true);
+        controlLabel.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        labelLp.leftMargin = AndroidUtilities.dp(8);
+        labelLp.rightMargin = AndroidUtilities.dp(8);
+        controlBar.addView(controlLabel, labelLp);
+
+        controlButton = new TextView(context);
+        controlButton.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        controlButton.setTypeface(AndroidUtilities.bold());
+        controlButton.setTextColor(0xFFFFFFFF);
+        controlButton.setGravity(Gravity.CENTER);
+        controlButton.setSingleLine(true);
+        controlButton.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(9), AndroidUtilities.dp(16), AndroidUtilities.dp(9));
+        controlButton.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 22));
+        controlButton.setOnClickListener(v -> toggleControl());
+        controlBar.addView(controlButton, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+
+        FrameLayout.LayoutParams barLp = LayoutHelper.createFrame(
+                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 12, 0, 12, 12);
+        barLp.bottomMargin = AndroidUtilities.dp(12) + AndroidUtilities.navigationBarHeight;
+        webWrap.addView(controlBar, barLp);
+
+        root.addView(webWrap, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        updateControlUi();
         AuraWebAppHelper.setActiveWebView(webView);
         loadUrl(TextUtils.isEmpty(initialUrl) ? HOME_URL : initialUrl);
         return root;
+    }
+
+    private void toggleControl() {
+        userInControl = !userInControl;
+        updateControlUi();
+        AuraUiHelper.showInfoBulletin(this, userInControl
+                ? "You are in control. Aura AI browser actions are paused."
+                : "Handed back. Aura AI can use the browser again.");
+    }
+
+    private void updateControlUi() {
+        String status = userInControl ? "You're in control" : "Aura AI is using the browser";
+        if (statusSubtitle != null) statusSubtitle.setText(status);
+        if (controlLabel != null) controlLabel.setText(status);
+        if (controlButton != null) controlButton.setText(userInControl ? "Hand back" : "Take over");
+    }
+
+    public static boolean isUserInControl(WebView wv) {
+        AuraBrowserActivity current = CURRENT != null ? CURRENT.get() : null;
+        return current != null && current.webView == wv && current.userInControl;
+    }
+
+    public static String userInControlMessage() {
+        return "USER_IN_CONTROL: The user has taken over the browser. Ask them to tap Hand back before controlling the page.";
     }
 
     private TextView makeNavButton(Context context, String label) {
@@ -436,6 +552,8 @@ public class AuraBrowserActivity extends BaseFragment {
     @Override
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
+        AuraBrowserActivity current = CURRENT != null ? CURRENT.get() : null;
+        if (current == this) CURRENT = new WeakReference<>(null);
         if (webView != null) {
             AuraWebAppHelper.clearActiveWebView(webView);
             try {

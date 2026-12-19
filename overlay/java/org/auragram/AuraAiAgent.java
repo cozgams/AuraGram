@@ -2863,7 +2863,7 @@ public final class AuraAiAgent {
                     }
                     case "browser": {
                         String u = path != null ? path : "";
-                        act.presentFragment(new AuraBrowserActivity(u));
+                        act.presentFragment(new AuraBrowserActivity(u, true));
                         resRef.set("Opened Browser" + (TextUtils.isEmpty(u) ? "." : " at " + u + "."));
                         break;
                     }

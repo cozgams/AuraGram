@@ -36,3 +36,16 @@ AuraGram now has the equivalent local foundation:
 
 Not copied: Muse's proprietary native engine, Meta account auth, CVM/cloud browser task leases, and
 Muse's backend endpoints.
+
+## Takeover / hand-back control (Muse-style)
+
+- Top status pill: **Aura Browser** + **Aura AI is using the browser** or **You're in control**
+- Bottom control bar:
+  - AI mode: **Aura AI is using the browser** + **Take over**
+  - User mode: **You're in control** + **Hand back**
+- While the user is in control, `tg_webapp_inspect` / `tg_webapp_interact` / `tg_webapp_eval_js`
+  return `USER_IN_CONTROL` and do not act on the page.
+- Aura AI opens the browser in AI-control mode (`aura_navigate { screen: "browser" }`).
+- Manual **Browser** menu opens in user-control mode.
+- This mirrors Muse's "Muse is using the browser / Take over" and "You're in control / Hand back"
+  states, using AuraGram's own local WebView.

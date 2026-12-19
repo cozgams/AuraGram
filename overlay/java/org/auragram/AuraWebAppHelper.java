@@ -472,6 +472,9 @@ public final class AuraWebAppHelper {
         if (wv == null) {
             return "ERROR: No active Telegram Mini App WebView is currently open. Open a Mini App first.";
         }
+        if (AuraBrowserActivity.isUserInControl(wv)) {
+            return AuraBrowserActivity.userInControlMessage();
+        }
         String token = Long.toHexString(System.nanoTime());
         String key = "__auraRes_" + token;
 
@@ -601,6 +604,9 @@ public final class AuraWebAppHelper {
         WebView wv = getBestActiveWebView();
         if (wv == null) {
             return "ERROR: No active Mini App WebView open. Call tg_open_webapp first.";
+        }
+        if (AuraBrowserActivity.isUserInControl(wv)) {
+            return AuraBrowserActivity.userInControlMessage();
         }
         String act = action != null ? action.trim().toLowerCase(Locale.US) : "";
         if ("fill".equals(act)) act = "type";

@@ -1,10 +1,13 @@
 package org.auragram;
 
 import android.annotation.SuppressLint;
+import android.Manifest;
 import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.PorterDuff;
 import android.net.Uri;
 import android.os.Environment;
@@ -15,6 +18,8 @@ import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
+import android.webkit.GeolocationPermissions;
+import android.webkit.PermissionRequest;
 import android.webkit.URLUtil;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -31,13 +36,18 @@ import android.widget.TextView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.Components.LayoutHelper;
 
 import java.lang.ref.WeakReference;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -52,8 +62,20 @@ public class AuraBrowserActivity extends BaseFragment {
     private static final int MENU_SHARE = 2;
     private static final int MENU_EXTERNAL = 3;
     private static final int MENU_HOME = 4;
+    private static final int MENU_BOOKMARK = 5;
+    private static final int MENU_BOOKMARKS = 6;
+    private static final int MENU_HISTORY = 7;
     private static final int REQ_FILE_CHOOSER = 4321;
     private static final String HOME_URL = "https://duckduckgo.com/";
+    private static final String PREFS = "auragram_browser";
+    private static final String KEY_BOOKMARKS = "bookmarks";
+    private static final String KEY_HISTORY = "history";
+
+    private static final class Page {
+        final String title;
+        final String url;
+        Page(String title, String url) { this.title = title; this.url = url; }
+    }
 
     private static WeakReference<AuraBrowserActivity> CURRENT = new WeakReference<>(null);
 
@@ -104,6 +126,9 @@ public class AuraBrowserActivity extends BaseFragment {
         menu.addItem(MENU_SHARE, R.drawable.msg_share);
         org.telegram.ui.ActionBar.ActionBarMenuItem more = menu.addItem(0, R.drawable.ic_ab_other);
         more.addSubItem(MENU_HOME, R.drawable.aura_ic_globe, "Home");
+        more.addSubItem(MENU_BOOKMARK, R.drawable.msg_saved, "Bookmark Page");
+        more.addSubItem(MENU_BOOKMARKS, R.drawable.msg_bookmarks, "Bookmarks");
+        more.addSubItem(MENU_HISTORY, R.drawable.msg_retry, "History");
         more.addSubItem(MENU_EXTERNAL, R.drawable.msg_openin, "Open in Browser");
 
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
@@ -119,6 +144,12 @@ public class AuraBrowserActivity extends BaseFragment {
                     openCurrentExternal();
                 } else if (id == MENU_HOME) {
                     loadUrl(HOME_URL);
+                } else if (id == MENU_BOOKMARK) {
+                    toggleBookmark();
+                } else if (id == MENU_BOOKMARKS) {
+                    showBookmarks();
+                } else if (id == MENU_HISTORY) {
+                    showHistory();
                 }
             }
         });
@@ -239,6 +270,7 @@ public class AuraBrowserActivity extends BaseFragment {
                 }
                 updateNavigationButtons();
                 view.postDelayed(AuraBrowserActivity.this::updateNavigationButtons, 350);
+                recordHistory(url, view.getTitle());
                 AuraWebAppHelper.setActiveWebView(view);
             }
 
@@ -273,6 +305,36 @@ public class AuraBrowserActivity extends BaseFragment {
                     if (actionBar != null) actionBar.setSubtitle(title);
                     if (statusSubtitle != null) statusSubtitle.setText(title);
                 }
+            }
+
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                if (request == null) return;
+                try {
+                    List<String> grant = new ArrayList<>();
+                    for (String resource : request.getResources()) {
+                        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)
+                                && hostContext != null
+                                && hostContext.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                            grant.add(resource);
+                        } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)
+                                && hostContext != null
+                                && hostContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            grant.add(resource);
+                        }
+                    }
+                    if (!grant.isEmpty()) request.grant(grant.toArray(new String[0]));
+                    else request.deny();
+                } catch (Throwable ignore) {
+                    try { request.deny(); } catch (Throwable ignored) {}
+                }
+            }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                boolean allow = hostContext != null
+                        && hostContext.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                if (callback != null) callback.invoke(origin, allow, false);
             }
 
             @Override
@@ -434,6 +496,103 @@ public class AuraBrowserActivity extends BaseFragment {
 
     public static String userInControlMessage() {
         return "USER_IN_CONTROL: The user has taken over the browser. Ask them to tap Hand back before controlling the page.";
+    }
+
+    private SharedPreferences browserPrefs() {
+        return hostContext != null ? hostContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE) : null;
+    }
+
+    private List<Page> loadPages(String key) {
+        List<Page> out = new ArrayList<>();
+        SharedPreferences p = browserPrefs();
+        if (p == null) return out;
+        try {
+            JSONArray arr = new JSONArray(p.getString(key, "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null) out.add(new Page(o.optString("title", ""), o.optString("url", "")));
+            }
+        } catch (Throwable ignore) {
+        }
+        return out;
+    }
+
+    private void savePages(String key, List<Page> pages) {
+        SharedPreferences p = browserPrefs();
+        if (p == null) return;
+        try {
+            JSONArray arr = new JSONArray();
+            for (Page page : pages) {
+                if (TextUtils.isEmpty(page.url)) continue;
+                JSONObject o = new JSONObject();
+                o.put("title", page.title != null ? page.title : "");
+                o.put("url", page.url);
+                arr.put(o);
+            }
+            p.edit().putString(key, arr.toString()).apply();
+        } catch (Throwable ignore) {
+        }
+    }
+
+    private void recordHistory(String url, String title) {
+        if (TextUtils.isEmpty(url) || "about:blank".equals(url)) return;
+        List<Page> history = loadPages(KEY_HISTORY);
+        for (int i = history.size() - 1; i >= 0; i--) {
+            if (url.equals(history.get(i).url)) history.remove(i);
+        }
+        history.add(0, new Page(!TextUtils.isEmpty(title) ? title : url, url));
+        while (history.size() > 80) history.remove(history.size() - 1);
+        savePages(KEY_HISTORY, history);
+    }
+
+    private void toggleBookmark() {
+        String url = currentUrl();
+        if (TextUtils.isEmpty(url) || "about:blank".equals(url)) return;
+        List<Page> bookmarks = loadPages(KEY_BOOKMARKS);
+        boolean removed = false;
+        for (int i = bookmarks.size() - 1; i >= 0; i--) {
+            if (url.equals(bookmarks.get(i).url)) {
+                bookmarks.remove(i);
+                removed = true;
+            }
+        }
+        if (!removed) {
+            String title = webView != null && !TextUtils.isEmpty(webView.getTitle()) ? webView.getTitle() : url;
+            bookmarks.add(0, new Page(title, url));
+            while (bookmarks.size() > 80) bookmarks.remove(bookmarks.size() - 1);
+        }
+        savePages(KEY_BOOKMARKS, bookmarks);
+        AuraUiHelper.showInfoBulletin(this, removed ? "Bookmark removed" : "Bookmark added");
+    }
+
+    private void showPagesDialog(String title, String key) {
+        final List<Page> pages = loadPages(key);
+        if (pages.isEmpty()) {
+            AuraUiHelper.showInfoBulletin(this, "No " + title.toLowerCase(Locale.US) + " yet");
+            return;
+        }
+        String[] labels = new String[pages.size()];
+        for (int i = 0; i < pages.size(); i++) {
+            Page p = pages.get(i);
+            String label = !TextUtils.isEmpty(p.title) && !p.title.equals(p.url) ? p.title : p.url;
+            if (label.length() > 70) label = label.substring(0, 67) + "...";
+            labels[i] = label;
+        }
+        AlertDialog.Builder b = new AlertDialog.Builder(hostContext);
+        b.setTitle(title);
+        b.setItems(labels, (dialog, which) -> {
+            if (which >= 0 && which < pages.size()) loadUrl(pages.get(which).url);
+        });
+        b.setNegativeButton("Close", null);
+        showDialog(b.create());
+    }
+
+    private void showBookmarks() {
+        showPagesDialog("Bookmarks", KEY_BOOKMARKS);
+    }
+
+    private void showHistory() {
+        showPagesDialog("History", KEY_HISTORY);
     }
 
     private TextView makeNavButton(Context context, String label) {

@@ -55,3 +55,11 @@ Muse's backend endpoints.
 - File upload inputs now open Android's document picker (`onShowFileChooser` + `onActivityResultFragment`).
 - Action bar subtitle now shows the page title instead of being overwritten by the raw URL.
 - Top status pill does not intercept page touches.
+
+## Bookmarks, history, and page permissions
+
+- Browser menu now has **Bookmark Page**, **Bookmarks**, and **History** (saved locally in
+  `auragram_browser` SharedPreferences, up to 80 entries each).
+- History records visited pages with title and URL; Bookmarks can be added/removed for the current page.
+- WebView camera/microphone requests are granted only when AuraGram already has the Android permission;
+  geolocation is granted only when AuraGram has location permission. Otherwise the request is denied.

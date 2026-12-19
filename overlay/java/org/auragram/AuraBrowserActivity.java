@@ -22,6 +22,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.ValueCallback;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -51,6 +52,7 @@ public class AuraBrowserActivity extends BaseFragment {
     private static final int MENU_SHARE = 2;
     private static final int MENU_EXTERNAL = 3;
     private static final int MENU_HOME = 4;
+    private static final int REQ_FILE_CHOOSER = 4321;
     private static final String HOME_URL = "https://duckduckgo.com/";
 
     private static WeakReference<AuraBrowserActivity> CURRENT = new WeakReference<>(null);
@@ -67,6 +69,7 @@ public class AuraBrowserActivity extends BaseFragment {
     private TextView statusSubtitle;
     private TextView controlLabel;
     private TextView controlButton;
+    private ValueCallback<Uri[]> filePathCallback;
 
     public AuraBrowserActivity() {
         this("", false);
@@ -271,6 +274,29 @@ public class AuraBrowserActivity extends BaseFragment {
                     if (statusSubtitle != null) statusSubtitle.setText(title);
                 }
             }
+
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (filePathCallback != null) {
+                    try { filePathCallback.onReceiveValue(null); } catch (Throwable ignore) {}
+                }
+                filePathCallback = callback;
+                try {
+                    Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+                    pick.addCategory(Intent.CATEGORY_OPENABLE);
+                    pick.setType("*/*");
+                    if (params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    }
+                    startActivityForResult(Intent.createChooser(pick, "Choose file"), REQ_FILE_CHOOSER);
+                    return true;
+                } catch (Throwable e) {
+                    filePathCallback = null;
+                    try { callback.onReceiveValue(null); } catch (Throwable ignore) {}
+                    AuraUiHelper.showErrorBulletin(AuraBrowserActivity.this, "File picker unavailable");
+                    return false;
+                }
+            }
         });
 
         webView.setDownloadListener(new DownloadListener() {
@@ -309,6 +335,8 @@ public class AuraBrowserActivity extends BaseFragment {
         statusChip.setGravity(Gravity.CENTER);
         statusChip.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 18));
         statusChip.setElevation(AndroidUtilities.dp(3));
+        statusChip.setClickable(false);
+        statusChip.setFocusable(false);
         statusChip.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(6), AndroidUtilities.dp(16), AndroidUtilities.dp(6));
 
         TextView statusTitle = new TextView(context);
@@ -483,7 +511,9 @@ public class AuraBrowserActivity extends BaseFragment {
         }
         if (actionBar != null) {
             String u = webView.getUrl();
-            actionBar.setSubtitle(!TextUtils.isEmpty(u) ? u : "Aura AI can control this page");
+            String title = webView.getTitle();
+            actionBar.setSubtitle(!TextUtils.isEmpty(title) ? title
+                    : (!TextUtils.isEmpty(u) ? u : "Aura AI can control this page"));
         }
     }
 
@@ -557,8 +587,36 @@ public class AuraBrowserActivity extends BaseFragment {
     }
 
     @Override
+    public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_FILE_CHOOSER) {
+            ValueCallback<Uri[]> callback = filePathCallback;
+            filePathCallback = null;
+            if (callback == null) return;
+            Uri[] results = null;
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                if (data.getClipData() != null) {
+                    int count = data.getClipData().getItemCount();
+                    results = new Uri[count];
+                    for (int i = 0; i < count; i++) {
+                        results[i] = data.getClipData().getItemAt(i).getUri();
+                    }
+                } else if (data.getData() != null) {
+                    results = new Uri[]{data.getData()};
+                }
+            }
+            callback.onReceiveValue(results);
+            return;
+        }
+        super.onActivityResultFragment(requestCode, resultCode, data);
+    }
+
+    @Override
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
+        if (filePathCallback != null) {
+            try { filePathCallback.onReceiveValue(null); } catch (Throwable ignore) {}
+            filePathCallback = null;
+        }
         AuraBrowserActivity current = CURRENT != null ? CURRENT.get() : null;
         if (current == this) CURRENT = new WeakReference<>(null);
         if (webView != null) {

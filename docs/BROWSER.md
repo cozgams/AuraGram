@@ -49,3 +49,9 @@ Muse's backend endpoints.
 - Manual **Browser** menu opens in user-control mode.
 - This mirrors Muse's "Muse is using the browser / Take over" and "You're in control / Hand back"
   states, using AuraGram's own local WebView.
+
+## Additional browser fixes
+
+- File upload inputs now open Android's document picker (`onShowFileChooser` + `onActivityResultFragment`).
+- Action bar subtitle now shows the page title instead of being overwritten by the raw URL.
+- Top status pill does not intercept page touches.

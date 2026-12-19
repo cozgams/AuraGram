@@ -461,7 +461,7 @@ public final class AuraWebAppHelper {
     }
 
     /**
-     * Evaluates synchronous or Promise/async JavaScript inside the active Telegram Mini App WebView.
+     * Evaluates synchronous or Promise/async JavaScript inside the active Mini App or Browser WebView.
      */
     public static String evalActiveWebViewJs(String script) {
         if (TextUtils.isEmpty(script)) return "ERROR: script is required.";
@@ -470,7 +470,7 @@ public final class AuraWebAppHelper {
         }
         WebView wv = getBestActiveWebView();
         if (wv == null) {
-            return "ERROR: No active Telegram Mini App WebView is currently open. Open a Mini App first.";
+            return "ERROR: No active WebView is currently open. Open a Mini App or Browser first.";
         }
         if (AuraBrowserActivity.isUserInControl(wv)) {
             return AuraBrowserActivity.userInControlMessage();
@@ -480,7 +480,7 @@ public final class AuraWebAppHelper {
 
         String raw = evalRawOnWebView(wv, buildEvalWrapper(key, script, true));
         if ("TIMEOUT".equals(raw)) {
-            return "ERROR: Mini App JS evaluation timed out (WebView may be paused or unloading).";
+            return "ERROR: WebView JS evaluation timed out (page may be paused or unloading).";
         }
         if ("INTERRUPTED".equals(raw) || raw.startsWith("JS_BRIDGE_ERR:")) {
             return "ERROR: " + raw;
@@ -489,7 +489,7 @@ public final class AuraWebAppHelper {
         if ("null".equals(raw) || TextUtils.isEmpty(unquoted) || !unquoted.startsWith("{")) {
             raw = evalRawOnWebView(wv, buildEvalWrapper(key, script, false));
             if ("TIMEOUT".equals(raw)) {
-                return "ERROR: Mini App JS evaluation timed out (WebView may be paused or unloading).";
+                return "ERROR: WebView JS evaluation timed out (page may be paused or unloading).";
             }
             if ("INTERRUPTED".equals(raw) || raw.startsWith("JS_BRIDGE_ERR:")) {
                 return "ERROR: " + raw;
@@ -536,12 +536,12 @@ public final class AuraWebAppHelper {
     }
 
     /**
-     * Structured DOM & navigation inspector for the active Telegram Mini App WebView.
+     * Structured DOM & navigation inspector for the active Mini App or Browser WebView.
      */
     public static String inspectActiveWebView() {
         WebView wv = getBestActiveWebView();
         if (wv == null) {
-            return "No active Mini App WebView open. Open tabs=" + getOpenWebViewCount()
+            return "No active WebView open. Open tabs=" + getOpenWebViewCount()
                     + (TextUtils.isEmpty(lastCapturedUrl) ? "" : (", lastUrl=" + lastCapturedUrl));
         }
         String js = "(function(){"
@@ -603,7 +603,7 @@ public final class AuraWebAppHelper {
         }
         WebView wv = getBestActiveWebView();
         if (wv == null) {
-            return "ERROR: No active Mini App WebView open. Call tg_open_webapp first.";
+            return "ERROR: No active WebView open. Open a Mini App or Browser first.";
         }
         if (AuraBrowserActivity.isUserInControl(wv)) {
             return AuraBrowserActivity.userInControlMessage();
@@ -615,7 +615,7 @@ public final class AuraWebAppHelper {
             MAIN.post(() -> {
                 try { wv.reload(); } catch (Throwable ignore) {}
             });
-            return "Reloaded active Mini App WebView.";
+            return "Reloaded active WebView.";
         }
         if ("scroll".equals(act)) {
             int dy = waitMs != 0 ? waitMs : 450;

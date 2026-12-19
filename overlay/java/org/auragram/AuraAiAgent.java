@@ -905,9 +905,9 @@ public final class AuraAiAgent {
             sb.append("- tg_login_status {}, tg_login_send_code {phoneNumber:string, slot?:number}, tg_login_verify_code {phoneNumber:string, phoneCodeHash:string, code:string, slot?:number}, tg_login_2fa_password {password:string, slot?:number}\n");
             sb.append("- tg_last_webapp_url {} (returns recent opened Mini App URLs & tgWebAppData)\n");
             sb.append("- tg_open_webapp {botUsernameOrUrl:string}\n");
-            sb.append("- tg_webapp_inspect {} (returns active Mini App URL, title, forms, buttons, inputs, snippet)\n");
-            sb.append("- tg_webapp_interact {action:\"click\"|\"fill\"|\"scroll\"|\"select\"|\"wait\", selector?:string, text?:string, value?:string, waitMs?:number}\n");
-            sb.append("- tg_webapp_eval_js {script:string} (runs JS/Promises inside active Mini App WebView)\n");
+            sb.append("- tg_webapp_inspect {} (returns active Browser/Mini App URL, title, forms, buttons, inputs, snippet)\n");
+            sb.append("- tg_webapp_interact {action:\"click\"|\"fill\"|\"scroll\"|\"select\"|\"wait\", selector?:string, text?:string, value?:string, waitMs?:number} (works in Mini Apps and the Browser)\n");
+            sb.append("- tg_webapp_eval_js {script:string} (runs JS/Promises inside the active Browser/Mini App WebView)\n");
             sb.append("- aura_app_context {}, aura_ui_state {} (inspect active account, fragment stack, visible tab, open Mini Apps)\n");
             sb.append("- aura_navigate {screen:\"chats\"|\"ai\"|\"settings\"|\"profile\"|\"chat\"|\"vault\"|\"aura_settings\"|\"ai_settings\"|\"ai_keys\"|\"ai_store\"|\"mini_apps\"|\"cloud\"|\"cache\"|\"privacy\"|\"general\"|\"remote_control\"|\"diagnostics\"|\"workspace\"|\"preview\"|\"browser\"|\"back\", dialogId?:number, username?:string, path?:string} (browser path is the URL; then use tg_webapp_inspect/interact/eval_js)\n");
             sb.append("- aura_team_run {task:string} (run Architect + Builder + Reviewer multi-model AI Team)\n");

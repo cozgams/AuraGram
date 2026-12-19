@@ -221,6 +221,7 @@ public class AuraBrowserActivity extends BaseFragment {
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 if (loadProgress != null) loadProgress.setVisibility(View.VISIBLE);
+                if (statusSubtitle != null) statusSubtitle.setText("Loading...");
                 updateUrlBar(url);
             }
 
@@ -229,6 +230,10 @@ public class AuraBrowserActivity extends BaseFragment {
                 super.onPageFinished(view, url);
                 if (loadProgress != null) loadProgress.setVisibility(View.GONE);
                 updateUrlBar(url);
+                if (statusSubtitle != null) {
+                    String title = view.getTitle();
+                    statusSubtitle.setText(!TextUtils.isEmpty(title) ? title : (!TextUtils.isEmpty(url) ? url : "Ready"));
+                }
                 updateNavigationButtons();
                 view.postDelayed(AuraBrowserActivity.this::updateNavigationButtons, 350);
                 AuraWebAppHelper.setActiveWebView(view);
@@ -241,6 +246,7 @@ public class AuraBrowserActivity extends BaseFragment {
                     String msg = error != null && error.getDescription() != null
                             ? error.getDescription().toString() : "Page failed to load";
                     AuraUiHelper.showErrorBulletin(AuraBrowserActivity.this, msg);
+                    if (statusSubtitle != null) statusSubtitle.setText("Page failed to load");
                     if (loadProgress != null) loadProgress.setVisibility(View.GONE);
                 }
             }
@@ -260,8 +266,9 @@ public class AuraBrowserActivity extends BaseFragment {
 
             @Override
             public void onReceivedTitle(WebView view, String title) {
-                if (actionBar != null && !TextUtils.isEmpty(title)) {
-                    actionBar.setSubtitle(title);
+                if (!TextUtils.isEmpty(title)) {
+                    if (actionBar != null) actionBar.setSubtitle(title);
+                    if (statusSubtitle != null) statusSubtitle.setText(title);
                 }
             }
         });
@@ -313,6 +320,7 @@ public class AuraBrowserActivity extends BaseFragment {
         statusChip.addView(statusTitle, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
 
         statusSubtitle = new TextView(context);
+        statusSubtitle.setText("Starting browser...");
         statusSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
         statusSubtitle.setTextColor(AuraUiHelper.textSecondary());
         statusSubtitle.setSingleLine(true);
@@ -387,7 +395,6 @@ public class AuraBrowserActivity extends BaseFragment {
 
     private void updateControlUi() {
         String status = userInControl ? "You're in control" : "Aura AI is using the browser";
-        if (statusSubtitle != null) statusSubtitle.setText(status);
         if (controlLabel != null) controlLabel.setText(status);
         if (controlButton != null) controlButton.setText(userInControl ? "Hand back" : "Take over");
     }

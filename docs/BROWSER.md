@@ -39,7 +39,7 @@ Muse's backend endpoints.
 
 ## Takeover / hand-back control (Muse-style)
 
-- Top status pill: **Aura Browser** + **Aura AI is using the browser** or **You're in control**
+- Top status pill: **Aura Browser** + current page title / loading state
 - Bottom control bar:
   - AI mode: **Aura AI is using the browser** + **Take over**
   - User mode: **You're in control** + **Hand back**

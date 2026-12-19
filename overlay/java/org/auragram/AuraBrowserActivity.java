@@ -127,7 +127,7 @@ public class AuraBrowserActivity extends BaseFragment {
         org.telegram.ui.ActionBar.ActionBarMenuItem more = menu.addItem(0, R.drawable.ic_ab_other);
         more.addSubItem(MENU_HOME, R.drawable.aura_ic_globe, "Home");
         more.addSubItem(MENU_BOOKMARK, R.drawable.msg_saved, "Bookmark Page");
-        more.addSubItem(MENU_BOOKMARKS, R.drawable.msg_bookmarks, "Bookmarks");
+        more.addSubItem(MENU_BOOKMARKS, R.drawable.msg_folders, "Bookmarks");
         more.addSubItem(MENU_HISTORY, R.drawable.msg_retry, "History");
         more.addSubItem(MENU_EXTERNAL, R.drawable.msg_openin, "Open in Browser");
 

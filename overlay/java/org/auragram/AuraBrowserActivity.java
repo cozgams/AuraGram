@@ -216,6 +216,7 @@ public class AuraBrowserActivity extends BaseFragment {
                 if (loadProgress != null) loadProgress.setVisibility(View.GONE);
                 updateUrlBar(url);
                 updateNavigationButtons();
+                view.postDelayed(AuraBrowserActivity.this::updateNavigationButtons, 350);
                 AuraWebAppHelper.setActiveWebView(view);
             }
 
@@ -349,10 +350,14 @@ public class AuraBrowserActivity extends BaseFragment {
 
     private void updateNavigationButtons() {
         if (webView == null) return;
-        if (backBtn != null) backBtn.setEnabled(webView.canGoBack());
-        if (forwardBtn != null) forwardBtn.setEnabled(webView.canGoForward());
-        if (backBtn != null) backBtn.setAlpha(webView.canGoBack() ? 1f : 0.4f);
-        if (forwardBtn != null) forwardBtn.setAlpha(webView.canGoForward() ? 1f : 0.4f);
+        if (backBtn != null) {
+            backBtn.setEnabled(true);
+            backBtn.setAlpha(webView.canGoBack() ? 1f : 0.4f);
+        }
+        if (forwardBtn != null) {
+            forwardBtn.setEnabled(true);
+            forwardBtn.setAlpha(webView.canGoForward() ? 1f : 0.4f);
+        }
         if (actionBar != null) {
             String u = webView.getUrl();
             actionBar.setSubtitle(!TextUtils.isEmpty(u) ? u : "Aura AI can control this page");

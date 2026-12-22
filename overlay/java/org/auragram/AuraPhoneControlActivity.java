@@ -169,6 +169,11 @@ public class AuraPhoneControlActivity extends AuraBaseFragment {
         }
     }
 
+    @Override
+    protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
+        return false;
+    }
+
     private void showTextSheet(Context ctx, String title, String content, boolean allowClear) {
         BottomSheet.Builder b = new BottomSheet.Builder(ctx, true);
         AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(ctx, title, "Official Android Accessibility telemetry");

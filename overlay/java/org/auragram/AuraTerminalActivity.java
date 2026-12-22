@@ -301,7 +301,7 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
         });
         o.add(R.drawable.aura_ic_cloud, "Manage VPS / Instabox SSH", () -> presentFragment(new AuraVpsManagerActivity()));
         o.add(R.drawable.msg_reset, "Clear Screen", AuraVpsManager::clearTerminal);
-        o.add(R.drawable.msg_close, "Stop Running Command", AuraVpsManager::killActiveCommand).makeRed();
+        o.add(R.drawable.msg_close, "Stop Running Command", true, AuraVpsManager::killActiveCommand);
         o.setGravity(Gravity.RIGHT).show();
     }
 

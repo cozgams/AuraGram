@@ -17,6 +17,7 @@ import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.ItemOptions;
+import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 
@@ -102,6 +103,11 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         }
     }
 
+    @Override
+    protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
+        return false;
+    }
+
     private void showServerOptions(Context ctx, View anchor, AuraVpsManager.VpsProfile p) {
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.aura_ic_terminal, "Open in Live Terminal", () -> {
@@ -128,11 +134,11 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
             AuraUiHelper.showSuccessBulletin(this, p.name + " set as default AI VM");
         });
         o.add(R.drawable.msg_edit, "Edit Server", () -> showEditServerSheet(ctx, p));
-        o.add(R.drawable.msg_delete, "Delete Server", () -> {
+        o.add(R.drawable.msg_delete, "Delete Server", true, () -> {
             AuraVpsManager.deleteProfile(ctx, p.id);
             if (listView != null && listView.adapter != null) listView.adapter.update(true);
             AuraUiHelper.showDeleteBulletin(this, "Removed " + p.name);
-        }).makeRed();
+        });
         o.setGravity(Gravity.RIGHT).show();
     }
 

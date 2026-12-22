@@ -468,17 +468,17 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
                 AuraUiHelper.showCopyBulletin(this, "URL copied");
             }
         });
-        o.add(R.drawable.msg_delete, "Clear Browser Cookies & Data", () -> {
+        o.add(R.drawable.msg_delete, "Clear Browser Cookies & Data", true, () -> {
             AuraCloudBrowserEngine.clearBrowserData(ctx);
             AuraUiHelper.showSuccessBulletin(this, "Browser cookies & cache cleared");
-        }).makeRed();
+        });
         if (!TextUtils.isEmpty(AuraCloudBrowserEngine.getState().remoteSessionId)) {
-            o.add(R.drawable.msg_close, "End Remote Cloud Session", () -> {
+            o.add(R.drawable.msg_close, "End Remote Cloud Session", true, () -> {
                 new Thread(() -> {
                     String res = AuraCloudBrowserEngine.stopRemoteSession(ctx);
                     AndroidUtilities.runOnUIThread(() -> AuraUiHelper.showInfoBulletin(this, res));
                 }, "AuraCbStop").start();
-            }).makeRed();
+            });
         }
         o.setGravity(Gravity.RIGHT).show();
     }

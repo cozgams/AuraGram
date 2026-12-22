@@ -442,7 +442,7 @@ public final class AuraCloudBrowserEngine {
                 } catch (Throwable ignore) {
                 }
             }
-            if (f != null && !f.isFinishing()) {
+            if (f != null && !f.isUiFinishing()) {
                 try {
                     f.finishFragment();
                 } catch (Throwable ignore) {
@@ -468,7 +468,7 @@ public final class AuraCloudBrowserEngine {
         if (!openUi || act == null || act.isFinishing()) return;
 
         AuraCloudBrowserActivity existing = ACTIVE_FRAGMENT.get();
-        if (existing != null && existing.getParentActivity() != null && !existing.isFinishing()) {
+        if (existing != null && existing.getParentActivity() != null && !existing.isUiFinishing()) {
             return;
         }
         INavigationLayout nav = act.getActionBarLayout();

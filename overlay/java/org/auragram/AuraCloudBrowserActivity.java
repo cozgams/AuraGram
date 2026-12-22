@@ -64,13 +64,17 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         this.initialUrl = url;
     }
 
+    public boolean isUiFinishing() {
+        return isFinishing();
+    }
+
     @Override
-    public boolean onBackPressed() {
+    public boolean onBackPressed(boolean invoked) {
         if (webView != null && webView.canGoBack()) {
-            webView.goBack();
+            if (invoked) webView.goBack();
             return false;
         }
-        return super.onBackPressed();
+        return super.onBackPressed(invoked);
     }
 
     @Override

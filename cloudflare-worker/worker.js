@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v37.0.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v40.0.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -123,7 +123,23 @@ const TOOLS = [
   { name: "mcp_list_resources", description: "List available resources exposed by an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" } }, required: ["server"] } },
   { name: "mcp_read_resource", description: "Read a resource URI from an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" }, uri: { type: "string" } }, required: ["server", "uri"] } },
   { name: "mcp_list_prompts", description: "List prompt templates exposed by an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" } }, required: ["server"] } },
-  { name: "mcp_get_prompt", description: "Expand a prompt template on an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" }, name: { type: "string" }, args: { type: "object" } }, required: ["server", "name"] } }
+  { name: "mcp_get_prompt", description: "Expand a prompt template on an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" }, name: { type: "string" }, args: { type: "object" } }, required: ["server", "name"] } },
+  { name: "cloud_browser_open", description: "Open a URL in Aura Cloud Browser (Built-in Agent Browser or Kernel/Steel/Hyperbrowser Live Cloud Chrome) with live chat card & Take over / Hand back", inputSchema: { type: "object", properties: { url: { type: "string" }, engine: { type: "string" }, status: { type: "string" }, openUi: { type: "boolean" } }, required: ["url"] } },
+  { name: "cloud_browser_action", description: "Control active Aura Cloud Browser (inspect, click, type, scroll, back, reload, eval_js, wait_for_human, close)", inputSchema: { type: "object", properties: { action: { type: "string" }, selector: { type: "string" }, text: { type: "string" }, direction: { type: "string" }, script: { type: "string" }, prompt: { type: "string" }, submit: { type: "boolean" } }, required: ["action"] } },
+  { name: "cloud_browser_screenshot", description: "Capture a crisp desktop or mobile PNG screenshot of a webpage via zero-key Cloudflare Cloud Browser (or active browser) into workspace", inputSchema: { type: "object", properties: { url: { type: "string" }, fullPage: { type: "boolean" }, width: { type: "integer" }, height: { type: "integer" } } } },
+  { name: "cloud_browser_pdf", description: "Render a webpage URL or workspace HTML into a downloadable PDF via zero-key Cloudflare Cloud Browser", inputSchema: { type: "object", properties: { url: { type: "string" }, html: { type: "string" }, landscape: { type: "boolean" } } } },
+  { name: "cloud_browser_extract", description: "Extract structured data from JS-heavy pages via zero-key Cloudflare Cloud Browser (mode: scrape, links, json, content, markdown)", inputSchema: { type: "object", properties: { url: { type: "string" }, mode: { type: "string" }, selectors: { type: "array", items: { type: "string" } }, prompt: { type: "string" } }, required: ["url"] } },
+  { name: "cloud_browser_session", description: "Manage real Cloud Chrome sessions (start, status, stop, providers) on Kernel, Steel.dev, or Hyperbrowser", inputSchema: { type: "object", properties: { action: { type: "string" }, provider: { type: "string" } }, required: ["action"] } },
+  { name: "vps_list", description: "List saved VPS / Instabox SSH servers and default AI VM status", inputSchema: { type: "object", properties: {} } },
+  { name: "vps_exec", description: "Execute a Linux command on a saved VPS / Instabox over SSH2 and stream output to Aura Terminal", inputSchema: { type: "object", properties: { command: { type: "string" }, server: { type: "string" }, timeoutSeconds: { type: "integer" } }, required: ["command"] } },
+  { name: "vps_upload", description: "Upload a file from aura_workspace/ to a saved VPS / Instabox via SFTP", inputSchema: { type: "object", properties: { localPath: { type: "string" }, remotePath: { type: "string" }, server: { type: "string" } }, required: ["localPath", "remotePath"] } },
+  { name: "vps_download", description: "Download a file from a saved VPS / Instabox into aura_workspace/ via SFTP", inputSchema: { type: "object", properties: { remotePath: { type: "string" }, localPath: { type: "string" }, server: { type: "string" } }, required: ["remotePath", "localPath"] } },
+  { name: "phone_ui_tree", description: "Read visible UI elements and active app on Android via opt-in Accessibility Phone Agent (password fields redacted)", inputSchema: { type: "object", properties: { maxNodes: { type: "integer" } } } },
+  { name: "phone_tap", description: "Tap a button by visible text or screen (x, y) coordinates via opt-in Android Phone Agent (honors sensitive-screen approval)", inputSchema: { type: "object", properties: { text: { type: "string" }, x: { type: "integer" }, y: { type: "integer" } } } },
+  { name: "phone_type", description: "Type text into a focused or labeled field on Android via opt-in Phone Agent", inputSchema: { type: "object", properties: { text: { type: "string" }, target: { type: "string" } }, required: ["text"] } },
+  { name: "phone_swipe", description: "Swipe or scroll on Android screen (direction: up, down, left, right, or explicit x1/y1/x2/y2)", inputSchema: { type: "object", properties: { direction: { type: "string" }, x1: { type: "integer" }, y1: { type: "integer" }, x2: { type: "integer" }, y2: { type: "integer" }, durationMs: { type: "integer" } } } },
+  { name: "phone_key", description: "Press Android global key/action (back, home, recents, notifications, quick_settings)", inputSchema: { type: "object", properties: { key: { type: "string" } }, required: ["key"] } },
+  { name: "phone_open_app", description: "Launch an installed Android app by app name or package ID", inputSchema: { type: "object", properties: { app: { type: "string" } }, required: ["app"] } }
 ];
 
 const CORS = {
@@ -714,7 +730,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "37.0.0",
+        version: "40.0.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -1197,7 +1213,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "37.0.0" }
+        serverInfo: { name: "auragram-mcp", version: "40.0.0" }
       }
     };
   }

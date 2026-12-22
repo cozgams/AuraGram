@@ -497,8 +497,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.msg_folders, "Sessions & Branches", () -> showSessionsDialog(ctx));
         o.add(R.drawable.aura_ic_store, "Aura Store · MCP", () -> openSubFragment(new AuraAiStoreActivity()));
+        o.add(R.drawable.aura_ic_globe, "Cloud Browser", () -> openSubFragment(new AuraCloudBrowserActivity()));
+        o.add(R.drawable.aura_ic_terminal, "Live Terminal (Local + VPS)", () -> openSubFragment(new AuraTerminalActivity()));
+        o.add(R.drawable.aura_ic_cloud, "VPS / Instabox SSH", () -> openSubFragment(new AuraVpsManagerActivity()));
+        o.add(R.drawable.aura_ic_shield, "Android Phone Control", () -> openSubFragment(new AuraPhoneControlActivity()));
         o.add(R.drawable.aura_ic_preview, "Live Preview Projects", () -> showProjectsPicker(ctx));
-        o.add(R.drawable.aura_ic_globe, "Browser", () -> openSubFragment(new AuraBrowserActivity()));
         o.add(R.drawable.msg_folders, "Browse Workspace Files", () -> openSubFragment(new AuraWorkspaceBrowserActivity()));
         o.add(R.drawable.msg_settings, "AI Settings", () -> openSubFragment(new AuraAiSettingsActivity()));
         o.setGravity(Gravity.RIGHT).show();
@@ -1180,7 +1183,10 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             }
         });
         o.add(R.drawable.aura_ic_preview, "Mini App Hub & Bookmarks", () -> openSubFragment(new AuraMiniAppsActivity()));
-        o.add(R.drawable.aura_ic_globe, "Browser", () -> openSubFragment(new AuraBrowserActivity()));
+        o.add(R.drawable.aura_ic_globe, "Cloud Browser (Take over)", () -> openSubFragment(new AuraCloudBrowserActivity()));
+        o.add(R.drawable.aura_ic_terminal, "Live Terminal (Local + SSH)", () -> openSubFragment(new AuraTerminalActivity()));
+        o.add(R.drawable.aura_ic_cloud, "VPS / Instabox Servers", () -> openSubFragment(new AuraVpsManagerActivity()));
+        o.add(R.drawable.aura_ic_shield, "Android Phone Control", () -> openSubFragment(new AuraPhoneControlActivity()));
         o.add(R.drawable.msg_folders, "Mention Workspace File (@file)", () -> showMentionFilePicker(ctx));
         o.add(R.drawable.aura_ic_sync, "Compress Context (/compact)", () -> sendUserPrompt(ctx, "/compact", null, null));
         o.add(R.drawable.msg_folders, "Browse Workspace Files", () -> openSubFragment(new AuraWorkspaceBrowserActivity()));
@@ -2055,8 +2061,113 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             }
             bubble.addView(bodyWrap, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-            // Inline Image / Chart / QR Thumbnail + Live Mini App / Website Preview Card
-            if (!TextUtils.isEmpty(msg.previewRelPath)) {
+            // Live Browser Card (exact Screenshot 3 UX: Globe + live status + preview thumbnail + 'Open browser' pill)
+            if ("__AURA_BROWSER__".equals(msg.previewRelPath)) {
+                AuraCloudBrowserEngine.SessionState bst = AuraCloudBrowserEngine.getState();
+                LinearLayout bCard = new LinearLayout(ctx);
+                bCard.setOrientation(LinearLayout.VERTICAL);
+                bCard.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12));
+                bCard.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 16));
+
+                LinearLayout bHead = new LinearLayout(ctx);
+                bHead.setOrientation(LinearLayout.HORIZONTAL);
+                bHead.setGravity(Gravity.CENTER_VERTICAL);
+                FrameLayout bIconWrap = new FrameLayout(ctx);
+                bIconWrap.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 18));
+                ImageView bIcon = new ImageView(ctx);
+                bIcon.setImageResource(R.drawable.aura_ic_globe);
+                bIcon.setColorFilter(AuraUiHelper.accentBlue());
+                bIconWrap.addView(bIcon, LayoutHelper.createFrame(18, 18, Gravity.CENTER));
+                bHead.addView(bIconWrap, LayoutHelper.createLinear(36, 36, Gravity.CENTER_VERTICAL, 0, 0, 10, 0));
+
+                LinearLayout bTitles = new LinearLayout(ctx);
+                bTitles.setOrientation(LinearLayout.VERTICAL);
+                TextView bt1 = new TextView(ctx);
+                bt1.setText("Browser");
+                bt1.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+                bt1.setTypeface(AndroidUtilities.bold());
+                bt1.setTextColor(AuraUiHelper.textPrimary());
+                bTitles.addView(bt1);
+
+                TextView bt2 = new TextView(ctx);
+                String bSub = !TextUtils.isEmpty(bst.statusText) ? bst.statusText : (!TextUtils.isEmpty(bst.pageTitle) ? bst.pageTitle : "Working");
+                bt2.setText(bSub);
+                bt2.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+                bt2.setTextColor(AuraUiHelper.textSecondary());
+                bt2.setSingleLine(true);
+                bt2.setEllipsize(TextUtils.TruncateAt.END);
+                bTitles.addView(bt2);
+                bHead.addView(bTitles, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+                bCard.addView(bHead, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+                if (!TextUtils.isEmpty(bst.latestThumbRelPath)) {
+                    final File bThumbFile = resolvePreviewImageFile(ctx, bst.latestThumbRelPath);
+                    if (bThumbFile != null) {
+                        final ImageView bThumbIv = new ImageView(ctx);
+                        bThumbIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                        bThumbIv.setAdjustViewBounds(true);
+                        bThumbIv.setMaxHeight(AndroidUtilities.dp(180));
+                        bThumbIv.setBackground(AuraUiHelper.makeRoundedDrawable(Color.WHITE, AuraUiHelper.cardBorder(), 12));
+                        bThumbIv.setClipToOutline(true);
+                        final String cKey = bThumbFile.getAbsolutePath() + ":" + bThumbFile.lastModified();
+                        Bitmap cached = PREVIEW_THUMB_CACHE.get(cKey);
+                        if (cached != null && !cached.isRecycled()) {
+                            bThumbIv.setImageBitmap(cached);
+                        } else {
+                            bThumbIv.setTag(cKey);
+                            ATTACH_EXEC.execute(() -> {
+                                Bitmap bmp = decodePreviewThumbnail(bThumbFile, 512);
+                                if (bmp != null) {
+                                    PREVIEW_THUMB_CACHE.put(cKey, bmp);
+                                    AndroidUtilities.runOnUIThread(() -> {
+                                        if (!isFinished && cKey.equals(bThumbIv.getTag())) bThumbIv.setImageBitmap(bmp);
+                                    });
+                                }
+                            });
+                        }
+                        bCard.addView(bThumbIv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 10, 0, 0));
+                    }
+                }
+
+                TextView openBrowserBtn = new TextView(ctx);
+                openBrowserBtn.setText("Open browser");
+                openBrowserBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+                openBrowserBtn.setTypeface(AndroidUtilities.bold());
+                openBrowserBtn.setTextColor(AuraUiHelper.textPrimary());
+                openBrowserBtn.setGravity(Gravity.CENTER);
+                openBrowserBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(11), AndroidUtilities.dp(14), AndroidUtilities.dp(11));
+                openBrowserBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 20));
+                openBrowserBtn.setOnClickListener(v -> openSubFragment(new AuraCloudBrowserActivity()));
+                bCard.addView(openBrowserBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 10, 0, 0));
+
+                bubble.addView(bCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 10, 0, 0));
+            } else if ("__AURA_TERMINAL__".equals(msg.previewRelPath)) {
+                AuraVpsManager.TerminalSnapshot tSnap = AuraVpsManager.getTerminalSnapshot();
+                LinearLayout tCard = new LinearLayout(ctx);
+                tCard.setOrientation(LinearLayout.VERTICAL);
+                tCard.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12));
+                tCard.setBackground(AuraUiHelper.makeRoundedDrawable(0xFF0F172A, 0x22FFFFFF, 16));
+
+                TextView tTitle = new TextView(ctx);
+                tTitle.setText("Terminal · " + tSnap.targetLabel);
+                tTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f);
+                tTitle.setTypeface(AndroidUtilities.bold());
+                tTitle.setTextColor(0xFF38BDF8);
+                tCard.addView(tTitle);
+
+                TextView openTermBtn = new TextView(ctx);
+                openTermBtn.setText("Open terminal");
+                openTermBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+                openTermBtn.setTypeface(AndroidUtilities.bold());
+                openTermBtn.setTextColor(Color.WHITE);
+                openTermBtn.setGravity(Gravity.CENTER);
+                openTermBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
+                openTermBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 18));
+                openTermBtn.setOnClickListener(v -> openSubFragment(new AuraTerminalActivity()));
+                tCard.addView(openTermBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 10, 0, 0));
+
+                bubble.addView(tCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 10, 0, 0));
+            } else if (!TextUtils.isEmpty(msg.previewRelPath)) {
                 final String thumbPath = msg.previewRelPath;
                 final File thumbFile = resolvePreviewImageFile(ctx, thumbPath);
                 if (thumbFile != null) {

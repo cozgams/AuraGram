@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="AuraPhoneAgentDesc">Optional on-device assistant allowing Aura AI to inspect visible UI labels and perform user-approved taps, typing, and navigation across Android apps.</string>
+</resources>

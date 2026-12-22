@@ -1339,6 +1339,19 @@ if "org.auragram.AuraBackgroundService" not in s:
             </intent-filter>
         </service>
         <service
+            android:name="org.auragram.AuraAccessibilityService"
+            android:enabled="true"
+            android:exported="false"
+            android:label="AuraGram Phone Agent"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/aura_accessibility_config" />
+        </service>
+        <service
             android:name=".NotificationsService\""""
     assert old_mf in s, "AndroidManifest NotificationsService hook not found"
     s = s.replace(old_mf, new_mf, 1)
@@ -1553,7 +1566,17 @@ assert old_ms in s, "MessagesStorage fresh DB resetStaleDialogOffsets hook not f
 with open(ms_p, "w", encoding="utf-8") as f:
     f.write(s.replace(old_ms, new_ms, 1))
 
-print("Applied AuraGram v38 (Image Live Studio, Built-in Whisper Mic & In-Chat Transcription, BGE-M3 Semantic Search & 720px Polish) cleanly!")
+# 26. Add modern SSH2/SFTP dependency (com.github.mwiede:jsch) for VPS / Instabox SSH Manager
+bg_p = os.path.join(src, "TMessagesProj/build.gradle")
+with open(bg_p, "r", encoding="utf-8") as f:
+    bg_s = f.read()
+if "com.github.mwiede:jsch" not in bg_s:
+    assert "dependencies {" in bg_s, "TMessagesProj/build.gradle dependencies hook not found"
+    bg_s = bg_s.replace("dependencies {", "dependencies {\n    implementation 'com.github.mwiede:jsch:0.2.21'", 1)
+    with open(bg_p, "w", encoding="utf-8") as f:
+        f.write(bg_s)
+
+print("Applied AuraGram v40 (Cloud Browser Take-Over/Hand-Back, Live Terminal, VPS/Instabox SSH & SFTP, Opt-In Android Phone Control & 120-Tool Parity) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
@@ -1582,6 +1605,9 @@ with open(cfg_path, "w", encoding="utf-8") as f:
 print(f"Injected AuraConfig.BUILD_NUMBER = {run_num}")
 PY
 cp "$ROOT_DIR/overlay/res/drawable/"*.xml "$SRC_DIR/TMessagesProj/src/main/res/drawable/"
+mkdir -p "$SRC_DIR/TMessagesProj/src/main/res/xml" "$SRC_DIR/TMessagesProj/src/main/res/values"
+cp "$ROOT_DIR/overlay/res/xml/"*.xml "$SRC_DIR/TMessagesProj/src/main/res/xml/"
+cp "$ROOT_DIR/overlay/res/values/"*.xml "$SRC_DIR/TMessagesProj/src/main/res/values/"
 cp -r "$ROOT_DIR/overlay/res/standalone/"* "$SRC_DIR/TMessagesProj_AppStandalone/src/main/res/"
 
 echo "==> 5. Wiring API credentials and keystore..."

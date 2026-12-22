@@ -70,7 +70,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "38.0.0";
+    public static final String SERVER_VERSION = "40.0.0";
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
 
     private static volatile boolean running = false;
@@ -1039,7 +1039,23 @@ public final class AuraRemoteControl {
             {"mcp_list_resources", "List resources exposed by an external MCP connector", "server:string", "server"},
             {"mcp_read_resource", "Read a resource URI from an external MCP connector", "server:string,uri:string", "server,uri"},
             {"mcp_list_prompts", "List prompt templates exposed by an external MCP connector", "server:string", "server"},
-            {"mcp_get_prompt", "Expand a prompt template on an external MCP connector", "server:string,name:string,args:object", "server,name"}
+            {"mcp_get_prompt", "Expand a prompt template on an external MCP connector", "server:string,name:string,args:object", "server,name"},
+            {"cloud_browser_open", "Open a URL in Aura Cloud Browser (Built-in Agent Browser or Kernel/Steel/Hyperbrowser Live Cloud Chrome) with Take over / Hand back", "url:string,engine:string,status:string,openUi:boolean", "url"},
+            {"cloud_browser_action", "Control active Aura Cloud Browser (inspect, click, type, scroll, back, reload, eval_js, wait_for_human, close)", "action:string,selector:string,text:string,direction:string,script:string,prompt:string,submit:boolean", "action"},
+            {"cloud_browser_screenshot", "Capture desktop or mobile PNG screenshot of a webpage via zero-key Cloudflare Cloud Browser (or active browser)", "url:string,fullPage:boolean,width:integer,height:integer", ""},
+            {"cloud_browser_pdf", "Render a webpage URL or HTML into a downloadable PDF via zero-key Cloudflare Cloud Browser", "url:string,html:string,landscape:boolean", ""},
+            {"cloud_browser_extract", "Extract structured data from JS-heavy pages via zero-key Cloudflare Cloud Browser (scrape, links, json, content, markdown)", "url:string,mode:string,selectors:array,prompt:string", "url"},
+            {"cloud_browser_session", "Manage real Cloud Chrome sessions (start, status, stop, providers) on Kernel, Steel.dev, or Hyperbrowser", "action:string,provider:string", "action"},
+            {"vps_list", "List saved VPS / Instabox SSH servers and default AI VM status", "", ""},
+            {"vps_exec", "Execute a Linux command on a saved VPS / Instabox over SSH2 and stream output to Aura Terminal", "command:string,server:string,timeoutSeconds:integer", "command"},
+            {"vps_upload", "Upload a file from aura_workspace/ to a saved VPS / Instabox via SFTP", "localPath:string,remotePath:string,server:string", "localPath,remotePath"},
+            {"vps_download", "Download a file from a saved VPS / Instabox into aura_workspace/ via SFTP", "remotePath:string,localPath:string,server:string", "remotePath,localPath"},
+            {"phone_ui_tree", "Read visible UI elements and active app on Android via opt-in Accessibility Phone Agent (password fields redacted)", "maxNodes:integer", ""},
+            {"phone_tap", "Tap a button by visible text or screen (x, y) coordinates via opt-in Android Phone Agent", "text:string,x:integer,y:integer", ""},
+            {"phone_type", "Type text into a focused or labeled field on Android via opt-in Phone Agent", "text:string,target:string", "text"},
+            {"phone_swipe", "Swipe or scroll on Android screen (direction: up, down, left, right, or explicit x1/y1/x2/y2)", "direction:string,x1:integer,y1:integer,x2:integer,y2:integer,durationMs:integer", ""},
+            {"phone_key", "Press Android global key/action (back, home, recents, notifications, quick_settings)", "key:string", "key"},
+            {"phone_open_app", "Launch an installed Android app by app name or package ID", "app:string", "app"}
     };
 
     public static int getLocalToolsCount() {

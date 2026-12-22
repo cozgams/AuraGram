@@ -65,6 +65,10 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     private static final int ID_CLOUD_SANDBOX = 27;
     private static final int ID_CLOUD_CRONS = 28;
     private static final int ID_PUBLISHED_SITES = 29;
+    private static final int ID_CLOUD_BROWSER = 30;
+    private static final int ID_LIVE_TERMINAL = 31;
+    private static final int ID_VPS_SSH = 32;
+    private static final int ID_PHONE_CONTROL = 33;
     private static final int RC_WS_IMPORT_ZIP = 9442;
 
     private int busyCloudRowId = 0;
@@ -173,6 +177,11 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             if (AuraAiWorkspace.isSkillEnabled(ctx, sf.getName())) skillCount++;
         }
         items.add(AuraUiHelper.colorRow(ID_STORE, IconBackgroundColors.PURPLE, R.drawable.aura_ic_store, "Aura Store · MCP", (mcpCount + plugCount + skillCount) + " active").accent());
+        items.add(AuraUiHelper.colorRow(ID_CLOUD_BROWSER, IconBackgroundColors.BLUE, R.drawable.aura_ic_globe, "Cloud Browser", AuraCloudBrowserEngine.getEngineShortLabel(ctx)));
+        items.add(AuraUiHelper.colorRow(ID_LIVE_TERMINAL, IconBackgroundColors.GRAY, R.drawable.aura_ic_terminal, "Live Terminal", "Local + SSH"));
+        int vpsCount = AuraVpsManager.loadProfiles(ctx).size();
+        items.add(AuraUiHelper.colorRow(ID_VPS_SSH, IconBackgroundColors.BLUE_DEEP, R.drawable.aura_ic_cloud, "VPS & Instabox SSH", vpsCount > 0 ? (vpsCount + " VM(s)") : "Add VM"));
+        items.add(AuraUiHelper.colorRow(ID_PHONE_CONTROL, AuraAccessibilityService.isReady(ctx) ? IconBackgroundColors.GREEN : IconBackgroundColors.ORANGE_DEEP, R.drawable.aura_ic_shield, "Android Phone Control", AuraAccessibilityService.getStatusSummary(ctx)));
         int loopCount = AuraAiWorkspace.loadLoops(ctx).size();
         items.add(AuraUiHelper.colorRow(ID_LOOPS, IconBackgroundColors.BLUE, R.drawable.aura_ic_timer, "Automations (/loop)", loopCount + " saved"));
         items.add(AuraUiHelper.colorRow(ID_CLOUD_CRONS, IconBackgroundColors.CYAN, R.drawable.aura_ic_cloud, "Cloud Automations", "24/7"));
@@ -309,6 +318,18 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 break;
             case ID_CLOUD_SANDBOX:
                 showCloudSandboxDialog(ctx);
+                break;
+            case ID_CLOUD_BROWSER:
+                AuraCloudBrowserActivity.showProvidersSheet(this, ctx);
+                break;
+            case ID_LIVE_TERMINAL:
+                presentFragment(new AuraTerminalActivity());
+                break;
+            case ID_VPS_SSH:
+                presentFragment(new AuraVpsManagerActivity());
+                break;
+            case ID_PHONE_CONTROL:
+                presentFragment(new AuraPhoneControlActivity());
                 break;
             case ID_OPEN_COLAB:
                 openExternal(ctx, "https://colab.research.google.com/");

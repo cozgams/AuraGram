@@ -1,6 +1,6 @@
 /**
- * AuraGram Cloud Hub Worker (v37.0.0)
- * 100% Free Tier (Workers + D1 + Cron Triggers + Workers AI + optional Browser Rendering)
+ * AuraGram Cloud Hub Worker (v40.0.0)
+ * 100% Free Tier (Workers + D1 + Cron Triggers + Workers AI + Full Cloudflare Cloud Browser Rendering)
  *
  * Endpoints:
  *   GET  /health               Liveness & capabilities check
@@ -12,7 +12,13 @@
  *   GET  /cron/list            List owner's cloud automations
  *   DELETE /cron/<id>          Delete an owner's cloud automation
  *   POST /cron/run/<id>        Execute an owner's cloud automation immediately
- *   POST /browser/render       Optional JS-rendered Markdown proxy (Cloudflare Browser Rendering)
+ *   POST /browser/render       Cloud Browser JS-rendered Markdown (Cloudflare Browser Rendering)
+ *   POST /browser/screenshot   Cloud Browser desktop/mobile PNG screenshot
+ *   POST /browser/pdf          Cloud Browser URL/HTML to downloadable PDF
+ *   POST /browser/scrape       Cloud Browser CSS selector element extraction
+ *   POST /browser/links        Cloud Browser page link extraction
+ *   POST /browser/json         Cloud Browser AI-structured JSON extraction
+ *   POST /browser/content      Cloud Browser post-JS rendered HTML
  *   scheduled()                15-minute Cloudflare Cron Trigger running due 24/7 automations -> ntfy.sh
  */
 
@@ -488,10 +494,11 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-hub",
-        version: "37.0.0",
+        version: "40.0.0",
         d1Ready: Boolean(env.DB),
         aiReady: Boolean(env.AI),
-        browserRenderingReady: Boolean(env.CF_BR_TOKEN && env.CF_ACCOUNT_ID)
+        browserRenderingReady: Boolean(env.CF_BR_TOKEN && env.CF_ACCOUNT_ID),
+        browserEndpoints: ["render", "screenshot", "pdf", "scrape", "links", "json", "content"]
       });
     }
 
@@ -704,39 +711,181 @@ export default {
       return jsonResp({ ok: true, id, deleted: true });
     }
 
-    // ---- Optional Cloudflare Browser Rendering Markdown Proxy ----
-    if (path === "/browser/render" && request.method === "POST") {
+    // ---- Cloudflare Cloud Browser Rendering Suite (Zero-Key Free 10 min/day) ----
+    if (path.startsWith("/browser/") && request.method === "POST") {
       if (!env.CF_BR_TOKEN || !env.CF_ACCOUNT_ID) {
         return jsonResp({ ok: false, error: "Browser Rendering not enabled" }, 503);
       }
       const waitSec = checkRate("br", ownerHash, 10, ipHash);
       if (waitSec > 0) return jsonResp({ ok: false, error: `Browser Rendering rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
 
-      const parsed = await readJsonObject(request, 16_384);
+      const sub = path.slice(9).trim();
+      const maxReqBytes = sub === "pdf" ? 262_144 : 32_768;
+      const parsed = await readJsonObject(request, maxReqBytes);
       if (!parsed.ok) return parsed.resp;
       const body = parsed.body;
       const targetUrl = String(body.url || "").trim();
-      if (!isPublicHttpUrl(targetUrl)) {
-        return jsonResp({ ok: false, error: "Invalid or blocked URL" }, 400);
-      }
-      try {
-        const cfResp = await fetch(
-          `https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/browser-rendering/markdown`,
-          {
-            method: "POST",
-            signal: AbortSignal.timeout(20000),
-            headers: {
-              "Authorization": `Bearer ${env.CF_BR_TOKEN}`,
-              "Content-Type": "application/json"
-            },
-            body: JSON.stringify({ url: targetUrl })
-          }
-        );
-        const raw = await cfResp.json().catch(() => null);
-        if (!cfResp.ok || !raw || !raw.success || !raw.result) {
-          return jsonResp({ ok: false, error: "Browser Rendering unavailable or quota exhausted" }, 503);
+      const rawHtml = typeof body.html === "string" ? body.html.slice(0, 220_000) : "";
+
+      if (sub !== "pdf" || !rawHtml) {
+        if (!isPublicHttpUrl(targetUrl)) {
+          return jsonResp({ ok: false, error: "Invalid or blocked URL" }, 400);
         }
-        return jsonResp({ ok: true, markdown: String(raw.result).slice(0, 60_000) });
+      }
+
+      const cfBase = `https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/browser-rendering`;
+      const cfHeaders = {
+        "Authorization": `Bearer ${env.CF_BR_TOKEN}`,
+        "Content-Type": "application/json"
+      };
+      const bytesToB64 = (u8) => {
+        let bin = "";
+        for (let i = 0; i < u8.length; i += 0x8000) {
+          bin += String.fromCharCode(...u8.subarray(i, i + 0x8000));
+        }
+        return btoa(bin);
+      };
+
+      try {
+        if (sub === "render") {
+          const cfResp = await fetch(`${cfBase}/markdown`, {
+            method: "POST",
+            signal: AbortSignal.timeout(22000),
+            headers: cfHeaders,
+            body: JSON.stringify({ url: targetUrl })
+          });
+          const raw = await cfResp.json().catch(() => null);
+          if (!cfResp.ok || !raw || !raw.success || !raw.result) {
+            return jsonResp({ ok: false, error: "Browser Rendering unavailable or daily free quota exhausted" }, 503);
+          }
+          return jsonResp({ ok: true, markdown: String(raw.result).slice(0, 60_000) });
+        }
+
+        if (sub === "screenshot") {
+          const w = Math.min(1440, Math.max(320, Math.trunc(Number(body.width) || 1280)));
+          const h = Math.min(1440, Math.max(480, Math.trunc(Number(body.height) || 800)));
+          const fullPage = Boolean(body.fullPage);
+          const payload = {
+            url: targetUrl,
+            viewport: { width: w, height: h },
+            screenshotOptions: { fullPage, type: "png" },
+            gotoOptions: { waitUntil: "networkidle2", timeout: 18000 }
+          };
+          const cfResp = await fetch(`${cfBase}/screenshot`, {
+            method: "POST",
+            signal: AbortSignal.timeout(25000),
+            headers: cfHeaders,
+            body: JSON.stringify(payload)
+          });
+          if (!cfResp.ok) {
+            const errTxt = await cfResp.text().catch(() => "");
+            return jsonResp({ ok: false, error: "Cloud screenshot failed (HTTP " + cfResp.status + "): " + errTxt.slice(0, 180) }, 503);
+          }
+          const buf = new Uint8Array(await cfResp.arrayBuffer());
+          if (buf.byteLength === 0 || buf.byteLength > 4_500_000) {
+            return jsonResp({ ok: false, error: "Screenshot empty or exceeds 4.5 MB cap" }, 502);
+          }
+          return jsonResp({
+            ok: true,
+            contentType: "image/png",
+            width: w,
+            height: h,
+            sizeBytes: buf.byteLength,
+            base64: bytesToB64(buf)
+          });
+        }
+
+        if (sub === "pdf") {
+          const payload = rawHtml
+            ? { html: rawHtml, pdfOptions: { printBackground: true, landscape: Boolean(body.landscape) } }
+            : { url: targetUrl, pdfOptions: { printBackground: true, landscape: Boolean(body.landscape) }, gotoOptions: { waitUntil: "networkidle2", timeout: 18000 } };
+          const cfResp = await fetch(`${cfBase}/pdf`, {
+            method: "POST",
+            signal: AbortSignal.timeout(25000),
+            headers: cfHeaders,
+            body: JSON.stringify(payload)
+          });
+          if (!cfResp.ok) {
+            const errTxt = await cfResp.text().catch(() => "");
+            return jsonResp({ ok: false, error: "Cloud PDF failed (HTTP " + cfResp.status + "): " + errTxt.slice(0, 180) }, 503);
+          }
+          const buf = new Uint8Array(await cfResp.arrayBuffer());
+          if (buf.byteLength === 0 || buf.byteLength > 5_000_000) {
+            return jsonResp({ ok: false, error: "PDF empty or exceeds 5 MB cap" }, 502);
+          }
+          return jsonResp({
+            ok: true,
+            contentType: "application/pdf",
+            sizeBytes: buf.byteLength,
+            base64: bytesToB64(buf)
+          });
+        }
+
+        if (sub === "links") {
+          const cfResp = await fetch(`${cfBase}/links`, {
+            method: "POST",
+            signal: AbortSignal.timeout(22000),
+            headers: cfHeaders,
+            body: JSON.stringify({
+              url: targetUrl,
+              visibleLinksOnly: body.visibleLinksOnly !== false,
+              excludeExternalLinks: Boolean(body.excludeExternalLinks)
+            })
+          });
+          const raw = await cfResp.json().catch(() => null);
+          if (!cfResp.ok || !raw || !raw.success) {
+            return jsonResp({ ok: false, error: "Cloud links extraction failed" }, 503);
+          }
+          const links = Array.isArray(raw.result) ? raw.result.slice(0, 150) : [];
+          return jsonResp({ ok: true, count: links.length, links });
+        }
+
+        if (sub === "scrape") {
+          const rawSels = Array.isArray(body.selectors) ? body.selectors : (body.selector ? [body.selector] : ["h1, h2, h3, p, a"]);
+          const elements = rawSels.slice(0, 12).map(s => ({ selector: String(s || "").trim().slice(0, 160) })).filter(e => e.selector);
+          const cfResp = await fetch(`${cfBase}/scrape`, {
+            method: "POST",
+            signal: AbortSignal.timeout(22000),
+            headers: cfHeaders,
+            body: JSON.stringify({ url: targetUrl, elements })
+          });
+          const raw = await cfResp.json().catch(() => null);
+          if (!cfResp.ok || !raw || !raw.success) {
+            return jsonResp({ ok: false, error: "Cloud scrape failed" }, 503);
+          }
+          return jsonResp({ ok: true, result: raw.result });
+        }
+
+        if (sub === "json") {
+          const prompt = String(body.prompt || "Extract the main title, key facts, and structured items from this page.").trim().slice(0, 600);
+          const cfResp = await fetch(`${cfBase}/json`, {
+            method: "POST",
+            signal: AbortSignal.timeout(25000),
+            headers: cfHeaders,
+            body: JSON.stringify({ url: targetUrl, prompt })
+          });
+          const raw = await cfResp.json().catch(() => null);
+          if (!cfResp.ok || !raw || !raw.success) {
+            return jsonResp({ ok: false, error: "Cloud JSON extraction failed" }, 503);
+          }
+          return jsonResp({ ok: true, result: raw.result });
+        }
+
+        if (sub === "content") {
+          const cfResp = await fetch(`${cfBase}/content`, {
+            method: "POST",
+            signal: AbortSignal.timeout(22000),
+            headers: cfHeaders,
+            body: JSON.stringify({ url: targetUrl })
+          });
+          const raw = await cfResp.json().catch(() => null);
+          if (!cfResp.ok || !raw || !raw.success) {
+            return jsonResp({ ok: false, error: "Cloud HTML content failed" }, 503);
+          }
+          return jsonResp({ ok: true, html: String(raw.result || "").slice(0, 120_000) });
+        }
+
+        return jsonResp({ ok: false, error: "Unknown /browser/ endpoint: " + sub }, 404);
       } catch (err) {
         return jsonResp({ ok: false, error: "Browser Rendering error: " + String(err && err.message || err) }, 503);
       }

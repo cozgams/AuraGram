@@ -107,6 +107,7 @@ public final class AuraAiKeyRouter {
     public static final ProviderPreset[] PRESETS = new ProviderPreset[]{
             new ProviderPreset("opencode", "OpenCode Free", "https://opencode.ai/inference/openai/v1/chat/completions", "", false, "0-key · live free models"),
             new ProviderPreset("cloudflare", "Cloudflare Free AI", "https://auragram-ai.aaateam2.workers.dev/v1/chat/completions", "@cf/meta/llama-3.3-70b-instruct-fp8-fast", false, "0-key · dedicated AI gateway"),
+            new ProviderPreset("meta", "Meta Model API (Muse)", "https://api.meta.ai/v1/chat/completions", "muse-spark-1.3", false, "Official Muse Spark · key from dev.meta.ai"),
             new ProviderPreset("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash", true, "Free API key · aistudio.google.com"),
             new ProviderPreset("groq", "Groq", "https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile", false, "Free fast key · console.groq.com"),
             new ProviderPreset("openrouter", "OpenRouter", "https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct:free", false, "Free :free models · openrouter.ai"),
@@ -556,6 +557,9 @@ public final class AuraAiKeyRouter {
         String l = id.toLowerCase();
         int score = 0;
         if ("openrouter".equals(providerId) && l.endsWith(":free")) score += 500;
+        if (l.startsWith("muse-spark")) score += 360;
+        else if (l.startsWith("muse-wonder")) score += 340;
+        else if (l.startsWith("muse-ember")) score += 300;
         if (l.contains("gemini-3")) score += 350;
         else if (l.contains("gemini-2.5-pro")) score += 320;
         else if (l.contains("gemini-2.5-flash") && !l.contains("lite")) score += 310;

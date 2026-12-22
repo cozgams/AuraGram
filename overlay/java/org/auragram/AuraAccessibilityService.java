@@ -2,25 +2,30 @@ package org.auragram;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
-import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Color;
 import android.graphics.Path;
+import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
-import org.telegram.ui.ActionBar.AlertDialog;
-import org.telegram.ui.LaunchActivity;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -32,11 +37,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * AuraGram v40 Opt-In Android Phone Agent (Official AccessibilityService API).
+ * AuraGram v40.1 Opt-In Android Phone Agent (Official AccessibilityService API).
  *
- * Strictly opt-in: requires BOTH Android Accessibility permission AND explicit toggle in AuraGram.
- * Always redacts password inputs, respects Android FLAG_SECURE boundaries, and prompts user
- * approval on sensitive screens (2FA/Sign-in/Permissions/Payments) in default Safety Mode.
+ * Features:
+ *  - Strictly opt-in (requires BOTH Android Accessibility permission AND explicit toggle in AuraGram).
+ *  - Cross-app floating TYPE_ACCESSIBILITY_OVERLAY Approve/Deny banner (works over ANY foreground app!).
+ *  - Zero AccessibilityNodeInfo leaks (recycles every non-returned child/parent/list node).
+ *  - Always redacts password inputs and respects Android FLAG_SECURE boundaries.
  */
 public class AuraAccessibilityService extends AccessibilityService {
 
@@ -54,13 +61,20 @@ public class AuraAccessibilityService extends AccessibilityService {
             "Auto (Trusted Flows)"
     };
 
+    public static final String[] SAFETY_SHORT_LABELS = new String[]{
+            "Sensitive",
+            "Every Tap",
+            "Auto"
+    };
+
     private static volatile AuraAccessibilityService INSTANCE;
     private static volatile String LAST_PACKAGE = "";
     private static final Object LOG_LOCK = new Object();
     private static final List<String> ACTION_LOG = new ArrayList<>();
 
     private static SharedPreferences prefs(Context ctx) {
-        return ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        return app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
     public static boolean isServiceConnected() {
@@ -93,9 +107,25 @@ public class AuraAccessibilityService extends AccessibilityService {
     }
 
     public static String getStatusSummary(Context ctx) {
-        if (!isServiceConnected()) return "Setup needed";
+        if (!isServiceConnected()) return "Setup";
         if (!isUserEnabled(ctx)) return "Paused";
         return "Active";
+    }
+
+    public static String getActivePackageName() {
+        AuraAccessibilityService svc = INSTANCE;
+        if (svc != null) {
+            try {
+                AccessibilityNodeInfo r = svc.getRootInActiveWindow();
+                if (r != null) {
+                    CharSequence p = r.getPackageName();
+                    r.recycle();
+                    if (p != null && p.length() > 0) return p.toString();
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+        return LAST_PACKAGE;
     }
 
     public static List<String> getActionLog() {
@@ -143,14 +173,14 @@ public class AuraAccessibilityService extends AccessibilityService {
         super.onDestroy();
     }
 
-    // ---- Guardrail & Permission Check ----
+    // ---- Guardrail & Cross-App Floating Overlay Approval ----
 
     private static String checkReadyError(Context ctx) {
         if (!isServiceConnected()) {
-            return "ERROR: Android Accessibility permission not granted. Open Aura AI Settings -> Android Phone Control -> Grant Accessibility Permission.";
+            return "ERROR: Android Accessibility permission not granted. Open Aura AI Settings -> Phone Control -> Accessibility.";
         }
         if (!isUserEnabled(ctx)) {
-            return "ERROR: Phone Agent is toggled OFF in AuraGram. Enable it in Aura AI Settings -> Android Phone Control.";
+            return "ERROR: Phone Agent is toggled OFF in AuraGram. Enable it in Aura AI Settings -> Phone Control.";
         }
         return null;
     }
@@ -169,7 +199,7 @@ public class AuraAccessibilityService extends AccessibilityService {
         String[] triggers = new String[]{
                 "2-step", "verification", "verify it's you", "yes, it's me", "trying to sign in",
                 "tap the number", "confirm purchase", "authorize payment", "uninstall",
-                "delete account", "grant permission", "allow restricted", "accessibility"
+                "delete account", "grant permission", "allow restricted", "accessibility", "[redacted]"
         };
         for (String kw : triggers) {
             if (combined.contains(kw)) return true;
@@ -177,43 +207,125 @@ public class AuraAccessibilityService extends AccessibilityService {
         return false;
     }
 
-    private static boolean requestUserApprovalSync(Context ctx, String actionDesc) {
-        Activity act = LaunchActivity.instance;
-        if (act == null || act.isFinishing()) {
-            return false;
-        }
+    private static String sampleScreenTextQuiet(AccessibilityNodeInfo root) {
+        if (root == null) return "";
+        StringBuilder sb = new StringBuilder();
+        int[] count = new int[]{0};
+        walkNode(root, sb, count, 20);
+        return sb.toString();
+    }
+
+    /**
+     * Renders a floating Approve / Deny pill directly over ANY foreground Android app
+     * using official WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY (API 22+, zero extra permissions).
+     */
+    private static boolean requestUserApprovalSync(AuraAccessibilityService svc, String actionDesc) {
+        if (svc == null || Build.VERSION.SDK_INT < 22) return false;
+        final WindowManager wm = (WindowManager) svc.getSystemService(WINDOW_SERVICE);
+        if (wm == null) return false;
+
         final AtomicBoolean approved = new AtomicBoolean(false);
         final CountDownLatch latch = new CountDownLatch(1);
+        final View[] bannerRef = new View[1];
+
+        Runnable removeBanner = () -> {
+            View v = bannerRef[0];
+            bannerRef[0] = null;
+            if (v != null) {
+                try {
+                    wm.removeViewImmediate(v);
+                } catch (Throwable ignore) {
+                }
+            }
+        };
+
         AndroidUtilities.runOnUIThread(() -> {
             try {
-                AlertDialog.Builder b = new AlertDialog.Builder(act);
-                b.setTitle("Approve Phone Action?");
-                b.setMessage("Aura AI requested a sensitive screen action:\n\n" + actionDesc + "\n\nApprove this tap?");
-                b.setPositiveButton("Approve", (d, w) -> {
-                    approved.set(true);
-                    latch.countDown();
-                });
-                b.setNegativeButton("Deny", (d, w) -> {
+                LinearLayout card = new LinearLayout(svc);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(14));
+                card.setBackground(AuraUiHelper.makeRoundedDrawable(0xF8FFFFFF, 0x33000000, 20));
+                if (Build.VERSION.SDK_INT >= 21) card.setElevation(AndroidUtilities.dp(10));
+
+                TextView title = new TextView(svc);
+                title.setText("Approve Aura AI Phone Action?");
+                title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f);
+                title.setTypeface(AndroidUtilities.bold());
+                title.setTextColor(0xFF0F172A);
+                card.addView(title);
+
+                TextView body = new TextView(svc);
+                body.setText(actionDesc);
+                body.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f);
+                body.setTextColor(0xFF475569);
+                body.setPadding(0, AndroidUtilities.dp(4), 0, AndroidUtilities.dp(12));
+                card.addView(body);
+
+                LinearLayout row = new LinearLayout(svc);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+
+                TextView denyBtn = new TextView(svc);
+                denyBtn.setText("Deny");
+                denyBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+                denyBtn.setTypeface(AndroidUtilities.bold());
+                denyBtn.setTextColor(0xFFDC2626);
+                denyBtn.setGravity(Gravity.CENTER);
+                denyBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
+                denyBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(0xFFFEE2E2, 0, 14));
+                denyBtn.setOnClickListener(v -> {
                     approved.set(false);
+                    removeBanner.run();
                     latch.countDown();
                 });
-                b.setOnDismissListener(d -> latch.countDown());
-                AlertDialog dlg = b.create();
-                dlg.setCanceledOnTouchOutside(false);
-                dlg.show();
+
+                TextView okBtn = new TextView(svc);
+                okBtn.setText("Approve");
+                okBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+                okBtn.setTypeface(AndroidUtilities.bold());
+                okBtn.setTextColor(Color.WHITE);
+                okBtn.setGravity(Gravity.CENTER);
+                okBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
+                okBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(0xFF2481CC, 0, 14));
+                okBtn.setOnClickListener(v -> {
+                    approved.set(true);
+                    removeBanner.run();
+                    latch.countDown();
+                });
+
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                dlp.rightMargin = AndroidUtilities.dp(8);
+                row.addView(denyBtn, dlp);
+                row.addView(okBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                card.addView(row);
+
+                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        WindowManager.LayoutParams.WRAP_CONTENT,
+                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                        PixelFormat.TRANSLUCENT
+                );
+                lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                lp.y = Math.max(AndroidUtilities.statusBarHeight, AndroidUtilities.dp(24)) + AndroidUtilities.dp(10);
+                lp.horizontalMargin = 0.04f;
+                bannerRef[0] = card;
+                wm.addView(card, lp);
             } catch (Throwable t) {
                 latch.countDown();
             }
         });
+
         try {
             latch.await(25, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        } finally {
+            AndroidUtilities.runOnUIThread(removeBanner);
         }
         return approved.get();
     }
 
-    // ---- Official Accessibility Tools ----
+    // ---- Official Accessibility Tools (Zero Node Leaks) ----
 
     public static String dumpUiTree(Context ctx, int maxNodes) {
         String err = checkReadyError(ctx);
@@ -223,18 +335,18 @@ public class AuraAccessibilityService extends AccessibilityService {
         if (root == null) {
             return "ERROR: Active window content unavailable (may be a FLAG_SECURE protected screen or lock screen).";
         }
-        int limit = Math.max(10, Math.min(80, maxNodes > 0 ? maxNodes : 45));
-        StringBuilder sb = new StringBuilder();
-        CharSequence pkg = root.getPackageName();
-        sb.append("Active App: ").append(pkg != null ? pkg : LAST_PACKAGE).append('\n');
-        int[] count = new int[]{0};
-        walkNode(root, sb, count, limit);
         try {
-            root.recycle();
-        } catch (Throwable ignore) {
+            int limit = Math.max(10, Math.min(80, maxNodes > 0 ? maxNodes : 45));
+            StringBuilder sb = new StringBuilder();
+            CharSequence pkg = root.getPackageName();
+            sb.append("Active App: ").append(pkg != null ? pkg : LAST_PACKAGE).append('\n');
+            int[] count = new int[]{0};
+            walkNode(root, sb, count, limit);
+            logAction("phone_ui_tree (" + count[0] + " nodes)");
+            return sb.toString().trim();
+        } finally {
+            safeRecycle(root);
         }
-        logAction("phone_ui_tree (" + count[0] + " nodes)");
-        return sb.toString().trim();
     }
 
     private static void walkNode(AccessibilityNodeInfo node, StringBuilder sb, int[] count, int limit) {
@@ -263,10 +375,10 @@ public class AuraAccessibilityService extends AccessibilityService {
         for (int i = 0; i < n && count[0] < limit; i++) {
             AccessibilityNodeInfo child = node.getChild(i);
             if (child != null) {
-                walkNode(child, sb, count, limit);
                 try {
-                    child.recycle();
-                } catch (Throwable ignore) {
+                    walkNode(child, sb, count, limit);
+                } finally {
+                    safeRecycle(child);
                 }
             }
         }
@@ -278,54 +390,52 @@ public class AuraAccessibilityService extends AccessibilityService {
         AuraAccessibilityService svc = INSTANCE;
         if (svc == null) return "ERROR: Service unavailable.";
 
-        String screenSample = dumpUiTree(ctx, 25);
-        String pkg = LAST_PACKAGE;
-        int safety = getSafetyMode(ctx);
-        String desc = !TextUtils.isEmpty(text) ? ("Tap \"" + text + "\" in " + pkg) : ("Tap (" + x + ", " + y + ") in " + pkg);
-        boolean needsConfirm = (safety == SAFETY_ASK_EVERY_TAP)
-                || (safety == SAFETY_CONFIRM_SENSITIVE && isSensitiveContext(pkg, text, screenSample));
-        if (needsConfirm) {
-            if (!requestUserApprovalSync(ctx, desc)) {
-                logAction("DENIED: " + desc);
-                return "APPROVAL_REQUIRED_OR_DENIED: Sensitive screen action (" + desc + ") was not approved by user.";
+        AccessibilityNodeInfo root = svc.getRootInActiveWindow();
+        try {
+            String pkg = (root != null && root.getPackageName() != null) ? root.getPackageName().toString() : LAST_PACKAGE;
+            int safety = getSafetyMode(ctx);
+            String desc = !TextUtils.isEmpty(text) ? ("Tap \"" + text + "\" in " + pkg) : ("Tap (" + x + ", " + y + ") in " + pkg);
+            boolean needsConfirm = (safety == SAFETY_ASK_EVERY_TAP);
+            if (!needsConfirm && safety == SAFETY_CONFIRM_SENSITIVE) {
+                String sample = sampleScreenTextQuiet(root);
+                needsConfirm = isSensitiveContext(pkg, text, sample);
             }
-        }
+            if (needsConfirm) {
+                if (!requestUserApprovalSync(svc, desc)) {
+                    logAction("DENIED: " + desc);
+                    return "APPROVAL_REQUIRED_OR_DENIED: Sensitive screen action (" + desc + ") was not approved.";
+                }
+            }
 
-        if (!TextUtils.isEmpty(text)) {
-            AccessibilityNodeInfo root = svc.getRootInActiveWindow();
-            if (root != null) {
+            if (!TextUtils.isEmpty(text) && root != null) {
                 AccessibilityNodeInfo match = findNodeByText(root, text.trim());
                 if (match != null) {
-                    boolean clicked = clickNodeOrParent(match);
-                    Rect bounds = new Rect();
-                    match.getBoundsInScreen(bounds);
                     try {
-                        match.recycle();
-                        root.recycle();
-                    } catch (Throwable ignore) {
-                    }
-                    if (clicked) {
-                        logAction("Tapped \"" + text + "\"");
-                        return "Tapped \"" + text + "\" at (" + bounds.centerX() + "," + bounds.centerY() + ").";
-                    }
-                    if (bounds.centerX() > 0 && bounds.centerY() > 0) {
-                        return dispatchTapGesture(svc, bounds.centerX(), bounds.centerY(), "Tapped \"" + text + "\" via gesture");
-                    }
-                } else {
-                    try {
-                        root.recycle();
-                    } catch (Throwable ignore) {
+                        boolean clicked = clickNodeOrParent(match);
+                        Rect bounds = new Rect();
+                        match.getBoundsInScreen(bounds);
+                        if (clicked) {
+                            logAction("Tapped \"" + text + "\"");
+                            return "Tapped \"" + text + "\" at (" + bounds.centerX() + "," + bounds.centerY() + ").";
+                        }
+                        if (bounds.centerX() > 0 && bounds.centerY() > 0) {
+                            return dispatchTapGesture(svc, bounds.centerX(), bounds.centerY(), "Tapped \"" + text + "\" via gesture");
+                        }
+                    } finally {
+                        if (match != root) safeRecycle(match);
                     }
                 }
                 if (x <= 0 && y <= 0) {
                     return "NOT_FOUND: No visible element matching \"" + text + "\". Call phone_ui_tree to inspect exact labels/coordinates.";
                 }
             }
+            if (x > 0 || y > 0) {
+                return dispatchTapGesture(svc, x, y, "Tapped (" + x + "," + y + ")");
+            }
+            return "ERROR: Provide either text or (x, y) coordinates for phone_tap.";
+        } finally {
+            safeRecycle(root);
         }
-        if (x > 0 || y > 0) {
-            return dispatchTapGesture(svc, x, y, "Tapped (" + x + "," + y + ")");
-        }
-        return "ERROR: Provide either text or (x, y) coordinates for phone_tap.";
     }
 
     public static String typeText(Context ctx, String text, String targetLabel) {
@@ -334,30 +444,46 @@ public class AuraAccessibilityService extends AccessibilityService {
         AuraAccessibilityService svc = INSTANCE;
         AccessibilityNodeInfo root = svc != null ? svc.getRootInActiveWindow() : null;
         if (root == null) return "ERROR: Active window unavailable.";
-        AccessibilityNodeInfo target = null;
-        if (!TextUtils.isEmpty(targetLabel)) {
-            target = findEditableByHintOrLabel(root, targetLabel.trim());
-        }
-        if (target == null) {
-            target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-        }
-        if (target == null) {
-            target = findFirstEditable(root);
-        }
-        if (target == null) {
-            try { root.recycle(); } catch (Throwable ignore) {}
-            return "NOT_FOUND: No editable input box found on screen.";
-        }
-        Bundle args = new Bundle();
-        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text != null ? text : "");
-        boolean ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
         try {
-            target.recycle();
-            root.recycle();
-        } catch (Throwable ignore) {
+            String pkg = root.getPackageName() != null ? root.getPackageName().toString() : LAST_PACKAGE;
+            int safety = getSafetyMode(ctx);
+            boolean needsConfirm = (safety == SAFETY_ASK_EVERY_TAP);
+            if (!needsConfirm && safety == SAFETY_CONFIRM_SENSITIVE) {
+                needsConfirm = isSensitiveContext(pkg, targetLabel, sampleScreenTextQuiet(root));
+            }
+            if (needsConfirm) {
+                String desc = "Type into " + (TextUtils.isEmpty(targetLabel) ? "active field" : ("\"" + targetLabel + "\"")) + " in " + pkg;
+                if (!requestUserApprovalSync(svc, desc)) {
+                    logAction("DENIED: " + desc);
+                    return "APPROVAL_REQUIRED_OR_DENIED: Sensitive screen typing was not approved.";
+                }
+            }
+
+            AccessibilityNodeInfo target = null;
+            if (!TextUtils.isEmpty(targetLabel)) {
+                target = findEditableByHintOrLabel(root, targetLabel.trim());
+            }
+            if (target == null) target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            if (target == null) target = findFirstEditable(root);
+            if (target == null) return "NOT_FOUND: No editable input box found on screen.";
+
+            try {
+                if (target.isPassword() && safety != SAFETY_TRUSTED_AUTO) {
+                    if (!requestUserApprovalSync(svc, "Type into a password field in " + pkg)) {
+                        return "APPROVAL_REQUIRED_OR_DENIED: Password field typing was not approved.";
+                    }
+                }
+                Bundle args = new Bundle();
+                args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text != null ? text : "");
+                boolean ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+                logAction(ok ? "Typed text (" + (text != null ? text.length() : 0) + " chars)" : "Type failed");
+                return ok ? "Typed text into active input field." : "ERROR: Field rejected ACTION_SET_TEXT.";
+            } finally {
+                if (target != root) safeRecycle(target);
+            }
+        } finally {
+            safeRecycle(root);
         }
-        logAction(ok ? "Typed text (" + (text != null ? text.length() : 0) + " chars)" : "Type failed");
-        return ok ? "Typed text into active input field." : "ERROR: Field rejected ACTION_SET_TEXT.";
     }
 
     public static String swipe(Context ctx, String direction, int x1, int y1, int x2, int y2, int durationMs) {
@@ -371,15 +497,10 @@ public class AuraAccessibilityService extends AccessibilityService {
         int h = Math.max(640, dm.heightPixels);
         if (x1 == 0 && y1 == 0 && x2 == 0 && y2 == 0) {
             String d = direction != null ? direction.trim().toLowerCase(Locale.US) : "up";
-            if ("down".equals(d)) {
-                x1 = w / 2; y1 = (int) (h * 0.30f); x2 = w / 2; y2 = (int) (h * 0.78f);
-            } else if ("left".equals(d)) {
-                x1 = (int) (w * 0.80f); y1 = h / 2; x2 = (int) (w * 0.20f); y2 = h / 2;
-            } else if ("right".equals(d)) {
-                x1 = (int) (w * 0.20f); y1 = h / 2; x2 = (int) (w * 0.80f); y2 = h / 2;
-            } else {
-                x1 = w / 2; y1 = (int) (h * 0.75f); x2 = w / 2; y2 = (int) (h * 0.28f);
-            }
+            if ("down".equals(d)) { x1 = w / 2; y1 = (int) (h * 0.30f); x2 = w / 2; y2 = (int) (h * 0.78f); }
+            else if ("left".equals(d)) { x1 = (int) (w * 0.80f); y1 = h / 2; x2 = (int) (w * 0.20f); y2 = h / 2; }
+            else if ("right".equals(d)) { x1 = (int) (w * 0.20f); y1 = h / 2; x2 = (int) (w * 0.80f); y2 = h / 2; }
+            else { x1 = w / 2; y1 = (int) (h * 0.75f); x2 = w / 2; y2 = (int) (h * 0.28f); }
         }
         Path path = new Path();
         path.moveTo(x1, y1);
@@ -435,13 +556,8 @@ public class AuraAccessibilityService extends AccessibilityService {
         for (ResolveInfo ri : apps) {
             String lbl = ri.loadLabel(pm).toString().toLowerCase(Locale.US);
             String pkg = ri.activityInfo.packageName.toLowerCase(Locale.US);
-            if (lbl.equals(qLow) || pkg.equals(qLow)) {
-                best = ri;
-                break;
-            }
-            if (best == null && (lbl.contains(qLow) || pkg.contains(qLow))) {
-                best = ri;
-            }
+            if (lbl.equals(qLow) || pkg.equals(qLow)) { best = ri; break; }
+            if (best == null && (lbl.contains(qLow) || pkg.contains(qLow))) best = ri;
         }
         if (best == null) return "NOT_FOUND: No installed launchable app matching '" + query + "'.";
         Intent launch = pm.getLaunchIntentForPackage(best.activityInfo.packageName);
@@ -453,7 +569,16 @@ public class AuraAccessibilityService extends AccessibilityService {
         return "Launched " + name + " (" + best.activityInfo.packageName + ").";
     }
 
-    // ---- Helper Node Searchers ----
+    // ---- Leak-Free Node Search Helpers ----
+
+    private static void safeRecycle(AccessibilityNodeInfo n) {
+        if (n != null) {
+            try {
+                n.recycle();
+            } catch (Throwable ignore) {
+            }
+        }
+    }
 
     private static String dispatchTapGesture(AuraAccessibilityService svc, int x, int y, String okMsg) {
         if (Build.VERSION.SDK_INT < 24) return "ERROR: Coordinate tap requires Android 7+.";
@@ -467,25 +592,40 @@ public class AuraAccessibilityService extends AccessibilityService {
     }
 
     private static boolean clickNodeOrParent(AccessibilityNodeInfo node) {
-        AccessibilityNodeInfo cur = node;
-        for (int depth = 0; depth < 5 && cur != null; depth++) {
-            if (cur.isClickable()) {
-                return cur.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        if (node == null) return false;
+        if (node.isClickable()) return node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        AccessibilityNodeInfo cur = node.getParent();
+        for (int depth = 0; depth < 4 && cur != null; depth++) {
+            try {
+                if (cur.isClickable()) return cur.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                AccessibilityNodeInfo next = cur.getParent();
+                safeRecycle(cur);
+                cur = next;
+            } catch (Throwable t) {
+                safeRecycle(cur);
+                return false;
             }
-            cur = cur.getParent();
         }
+        safeRecycle(cur);
         return false;
     }
 
     private static AccessibilityNodeInfo findNodeByText(AccessibilityNodeInfo root, String target) {
         String q = target.toLowerCase(Locale.US);
-        List<AccessibilityNodeInfo> exact = root.findAccessibilityNodeInfosByText(target);
-        if (exact != null && !exact.isEmpty()) {
-            for (AccessibilityNodeInfo n : exact) {
+        List<AccessibilityNodeInfo> list = root.findAccessibilityNodeInfosByText(target);
+        if (list != null && !list.isEmpty()) {
+            AccessibilityNodeInfo chosen = null;
+            for (AccessibilityNodeInfo n : list) {
                 String t = n.getText() != null ? n.getText().toString().trim().toLowerCase(Locale.US) : "";
-                if (t.equals(q)) return n;
+                if (chosen == null && t.equals(q)) {
+                    chosen = n;
+                }
             }
-            return exact.get(0);
+            if (chosen == null) chosen = list.get(0);
+            for (AccessibilityNodeInfo n : list) {
+                if (n != chosen && n != root) safeRecycle(n);
+            }
+            return chosen;
         }
         return findNodeByDescRecursive(root, q);
     }
@@ -496,8 +636,13 @@ public class AuraAccessibilityService extends AccessibilityService {
         if (!TextUtils.isEmpty(desc) && desc.contains(q)) return node;
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo c = node.getChild(i);
+            if (c == null) continue;
             AccessibilityNodeInfo found = findNodeByDescRecursive(c, q);
-            if (found != null) return found;
+            if (found != null) {
+                if (found != c) safeRecycle(c);
+                return found;
+            }
+            safeRecycle(c);
         }
         return null;
     }
@@ -513,8 +658,14 @@ public class AuraAccessibilityService extends AccessibilityService {
             if (t.toLowerCase(Locale.US).contains(q.toLowerCase(Locale.US))) return node;
         }
         for (int i = 0; i < node.getChildCount(); i++) {
-            AccessibilityNodeInfo found = findEditableByHintOrLabel(node.getChild(i), q);
-            if (found != null) return found;
+            AccessibilityNodeInfo c = node.getChild(i);
+            if (c == null) continue;
+            AccessibilityNodeInfo found = findEditableByHintOrLabel(c, q);
+            if (found != null) {
+                if (found != c) safeRecycle(c);
+                return found;
+            }
+            safeRecycle(c);
         }
         return null;
     }
@@ -523,8 +674,14 @@ public class AuraAccessibilityService extends AccessibilityService {
         if (node == null) return null;
         if (node.isEditable()) return node;
         for (int i = 0; i < node.getChildCount(); i++) {
-            AccessibilityNodeInfo found = findFirstEditable(node.getChild(i));
-            if (found != null) return found;
+            AccessibilityNodeInfo c = node.getChild(i);
+            if (c == null) continue;
+            AccessibilityNodeInfo found = findFirstEditable(c);
+            if (found != null) {
+                if (found != c) safeRecycle(c);
+                return found;
+            }
+            safeRecycle(c);
         }
         return null;
     }

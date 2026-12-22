@@ -125,7 +125,7 @@ const TOOLS = [
   { name: "mcp_list_prompts", description: "List prompt templates exposed by an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" } }, required: ["server"] } },
   { name: "mcp_get_prompt", description: "Expand a prompt template on an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" }, name: { type: "string" }, args: { type: "object" } }, required: ["server", "name"] } },
   { name: "cloud_browser_open", description: "Open a URL in Aura Cloud Browser (Built-in Agent Browser or Kernel/Steel/Hyperbrowser Live Cloud Chrome) with live chat card & Take over / Hand back", inputSchema: { type: "object", properties: { url: { type: "string" }, engine: { type: "string" }, status: { type: "string" }, openUi: { type: "boolean" } }, required: ["url"] } },
-  { name: "cloud_browser_action", description: "Control active Aura Cloud Browser (inspect, click, type, scroll, back, reload, eval_js, wait_for_human, close)", inputSchema: { type: "object", properties: { action: { type: "string" }, selector: { type: "string" }, text: { type: "string" }, direction: { type: "string" }, script: { type: "string" }, prompt: { type: "string" }, submit: { type: "boolean" } }, required: ["action"] } },
+  { name: "cloud_browser_action", description: "Control active Aura Cloud Browser (inspect, click, type, scroll, back, reload, eval_js, wait_for_human, close)", inputSchema: { type: "object", properties: { action: { type: "string" }, selector: { type: "string" }, text: { type: "string" }, direction: { type: "string" }, script: { type: "string" }, prompt: { type: "string" }, submit: { type: "boolean" }, timeoutSeconds: { type: "integer" } }, required: ["action"] } },
   { name: "cloud_browser_screenshot", description: "Capture a crisp desktop or mobile PNG screenshot of a webpage via zero-key Cloudflare Cloud Browser (or active browser) into workspace", inputSchema: { type: "object", properties: { url: { type: "string" }, fullPage: { type: "boolean" }, width: { type: "integer" }, height: { type: "integer" } } } },
   { name: "cloud_browser_pdf", description: "Render a webpage URL or workspace HTML into a downloadable PDF via zero-key Cloudflare Cloud Browser", inputSchema: { type: "object", properties: { url: { type: "string" }, html: { type: "string" }, landscape: { type: "boolean" } } } },
   { name: "cloud_browser_extract", description: "Extract structured data from JS-heavy pages via zero-key Cloudflare Cloud Browser (mode: scrape, links, json, content, markdown)", inputSchema: { type: "object", properties: { url: { type: "string" }, mode: { type: "string" }, selectors: { type: "array", items: { type: "string" } }, prompt: { type: "string" } }, required: ["url"] } },
@@ -354,7 +354,10 @@ function isToolErrorText(out) {
     || out.startsWith("Push failed")
     || out.startsWith("Sandbox failed")
     || out.startsWith("Saved backup failed:")
-    || out.startsWith("Remote bridge ");
+    || out.startsWith("Remote bridge ")
+    || out.startsWith("APPROVAL_REQUIRED_OR_DENIED:")
+    || out.startsWith("PAUSED_USER_IN_CONTROL:")
+    || out.startsWith("CANCELLED:");
 }
 
 async function getTokenHash(request) {
@@ -622,8 +625,8 @@ export class McpRelayDO extends DurableObject {
           if (settled) return;
           settled = true;
           cleanup();
-          resolve(jsonResp({ handled: true, result: "Timed out waiting for AuraGram phone response (28s)." }));
-        }, 28000);
+          resolve(jsonResp({ handled: true, result: "Timed out waiting for AuraGram phone response (55s)." }));
+        }, 55000);
 
         const entry = {
           ws: chosenWs,
@@ -1282,7 +1285,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
 
       const backoffMs = [300, 500, 800, 1200];
       let checks = 0;
-      while (Date.now() - t0 < 28000) {
+      while (Date.now() - t0 < 55000) {
         if (signal && signal.aborted) {
           await env.DB.prepare(`DELETE FROM commands WHERE id = ? AND status IN ('pending', 'running')`).bind(cmdId).run();
           return {

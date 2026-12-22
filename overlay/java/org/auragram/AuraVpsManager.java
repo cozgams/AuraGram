@@ -131,6 +131,7 @@ public final class AuraVpsManager {
     }
 
     private static final Object TERM_LOCK = new Object();
+    private static final Object EXEC_LOCK = new Object();
     private static final List<TermLine> TERM_LINES = new ArrayList<>();
     private static final List<String> CMD_HISTORY = new ArrayList<>();
     private static final CopyOnWriteArrayList<TerminalListener> LISTENERS = new CopyOnWriteArrayList<>();
@@ -138,6 +139,7 @@ public final class AuraVpsManager {
     private static volatile String ACTIVE_TARGET_LABEL = "Phone · sh";
     private static volatile boolean TERM_RUNNING = false;
     private static volatile String ACTIVE_COMMAND = "";
+    private static volatile boolean NOTIFY_SCHEDULED = false;
     private static final AtomicReference<Process> ACTIVE_LOCAL_PROC = new AtomicReference<>(null);
     private static final AtomicReference<ChannelExec> ACTIVE_SSH_CHAN = new AtomicReference<>(null);
 
@@ -245,6 +247,21 @@ public final class AuraVpsManager {
         if (TextUtils.isEmpty(getDefaultProfileId(ctx))) {
             setDefaultProfileId(ctx, profile.id);
         }
+    }
+
+    private static synchronized void updateProfileStatusById(Context ctx, String id, long connectedMs, String status) {
+        if (TextUtils.isEmpty(id)) return;
+        List<VpsProfile> list = loadProfiles(ctx);
+        boolean changed = false;
+        for (VpsProfile p : list) {
+            if (id.equals(p.id)) {
+                if (connectedMs > 0) p.lastConnectedMs = connectedMs;
+                if (status != null) p.lastStatus = status;
+                changed = true;
+                break;
+            }
+        }
+        if (changed) saveProfiles(ctx, list);
     }
 
     public static synchronized void deleteProfile(Context ctx, String id) {
@@ -380,15 +397,29 @@ public final class AuraVpsManager {
     }
 
     private static void notifyTerminal() {
-        final TerminalSnapshot snap = getTerminalSnapshot();
-        AndroidUtilities.runOnUIThread(() -> {
-            for (TerminalListener l : LISTENERS) {
-                try {
-                    l.onTerminalUpdated(snap);
-                } catch (Throwable ignore) {
+        notifyTerminalImmediate(false);
+    }
+
+    private static void notifyTerminalImmediate(boolean immediate) {
+        if (immediate) {
+            NOTIFY_SCHEDULED = false;
+            final TerminalSnapshot snap = getTerminalSnapshot();
+            AndroidUtilities.runOnUIThread(() -> {
+                for (TerminalListener l : LISTENERS) {
+                    try { l.onTerminalUpdated(snap); } catch (Throwable ignore) {}
                 }
+            });
+            return;
+        }
+        if (NOTIFY_SCHEDULED) return;
+        NOTIFY_SCHEDULED = true;
+        AndroidUtilities.runOnUIThread(() -> {
+            NOTIFY_SCHEDULED = false;
+            final TerminalSnapshot snap = getTerminalSnapshot();
+            for (TerminalListener l : LISTENERS) {
+                try { l.onTerminalUpdated(snap); } catch (Throwable ignore) {}
             }
-        });
+        }, 90);
     }
 
     public static void killActiveCommand() {
@@ -459,60 +490,63 @@ public final class AuraVpsManager {
     }
 
     public static String execLocalShell(Context ctx, String command, int timeoutSec) {
-        ACTIVE_TARGET_ID = TARGET_LOCAL;
-        ACTIVE_TARGET_LABEL = "Phone · sh";
-        TERM_RUNNING = true;
-        ACTIVE_COMMAND = command;
-        appendTerminalLine("$ " + command, 1);
+        synchronized (EXEC_LOCK) {
+            ACTIVE_TARGET_ID = TARGET_LOCAL;
+            ACTIVE_TARGET_LABEL = "Phone · sh";
+            TERM_RUNNING = true;
+            ACTIVE_COMMAND = command;
+            appendTerminalLine("$ " + command, 1);
+            notifyTerminalImmediate(true);
 
-        StringBuilder out = new StringBuilder();
-        Process proc = null;
-        try {
-            File wsDir = AuraAiWorkspace.getRoot(ctx);
-            ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-c", command);
-            pb.directory(wsDir);
-            pb.redirectErrorStream(true);
-            proc = pb.start();
-            ACTIVE_LOCAL_PROC.set(proc);
+            StringBuilder out = new StringBuilder();
+            Process proc = null;
+            try {
+                File wsDir = AuraAiWorkspace.getRoot(ctx);
+                ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-c", command);
+                pb.directory(wsDir);
+                pb.redirectErrorStream(true);
+                proc = pb.start();
+                ACTIVE_LOCAL_PROC.set(proc);
 
-            final Process runningProc = proc;
-            final int limitMs = Math.max(5, Math.min(120, timeoutSec)) * 1000;
-            Thread killer = new Thread(() -> {
-                try {
-                    Thread.sleep(limitMs);
-                    if (ACTIVE_LOCAL_PROC.get() == runningProc) {
-                        runningProc.destroyForcibly();
+                final Process runningProc = proc;
+                final int limitMs = Math.max(5, Math.min(120, timeoutSec)) * 1000;
+                Thread killer = new Thread(() -> {
+                    try {
+                        Thread.sleep(limitMs);
+                        if (ACTIVE_LOCAL_PROC.get() == runningProc) {
+                            runningProc.destroyForcibly();
+                        }
+                    } catch (InterruptedException ignore) {
                     }
-                } catch (InterruptedException ignore) {
-                }
-            }, "AuraTermKill");
-            killer.setDaemon(true);
-            killer.start();
+                }, "AuraTermKill");
+                killer.setDaemon(true);
+                killer.start();
 
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = br.readLine()) != null) {
-                    appendTerminalLine(line, 0);
-                    if (out.length() < MAX_OUTPUT_CHARS) {
-                        out.append(line).append('\n');
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        appendTerminalLine(line, 0);
+                        if (out.length() < MAX_OUTPUT_CHARS) {
+                            out.append(line).append('\n');
+                        }
                     }
                 }
+                int code = proc.waitFor();
+                killer.interrupt();
+                if (code != 0) {
+                    appendTerminalLine("[exit " + code + "]", 2);
+                }
+                String txt = out.toString().trim();
+                return (TextUtils.isEmpty(txt) ? "(no output)" : txt) + "\n[exit=" + code + "]";
+            } catch (Throwable t) {
+                appendTerminalLine("ERROR: " + t.getMessage(), 2);
+                return "ERROR: " + t.getMessage();
+            } finally {
+                ACTIVE_LOCAL_PROC.compareAndSet(proc, null);
+                TERM_RUNNING = false;
+                ACTIVE_COMMAND = "";
+                notifyTerminalImmediate(true);
             }
-            int code = proc.waitFor();
-            killer.interrupt();
-            if (code != 0) {
-                appendTerminalLine("[exit " + code + "]", 2);
-            }
-            String txt = out.toString().trim();
-            return (TextUtils.isEmpty(txt) ? "(no output)" : txt) + "\n[exit=" + code + "]";
-        } catch (Throwable t) {
-            appendTerminalLine("ERROR: " + t.getMessage(), 2);
-            return "ERROR: " + t.getMessage();
-        } finally {
-            ACTIVE_LOCAL_PROC.compareAndSet(proc, null);
-            TERM_RUNNING = false;
-            ACTIVE_COMMAND = "";
-            notifyTerminal();
         }
     }
 
@@ -530,13 +564,10 @@ public final class AuraVpsManager {
             ch.connect(8000);
             String res = readBounded(is, 2048, 8000, ch);
             long ms = System.currentTimeMillis() - t0;
-            p.lastConnectedMs = System.currentTimeMillis();
-            p.lastStatus = "Connected · " + ms + " ms";
-            upsertProfile(ctx, p);
+            updateProfileStatusById(ctx, p.id, System.currentTimeMillis(), "Connected · " + ms + " ms");
             return "CONNECTED (" + ms + " ms) -> " + p.name + " (" + p.username + "@" + p.host + ":" + p.port + ")\n" + res.trim();
         } catch (Throwable t) {
-            p.lastStatus = "Error: " + t.getMessage();
-            upsertProfile(ctx, p);
+            updateProfileStatusById(ctx, p.id, 0L, "Error: " + t.getMessage());
             return "ERROR: SSH connection failed for " + p.name + " — " + t.getMessage();
         } finally {
             if (ch != null) try { ch.disconnect(); } catch (Throwable ignore) {}
@@ -547,80 +578,128 @@ public final class AuraVpsManager {
     public static String execSshCommand(Context ctx, String serverHint, String command, int timeoutSec) {
         VpsProfile p = resolveProfile(ctx, serverHint);
         if (p == null) {
-            return "ERROR: No VPS / Instabox servers configured. Add one in Aura AI Settings -> VPS / Instabox SSH.";
+            return "ERROR: No VPS / Instabox servers configured. Add one in Aura AI Settings -> VPS & Instabox SSH.";
         }
-        ACTIVE_TARGET_ID = p.id;
-        ACTIVE_TARGET_LABEL = p.name + " · " + p.username + "@" + p.host;
-        TERM_RUNNING = true;
-        ACTIVE_COMMAND = command;
-        appendTerminalLine("[" + p.name + "] $ " + command, 1);
+        synchronized (EXEC_LOCK) {
+            ACTIVE_TARGET_ID = p.id;
+            ACTIVE_TARGET_LABEL = p.name + " · " + p.username + "@" + p.host;
+            TERM_RUNNING = true;
+            ACTIVE_COMMAND = command;
+            appendTerminalLine("[" + p.name + "] $ " + command, 1);
+            notifyTerminalImmediate(true);
 
-        Session sess = null;
-        ChannelExec ch = null;
-        StringBuilder out = new StringBuilder();
-        try {
-            sess = openSshSession(p, 14000);
-            ch = (ChannelExec) sess.openChannel("exec");
-            ACTIVE_SSH_CHAN.set(ch);
-            String fullCmd = command;
-            if (!TextUtils.isEmpty(p.defaultDir)) {
-                fullCmd = "cd " + shellQuote(p.defaultDir) + " 2>/dev/null || true; " + command;
-            }
-            ch.setCommand(fullCmd);
-            InputStream stdout = ch.getInputStream();
-            InputStream stderr = ch.getErrStream();
-            ch.connect(10000);
+            Session sess = null;
+            ChannelExec ch = null;
+            StringBuilder out = new StringBuilder();
+            try {
+                sess = openSshSession(p, 14000);
+                ch = (ChannelExec) sess.openChannel("exec");
+                ACTIVE_SSH_CHAN.set(ch);
+                String fullCmd = command;
+                if (!TextUtils.isEmpty(p.defaultDir)) {
+                    fullCmd = "cd " + shellQuote(p.defaultDir) + " 2>/dev/null || true; " + command;
+                }
+                ch.setCommand(fullCmd);
+                InputStream stdout = ch.getInputStream();
+                InputStream stderr = ch.getErrStream();
+                ch.connect(10000);
 
-            long deadline = System.currentTimeMillis() + Math.max(8, Math.min(180, timeoutSec)) * 1000L;
-            byte[] buf = new byte[4096];
-            while (true) {
-                boolean readAny = false;
-                while (stdout.available() > 0) {
-                    int n = stdout.read(buf);
-                    if (n > 0) {
-                        readAny = true;
-                        String chunk = new String(buf, 0, n, StandardCharsets.UTF_8);
-                        appendTerminalLine(chunk, 0);
-                        if (out.length() < MAX_OUTPUT_CHARS) out.append(chunk);
+                final ChannelExec runningCh = ch;
+                final int limitSec = Math.max(8, Math.min(180, timeoutSec));
+                final boolean[] timedOut = new boolean[]{false};
+                Thread killer = new Thread(() -> {
+                    try {
+                        Thread.sleep(limitSec * 1000L);
+                        if (!runningCh.isClosed()) {
+                            timedOut[0] = true;
+                            runningCh.disconnect();
+                        }
+                    } catch (InterruptedException ignore) {
+                    }
+                }, "AuraSshKill");
+                killer.setDaemon(true);
+                killer.start();
+
+                Thread errReader = new Thread(() -> {
+                    try (BufferedReader br = new BufferedReader(new InputStreamReader(stderr, StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = br.readLine()) != null) {
+                            appendTerminalLine(line, 2);
+                            synchronized (out) {
+                                if (out.length() < MAX_OUTPUT_CHARS) out.append(line).append('\n');
+                            }
+                        }
+                    } catch (Throwable ignore) {
+                    }
+                }, "AuraSshErr");
+                errReader.setDaemon(true);
+                errReader.start();
+
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(stdout, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        appendTerminalLine(line, 0);
+                        synchronized (out) {
+                            if (out.length() < MAX_OUTPUT_CHARS) out.append(line).append('\n');
+                        }
                     }
                 }
-                while (stderr.available() > 0) {
-                    int n = stderr.read(buf);
-                    if (n > 0) {
-                        readAny = true;
-                        String chunk = new String(buf, 0, n, StandardCharsets.UTF_8);
-                        appendTerminalLine(chunk, 2);
-                        if (out.length() < MAX_OUTPUT_CHARS) out.append(chunk);
-                    }
+                try { errReader.join(1500); } catch (InterruptedException ignore) {}
+                killer.interrupt();
+
+                if (timedOut[0]) {
+                    appendTerminalLine("[Timed out after " + limitSec + "s]", 2);
+                    synchronized (out) { out.append("\n[Timed out]"); }
                 }
-                if (ch.isClosed()) {
-                    if (stdout.available() == 0 && stderr.available() == 0) break;
-                }
-                if (System.currentTimeMillis() > deadline) {
-                    ch.disconnect();
-                    appendTerminalLine("[Timed out after " + timeoutSec + "s]", 2);
-                    out.append("\n[Timed out]");
-                    break;
-                }
-                if (!readAny) Thread.sleep(60);
+                int code = ch.getExitStatus();
+                updateProfileStatusById(ctx, p.id, System.currentTimeMillis(), "Online");
+                if (code != 0) appendTerminalLine("[exit " + code + "]", 2);
+                String txt;
+                synchronized (out) { txt = out.toString().trim(); }
+                return "[" + p.name + " exit=" + code + "]\n" + (TextUtils.isEmpty(txt) ? "(no output)" : txt);
+            } catch (Throwable t) {
+                appendTerminalLine("SSH ERROR: " + t.getMessage(), 2);
+                return "ERROR: SSH exec failed on " + p.name + " — " + t.getMessage();
+            } finally {
+                ACTIVE_SSH_CHAN.compareAndSet(ch, null);
+                if (ch != null) try { ch.disconnect(); } catch (Throwable ignore) {}
+                if (sess != null) try { sess.disconnect(); } catch (Throwable ignore) {}
+                TERM_RUNNING = false;
+                ACTIVE_COMMAND = "";
+                notifyTerminalImmediate(true);
             }
-            int code = ch.getExitStatus();
-            p.lastConnectedMs = System.currentTimeMillis();
-            p.lastStatus = "Online";
-            upsertProfile(ctx, p);
-            if (code != 0) appendTerminalLine("[exit " + code + "]", 2);
-            String txt = out.toString().trim();
-            return "[" + p.name + " exit=" + code + "]\n" + (TextUtils.isEmpty(txt) ? "(no output)" : txt);
-        } catch (Throwable t) {
-            appendTerminalLine("SSH ERROR: " + t.getMessage(), 2);
-            return "ERROR: SSH exec failed on " + p.name + " — " + t.getMessage();
-        } finally {
-            ACTIVE_SSH_CHAN.compareAndSet(ch, null);
-            if (ch != null) try { ch.disconnect(); } catch (Throwable ignore) {}
-            if (sess != null) try { sess.disconnect(); } catch (Throwable ignore) {}
-            TERM_RUNNING = false;
-            ACTIVE_COMMAND = "";
-            notifyTerminal();
+        }
+    }
+
+    private static String expandRemotePath(ChannelSftp sftp, String rawPath) {
+        String rp = rawPath.trim();
+        if (rp.equals("~") || rp.startsWith("~/")) {
+            try {
+                String home = sftp.getHome();
+                if (!TextUtils.isEmpty(home)) {
+                    rp = rp.equals("~") ? home : (home + rp.substring(1));
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+        return rp;
+    }
+
+    private static void ensureRemoteParentDirs(ChannelSftp sftp, String remotePath) {
+        int slash = remotePath.lastIndexOf('/');
+        if (slash <= 0) return;
+        String dir = remotePath.substring(0, slash);
+        String[] parts = dir.split("/");
+        StringBuilder cur = new StringBuilder(dir.startsWith("/") ? "/" : "");
+        for (String part : parts) {
+            if (TextUtils.isEmpty(part)) continue;
+            if (cur.length() > 0 && cur.charAt(cur.length() - 1) != '/') cur.append('/');
+            cur.append(part);
+            try {
+                sftp.stat(cur.toString());
+            } catch (Throwable ignore) {
+                try { sftp.mkdir(cur.toString()); } catch (Throwable ignore2) {}
+            }
         }
     }
 
@@ -647,14 +726,14 @@ public final class AuraVpsManager {
             sess = openSshSession(p, 14000);
             sftp = (ChannelSftp) sess.openChannel("sftp");
             sftp.connect(10000);
+            String resolvedRemote = expandRemotePath(sftp, remotePath);
+            ensureRemoteParentDirs(sftp, resolvedRemote);
             try (FileInputStream fis = new FileInputStream(local)) {
-                sftp.put(fis, remotePath.trim());
+                sftp.put(fis, resolvedRemote);
             }
-            p.lastConnectedMs = System.currentTimeMillis();
-            p.lastStatus = "Online";
-            upsertProfile(ctx, p);
-            appendTerminalLine("[SFTP ↑ " + p.name + "] " + localRelPath + " -> " + remotePath, 3);
-            return "Uploaded " + localRelPath + " (" + AuraCacheManager.formatBytes(local.length()) + ") -> " + p.name + ":" + remotePath;
+            updateProfileStatusById(ctx, p.id, System.currentTimeMillis(), "Online");
+            appendTerminalLine("[SFTP ↑ " + p.name + "] " + localRelPath + " -> " + resolvedRemote, 3);
+            return "Uploaded " + localRelPath + " (" + AuraCacheManager.formatBytes(local.length()) + ") -> " + p.name + ":" + resolvedRemote;
         } catch (Throwable t) {
             return "ERROR: SFTP upload failed — " + t.getMessage();
         } finally {
@@ -681,10 +760,11 @@ public final class AuraVpsManager {
             sess = openSshSession(p, 14000);
             sftp = (ChannelSftp) sess.openChannel("sftp");
             sftp.connect(10000);
+            String resolvedRemote = expandRemotePath(sftp, remotePath);
             File parent = local.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
             long total = 0;
-            try (InputStream is = sftp.get(remotePath.trim());
+            try (InputStream is = sftp.get(resolvedRemote);
                  FileOutputStream fos = new FileOutputStream(local)) {
                 byte[] buf = new byte[8192];
                 int n;
@@ -696,11 +776,9 @@ public final class AuraVpsManager {
                     fos.write(buf, 0, n);
                 }
             }
-            p.lastConnectedMs = System.currentTimeMillis();
-            p.lastStatus = "Online";
-            upsertProfile(ctx, p);
-            appendTerminalLine("[SFTP ↓ " + p.name + "] " + remotePath + " -> " + localRelPath, 3);
-            return "Downloaded " + p.name + ":" + remotePath + " (" + AuraCacheManager.formatBytes(total) + ") -> " + localRelPath;
+            updateProfileStatusById(ctx, p.id, System.currentTimeMillis(), "Online");
+            appendTerminalLine("[SFTP ↓ " + p.name + "] " + resolvedRemote + " -> " + localRelPath, 3);
+            return "Downloaded " + p.name + ":" + resolvedRemote + " (" + AuraCacheManager.formatBytes(total) + ") -> " + localRelPath;
         } catch (Throwable t) {
             if (local.exists()) try { local.delete(); } catch (Throwable ignore) {}
             return "ERROR: SFTP download failed — " + t.getMessage();

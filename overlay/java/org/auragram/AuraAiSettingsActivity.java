@@ -181,7 +181,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         items.add(AuraUiHelper.colorRow(ID_LIVE_TERMINAL, IconBackgroundColors.GRAY, R.drawable.aura_ic_terminal, "Live Terminal", "Local + SSH"));
         int vpsCount = AuraVpsManager.loadProfiles(ctx).size();
         items.add(AuraUiHelper.colorRow(ID_VPS_SSH, IconBackgroundColors.BLUE_DEEP, R.drawable.aura_ic_cloud, "VPS & Instabox SSH", vpsCount > 0 ? (vpsCount + " VM(s)") : "Add VM"));
-        items.add(AuraUiHelper.colorRow(ID_PHONE_CONTROL, AuraAccessibilityService.isReady(ctx) ? IconBackgroundColors.GREEN : IconBackgroundColors.ORANGE_DEEP, R.drawable.aura_ic_shield, "Android Phone Control", AuraAccessibilityService.getStatusSummary(ctx)));
+        items.add(AuraUiHelper.colorRow(ID_PHONE_CONTROL, AuraAccessibilityService.isReady(ctx) ? IconBackgroundColors.GREEN : IconBackgroundColors.ORANGE_DEEP, R.drawable.aura_ic_shield, "Phone Control", AuraAccessibilityService.getStatusSummary(ctx)));
         int loopCount = AuraAiWorkspace.loadLoops(ctx).size();
         items.add(AuraUiHelper.colorRow(ID_LOOPS, IconBackgroundColors.BLUE, R.drawable.aura_ic_timer, "Automations (/loop)", loopCount + " saved"));
         items.add(AuraUiHelper.colorRow(ID_CLOUD_CRONS, IconBackgroundColors.CYAN, R.drawable.aura_ic_cloud, "Cloud Automations", "24/7"));

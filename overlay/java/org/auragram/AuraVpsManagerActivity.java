@@ -71,9 +71,9 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                 AuraVpsManager.VpsProfile p = cached.get(i);
                 boolean isDef = p.id.equals(defId);
                 boolean ok = p.lastConnectedMs > 0 && (TextUtils.isEmpty(p.lastStatus) || !p.lastStatus.startsWith("Error"));
-                String label = p.name + (isDef ? " · Default" : "");
-                String val = p.username + "@" + p.host;
-                if (val.length() > 18) val = val.substring(0, 17) + "\u2026";
+                String label = (isDef ? "\u2605 " : "") + p.name;
+                String val = p.host;
+                if (val.length() > 14) val = val.substring(0, 13) + "\u2026";
                 items.add(AuraUiHelper.colorRow(
                         ID_SERVER_BASE + i,
                         ok ? IconBackgroundColors.GREEN : IconBackgroundColors.BLUE,
@@ -172,6 +172,8 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         EditText secretEt = AuraUiHelper.createStyledInput(ctx, "SSH Password or Private Key PEM", existing != null ? existing.secret : "", true);
         secretEt.setMinLines(2);
         secretEt.setMaxLines(5);
+        EditText passEt = AuraUiHelper.createStyledInput(ctx, "Key Passphrase (optional)", existing != null ? existing.passphrase : "", false);
+        passEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         EditText dirEt = AuraUiHelper.createStyledInput(ctx, "Default Working Dir (optional, e.g. /root)", existing != null ? existing.defaultDir : "", false);
 
         Runnable syncAuthUi = () -> {
@@ -192,6 +194,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
             keyTab.setBackground(AuraUiHelper.makeRippleRoundedDrawable(useKey[0] ? AuraUiHelper.accentBlue() : AuraUiHelper.surfaceAltBg(), useKey[0] ? 0 : AuraUiHelper.cardBorder(), 12));
 
             secretEt.setHint(useKey[0] ? "Paste -----BEGIN OPENSSH PRIVATE KEY-----" : "SSH Password");
+            passEt.setVisibility(useKey[0] ? View.VISIBLE : View.GONE);
             if (!useKey[0]) {
                 secretEt.setSingleLine(true);
                 secretEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -239,6 +242,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         body.addView(puRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 10));
         body.addView(authRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
         body.addView(secretEt, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
+        body.addView(passEt, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
         body.addView(dirEt, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 4));
 
         TextView saveBtn = new TextView(ctx);
@@ -275,6 +279,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
             p.username = TextUtils.isEmpty(u) ? "root" : u;
             p.authType = useKey[0] ? "key" : "password";
             p.secret = secretEt.getText().toString();
+            p.passphrase = useKey[0] ? passEt.getText().toString() : "";
             p.defaultDir = dirEt.getText().toString().trim();
             AuraVpsManager.upsertProfile(ctx, p);
             sheet.dismiss();

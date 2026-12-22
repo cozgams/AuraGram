@@ -144,7 +144,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         // Memory & Performance
         items.add(UItem.asHeader("Memory & Performance"));
         items.add(AuraUiHelper.colorRow(9101, IconBackgroundColors.BLUE, R.drawable.aura_ic_monitor, "Device RAM",
-                totalRamMb > 0 ? (freeRamMb + " / " + totalRamMb + " MB free") : "--"));
+                totalRamMb > 0 ? (freeRamMb + " / " + totalRamMb + " MB") : "--"));
         items.add(AuraUiHelper.colorRow(9102, IconBackgroundColors.BLUE_DEEP, R.drawable.aura_ic_general, "AuraGram App Heap",
                 heapUsedMb + " / " + heapMaxMb + " MB"));
         items.add(AuraUiHelper.colorRow(9103, IconBackgroundColors.CYAN, R.drawable.aura_ic_vault, "Active Slots",
@@ -155,7 +155,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
 
         // Storage & Firewall
         items.add(UItem.asHeader("Storage & Firewall"));
-        items.add(AuraUiHelper.colorRow(9201, IconBackgroundColors.ORANGE, R.drawable.aura_ic_general, "Device Free Storage",
+        items.add(AuraUiHelper.colorRow(9201, IconBackgroundColors.ORANGE, R.drawable.aura_ic_general, "Free Storage",
                 AuraCacheManager.formatDeviceFreeStorage(ctx)));
         items.add(AuraUiHelper.colorRow(9202, IconBackgroundColors.RED, R.drawable.msg_clear, "Managed Temp Cache",
                 AuraCacheManager.formatBytes(managedCacheBytes)));

@@ -1392,6 +1392,23 @@ if "org.auragram.AuraMcpOAuthActivity" not in s:
     assert old_act_end in s, "AndroidManifest </application> hook not found"
     s = s.replace(old_act_end, new_act_end, 1)
 
+if "android.intent.category.LAUNCHER" not in s or "<queries>" not in s:
+    if "<queries>" in s:
+        s = s.replace("<queries>", """<queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>""", 1)
+    elif "<application" in s:
+        s = s.replace("<application", """    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <application""", 1)
+
 with open(mf, "w", encoding="utf-8") as f:
     f.write(s)
 

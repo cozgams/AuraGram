@@ -536,6 +536,176 @@ export default {
       return jsonResp({ ok: false, error: "Missing or invalid Bearer token (min 12 chars)" }, 401);
     }
     const ipHash = await getIpHash(request);
+
+    // ---- Cloudflare Cloud Browser Rendering Suite (Zero D1 dependency, Free 10 min/day) ----
+    if (path.startsWith("/browser/") && request.method === "POST") {
+      if (!env.CF_BR_TOKEN || !env.CF_ACCOUNT_ID) {
+        return jsonResp({ ok: false, error: "Browser Rendering not enabled" }, 503);
+      }
+      const waitSec = checkRate("br", ownerHash, 10, ipHash);
+      if (waitSec > 0) return jsonResp({ ok: false, error: `Browser Rendering rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
+
+      const sub = path.slice(9).trim();
+      const maxReqBytes = sub === "pdf" ? 262_144 : 32_768;
+      const parsed = await readJsonObject(request, maxReqBytes);
+      if (!parsed.ok) return parsed.resp;
+      const body = parsed.body;
+      const targetUrl = String(body.url || "").trim();
+      const rawHtml = typeof body.html === "string" ? body.html.slice(0, 220_000) : "";
+
+      if (sub !== "pdf" || !rawHtml) {
+        if (!isPublicHttpUrl(targetUrl)) {
+          return jsonResp({ ok: false, error: "Invalid or blocked URL" }, 400);
+        }
+      }
+
+      const cfBase = `https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/browser-rendering`;
+      const cfHeaders = {
+        "Authorization": `Bearer ${env.CF_BR_TOKEN}`,
+        "Content-Type": "application/json"
+      };
+      const bytesToB64 = (u8) => {
+        let bin = "";
+        for (let i = 0; i < u8.length; i += 0x8000) {
+          bin += String.fromCharCode(...u8.subarray(i, i + 0x8000));
+        }
+        return btoa(bin);
+      };
+
+      try {
+        if (sub === "render") {
+          const cfResp = await fetch(`${cfBase}/markdown`, {
+            method: "POST",
+            signal: AbortSignal.timeout(22000),
+            headers: cfHeaders,
+            body: JSON.stringify({ url: targetUrl })
+          });
+          const raw = await cfResp.json().catch(() => null);
+          if (!cfResp.ok || !raw || !raw.success || !raw.result) {
+            return jsonResp({ ok: false, error: "Browser Rendering unavailable or daily free quota exhausted" }, 503);
+          }
+          return jsonResp({ ok: true, markdown: String(raw.result).slice(0, 60_000) });
+        }
+
+        if (sub === "screenshot") {
+          const w = Math.min(1440, Math.max(320, Math.trunc(Number(body.width) || 1280)));
+          const h = Math.min(1440, Math.max(480, Math.trunc(Number(body.height) || 800)));
+          const fullPage = Boolean(body.fullPage);
+          const payload = {
+            url: targetUrl,
+            viewport: { width: w, height: h },
+            screenshotOptions: { fullPage, type: "png" },
+            gotoOptions: { waitUntil: "networkidle2", timeout: 18000 }
+          };
+          const cfResp = await fetch(`${cfBase}/screenshot`, {
+            method: "POST",
+            signal: AbortSignal.timeout(25000),
+            headers: cfHeaders,
+            body: JSON.stringify(payload)
+          });
+          if (!cfResp.ok) {
+            const errTxt = await cfResp.text().catch(() => "");
+            return jsonResp({ ok: false, error: "Cloud screenshot failed (HTTP " + cfResp.status + "): " + errTxt.slice(0, 180) }, 503);
+          }
+          const buf = new Uint8Array(await cfResp.arrayBuffer());
+          if (buf.byteLength === 0 || buf.byteLength > 4_500_000) {
+            return jsonResp({ ok: false, error: "Screenshot empty or exceeds 4.5 MB cap" }, 502);
+          }
+          return jsonResp({ ok: true, contentType: "image/png", width: w, height: h, sizeBytes: buf.byteLength, base64: bytesToB64(buf) });
+        }
+
+        if (sub === "pdf") {
+          const payload = rawHtml
+            ? { html: rawHtml, pdfOptions: { printBackground: true, landscape: Boolean(body.landscape) } }
+            : { url: targetUrl, pdfOptions: { printBackground: true, landscape: Boolean(body.landscape) }, gotoOptions: { waitUntil: "networkidle2", timeout: 18000 } };
+          const cfResp = await fetch(`${cfBase}/pdf`, {
+            method: "POST",
+            signal: AbortSignal.timeout(25000),
+            headers: cfHeaders,
+            body: JSON.stringify(payload)
+          });
+          if (!cfResp.ok) {
+            const errTxt = await cfResp.text().catch(() => "");
+            return jsonResp({ ok: false, error: "Cloud PDF failed (HTTP " + cfResp.status + "): " + errTxt.slice(0, 180) }, 503);
+          }
+          const buf = new Uint8Array(await cfResp.arrayBuffer());
+          if (buf.byteLength === 0 || buf.byteLength > 5_000_000) {
+            return jsonResp({ ok: false, error: "PDF empty or exceeds 5 MB cap" }, 502);
+          }
+          return jsonResp({ ok: true, contentType: "application/pdf", sizeBytes: buf.byteLength, base64: bytesToB64(buf) });
+        }
+
+        if (sub === "links") {
+          const cfResp = await fetch(`${cfBase}/links`, {
+            method: "POST",
+            signal: AbortSignal.timeout(22000),
+            headers: cfHeaders,
+            body: JSON.stringify({
+              url: targetUrl,
+              visibleLinksOnly: body.visibleLinksOnly !== false,
+              excludeExternalLinks: Boolean(body.excludeExternalLinks)
+            })
+          });
+          const raw = await cfResp.json().catch(() => null);
+          if (!cfResp.ok || !raw || !raw.success) {
+            return jsonResp({ ok: false, error: "Cloud links extraction failed" }, 503);
+          }
+          const links = Array.isArray(raw.result) ? raw.result.slice(0, 150) : [];
+          return jsonResp({ ok: true, count: links.length, links });
+        }
+
+        if (sub === "scrape") {
+          const rawSels = Array.isArray(body.selectors) ? body.selectors : (body.selector ? [body.selector] : ["h1, h2, h3, p, a"]);
+          let elements = rawSels.slice(0, 12).map(s => ({ selector: String(s || "").trim().slice(0, 160) })).filter(e => e.selector);
+          if (elements.length === 0) elements = [{ selector: "h1, h2, h3, p, a" }];
+          const cfResp = await fetch(`${cfBase}/scrape`, {
+            method: "POST",
+            signal: AbortSignal.timeout(22000),
+            headers: cfHeaders,
+            body: JSON.stringify({ url: targetUrl, elements })
+          });
+          const raw = await cfResp.json().catch(() => null);
+          if (!cfResp.ok || !raw || !raw.success) {
+            return jsonResp({ ok: false, error: "Cloud scrape failed" }, 503);
+          }
+          return jsonResp({ ok: true, result: raw.result });
+        }
+
+        if (sub === "json") {
+          const prompt = String(body.prompt || "Extract the main title, key facts, and structured items from this page.").trim().slice(0, 600);
+          const cfResp = await fetch(`${cfBase}/json`, {
+            method: "POST",
+            signal: AbortSignal.timeout(25000),
+            headers: cfHeaders,
+            body: JSON.stringify({ url: targetUrl, prompt })
+          });
+          const raw = await cfResp.json().catch(() => null);
+          if (!cfResp.ok || !raw || !raw.success) {
+            return jsonResp({ ok: false, error: "Cloud JSON extraction failed" }, 503);
+          }
+          return jsonResp({ ok: true, result: raw.result });
+        }
+
+        if (sub === "content") {
+          const cfResp = await fetch(`${cfBase}/content`, {
+            method: "POST",
+            signal: AbortSignal.timeout(22000),
+            headers: cfHeaders,
+            body: JSON.stringify({ url: targetUrl })
+          });
+          const raw = await cfResp.json().catch(() => null);
+          if (!cfResp.ok || !raw || !raw.success) {
+            return jsonResp({ ok: false, error: "Cloud HTML content failed" }, 503);
+          }
+          return jsonResp({ ok: true, html: String(raw.result || "").slice(0, 120_000) });
+        }
+
+        return jsonResp({ ok: false, error: "Unknown /browser/ endpoint: " + sub }, 404);
+      } catch (err) {
+        return jsonResp({ ok: false, error: "Browser Rendering error: " + String(err && err.message || err) }, 503);
+      }
+    }
+
     if (!env.DB) {
       return jsonResp({ ok: false, error: "D1 binding not available" }, 503);
     }
@@ -709,186 +879,6 @@ export default {
       const changes = (res && res.meta && res.meta.changes) || 0;
       if (changes === 0) return jsonResp({ ok: false, error: "Cloud cron not found" }, 404);
       return jsonResp({ ok: true, id, deleted: true });
-    }
-
-    // ---- Cloudflare Cloud Browser Rendering Suite (Zero-Key Free 10 min/day) ----
-    if (path.startsWith("/browser/") && request.method === "POST") {
-      if (!env.CF_BR_TOKEN || !env.CF_ACCOUNT_ID) {
-        return jsonResp({ ok: false, error: "Browser Rendering not enabled" }, 503);
-      }
-      const waitSec = checkRate("br", ownerHash, 10, ipHash);
-      if (waitSec > 0) return jsonResp({ ok: false, error: `Browser Rendering rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
-
-      const sub = path.slice(9).trim();
-      const maxReqBytes = sub === "pdf" ? 262_144 : 32_768;
-      const parsed = await readJsonObject(request, maxReqBytes);
-      if (!parsed.ok) return parsed.resp;
-      const body = parsed.body;
-      const targetUrl = String(body.url || "").trim();
-      const rawHtml = typeof body.html === "string" ? body.html.slice(0, 220_000) : "";
-
-      if (sub !== "pdf" || !rawHtml) {
-        if (!isPublicHttpUrl(targetUrl)) {
-          return jsonResp({ ok: false, error: "Invalid or blocked URL" }, 400);
-        }
-      }
-
-      const cfBase = `https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/browser-rendering`;
-      const cfHeaders = {
-        "Authorization": `Bearer ${env.CF_BR_TOKEN}`,
-        "Content-Type": "application/json"
-      };
-      const bytesToB64 = (u8) => {
-        let bin = "";
-        for (let i = 0; i < u8.length; i += 0x8000) {
-          bin += String.fromCharCode(...u8.subarray(i, i + 0x8000));
-        }
-        return btoa(bin);
-      };
-
-      try {
-        if (sub === "render") {
-          const cfResp = await fetch(`${cfBase}/markdown`, {
-            method: "POST",
-            signal: AbortSignal.timeout(22000),
-            headers: cfHeaders,
-            body: JSON.stringify({ url: targetUrl })
-          });
-          const raw = await cfResp.json().catch(() => null);
-          if (!cfResp.ok || !raw || !raw.success || !raw.result) {
-            return jsonResp({ ok: false, error: "Browser Rendering unavailable or daily free quota exhausted" }, 503);
-          }
-          return jsonResp({ ok: true, markdown: String(raw.result).slice(0, 60_000) });
-        }
-
-        if (sub === "screenshot") {
-          const w = Math.min(1440, Math.max(320, Math.trunc(Number(body.width) || 1280)));
-          const h = Math.min(1440, Math.max(480, Math.trunc(Number(body.height) || 800)));
-          const fullPage = Boolean(body.fullPage);
-          const payload = {
-            url: targetUrl,
-            viewport: { width: w, height: h },
-            screenshotOptions: { fullPage, type: "png" },
-            gotoOptions: { waitUntil: "networkidle2", timeout: 18000 }
-          };
-          const cfResp = await fetch(`${cfBase}/screenshot`, {
-            method: "POST",
-            signal: AbortSignal.timeout(25000),
-            headers: cfHeaders,
-            body: JSON.stringify(payload)
-          });
-          if (!cfResp.ok) {
-            const errTxt = await cfResp.text().catch(() => "");
-            return jsonResp({ ok: false, error: "Cloud screenshot failed (HTTP " + cfResp.status + "): " + errTxt.slice(0, 180) }, 503);
-          }
-          const buf = new Uint8Array(await cfResp.arrayBuffer());
-          if (buf.byteLength === 0 || buf.byteLength > 4_500_000) {
-            return jsonResp({ ok: false, error: "Screenshot empty or exceeds 4.5 MB cap" }, 502);
-          }
-          return jsonResp({
-            ok: true,
-            contentType: "image/png",
-            width: w,
-            height: h,
-            sizeBytes: buf.byteLength,
-            base64: bytesToB64(buf)
-          });
-        }
-
-        if (sub === "pdf") {
-          const payload = rawHtml
-            ? { html: rawHtml, pdfOptions: { printBackground: true, landscape: Boolean(body.landscape) } }
-            : { url: targetUrl, pdfOptions: { printBackground: true, landscape: Boolean(body.landscape) }, gotoOptions: { waitUntil: "networkidle2", timeout: 18000 } };
-          const cfResp = await fetch(`${cfBase}/pdf`, {
-            method: "POST",
-            signal: AbortSignal.timeout(25000),
-            headers: cfHeaders,
-            body: JSON.stringify(payload)
-          });
-          if (!cfResp.ok) {
-            const errTxt = await cfResp.text().catch(() => "");
-            return jsonResp({ ok: false, error: "Cloud PDF failed (HTTP " + cfResp.status + "): " + errTxt.slice(0, 180) }, 503);
-          }
-          const buf = new Uint8Array(await cfResp.arrayBuffer());
-          if (buf.byteLength === 0 || buf.byteLength > 5_000_000) {
-            return jsonResp({ ok: false, error: "PDF empty or exceeds 5 MB cap" }, 502);
-          }
-          return jsonResp({
-            ok: true,
-            contentType: "application/pdf",
-            sizeBytes: buf.byteLength,
-            base64: bytesToB64(buf)
-          });
-        }
-
-        if (sub === "links") {
-          const cfResp = await fetch(`${cfBase}/links`, {
-            method: "POST",
-            signal: AbortSignal.timeout(22000),
-            headers: cfHeaders,
-            body: JSON.stringify({
-              url: targetUrl,
-              visibleLinksOnly: body.visibleLinksOnly !== false,
-              excludeExternalLinks: Boolean(body.excludeExternalLinks)
-            })
-          });
-          const raw = await cfResp.json().catch(() => null);
-          if (!cfResp.ok || !raw || !raw.success) {
-            return jsonResp({ ok: false, error: "Cloud links extraction failed" }, 503);
-          }
-          const links = Array.isArray(raw.result) ? raw.result.slice(0, 150) : [];
-          return jsonResp({ ok: true, count: links.length, links });
-        }
-
-        if (sub === "scrape") {
-          const rawSels = Array.isArray(body.selectors) ? body.selectors : (body.selector ? [body.selector] : ["h1, h2, h3, p, a"]);
-          const elements = rawSels.slice(0, 12).map(s => ({ selector: String(s || "").trim().slice(0, 160) })).filter(e => e.selector);
-          const cfResp = await fetch(`${cfBase}/scrape`, {
-            method: "POST",
-            signal: AbortSignal.timeout(22000),
-            headers: cfHeaders,
-            body: JSON.stringify({ url: targetUrl, elements })
-          });
-          const raw = await cfResp.json().catch(() => null);
-          if (!cfResp.ok || !raw || !raw.success) {
-            return jsonResp({ ok: false, error: "Cloud scrape failed" }, 503);
-          }
-          return jsonResp({ ok: true, result: raw.result });
-        }
-
-        if (sub === "json") {
-          const prompt = String(body.prompt || "Extract the main title, key facts, and structured items from this page.").trim().slice(0, 600);
-          const cfResp = await fetch(`${cfBase}/json`, {
-            method: "POST",
-            signal: AbortSignal.timeout(25000),
-            headers: cfHeaders,
-            body: JSON.stringify({ url: targetUrl, prompt })
-          });
-          const raw = await cfResp.json().catch(() => null);
-          if (!cfResp.ok || !raw || !raw.success) {
-            return jsonResp({ ok: false, error: "Cloud JSON extraction failed" }, 503);
-          }
-          return jsonResp({ ok: true, result: raw.result });
-        }
-
-        if (sub === "content") {
-          const cfResp = await fetch(`${cfBase}/content`, {
-            method: "POST",
-            signal: AbortSignal.timeout(22000),
-            headers: cfHeaders,
-            body: JSON.stringify({ url: targetUrl })
-          });
-          const raw = await cfResp.json().catch(() => null);
-          if (!cfResp.ok || !raw || !raw.success) {
-            return jsonResp({ ok: false, error: "Cloud HTML content failed" }, 503);
-          }
-          return jsonResp({ ok: true, html: String(raw.result || "").slice(0, 120_000) });
-        }
-
-        return jsonResp({ ok: false, error: "Unknown /browser/ endpoint: " + sub }, 404);
-      } catch (err) {
-        return jsonResp({ ok: false, error: "Browser Rendering error: " + String(err && err.message || err) }, 503);
-      }
     }
 
     return jsonResp({ ok: false, error: "Not found" }, 404);

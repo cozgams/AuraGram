@@ -116,6 +116,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private TextView attachChip;
     private TextView scrollBottomBtn;
     private LinearLayout inputDock;
+    private LinearLayout liveBrowserBanner;
+    private TextView liveBrowserSubTv;
+    private AuraCloudBrowserEngine.StateListener browserStateListener;
     private LinearLayout composerPill;
     private EditText inputBox;
     private ImageView micBtn;
@@ -439,6 +442,55 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             }
         });
         root.addView(scrollBottomBtn, LayoutHelper.createFrame(38, 38, Gravity.BOTTOM | Gravity.RIGHT, 0, 0, 14, 150));
+
+        // Live Cloud Browser floating banner (visible right inside Chat whenever Cloud Browser is active, even mid-turn!)
+        liveBrowserBanner = new LinearLayout(context);
+        liveBrowserBanner.setOrientation(LinearLayout.HORIZONTAL);
+        liveBrowserBanner.setGravity(Gravity.CENTER_VERTICAL);
+        liveBrowserBanner.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
+        liveBrowserBanner.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 18));
+        liveBrowserBanner.setElevation(AndroidUtilities.dp(4));
+        liveBrowserBanner.setVisibility(View.GONE);
+
+        ImageView lbIcon = new ImageView(context);
+        lbIcon.setImageResource(R.drawable.aura_ic_globe);
+        lbIcon.setColorFilter(AuraUiHelper.accentBlue());
+        liveBrowserBanner.addView(lbIcon, LayoutHelper.createLinear(18, 18, Gravity.CENTER_VERTICAL, 0, 0, 8, 0));
+
+        liveBrowserSubTv = new TextView(context);
+        liveBrowserSubTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f);
+        liveBrowserSubTv.setTypeface(AndroidUtilities.bold());
+        liveBrowserSubTv.setTextColor(AuraUiHelper.textPrimary());
+        liveBrowserSubTv.setSingleLine(true);
+        liveBrowserSubTv.setEllipsize(TextUtils.TruncateAt.END);
+        liveBrowserBanner.addView(liveBrowserSubTv, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, Gravity.CENTER_VERTICAL, 0, 0, 8, 0));
+
+        TextView lbOpenBtn = new TextView(context);
+        lbOpenBtn.setText("Open browser");
+        lbOpenBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        lbOpenBtn.setTypeface(AndroidUtilities.bold());
+        lbOpenBtn.setTextColor(Color.WHITE);
+        lbOpenBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
+        lbOpenBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 14));
+        lbOpenBtn.setOnClickListener(v -> openSubFragment(new AuraCloudBrowserActivity()));
+        liveBrowserBanner.addView(lbOpenBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+        liveBrowserBanner.setOnClickListener(v -> openSubFragment(new AuraCloudBrowserActivity()));
+        root.addView(liveBrowserBanner, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, 12, 48, 12, 0));
+
+        browserStateListener = st -> {
+            if (liveBrowserBanner == null || liveBrowserSubTv == null) return;
+            if (st != null && st.active) {
+                liveBrowserBanner.setVisibility(View.VISIBLE);
+                String txt = st.waitingForHuman ? "Action needed · Tap Open browser"
+                        : (st.userTookOver ? "Browser · You're in control"
+                        : ("Browser · " + (!TextUtils.isEmpty(st.statusText) ? st.statusText : "Active")));
+                liveBrowserSubTv.setText(txt);
+            } else {
+                liveBrowserBanner.setVisibility(View.GONE);
+            }
+        };
+        AuraCloudBrowserEngine.addListener(browserStateListener);
+        browserStateListener.onBrowserStateChanged(AuraCloudBrowserEngine.getState());
 
         applyBottomDockPadding(false, 0);
         refreshTopBarState(context);
@@ -1182,11 +1234,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 inputBox.setSelection(inputBox.getText().length());
             }
         });
-        o.add(R.drawable.aura_ic_preview, "Mini App Hub & Bookmarks", () -> openSubFragment(new AuraMiniAppsActivity()));
         o.add(R.drawable.aura_ic_globe, "Cloud Browser (Take over)", () -> openSubFragment(new AuraCloudBrowserActivity()));
         o.add(R.drawable.aura_ic_terminal, "Live Terminal (Local + SSH)", () -> openSubFragment(new AuraTerminalActivity()));
-        o.add(R.drawable.aura_ic_cloud, "VPS / Instabox Servers", () -> openSubFragment(new AuraVpsManagerActivity()));
-        o.add(R.drawable.aura_ic_shield, "Android Phone Control", () -> openSubFragment(new AuraPhoneControlActivity()));
         o.add(R.drawable.msg_folders, "Mention Workspace File (@file)", () -> showMentionFilePicker(ctx));
         o.add(R.drawable.aura_ic_sync, "Compress Context (/compact)", () -> sendUserPrompt(ctx, "/compact", null, null));
         o.add(R.drawable.msg_folders, "Browse Workspace Files", () -> openSubFragment(new AuraWorkspaceBrowserActivity()));
@@ -1845,6 +1894,10 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     @Override
     public void onFragmentDestroy() {
+        if (browserStateListener != null) {
+            AuraCloudBrowserEngine.removeListener(browserStateListener);
+            browserStateListener = null;
+        }
         cancelActiveTurnIfAny(getParentActivity());
         stopMicRecordingQuietly();
         if (hasMainTabs && parentTabsActivity != null) {

@@ -2,9 +2,8 @@ package org.auragram;
 
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
@@ -12,6 +11,7 @@ import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -38,6 +38,9 @@ import java.util.List;
 public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager.TerminalListener {
 
     private final String initialTargetId;
+    private LinearLayout rootLayout;
+    private LinearLayout dockLayout;
+    private ViewTreeObserver.OnGlobalLayoutListener kbListener;
     private TextView targetTitleTv;
     private TextView targetSubTv;
     private ScrollView outputScroll;
@@ -56,6 +59,13 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
 
     @Override
     public void onFragmentDestroy() {
+        if (rootLayout != null && kbListener != null) {
+            try {
+                rootLayout.getViewTreeObserver().removeOnGlobalLayoutListener(kbListener);
+            } catch (Throwable ignore) {
+            }
+            kbListener = null;
+        }
         AuraVpsManager.removeListener(this);
         super.onFragmentDestroy();
     }
@@ -68,7 +78,8 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
             AuraVpsManager.setActiveTarget(context, initialTargetId);
         }
 
-        LinearLayout root = new LinearLayout(context);
+        rootLayout = new LinearLayout(context);
+        LinearLayout root = rootLayout;
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF0B1220);
 
@@ -156,13 +167,29 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
         keysHsv.addView(keysRow);
         root.addView(keysHsv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        // 4. Bottom Command Composer Pill (above navigationBarHeight)
+        // 4. Bottom Command Composer Pill (lifts cleanly above IME keyboard + navigationBarHeight)
         int navInset = Math.max(AndroidUtilities.navigationBarHeight, AndroidUtilities.dp(10));
-        LinearLayout dock = new LinearLayout(context);
+        dockLayout = new LinearLayout(context);
+        LinearLayout dock = dockLayout;
         dock.setOrientation(LinearLayout.HORIZONTAL);
         dock.setGravity(Gravity.CENTER_VERTICAL);
         dock.setBackgroundColor(0xFF0F172A);
         dock.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), navInset + AndroidUtilities.dp(8));
+
+        kbListener = () -> {
+            if (rootLayout == null || dockLayout == null) return;
+            Rect r = new Rect();
+            rootLayout.getWindowVisibleDisplayFrame(r);
+            int screenH = rootLayout.getRootView().getHeight();
+            int keypadH = Math.max(0, screenH - r.bottom);
+            boolean kb = keypadH > screenH * 0.15f;
+            int padBot = kb ? (keypadH + AndroidUtilities.dp(6)) : (navInset + AndroidUtilities.dp(8));
+            if (dockLayout.getPaddingBottom() != padBot) {
+                dockLayout.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), padBot);
+                if (outputScroll != null) outputScroll.post(() -> outputScroll.fullScroll(View.FOCUS_DOWN));
+            }
+        };
+        rootLayout.getViewTreeObserver().addOnGlobalLayoutListener(kbListener);
 
         cmdInput = new EditText(context);
         cmdInput.setHint("Type Linux command...");

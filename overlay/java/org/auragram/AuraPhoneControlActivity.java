@@ -25,7 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * AuraGram v40 Opt-In Android Phone Control Settings Screen (native Telegram 13.4.6 AuraBaseFragment).
+ * AuraGram v40.1 Opt-In Android Phone Control Settings Screen (720px-clean AuraBaseFragment).
  */
 public class AuraPhoneControlActivity extends AuraBaseFragment {
 
@@ -76,22 +76,22 @@ public class AuraPhoneControlActivity extends AuraBaseFragment {
                 ID_OPEN_ACCESSIBILITY,
                 connected ? IconBackgroundColors.GREEN : IconBackgroundColors.BLUE,
                 R.drawable.aura_ic_shield,
-                "Accessibility Permission",
-                connected ? "Granted" : "Open Settings"
+                "Accessibility",
+                connected ? "Granted" : "Enable"
         ));
         items.add(AuraUiHelper.colorRow(
                 ID_OPEN_APP_INFO,
                 IconBackgroundColors.ORANGE,
                 R.drawable.aura_ic_general,
-                "Restricted Settings (Android 13+)",
+                "Android 13+ Unlock",
                 "App Info"
         ));
         items.add(AuraUiHelper.colorRow(
                 ID_SAFETY_MODE,
                 IconBackgroundColors.PURPLE,
                 R.drawable.aura_ic_key,
-                "Safety Approval Mode",
-                AuraAccessibilityService.SAFETY_LABELS[AuraAccessibilityService.getSafetyMode(ctx)]
+                "Safety Mode",
+                AuraAccessibilityService.SAFETY_SHORT_LABELS[AuraAccessibilityService.getSafetyMode(ctx)]
         ));
         items.add(UItem.asShadow("On Android 13–15 sideloaded APKs, open App Info -> ⋮ -> Allow restricted settings first, then enable AuraGram Phone Agent in Accessibility Settings. Password fields are always redacted."));
 
@@ -99,7 +99,7 @@ public class AuraPhoneControlActivity extends AuraBaseFragment {
         items.add(AuraUiHelper.colorRow(ID_TEST_READ, IconBackgroundColors.CYAN, R.drawable.aura_ic_preview, "Test Screen UI Read", "Inspect"));
         int logCount = AuraAccessibilityService.getActionLog().size();
         items.add(AuraUiHelper.colorRow(ID_VIEW_LOG, IconBackgroundColors.GRAY, R.drawable.aura_ic_terminal, "Phone Action Log", logCount + " event(s)"));
-        items.add(UItem.asShadow("Confirm Sensitive Screens prompts your 1-tap approval before tapping 2FA, sign-in, permission, or payment screens."));
+        items.add(UItem.asShadow("Sensitive mode shows a floating Approve / Deny pill over any app before tapping 2FA, sign-in, permission, or payment prompts."));
     }
 
     @Override
@@ -112,7 +112,7 @@ public class AuraPhoneControlActivity extends AuraBaseFragment {
                 AuraAccessibilityService.setUserEnabled(ctx, next);
                 if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 if (next && !AuraAccessibilityService.isServiceConnected()) {
-                    AuraUiHelper.showInfoBulletin(this, "Next: Grant Accessibility Permission below");
+                    AuraUiHelper.showInfoBulletin(this, "Next: Grant Accessibility below");
                 }
                 break;
             }
@@ -151,18 +151,22 @@ public class AuraPhoneControlActivity extends AuraBaseFragment {
                 break;
             }
             case ID_TEST_READ: {
-                String dump = AuraAccessibilityService.dumpUiTree(ctx, 25);
-                showTextSheet(ctx, "Screen UI Inspection", dump, false);
+                final Context app = ctx.getApplicationContext();
+                new Thread(() -> {
+                    String dump = AuraAccessibilityService.dumpUiTree(app, 25);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (!isFinishing() && getParentActivity() != null) {
+                            showTextSheet(getParentActivity(), "Screen UI Inspection", dump, false);
+                        }
+                    });
+                }, "AuraPhoneInspect").start();
                 break;
             }
             case ID_VIEW_LOG: {
                 List<String> logs = AuraAccessibilityService.getActionLog();
                 StringBuilder sb = new StringBuilder();
-                if (logs.isEmpty()) {
-                    sb.append("No phone actions recorded yet.");
-                } else {
-                    for (String l : logs) sb.append(l).append('\n');
-                }
+                if (logs.isEmpty()) sb.append("No phone actions recorded yet.");
+                else for (String l : logs) sb.append(l).append('\n');
                 showTextSheet(ctx, "Phone Action Log", sb.toString().trim(), true);
                 break;
             }

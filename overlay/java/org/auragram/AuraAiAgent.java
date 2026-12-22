@@ -886,7 +886,7 @@ public final class AuraAiAgent {
                 sb.append("AUTO MODE: For simple requests answer or run tools directly. For complex multi-file builds or major actions, plan briefly and execute cleanly step-by-step.\n");
             }
 
-            sb.append("\nAvailable Native Tools (104):\n");
+            sb.append("\nAvailable Native Tools (120):\n");
             sb.append("- tg_list_chats {limit?:number, unreadOnly?:boolean}\n");
             sb.append("- tg_resolve_username {username:string}\n");
             sb.append("- tg_read_messages {dialogId?:number, username?:string, limit?:number}\n");
@@ -909,7 +909,7 @@ public final class AuraAiAgent {
             sb.append("- tg_webapp_interact {action:\"click\"|\"fill\"|\"scroll\"|\"select\"|\"wait\", selector?:string, text?:string, value?:string, waitMs?:number} (works in Mini Apps and the Browser)\n");
             sb.append("- tg_webapp_eval_js {script:string} (runs JS/Promises inside the active Browser/Mini App WebView)\n");
             sb.append("- aura_app_context {}, aura_ui_state {} (inspect active account, fragment stack, visible tab, open Mini Apps)\n");
-            sb.append("- aura_navigate {screen:\"chats\"|\"ai\"|\"settings\"|\"profile\"|\"chat\"|\"vault\"|\"aura_settings\"|\"ai_settings\"|\"ai_keys\"|\"ai_store\"|\"mini_apps\"|\"cloud\"|\"cache\"|\"privacy\"|\"general\"|\"remote_control\"|\"diagnostics\"|\"workspace\"|\"preview\"|\"browser\"|\"back\", dialogId?:number, username?:string, path?:string} (browser path is the URL; then use tg_webapp_inspect/interact/eval_js)\n");
+            sb.append("- aura_navigate {screen:\"chats\"|\"ai\"|\"settings\"|\"profile\"|\"chat\"|\"vault\"|\"aura_settings\"|\"ai_settings\"|\"ai_keys\"|\"ai_store\"|\"mini_apps\"|\"cloud\"|\"cache\"|\"privacy\"|\"general\"|\"remote_control\"|\"diagnostics\"|\"workspace\"|\"preview\"|\"browser\"|\"cloud_browser\"|\"terminal\"|\"vps\"|\"phone_control\"|\"back\", dialogId?:number, username?:string, path?:string}\n");
             sb.append("- aura_team_run {task:string} (run Architect + Builder + Reviewer multi-model AI Team)\n");
             sb.append("- aura_get_settings {}, aura_set_setting {key:string, value:boolean|number|string}\n");
             sb.append("- aura_vault_list {group?:string}, aura_vault_switch {accountId:string, targetSlot?:number}, aura_vault_next {group?:string}, aura_vault_prepare_new_slot {label?:string, group?:string, targetSlot?:number}\n");
@@ -1080,10 +1080,40 @@ public final class AuraAiAgent {
                 || "site_delete".equals(name)
                 || "cloud_cron_create".equals(name)
                 || "cloud_cron_delete".equals(name)
-                || "cloud_cron_run".equals(name);
+                || "cloud_cron_run".equals(name)
+                || "vps_exec".equals(name)
+                || "vps_upload".equals(name)
+                || "vps_download".equals(name)
+                || "phone_tap".equals(name)
+                || "phone_type".equals(name)
+                || "phone_swipe".equals(name)
+                || "phone_key".equals(name)
+                || "phone_open_app".equals(name)
+                || "cloud_browser_action".equals(name);
     }
 
     private static String describePendingAction(String name, JSONObject args) {
+        if ("vps_exec".equals(name)) {
+            return "Run SSH command on VPS" + (!TextUtils.isEmpty(optStr(args, "server", "")) ? (" (" + optStr(args, "server", "") + ")") : "") + ":\n" + optStr(args, "command", "");
+        }
+        if ("vps_upload".equals(name)) {
+            return "Upload workspace file " + optStr(args, "localPath", "") + " -> VPS:" + optStr(args, "remotePath", "");
+        }
+        if ("vps_download".equals(name)) {
+            return "Download VPS:" + optStr(args, "remotePath", "") + " -> " + optStr(args, "localPath", "");
+        }
+        if ("phone_tap".equals(name)) {
+            return "Tap Android UI: " + (!TextUtils.isEmpty(optStr(args, "text", "")) ? ("\"" + optStr(args, "text", "") + "\"") : ("(" + args.optInt("x") + "," + args.optInt("y") + ")"));
+        }
+        if ("phone_type".equals(name)) {
+            return "Type text into Android app" + (!TextUtils.isEmpty(optStr(args, "target", "")) ? (" (" + optStr(args, "target", "") + ")") : "");
+        }
+        if ("phone_swipe".equals(name) || "phone_key".equals(name) || "phone_open_app".equals(name)) {
+            return "Android Phone Action: " + name + " " + (args != null ? args.toString() : "");
+        }
+        if ("cloud_browser_action".equals(name)) {
+            return "Cloud Browser action: " + optStr(args, "action", "") + " " + optStr(args, "selector", optStr(args, "text", ""));
+        }
         String target = !TextUtils.isEmpty(optStr(args, "username", "")) ? ("@" + optStr(args, "username", "")) : ("ID " + args.optLong("dialogId"));
         if ("tg_send_message".equals(name)) {
             return "Send Telegram message to " + target + ":\n\"" + optStr(args, "text", "") + "\"";
@@ -1319,8 +1349,14 @@ public final class AuraAiAgent {
                     return new ToolOutcome(toolCloudSync(ctx, false), "", "");
                 case "aura_cloud_restore":
                     return new ToolOutcome(toolCloudSync(ctx, true), "", "");
-                case "shell_exec":
-                    return new ToolOutcome(AuraAiWorkspace.execShell(ctx, optStr(args, "cmd", ""), args.optBoolean("remote", false), cancelled), "", "");
+                case "shell_exec": {
+                    String cmd = optStr(args, "cmd", "");
+                    boolean remote = args.optBoolean("remote", false);
+                    if (!remote) {
+                        return new ToolOutcome(AuraVpsManager.execLocalShell(ctx, cmd, 45), "", "__AURA_TERMINAL__");
+                    }
+                    return new ToolOutcome(AuraAiWorkspace.execShell(ctx, cmd, true, cancelled), "", "__AURA_TERMINAL__");
+                }
                 case "file_list":
                     return new ToolOutcome(AuraAiWorkspace.listFiles(ctx, optStr(args, "path", "")), "", "");
                 case "file_read":
@@ -1612,15 +1648,10 @@ public final class AuraAiAgent {
                         extra = "\n" + AuraCloudBrowserEngine.startRemoteSession(ctx, engReq);
                     }
                     AuraCloudBrowserEngine.setAiWorking(statusMsg, normUrl);
-                    if (openUi) {
-                        runOnMainSync(() -> {
-                            LaunchActivity act = LaunchActivity.instance;
-                            if (act != null && !act.isFinishing()) {
-                                act.presentFragment(new AuraCloudBrowserActivity(normUrl));
-                            }
-                        }, 4L);
-                    }
-                    return new ToolOutcome("Cloud Browser opened -> " + normUrl + extra + "\nUser can tap 'Open browser' -> 'Take over' / 'Hand back' anytime.", "", "__AURA_BROWSER__");
+                    runOnMainSync(() -> {
+                        AuraCloudBrowserEngine.openOrReuseBrowserOnMain(ctx, LaunchActivity.instance, normUrl, openUi);
+                    }, 4L);
+                    return new ToolOutcome("Cloud Browser ready -> " + normUrl + extra + "\nUser can tap 'Open browser' -> 'Take over' / 'Hand back' anytime.", "", "__AURA_BROWSER__");
                 }
                 case "cloud_browser_action": {
                     String actName = optStr(args, "action", "inspect");
@@ -2986,7 +3017,7 @@ public final class AuraAiAgent {
                     }
                     case "cloud_browser": {
                         String u = path != null ? path : "";
-                        act.presentFragment(new AuraCloudBrowserActivity(u));
+                        AuraCloudBrowserEngine.openOrReuseBrowserOnMain(ctx, act, u, true);
                         resRef.set("Opened Cloud Browser" + (TextUtils.isEmpty(u) ? "." : " at " + u + "."));
                         break;
                     }
@@ -3053,6 +3084,12 @@ public final class AuraAiAgent {
                 if (!TextUtils.isEmpty(lastUrl)) sb.append("\nLast WebApp URL: ").append(lastUrl);
                 sb.append("\nBackground Keep-Alive Service: ").append(AuraBackgroundService.isServiceRunning() ? "RUNNING" : "IDLE");
                 sb.append("\nRemote Control: ").append(AuraRemoteControl.isRunning() ? "RUNNING" : "STOPPED");
+                AuraCloudBrowserEngine.SessionState bst = AuraCloudBrowserEngine.getState();
+                sb.append("\nCloud Browser: ").append(bst.active ? ("ACTIVE (" + bst.statusText + " · " + bst.currentUrl + ")") : "IDLE");
+                AuraVpsManager.TerminalSnapshot ts = AuraVpsManager.getTerminalSnapshot();
+                sb.append("\nLive Terminal: ").append(ts.targetLabel).append(ts.running ? " (RUNNING)" : " (idle)");
+                sb.append("\nAndroid Phone Agent: ").append(AuraAccessibilityService.getStatusSummary(ctx))
+                        .append(" · activeApp=").append(AuraAccessibilityService.getActivePackageName());
                 resRef.set(sb.toString().trim());
             } catch (Throwable e) {
                 resRef.set("ERROR inspecting UI state: " + e.getMessage());
@@ -3630,7 +3667,11 @@ public final class AuraAiAgent {
                 + ", aiFullAccess=" + isFullAccess(ctx)
                 + ", aiProtectSecrets=" + isProtectSecrets(ctx)
                 + ", aiAutoCompact=" + isAutoCompact(ctx)
-                + ", aiMaxSteps=" + getMaxSteps(ctx);
+                + ", aiMaxSteps=" + getMaxSteps(ctx)
+                + ", cloudBrowserEngine=" + AuraCloudBrowserEngine.getEngineMode(ctx)
+                + ", cloudBrowserDesktopMode=" + AuraCloudBrowserEngine.isDesktopMode(ctx)
+                + ", phoneAgentEnabled=" + AuraAccessibilityService.isUserEnabled(ctx)
+                + ", phoneAgentSafetyMode=" + AuraAccessibilityService.getSafetyMode(ctx);
     }
 
     private static int parseIntSafe(Object val, int fallback) {
@@ -3767,6 +3808,22 @@ public final class AuraAiAgent {
             case "translatorTargetLang":
                 AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_TARGET_LANG, s);
                 return "translatorTargetLang set to " + s;
+            case "cloudBrowserEngine": {
+                int v = parseIntSafe(val, AuraCloudBrowserEngine.getEngineMode(ctx));
+                AuraCloudBrowserEngine.setEngineMode(ctx, v);
+                return "cloudBrowserEngine set to " + AuraCloudBrowserEngine.getEngineMode(ctx);
+            }
+            case "cloudBrowserDesktopMode":
+                AuraCloudBrowserEngine.setDesktopMode(ctx, b);
+                return "cloudBrowserDesktopMode set to " + b;
+            case "phoneAgentEnabled":
+                AuraAccessibilityService.setUserEnabled(ctx, b);
+                return "phoneAgentEnabled set to " + b;
+            case "phoneAgentSafetyMode": {
+                int v = parseIntSafe(val, AuraAccessibilityService.getSafetyMode(ctx));
+                AuraAccessibilityService.setSafetyMode(ctx, v);
+                return "phoneAgentSafetyMode set to " + AuraAccessibilityService.getSafetyMode(ctx);
+            }
             case "translatorDoNotTranslate":
                 AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_DO_NOT_TRANSLATE, s);
                 return "translatorDoNotTranslate set to " + s;

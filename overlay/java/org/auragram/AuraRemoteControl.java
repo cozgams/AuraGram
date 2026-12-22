@@ -1041,7 +1041,7 @@ public final class AuraRemoteControl {
             {"mcp_list_prompts", "List prompt templates exposed by an external MCP connector", "server:string", "server"},
             {"mcp_get_prompt", "Expand a prompt template on an external MCP connector", "server:string,name:string,args:object", "server,name"},
             {"cloud_browser_open", "Open a URL in Aura Cloud Browser (Built-in Agent Browser or Kernel/Steel/Hyperbrowser Live Cloud Chrome) with Take over / Hand back", "url:string,engine:string,status:string,openUi:boolean", "url"},
-            {"cloud_browser_action", "Control active Aura Cloud Browser (inspect, click, type, scroll, back, reload, eval_js, wait_for_human, close)", "action:string,selector:string,text:string,direction:string,script:string,prompt:string,submit:boolean", "action"},
+            {"cloud_browser_action", "Control active Aura Cloud Browser (inspect, click, type, scroll, back, reload, eval_js, wait_for_human, close)", "action:string,selector:string,text:string,direction:string,script:string,prompt:string,submit:boolean,timeoutSeconds:integer", "action"},
             {"cloud_browser_screenshot", "Capture desktop or mobile PNG screenshot of a webpage via zero-key Cloudflare Cloud Browser (or active browser)", "url:string,fullPage:boolean,width:integer,height:integer", ""},
             {"cloud_browser_pdf", "Render a webpage URL or HTML into a downloadable PDF via zero-key Cloudflare Cloud Browser", "url:string,html:string,landscape:boolean", ""},
             {"cloud_browser_extract", "Extract structured data from JS-heavy pages via zero-key Cloudflare Cloud Browser (scrape, links, json, content, markdown)", "url:string,mode:string,selectors:array,prompt:string", "url"},

@@ -63,12 +63,12 @@ public class AuraCloudActivity extends AuraBaseFragment {
         }
     }
 
-    private void showToastSafe(Context ctx, String msg) {
+    private void showToastSafe(boolean ok, String msg) {
         if (!TextUtils.isEmpty(msg)) {
-            if (msg.toLowerCase(Locale.US).contains("error") || msg.toLowerCase(Locale.US).contains("fail")) {
-                AuraUiHelper.showErrorBulletin(this, msg);
-            } else {
+            if (ok) {
                 AuraUiHelper.showSuccessBulletin(this, msg);
+            } else {
+                AuraUiHelper.showErrorBulletin(this, msg);
             }
         }
     }
@@ -167,7 +167,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
                 safeUpdateList();
                 AuraFirebaseCloud.syncAllToCloud(ctx, (ok, msg) -> {
                     busyActionId = 0;
-                    showToastSafe(appCtx, msg);
+                    showToastSafe(ok, msg);
                     safeUpdateList();
                 });
                 break;
@@ -176,7 +176,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
                 safeUpdateList();
                 AuraFirebaseCloud.restoreAllFromCloud(ctx, (ok, msg) -> {
                     busyActionId = 0;
-                    showToastSafe(appCtx, msg);
+                    showToastSafe(ok, msg);
                     safeUpdateList();
                 });
                 break;
@@ -275,7 +275,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
                 safeUpdateList();
                 AuraFirebaseCloud.CloudCallback cb = (ok, msg) -> {
                     busyActionId = 0;
-                    showToastSafe(appCtx, msg);
+                    showToastSafe(ok, msg);
                     safeUpdateList();
                 };
                 if (isRestore) AuraFirebaseCloud.restoreFromSavedMessages(ctx, pw, cb);
@@ -285,19 +285,28 @@ public class AuraCloudActivity extends AuraBaseFragment {
     }
 
     private void showForgotPasswordDialog(Context ctx) {
-        final Context appCtx = ctx.getApplicationContext();
         EditText emailEdit = AuraUiHelper.createStyledInput(ctx, "Account email address", "", false);
         emailEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Reset Cloud Password");
         b.setSubtitle("We will email a password reset link to your Firebase account address.");
         b.setView(AuraUiHelper.wrapDialogField(ctx, emailEdit));
-        b.setPositiveButton("Send Reset Link", (d, w) -> {
-            String em = emailEdit.getText().toString().trim();
-            AuraFirebaseCloud.sendPasswordResetEmail(ctx, em, (ok, msg) -> showToastSafe(appCtx, msg));
-        });
+        b.setPositiveButton("Send Reset Link", null);
         b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+        final AlertDialog dlg = b.create();
+        showDialog(dlg);
+        View posBtn = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (posBtn != null) {
+            posBtn.setOnClickListener(v -> {
+                String em = emailEdit.getText().toString().trim();
+                if (TextUtils.isEmpty(em) || !em.contains("@") || !em.contains(".")) {
+                    AuraUiHelper.showErrorBulletin(this, "Enter a valid email address");
+                    return;
+                }
+                dlg.dismiss();
+                AuraFirebaseCloud.sendPasswordResetEmail(ctx, em, (ok, msg) -> showToastSafe(ok, msg));
+            });
+        }
     }
 
     private void showEmailDialog(boolean isSignUp) {
@@ -337,7 +346,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
                 safeUpdateList();
                 AuraFirebaseCloud.CloudCallback cb = (ok, msg) -> {
                     busyActionId = 0;
-                    showToastSafe(appCtx, msg);
+                    showToastSafe(ok, msg);
                     safeUpdateList();
                 };
                 if (isSignUp) AuraFirebaseCloud.signUpWithEmail(ctx, em, pw, cb);
@@ -379,7 +388,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
                     safeUpdateList();
                     AuraFirebaseCloud.signInWithGoogleIdToken(getParentActivity(), account.getIdToken(), (ok, msg) -> {
                         busyActionId = 0;
-                        showToastSafe(appCtx, msg);
+                        showToastSafe(ok, msg);
                         safeUpdateList();
                     });
                 } else {

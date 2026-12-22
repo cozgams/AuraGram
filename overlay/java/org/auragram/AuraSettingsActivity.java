@@ -62,6 +62,8 @@ public class AuraSettingsActivity extends AuraBaseFragment {
     private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor();
 
     private View headerView;
+    private TextView brandTitleTv;
+    private TextView brandVerTv;
     private TextView statsPill;
 
     @Override
@@ -114,21 +116,21 @@ public class AuraSettingsActivity extends AuraBaseFragment {
 
         wrap.addView(iconCard, LayoutHelper.createLinear(78, 78, Gravity.CENTER_HORIZONTAL));
 
-        TextView title = new TextView(ctx);
-        title.setText("AuraGram");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 22);
-        title.setTypeface(AndroidUtilities.bold());
-        title.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
-        title.setGravity(Gravity.CENTER);
-        title.setPadding(0, AndroidUtilities.dp(12), 0, AndroidUtilities.dp(2));
-        wrap.addView(title, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
+        brandTitleTv = new TextView(ctx);
+        brandTitleTv.setText("AuraGram");
+        brandTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 22);
+        brandTitleTv.setTypeface(AndroidUtilities.bold());
+        brandTitleTv.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        brandTitleTv.setGravity(Gravity.CENTER);
+        brandTitleTv.setPadding(0, AndroidUtilities.dp(12), 0, AndroidUtilities.dp(2));
+        wrap.addView(brandTitleTv, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
 
-        TextView ver = new TextView(ctx);
-        ver.setText(AuraConfig.getVersionSummary());
-        ver.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
-        ver.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
-        ver.setGravity(Gravity.CENTER);
-        wrap.addView(ver, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
+        brandVerTv = new TextView(ctx);
+        brandVerTv.setText(AuraConfig.getVersionSummary());
+        brandVerTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        brandVerTv.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        brandVerTv.setGravity(Gravity.CENTER);
+        wrap.addView(brandVerTv, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
 
         statsPill = new TextView(ctx);
         statsPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
@@ -149,6 +151,16 @@ public class AuraSettingsActivity extends AuraBaseFragment {
 
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
+        if (brandTitleTv != null) {
+            brandTitleTv.setTextColor(AuraUiHelper.textPrimary());
+        }
+        if (brandVerTv != null) {
+            brandVerTv.setTextColor(AuraUiHelper.textSecondary());
+        }
+        if (statsPill != null) {
+            statsPill.setTextColor(AuraUiHelper.softBlueText());
+            statsPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 11));
+        }
         if (headerView != null) {
             items.add(UItem.asCustomShadow(headerView));
         }

@@ -169,6 +169,14 @@ public class AuraAiStoreActivity extends BaseFragment {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
+                    if (!TextUtils.isEmpty(searchQuery)) {
+                        if (searchBox != null) {
+                            searchBox.setText("");
+                            searchBox.clearFocus();
+                            AndroidUtilities.hideKeyboard(searchBox);
+                        }
+                        return;
+                    }
                     if (activeCategory != null) {
                         activeCategory = null;
                         rebuildTabs(context);
@@ -186,6 +194,8 @@ public class AuraAiStoreActivity extends BaseFragment {
         LinearLayout content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setBackgroundColor(AuraUiHelper.pageBg());
+        content.setFocusable(true);
+        content.setFocusableInTouchMode(true);
 
         // Integrated Top Search Bar (never covered by IME or overlapping cards)
         LinearLayout searchWrap = new LinearLayout(context);
@@ -283,12 +293,21 @@ public class AuraAiStoreActivity extends BaseFragment {
 
     @Override
     public boolean onBackPressed(boolean invoked) {
+        if (!TextUtils.isEmpty(searchQuery)) {
+            if (invoked && searchBox != null) {
+                searchBox.setText("");
+                searchBox.clearFocus();
+                AndroidUtilities.hideKeyboard(searchBox);
+            }
+            return false;
+        }
         if (activeCategory != null) {
             if (invoked) {
                 activeCategory = null;
                 if (getParentActivity() != null) {
                     rebuildTabs(getParentActivity());
                     rebuildRows(getParentActivity());
+                    if (recyclerView != null) recyclerView.scrollToPosition(0);
                 }
             }
             return false;
@@ -1224,7 +1243,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             AuraUiHelper.showInfoBulletin(this, "No tools discovered yet. Tap Test & Refresh first.");
             return;
         }
-        LinearLayout container = AuraUiHelper.createBottomSheetRoot(ctx,
+        AuraUiHelper.SheetRootLayout container = AuraUiHelper.createBottomSheetRoot(ctx,
                 s.name + " Tools",
                 s.tools.size() + " tool" + (s.tools.size() == 1 ? "" : "s") + " exposed · tap any tool to run live");
         ScrollView scroll = new ScrollView(ctx);
@@ -1234,15 +1253,17 @@ public class AuraAiStoreActivity extends BaseFragment {
         scroll.addView(list, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         int displayH = ctx.getResources().getDisplayMetrics().heightPixels;
+        int maxH = Math.min(AndroidUtilities.dp(380), (int) (displayH * 0.55f));
         container.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                Math.min(AndroidUtilities.dp(380), (int) (displayH * 0.55f))));
+                LinearLayout.LayoutParams.MATCH_PARENT, maxH));
+        container.setFlexChild(scroll, maxH);
 
         final BottomSheet sheet = new BottomSheet.Builder(ctx, true)
                 .setApplyTopPadding(false)
                 .setApplyBottomPadding(false)
                 .setCustomView(container)
                 .create();
+        AuraUiHelper.configureScrollableSheet(sheet, scroll, true);
 
         for (final AuraMcpClient.McpTool t : s.tools) {
             LinearLayout card = new LinearLayout(ctx);
@@ -1294,7 +1315,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         if (ctx == null) return;
         String authLabel = TextUtils.isEmpty(s.authType) ? "KEYLESS" : s.authType.toUpperCase(Locale.US);
 
-        LinearLayout container = AuraUiHelper.createBottomSheetRoot(ctx, null, null);
+        AuraUiHelper.SheetRootLayout container = AuraUiHelper.createBottomSheetRoot(ctx, null, null);
         ScrollView outerScroll = new ScrollView(ctx);
         LinearLayout body = new LinearLayout(ctx);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -1308,6 +1329,7 @@ public class AuraAiStoreActivity extends BaseFragment {
                 .setApplyBottomPadding(false)
                 .setCustomView(container)
                 .create();
+        AuraUiHelper.configureScrollableSheet(sheet, outerScroll, true);
 
         // Hero Row: 48dp branded squircle + Name + Status & Auth pills
         LinearLayout heroRow = new LinearLayout(ctx);
@@ -1861,8 +1883,19 @@ public class AuraAiStoreActivity extends BaseFragment {
         o.add(R.drawable.aura_ic_globe, "Search Official MCP Registry", () -> {
             currentTab = TAB_CONNECTORS;
             activeCategory = null;
+            if (!TextUtils.isEmpty(searchQuery) && searchBox != null) {
+                searchBox.setText("");
+            }
             rebuildTabs(ctx);
             triggerRegistrySearch(ctx);
+            if (recyclerView != null) {
+                for (int i = 0; i < rows.size(); i++) {
+                    if (rows.get(i).type == StoreRow.TYPE_REGISTRY_BTN) {
+                        recyclerView.scrollToPosition(Math.max(0, i - 1));
+                        break;
+                    }
+                }
+            }
         });
         o.add(R.drawable.aura_ic_plugin, "Add HTTP Webhook Plugin", () -> showCustomPluginDialog(ctx, null));
         o.add(R.drawable.msg_copy, "Import Plugin from cURL", () -> showImportCurlDialog(ctx));

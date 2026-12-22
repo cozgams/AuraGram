@@ -334,31 +334,17 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         controlBar.addView(projectsBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
         root.addView(controlBar, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
 
-        scrollBottomBtn = new TextView(context);
-        scrollBottomBtn.setText("\u2193");
-        scrollBottomBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-        scrollBottomBtn.setTypeface(AndroidUtilities.bold());
-        scrollBottomBtn.setTextColor(AuraUiHelper.textPrimary());
-        scrollBottomBtn.setGravity(Gravity.CENTER);
-        GradientDrawable sbBg = new GradientDrawable();
-        sbBg.setShape(GradientDrawable.OVAL);
-        sbBg.setColor(AuraUiHelper.cardBg());
-        sbBg.setStroke(AndroidUtilities.dp(1), AuraUiHelper.cardBorder());
-        scrollBottomBtn.setBackground(sbBg);
-        scrollBottomBtn.setElevation(AndroidUtilities.dp(4));
-        scrollBottomBtn.setVisibility(View.GONE);
-        scrollBottomBtn.setOnClickListener(v -> {
-            if (!messages.isEmpty()) {
-                recyclerView.smoothScrollToPosition(messages.size() - 1);
-            }
-        });
-        root.addView(scrollBottomBtn, LayoutHelper.createFrame(38, 38, Gravity.BOTTOM | Gravity.RIGHT, 0, 0, 14, 150));
-
         // Floating Translucent Bottom Input Dock (gentle fade scrim; never a heavy opaque wall!)
         inputDock = new LinearLayout(context);
         inputDock.setOrientation(LinearLayout.VERTICAL);
         int pgMid = Color.argb(225, Color.red(pg), Color.green(pg), Color.blue(pg));
         inputDock.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{pgClear, pgMid, pgMid}));
+        inputDock.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int dockH = b - t;
+            if (dockH > 0 && dockH != (ob - ot)) {
+                v.post(() -> syncDockOffsets(dockH));
+            }
+        });
 
         // Attachment capsule (hidden unless photo/file attached)
         attachChip = new TextView(context);
@@ -433,6 +419,26 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
         inputDock.addView(composerPill, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 10, 4, 10, 8));
         root.addView(inputDock, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM));
+
+        scrollBottomBtn = new TextView(context);
+        scrollBottomBtn.setText("\u2193");
+        scrollBottomBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        scrollBottomBtn.setTypeface(AndroidUtilities.bold());
+        scrollBottomBtn.setTextColor(AuraUiHelper.textPrimary());
+        scrollBottomBtn.setGravity(Gravity.CENTER);
+        GradientDrawable sbBg = new GradientDrawable();
+        sbBg.setShape(GradientDrawable.OVAL);
+        sbBg.setColor(AuraUiHelper.cardBg());
+        sbBg.setStroke(AndroidUtilities.dp(1), AuraUiHelper.cardBorder());
+        scrollBottomBtn.setBackground(sbBg);
+        scrollBottomBtn.setElevation(AndroidUtilities.dp(4));
+        scrollBottomBtn.setVisibility(View.GONE);
+        scrollBottomBtn.setOnClickListener(v -> {
+            if (!messages.isEmpty()) {
+                recyclerView.smoothScrollToPosition(messages.size() - 1);
+            }
+        });
+        root.addView(scrollBottomBtn, LayoutHelper.createFrame(38, 38, Gravity.BOTTOM | Gravity.RIGHT, 0, 0, 14, 150));
 
         applyBottomDockPadding(false, 0);
         refreshTopBarState(context);
@@ -510,17 +516,38 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             extraBottom = navH;
         }
         inputDock.setPadding(0, AndroidUtilities.dp(12), 0, extraBottom);
+        int measuredDockH = inputDock.getHeight() > 0 ? inputDock.getHeight() : (extraBottom + AndroidUtilities.dp(74));
+        syncDockOffsets(measuredDockH);
+    }
+
+    private void syncDockOffsets(int dockH) {
         if (recyclerView != null) {
-            recyclerView.setPadding(
-                    AndroidUtilities.dp(10),
-                    AndroidUtilities.dp(50),
-                    AndroidUtilities.dp(10),
-                    extraBottom + AndroidUtilities.dp(82));
+            int wantPad = dockH + AndroidUtilities.dp(10);
+            if (recyclerView.getPaddingBottom() != wantPad) {
+                recyclerView.setPadding(
+                        AndroidUtilities.dp(10),
+                        AndroidUtilities.dp(50),
+                        AndroidUtilities.dp(10),
+                        wantPad);
+            }
         }
         if (scrollBottomBtn != null && scrollBottomBtn.getLayoutParams() instanceof FrameLayout.LayoutParams) {
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) scrollBottomBtn.getLayoutParams();
-            lp.bottomMargin = extraBottom + AndroidUtilities.dp(74);
-            scrollBottomBtn.setLayoutParams(lp);
+            int wantMargin = dockH + AndroidUtilities.dp(8);
+            if (lp.bottomMargin != wantMargin) {
+                lp.bottomMargin = wantMargin;
+                scrollBottomBtn.setLayoutParams(lp);
+            }
+        }
+        if (emptyStateView != null) {
+            int wantEmptyPad = dockH + AndroidUtilities.dp(16);
+            if (emptyStateView.getPaddingBottom() != wantEmptyPad) {
+                emptyStateView.setPadding(
+                        AndroidUtilities.dp(28),
+                        AndroidUtilities.dp(16),
+                        AndroidUtilities.dp(28),
+                        wantEmptyPad);
+            }
         }
     }
 
@@ -858,7 +885,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             AuraUiHelper.showInfoBulletin(this, "No Mini App or web projects yet. Ask Aura AI to build one!");
             return;
         }
-        LinearLayout container = AuraUiHelper.createBottomSheetRoot(ctx,
+        AuraUiHelper.SheetRootLayout container = AuraUiHelper.createBottomSheetRoot(ctx,
                 "Live Preview Studio",
                 projs.size() + " project" + (projs.size() == 1 ? "" : "s") + " in workspace");
         ScrollView scroll = new ScrollView(ctx);
@@ -868,15 +895,17 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         scroll.addView(listCol, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         int displayH = ctx.getResources().getDisplayMetrics().heightPixels;
+        int maxH = Math.min(AndroidUtilities.dp(340), (int) (displayH * 0.48f));
         container.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                Math.min(AndroidUtilities.dp(340), (int) (displayH * 0.48f))));
+                LinearLayout.LayoutParams.MATCH_PARENT, maxH));
+        container.setFlexChild(scroll, maxH);
 
         final BottomSheet sheet = new BottomSheet.Builder(ctx, true)
                 .setApplyTopPadding(false)
                 .setApplyBottomPadding(false)
                 .setCustomView(container)
                 .create();
+        AuraUiHelper.configureScrollableSheet(sheet, scroll, true);
         for (File f : projs) {
             String rel = f.isDirectory() ? ("projects/" + f.getName() + "/index.html") : ("projects/" + f.getName());
             String sub = f.isDirectory() ? "Project folder · index.html" : "Workspace HTML / asset";
@@ -892,7 +921,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private void showSessionsDialog(Context ctx) {
         List<AuraAiAgent.SessionInfo> sessions = AuraAiAgent.listSessions(ctx);
         int estTok = AuraAiAgent.estimateSessionTokens(ctx, sessionId);
-        LinearLayout container = AuraUiHelper.createBottomSheetRoot(ctx,
+        AuraUiHelper.SheetRootLayout container = AuraUiHelper.createBottomSheetRoot(ctx,
                 "Sessions & Context",
                 AuraAiWorkspace.getActiveWorkspace(ctx) + " \u00B7 ~" + estTok + " tokens");
 
@@ -903,15 +932,17 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         scroll.addView(listCol, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         int displayH = ctx.getResources().getDisplayMetrics().heightPixels;
+        int maxH = Math.min(AndroidUtilities.dp(400), (int) (displayH * 0.56f));
         container.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                Math.min(AndroidUtilities.dp(400), (int) (displayH * 0.56f))));
+                LinearLayout.LayoutParams.MATCH_PARENT, maxH));
+        container.setFlexChild(scroll, maxH);
 
         final BottomSheet sheet = new BottomSheet.Builder(ctx, true)
                 .setApplyTopPadding(false)
                 .setApplyBottomPadding(false)
                 .setCustomView(container)
                 .create();
+        AuraUiHelper.configureScrollableSheet(sheet, scroll, true);
 
         for (AuraAiAgent.SessionInfo s : sessions) {
             boolean active = s.id.equals(sessionId);
@@ -1166,7 +1197,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             AuraUiHelper.showInfoBulletin(this, "No workspace files yet");
             return;
         }
-        LinearLayout container = AuraUiHelper.createBottomSheetRoot(ctx,
+        AuraUiHelper.SheetRootLayout container = AuraUiHelper.createBottomSheetRoot(ctx,
                 "Mention Workspace File",
                 "Inserts @file context reference into your prompt");
         ScrollView scroll = new ScrollView(ctx);
@@ -1176,15 +1207,17 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         scroll.addView(listCol, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         int displayH = ctx.getResources().getDisplayMetrics().heightPixels;
+        int maxH = Math.min(AndroidUtilities.dp(340), (int) (displayH * 0.48f));
         container.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                Math.min(AndroidUtilities.dp(340), (int) (displayH * 0.48f))));
+                LinearLayout.LayoutParams.MATCH_PARENT, maxH));
+        container.setFlexChild(scroll, maxH);
 
         final BottomSheet sheet = new BottomSheet.Builder(ctx, true)
                 .setApplyTopPadding(false)
                 .setApplyBottomPadding(false)
                 .setCustomView(container)
                 .create();
+        AuraUiHelper.configureScrollableSheet(sheet, scroll, true);
         for (String rel : rels) {
             int slash = rel.lastIndexOf('/');
             String name = slash >= 0 ? rel.substring(slash + 1) : rel;

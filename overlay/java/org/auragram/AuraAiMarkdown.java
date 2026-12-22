@@ -439,6 +439,8 @@ public final class AuraAiMarkdown {
         int accent = AuraUiHelper.accentBlue();
         int greenCol = AuraUiHelper.softGreenText();
 
+        List<int[]> quoteRanges = null;
+
         for (int i = 0; i < lines.length; i++) {
             if (i > 0) out.append('\n');
             String line = lines[i];
@@ -462,18 +464,14 @@ public final class AuraAiMarkdown {
                 }
             }
 
-            // Blockquote (>)
+            // Blockquote (>) — defer ParagraphStyle spans until after '\n' exists to respect Android paragraph boundaries
             if (trimmed.startsWith("> ")) {
                 int qStart = out.length();
                 appendInlineFormatted(out, trimmed.substring(2), hasLinks);
                 int qEnd = out.length();
                 if (qEnd > qStart) {
-                    if (Build.VERSION.SDK_INT >= 28) {
-                        out.setSpan(new QuoteSpan(accent, AndroidUtilities.dp(3), AndroidUtilities.dp(10)), qStart, qEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    } else {
-                        out.setSpan(new QuoteSpan(accent), qStart, qEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                        out.setSpan(new LeadingMarginSpan.Standard(AndroidUtilities.dp(12)), qStart, qEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    }
+                    if (quoteRanges == null) quoteRanges = new ArrayList<>();
+                    quoteRanges.add(new int[]{qStart, qEnd});
                     out.setSpan(new ForegroundColorSpan(textSecondary), qStart, qEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     out.setSpan(new StyleSpan(Typeface.ITALIC), qStart, qEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
@@ -528,6 +526,22 @@ public final class AuraAiMarkdown {
             }
 
             appendInlineFormatted(out, line, hasLinks);
+        }
+        if (quoteRanges != null) {
+            int totalLen = out.length();
+            for (int[] qr : quoteRanges) {
+                int qStart = qr[0];
+                int qEnd = qr[1];
+                int spanEnd = (qEnd < totalLen && out.charAt(qEnd) == '\n') ? (qEnd + 1) : qEnd;
+                if (spanEnd > qStart && spanEnd <= totalLen) {
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        out.setSpan(new QuoteSpan(accent, AndroidUtilities.dp(3), AndroidUtilities.dp(10)), qStart, spanEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    } else {
+                        out.setSpan(new QuoteSpan(accent), qStart, spanEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        out.setSpan(new LeadingMarginSpan.Standard(AndroidUtilities.dp(12)), qStart, spanEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                }
+            }
         }
         return out;
     }

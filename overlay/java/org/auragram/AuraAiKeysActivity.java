@@ -188,7 +188,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             ordered.add(0, customPreset);
         }
 
-        LinearLayout wrap = AuraUiHelper.createBottomSheetRoot(
+        AuraUiHelper.SheetRootLayout wrap = AuraUiHelper.createBottomSheetRoot(
                 ctx, "Choose AI Provider", ordered.size() + " live & free providers");
 
         EditText searchEt = AuraUiHelper.createStyledInput(ctx, "Search " + ordered.size() + " providers (Groq, Gemini, Custom...)...", "", false);
@@ -242,11 +242,13 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
 
         ListView lv = new ListView(ctx);
         lv.setAdapter(listAdapter);
+        lv.setDivider(new android.graphics.drawable.ColorDrawable(AuraUiHelper.dividerCol()));
         lv.setDividerHeight(1);
         int maxH = Math.min(AndroidUtilities.dp(340), (int) (ctx.getResources().getDisplayMetrics().heightPixels * 0.48f));
         LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxH);
         lvLp.topMargin = AndroidUtilities.dp(8);
         wrap.addView(lv, lvLp);
+        wrap.setFlexChild(lv, maxH);
 
         searchEt.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -271,6 +273,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 .setApplyBottomPadding(false)
                 .setCustomView(wrap)
                 .create();
+        AuraUiHelper.configureScrollableSheet(dlg, lv, true);
         lv.setOnItemClickListener((parent, view, pos, id) -> {
             if (pos < 0 || pos >= filtered.size()) return;
             AuraAiKeyRouter.ProviderPreset p = filtered.get(pos);
@@ -293,7 +296,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             fresh.label = p.name + " #" + (countProviderKeys(p.id) + 1);
             showEditKeyDialog(ctx, fresh, true);
         });
-        dlg.show();
+        showDialog(dlg);
     }
 
     private static String shortHost(String url) {
@@ -693,7 +696,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
     private void showSearchableModelPicker(Context ctx, String title, List<String> allModels, java.util.function.Consumer<String> onPick) {
         Activity act = getParentActivity();
         if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
-        LinearLayout wrap = AuraUiHelper.createBottomSheetRoot(ctx, title, null);
+        AuraUiHelper.SheetRootLayout wrap = AuraUiHelper.createBottomSheetRoot(ctx, title, null);
 
         EditText searchEt = AuraUiHelper.createStyledInput(ctx, "Filter models (e.g. free, flash, r1, coder, gpt)...", "", false);
         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
@@ -768,11 +771,13 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         };
         ListView lv = new ListView(ctx);
         lv.setAdapter(listAdapter);
+        lv.setDivider(new android.graphics.drawable.ColorDrawable(AuraUiHelper.dividerCol()));
         lv.setDividerHeight(1);
         int maxH = Math.min(AndroidUtilities.dp(320), (int) (ctx.getResources().getDisplayMetrics().heightPixels * 0.46f));
         LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxH);
         lvLp.topMargin = AndroidUtilities.dp(8);
         wrap.addView(lv, lvLp);
+        wrap.setFlexChild(lv, maxH);
 
         searchEt.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -794,6 +799,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 .setApplyBottomPadding(false)
                 .setCustomView(wrap)
                 .create();
+        AuraUiHelper.configureScrollableSheet(dlg, lv, true);
         if (modelPickerDlg != null) {
             try {
                 if (modelPickerDlg.isShowing()) modelPickerDlg.dismiss();
@@ -810,7 +816,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 dlg.dismiss();
             }
         });
-        dlg.show();
+        showDialog(dlg);
     }
 
     private void addLabelOnly(Context ctx, LinearLayout parent, String text) {

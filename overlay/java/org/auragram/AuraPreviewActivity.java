@@ -116,7 +116,15 @@ public class AuraPreviewActivity extends BaseFragment {
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     public View createView(Context context) {
-        final boolean isRasterMode = isRasterImageName(relPath);
+        boolean resolvedRaster = isRasterImageName(relPath);
+        try {
+            File fInit = resolvePreviewFile(context);
+            if (fInit != null && fInit.exists()) {
+                resolvedRaster = isRasterImageName(fInit.getName());
+            }
+        } catch (Throwable ignore) {
+        }
+        final boolean isRasterMode = resolvedRaster;
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setAllowOverlayTitle(false);
         actionBar.setCastShadows(false);
@@ -358,7 +366,10 @@ public class AuraPreviewActivity extends BaseFragment {
         consoleBadge.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
         consoleBadge.setVisibility(View.GONE);
         consoleBadge.setOnClickListener(v -> toggleConsole());
-        webWrap.addView(consoleBadge, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM | Gravity.RIGHT, 0, 0, 14, 14));
+        FrameLayout.LayoutParams cbLp = LayoutHelper.createFrame(
+                LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM | Gravity.RIGHT, 0, 0, 14, 14);
+        cbLp.bottomMargin += AndroidUtilities.navigationBarHeight;
+        webWrap.addView(consoleBadge, cbLp);
 
         // Contextual Floating Image Studio Pill
         if (isRasterMode) {
@@ -447,7 +458,8 @@ public class AuraPreviewActivity extends BaseFragment {
         sourceCodeTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
         sourceCodeTv.setTextColor(0xFFE2E8F0);
         sourceCodeTv.setTextIsSelectable(true);
-        sourceCodeTv.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(14));
+        sourceCodeTv.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14),
+                AndroidUtilities.dp(14) + AndroidUtilities.navigationBarHeight);
         srcHScroll.addView(sourceCodeTv);
         srcScroll.addView(srcHScroll);
         sourcePanel.addView(srcScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -514,10 +526,12 @@ public class AuraPreviewActivity extends BaseFragment {
         consoleText.setTypeface(Typeface.MONOSPACE);
         consoleText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
         consoleText.setTextColor(0xFF94A3B8);
-        consoleText.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(12));
+        consoleText.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12),
+                AndroidUtilities.dp(12) + AndroidUtilities.navigationBarHeight);
         consoleText.setText("Console ready. No errors.");
         scroll.addView(consoleText);
         consolePanel.addView(scroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 175));
+        consolePanel.setPadding(0, 0, 0, AndroidUtilities.navigationBarHeight);
 
         root.addView(consolePanel, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
@@ -584,27 +598,33 @@ public class AuraPreviewActivity extends BaseFragment {
     }
 
     private void cycleViewport(Context ctx) {
-        viewportMode = (viewportMode + 1) % 3;
+        int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+        int maxFramedDp = Math.max(240, (int) ((screenW - AndroidUtilities.dp(24)) / AndroidUtilities.density));
+        if (maxFramedDp <= 360) {
+            viewportMode = (viewportMode == VIEWPORT_FULL) ? VIEWPORT_MOBILE : VIEWPORT_FULL;
+        } else {
+            viewportMode = (viewportMode + 1) % 3;
+        }
         if (webFrame == null || webWrap == null) return;
         if (sourceMode) {
             setSourceMode(ctx, false);
         }
-        int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
         if (viewportMode == VIEWPORT_FULL) {
             webFrame.setBackgroundColor(AuraUiHelper.cardBg());
             webFrame.setPadding(0, 0, 0, 0);
             webFrame.setLayoutParams(LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER_HORIZONTAL));
             if (viewportBtn != null) viewportBtn.setText("Full");
         } else {
-            int targetDp = viewportMode == VIEWPORT_MOBILE ? 320 : 520;
-            int targetPx = Math.min(screenW - AndroidUtilities.dp(24), AndroidUtilities.dp(targetDp));
+            int wantDp = viewportMode == VIEWPORT_MOBILE ? 320 : 520;
+            int actualDp = Math.min(maxFramedDp, wantDp);
+            int targetPx = AndroidUtilities.dp(actualDp);
             webFrame.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 14));
             webFrame.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2));
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(targetPx, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER_HORIZONTAL);
             lp.topMargin = AndroidUtilities.dp(10);
             lp.bottomMargin = AndroidUtilities.dp(10);
             webFrame.setLayoutParams(lp);
-            if (viewportBtn != null) viewportBtn.setText(targetDp + "dp");
+            if (viewportBtn != null) viewportBtn.setText(actualDp + "dp");
         }
     }
 
@@ -691,8 +711,8 @@ public class AuraPreviewActivity extends BaseFragment {
                 }
                 String cardBg = (imageCanvasMode == 1 || (imageCanvasMode == 0 && dark)) ? "#19202b" : "#ffffff";
                 String border = (imageCanvasMode == 1 || (imageCanvasMode == 0 && dark)) ? "#2b3544" : "#e2e8f0";
-                String imgUrl = "file://" + f.getAbsolutePath();
-                String baseUrl = "file://" + f.getParentFile().getAbsolutePath() + "/";
+                String imgUrl = Uri.fromFile(f).toString();
+                String baseUrl = Uri.fromFile(f.getParentFile()).toString() + "/";
 
                 String imgHtml = "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=5,user-scalable=yes'>"
                         + "<style>body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;"
@@ -723,7 +743,7 @@ public class AuraPreviewActivity extends BaseFragment {
             } else {
                 html = shimHead + html;
             }
-            String baseUrl = "file://" + f.getParentFile().getAbsolutePath() + "/";
+            String baseUrl = Uri.fromFile(f.getParentFile()).toString() + "/";
             webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null);
             if (sourceMode) {
                 setSourceMode(ctx, true);

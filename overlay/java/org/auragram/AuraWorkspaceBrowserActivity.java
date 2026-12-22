@@ -56,6 +56,8 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     private String currentRelDir;
     private String searchQuery = "";
     private boolean searchExpanded = false;
+    private View cachedBreadcrumbView;
+    private String cachedBreadcrumbRelDir;
     private final List<File> entries = new ArrayList<>();
 
     public AuraWorkspaceBrowserActivity() {
@@ -241,7 +243,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
 
         hsv.addView(row, new HorizontalScrollView.LayoutParams(
                 HorizontalScrollView.LayoutParams.WRAP_CONTENT, HorizontalScrollView.LayoutParams.WRAP_CONTENT));
-        hsv.post(() -> hsv.fullScroll(View.FOCUS_RIGHT));
+        hsv.post(() -> hsv.scrollTo(row.getWidth(), 0));
         return hsv;
     }
 
@@ -296,7 +298,11 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         if (ctx == null) return;
         entries.clear();
 
-        items.add(UItem.asCustom(buildBreadcrumbStrip(ctx)));
+        if (cachedBreadcrumbView == null || !TextUtils.equals(cachedBreadcrumbRelDir, currentRelDir)) {
+            cachedBreadcrumbView = buildBreadcrumbStrip(ctx);
+            cachedBreadcrumbRelDir = currentRelDir;
+        }
+        items.add(UItem.asCustomShadow(cachedBreadcrumbView));
 
         try {
             File dir = AuraAiWorkspace.resolveSafe(ctx, currentRelDir);
@@ -549,7 +555,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         String content = AuraAiWorkspace.readFile(ctx, relPath);
         int lines = content.isEmpty() ? 0 : content.split("\n", -1).length;
 
-        LinearLayout container = AuraUiHelper.createBottomSheetRoot(ctx,
+        AuraUiHelper.SheetRootLayout container = AuraUiHelper.createBottomSheetRoot(ctx,
                 targetFile.getName(),
                 relPath + " \u00B7 " + lines + " lines \u00B7 " + AuraCacheManager.formatBytes(content.length()));
 
@@ -570,12 +576,14 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, editorH);
         eLp.topMargin = AndroidUtilities.dp(8);
         container.addView(et, eLp);
+        container.setFlexChild(et, editorH);
 
         final BottomSheet sheet = new BottomSheet.Builder(ctx, true)
                 .setApplyTopPadding(false)
                 .setApplyBottomPadding(false)
                 .setCustomView(container)
                 .create();
+        AuraUiHelper.configureScrollableSheet(sheet, et, true);
 
         LinearLayout footer = new LinearLayout(ctx);
         footer.setOrientation(LinearLayout.HORIZONTAL);

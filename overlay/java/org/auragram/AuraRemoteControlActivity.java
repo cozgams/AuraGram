@@ -101,8 +101,8 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 R.drawable.aura_ic_remote,
                 on ? 0xFF22C55E : 0xFF42A5F5,
                 on ? 0xFF15803D : 0xFF1569CF,
-                on ? "Remote Relay Active" : "Remote Relay Standby",
-                on ? (toolCount + " MCP Tools") : "0 MB RAM",
+                on ? "Remote Relay Live" : "Remote Relay Standby",
+                on ? (toolCount + " Tools") : "0 MB RAM",
                 on ? AuraUiHelper.softGreenBg() : AuraUiHelper.softGrayBg(),
                 on ? AuraUiHelper.softGreenText() : AuraUiHelper.softGrayText(),
                 on ? "Ready for Antigravity, OpenCode, or Claude." : "Enable anytime to control AuraGram via MCP."
@@ -290,7 +290,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
     private void showActivityLogSheet(Context ctx) {
         List<String> logs = AuraRemoteControl.getActivityLog();
         final String body = logs.isEmpty() ? "No remote MCP events recorded yet." : TextUtils.join("\n", logs);
-        LinearLayout root = AuraUiHelper.createBottomSheetRoot(
+        AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(
                 ctx, "Remote Activity Log", logs.size() + " event(s) · live MCP telemetry");
 
         ScrollView scroll = new ScrollView(ctx);
@@ -308,12 +308,14 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxH);
         sLp.topMargin = AndroidUtilities.dp(6);
         root.addView(scroll, sLp);
+        root.setFlexChild(scroll, maxH);
 
         BottomSheet sheet = new BottomSheet.Builder(ctx, false)
                 .setApplyTopPadding(false)
                 .setApplyBottomPadding(false)
                 .setCustomView(root)
                 .create();
+        AuraUiHelper.configureScrollableSheet(sheet, scroll, true);
 
         LinearLayout footer = new LinearLayout(ctx);
         footer.setOrientation(LinearLayout.HORIZONTAL);
@@ -354,7 +356,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
             footer.addView(clearBtn, clLp);
         }
         root.addView(footer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-        sheet.show();
+        showDialog(sheet);
     }
 
     @Override

@@ -95,13 +95,16 @@ public abstract class AuraBaseFragment extends UniversalFragment {
             }
             headerScrimLayoutListener = (v, l, t, r, b, ol, ot, or, ob) -> {
                 if (topHeaderScrim == null) return;
-                int want = b + AndroidUtilities.dp(18);
+                final int want = b + AndroidUtilities.dp(18);
                 if (want > AndroidUtilities.dp(40)) {
-                    android.view.ViewGroup.LayoutParams p = topHeaderScrim.getLayoutParams();
-                    if (p != null && p.height != want) {
-                        p.height = want;
-                        topHeaderScrim.setLayoutParams(p);
-                    }
+                    topHeaderScrim.post(() -> {
+                        if (topHeaderScrim == null) return;
+                        android.view.ViewGroup.LayoutParams p = topHeaderScrim.getLayoutParams();
+                        if (p != null && p.height != want) {
+                            p.height = want;
+                            topHeaderScrim.setLayoutParams(p);
+                        }
+                    });
                 }
             };
             simpleActionBar.addOnLayoutChangeListener(headerScrimLayoutListener);

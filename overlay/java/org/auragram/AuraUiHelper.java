@@ -1,6 +1,7 @@
 package org.auragram;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
@@ -17,8 +18,10 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewOutlineProvider;
+import android.view.ViewParent;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -243,17 +246,17 @@ public final class AuraUiHelper {
             String title = item.text != null ? item.text.toString() : "";
             if (TextUtils.isEmpty(item.textValue)) {
                 cell.setTextAndColorfulIcon(title, item.iconResId, top, divider);
+                if (top != bottom) {
+                    cell.setColorfulIcon(top, bottom, item.iconResId);
+                }
             } else {
                 cell.setTextAndValueAndColorfulIcon(title, item.textValue, false, item.iconResId, top, bottom, divider);
-            }
-            if (top != bottom) {
-                cell.setColorfulIcon(top, bottom, item.iconResId);
             }
             int textKey = item.accent
                     ? Theme.key_windowBackgroundWhiteBlueText4
                     : (item.red ? Theme.key_text_RedRegular : Theme.key_windowBackgroundWhiteBlackText);
             cell.setColors(-1, textKey);
-            cell.setEnabled(item.enabled, true);
+            cell.setEnabled(item.enabled, false);
         }
     }
 
@@ -274,9 +277,26 @@ public final class AuraUiHelper {
     public static void showBulletin(BaseFragment frag, int rawIcon, String msg) {
         if (TextUtils.isEmpty(msg)) return;
         try {
-            if (frag != null && BulletinFactory.canShowBulletin(frag)) {
-                BulletinFactory.of(frag).createSimpleBulletin(rawIcon, msg).show();
-                return;
+            if (frag != null) {
+                Dialog vis = frag.getVisibleDialog();
+                if (vis != null && vis.isShowing()) {
+                    if (vis instanceof BottomSheet) {
+                        FrameLayout c = ((BottomSheet) vis).getContainer();
+                        if (c != null) {
+                            BulletinFactory.of(c, frag.getResourceProvider()).createSimpleBulletin(rawIcon, msg).show();
+                            return;
+                        }
+                    }
+                    Activity act = frag.getParentActivity();
+                    if (act != null && !act.isFinishing() && (Build.VERSION.SDK_INT < 17 || !act.isDestroyed())) {
+                        Toast.makeText(act, msg, Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                }
+                if (BulletinFactory.canShowBulletin(frag)) {
+                    BulletinFactory.of(frag).createSimpleBulletin(rawIcon, msg).show();
+                    return;
+                }
             }
         } catch (Throwable ignore) {
         }
@@ -309,9 +329,77 @@ public final class AuraUiHelper {
         showBulletin(frag, R.raw.ic_delete, msg);
     }
 
-    public static LinearLayout createBottomSheetRoot(Context ctx, String title, String subtitle) {
-        LinearLayout root = new LinearLayout(ctx);
-        root.setOrientation(LinearLayout.VERTICAL);
+    /**
+     * Vertical BottomSheet container that shrinks a marked scrollable/editor child dynamically
+     * whenever the soft keyboard reduces available height on 720x1280 displays, so footers stay visible.
+     */
+    public static class SheetRootLayout extends LinearLayout {
+        private View flexChild;
+        private int flexMaxPx;
+
+        public SheetRootLayout(Context context) {
+            super(context);
+            setOrientation(VERTICAL);
+        }
+
+        public void setFlexChild(View child, int maxHeightPx) {
+            this.flexChild = child;
+            this.flexMaxPx = maxHeightPx;
+            requestLayout();
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            if (flexChild != null && flexChild.getParent() == this
+                    && flexChild.getVisibility() != GONE
+                    && MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED) {
+                int availH = MeasureSpec.getSize(heightMeasureSpec) - getPaddingTop() - getPaddingBottom();
+                int fixedH = 0;
+                int childWSpec = MeasureSpec.makeMeasureSpec(
+                        Math.max(0, MeasureSpec.getSize(widthMeasureSpec) - getPaddingLeft() - getPaddingRight()),
+                        MeasureSpec.EXACTLY);
+                for (int i = 0; i < getChildCount(); i++) {
+                    View c = getChildAt(i);
+                    if (c == flexChild || c.getVisibility() == GONE) continue;
+                    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) c.getLayoutParams();
+                    c.measure(childWSpec, MeasureSpec.makeMeasureSpec(Math.max(0, availH), MeasureSpec.AT_MOST));
+                    fixedH += c.getMeasuredHeight() + lp.topMargin + lp.bottomMargin;
+                }
+                LinearLayout.LayoutParams fLp = (LinearLayout.LayoutParams) flexChild.getLayoutParams();
+                int remain = availH - fixedH - fLp.topMargin - fLp.bottomMargin;
+                int targetH = Math.min(flexMaxPx, Math.max(AndroidUtilities.dp(110), remain));
+                if (fLp.height != targetH) {
+                    fLp.height = targetH;
+                }
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        }
+    }
+
+    /** Prevents BottomSheet swipe-to-dismiss from hijacking upward scroll inside ScrollView/ListView/EditText. */
+    public static void configureScrollableSheet(BottomSheet sheet, View scrollChild, boolean lockSwipeDismiss) {
+        if (sheet != null && lockSwipeDismiss) {
+            sheet.setCanDismissWithSwipe(false);
+        }
+        if (scrollChild != null) {
+            scrollChild.setOnTouchListener((v, ev) -> {
+                ViewParent parent = v.getParent();
+                if (parent != null) {
+                    int act = ev.getActionMasked();
+                    if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
+                        boolean disallow = lockSwipeDismiss || v.canScrollVertically(-1);
+                        parent.requestDisallowInterceptTouchEvent(disallow);
+                    } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                        parent.requestDisallowInterceptTouchEvent(false);
+                    }
+                }
+                return false;
+            });
+        }
+    }
+
+    public static SheetRootLayout createBottomSheetRoot(Context ctx, String title, String subtitle) {
+        SheetRootLayout root = new SheetRootLayout(ctx);
         root.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(10), AndroidUtilities.dp(18), AndroidUtilities.dp(16));
 
         View handle = new View(ctx);
@@ -748,7 +836,7 @@ public final class AuraUiHelper {
             return Long.compare(b.lastUsedMs, a.lastUsedMs);
         });
 
-        LinearLayout container = createBottomSheetRoot(act,
+        SheetRootLayout container = createBottomSheetRoot(act,
                 "Quick Account Switcher",
                 all.size() + " accounts in vault · instant swap");
 
@@ -764,16 +852,19 @@ public final class AuraUiHelper {
         scroll.addView(listCol, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         int displayH = act.getResources().getDisplayMetrics().heightPixels;
+        int maxScrollH = Math.min(AndroidUtilities.dp(320), (int) (displayH * 0.44f));
         LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Math.min(AndroidUtilities.dp(320), (int) (displayH * 0.44f)));
+                LinearLayout.LayoutParams.MATCH_PARENT, maxScrollH);
         scLp.topMargin = AndroidUtilities.dp(8);
         container.addView(scroll, scLp);
+        container.setFlexChild(scroll, maxScrollH);
 
         final BottomSheet dialog = new BottomSheet.Builder(act, true)
                 .setApplyTopPadding(false)
                 .setApplyBottomPadding(false)
                 .setCustomView(container)
                 .create();
+        configureScrollableSheet(dialog, scroll, true);
 
         // Bottom sheet footer buttons
         LinearLayout footer = new LinearLayout(act);
@@ -1002,7 +1093,7 @@ public final class AuraUiHelper {
         LinearLayout tile = new LinearLayout(ctx);
         tile.setOrientation(LinearLayout.HORIZONTAL);
         tile.setGravity(Gravity.CENTER);
-        tile.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8), AndroidUtilities.dp(6));
+        tile.setPadding(AndroidUtilities.dp(5), AndroidUtilities.dp(6), AndroidUtilities.dp(5), AndroidUtilities.dp(6));
         tile.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 2));
         tile.setClickable(true);
         tile.setFocusable(true);
@@ -1015,24 +1106,24 @@ public final class AuraUiHelper {
                 GradientDrawable.Orientation.TL_BR,
                 new int[]{topColor, bottomColor}
         );
-        badgeBg.setCornerRadius(AndroidUtilities.dp(8));
+        badgeBg.setCornerRadius(AndroidUtilities.dp(7));
         badge.setBackground(badgeBg);
 
         ImageView iv = new ImageView(ctx);
         iv.setImageResource(iconRes);
         iv.setColorFilter(Color.WHITE);
-        badge.addView(iv, LayoutHelper.createFrame(16, 16, Gravity.CENTER));
-        tile.addView(badge, LayoutHelper.createLinear(26, 26, Gravity.CENTER_VERTICAL));
+        badge.addView(iv, LayoutHelper.createFrame(14, 14, Gravity.CENTER));
+        tile.addView(badge, LayoutHelper.createLinear(24, 24, Gravity.CENTER_VERTICAL));
 
         TextView tv = new TextView(ctx);
         tv.setText(label);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.2f);
         tv.setTypeface(AndroidUtilities.bold());
         tv.setTextColor(textPrimary());
         tv.setSingleLine(true);
         tv.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams lp = LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL);
-        lp.leftMargin = AndroidUtilities.dp(8);
+        lp.leftMargin = AndroidUtilities.dp(6);
         tile.addView(tv, lp);
 
         return tile;

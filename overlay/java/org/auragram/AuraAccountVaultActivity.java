@@ -300,7 +300,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
         recyclerView = new RecyclerView(context);
         recyclerView.setLayoutManager(new LinearLayoutManager(context));
         recyclerView.setClipToPadding(false);
-        recyclerView.setPadding(0, AndroidUtilities.dp(8), 0, AndroidUtilities.dp(18));
+        recyclerView.setPadding(0, AndroidUtilities.dp(8), 0, AndroidUtilities.dp(18) + AndroidUtilities.navigationBarHeight);
         adapter = new VaultAdapter();
         recyclerView.setAdapter(adapter);
         contentCol.addView(recyclerView, new LinearLayout.LayoutParams(
@@ -1046,7 +1046,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                         applyFiltersAndNotify();
                     }), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-            metricsRow.addView(makeMetricDivider());
+            metricsRow.addView(makeMetricDivider(ctx));
 
             int sessAlerts = monitorSummary.sessionIssueCount + monitorSummary.duplicateGhostCount;
             metricsRow.addView(makeMetricTile(
@@ -1064,7 +1064,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                         }
                     }), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-            metricsRow.addView(makeMetricDivider());
+            metricsRow.addView(makeMetricDivider(ctx));
 
             metricsRow.addView(makeMetricTile(
                     ctx,
@@ -1079,7 +1079,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                         }
                     }), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-            metricsRow.addView(makeMetricDivider());
+            metricsRow.addView(makeMetricDivider(ctx));
 
             metricsRow.addView(makeMetricTile(
                     ctx,
@@ -1150,8 +1150,8 @@ public class AuraAccountVaultActivity extends BaseFragment {
             routineCard.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(8));
 
             TextView progTv = new TextView(ctx);
-            progTv.setText("Today: " + monitorSummary.doneTodayCount + "/" + monitorSummary.totalCount);
-            progTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+            progTv.setText(monitorSummary.doneTodayCount + "/" + monitorSummary.totalCount + " done");
+            progTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
             progTv.setTypeface(AndroidUtilities.bold());
             progTv.setTextColor(AuraUiHelper.textSecondary());
             progTv.setSingleLine(true);
@@ -1160,11 +1160,11 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
             TextView routineBtn = new TextView(ctx);
             routineBtn.setText("Routine");
-            routineBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            routineBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
             routineBtn.setTypeface(AndroidUtilities.bold());
             routineBtn.setTextColor(AuraUiHelper.softGreenText());
             routineBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softGreenBg(), 0, 10));
-            routineBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(4));
+            routineBtn.setPadding(AndroidUtilities.dp(9), AndroidUtilities.dp(4), AndroidUtilities.dp(9), AndroidUtilities.dp(4));
             routineBtn.setOnClickListener(v -> {
                 AuraVaultManager.AccountRecord cur = findRecordInSlot(UserConfig.selectedAccount);
                 if (cur == null && !allAccounts.isEmpty()) cur = allAccounts.get(0);
@@ -1172,29 +1172,29 @@ public class AuraAccountVaultActivity extends BaseFragment {
             });
             LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            rbLp.rightMargin = AndroidUtilities.dp(6);
+            rbLp.rightMargin = AndroidUtilities.dp(5);
             routineCard.addView(routineBtn, rbLp);
 
             TextView sortBtn = new TextView(ctx);
             sortBtn.setText("Sort \u25BE");
-            sortBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            sortBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
             sortBtn.setTypeface(AndroidUtilities.bold());
             sortBtn.setTextColor(AuraUiHelper.textPrimary());
             sortBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 10));
-            sortBtn.setPadding(AndroidUtilities.dp(9), AndroidUtilities.dp(4), AndroidUtilities.dp(9), AndroidUtilities.dp(4));
+            sortBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(4), AndroidUtilities.dp(8), AndroidUtilities.dp(4));
             sortBtn.setOnClickListener(v -> showSortDialog(ctx));
             LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            sbLp.rightMargin = AndroidUtilities.dp(6);
+            sbLp.rightMargin = AndroidUtilities.dp(5);
             routineCard.addView(sortBtn, sbLp);
 
             TextView nextUndoneBtn = new TextView(ctx);
-            nextUndoneBtn.setText("Next Undone \u203A");
-            nextUndoneBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            nextUndoneBtn.setText("Next \u203A");
+            nextUndoneBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
             nextUndoneBtn.setTypeface(AndroidUtilities.bold());
             nextUndoneBtn.setTextColor(AuraUiHelper.softBlueText());
             nextUndoneBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 10));
-            nextUndoneBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(4));
+            nextUndoneBtn.setPadding(AndroidUtilities.dp(9), AndroidUtilities.dp(4), AndroidUtilities.dp(9), AndroidUtilities.dp(4));
             nextUndoneBtn.setOnClickListener(v -> jumpNextUndone(ctx));
             routineCard.addView(nextUndoneBtn);
 
@@ -1205,8 +1205,8 @@ public class AuraAccountVaultActivity extends BaseFragment {
         }
     }
 
-    private View makeMetricDivider() {
-        View d = new View(getParentActivity());
+    private View makeMetricDivider(Context ctx) {
+        View d = new View(ctx);
         d.setBackgroundColor(AuraUiHelper.dividerCol());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(1, AndroidUtilities.dp(28));
         lp.gravity = Gravity.CENTER_VERTICAL;
@@ -1426,6 +1426,10 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 doneBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(Color.TRANSPARENT, AuraUiHelper.cardBorder(), 13));
             }
             doneBtn.setOnClickListener(v -> {
+                if (batchMode) {
+                    handleCardClick(rec);
+                    return;
+                }
                 AuraVaultManager.setDoneToday(ctx, rec.id, !done);
                 refreshVaultAsync(ctx);
             });
@@ -1517,7 +1521,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 actionBtn.setTextColor(AuraUiHelper.softBlueText());
                 actionBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 10));
             }
-            actionBtn.setOnClickListener(v -> activateAccount(rec));
+            actionBtn.setOnClickListener(v -> handleCardClick(rec));
 
             moreBtn.setOnClickListener(v -> showAccountItemOptions(moreBtn, rec));
             card.setOnClickListener(v -> handleCardClick(rec));
@@ -1604,6 +1608,19 @@ public class AuraAccountVaultActivity extends BaseFragment {
                     : ((health != null && health.idleWarning) ? 0xFFF59E0B : 0);
             avatarSlot.addView(AuraUiHelper.createAccountAvatar(ctx, rec, 34, rec.activeSlot >= 0, rec.pinned, alertDot),
                     LayoutHelper.createFrame(34, 34, Gravity.CENTER));
+            if (isSel) {
+                TextView chk = new TextView(ctx);
+                chk.setText("\u2713");
+                chk.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+                chk.setTypeface(AndroidUtilities.bold());
+                chk.setTextColor(Color.WHITE);
+                chk.setGravity(Gravity.CENTER);
+                GradientDrawable cb = new GradientDrawable();
+                cb.setShape(GradientDrawable.OVAL);
+                cb.setColor(0xDD1E88E5);
+                chk.setBackground(cb);
+                avatarSlot.addView(chk, LayoutHelper.createFrame(34, 34, Gravity.CENTER));
+            }
 
             nameTv.setText(rec.getEffectiveTitle());
             nameTv.setTextColor(AuraUiHelper.textPrimary());
@@ -1628,7 +1645,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
             }
 
             if (rec.activeSlot >= 0) {
-                int unread = health != null ? health.unreadCount : 0;
+                int unread = health != null ? health.unreadCount : rec.lastUnreadCount;
                 actionBtn.setText(unread > 0 ? String.valueOf(unread) : ("S" + (rec.activeSlot + 1)));
                 actionBtn.setTextColor(unread > 0 ? Color.WHITE : AuraUiHelper.softGreenText());
                 actionBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(unread > 0 ? AuraUiHelper.accentBlue() : AuraUiHelper.softGreenBg(), 0, 8));
@@ -1637,7 +1654,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 actionBtn.setTextColor(AuraUiHelper.softBlueText());
                 actionBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 8));
             }
-            actionBtn.setOnClickListener(v -> activateAccount(rec));
+            actionBtn.setOnClickListener(v -> handleCardClick(rec));
             moreBtn.setOnClickListener(v -> showAccountItemOptions(moreBtn, rec));
             row.setOnClickListener(v -> handleCardClick(rec));
             row.setOnLongClickListener(v -> handleCardLongClick(rec));

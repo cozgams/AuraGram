@@ -346,7 +346,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
     private void showLanguageSheet(String title, int startIndex, String selectedCode, java.util.function.Consumer<String> onPick) {
         Context ctx = getParentActivity();
         if (ctx == null) return;
-        android.widget.LinearLayout root = AuraUiHelper.createBottomSheetRoot(ctx, title, null);
+        AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(ctx, title, null);
         android.widget.ScrollView scroll = new android.widget.ScrollView(ctx);
         android.widget.LinearLayout col = new android.widget.LinearLayout(ctx);
         col.setOrientation(android.widget.LinearLayout.VERTICAL);
@@ -355,12 +355,14 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 (int) (ctx.getResources().getDisplayMetrics().heightPixels * 0.52f));
         root.addView(scroll, new android.widget.LinearLayout.LayoutParams(
                 android.widget.LinearLayout.LayoutParams.MATCH_PARENT, maxH));
+        root.setFlexChild(scroll, maxH);
 
         org.telegram.ui.ActionBar.BottomSheet sheet = new org.telegram.ui.ActionBar.BottomSheet.Builder(ctx, false)
                 .setApplyTopPadding(false)
                 .setApplyBottomPadding(false)
                 .setCustomView(root)
                 .create();
+        AuraUiHelper.configureScrollableSheet(sheet, scroll, true);
 
         for (int i = startIndex; i < AuraTranslator.LANG_NAMES.length; i++) {
             final String code = AuraTranslator.LANG_CODES[i];
@@ -397,7 +399,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
             });
             col.addView(row);
         }
-        sheet.show();
+        showDialog(sheet);
     }
 
     @Override

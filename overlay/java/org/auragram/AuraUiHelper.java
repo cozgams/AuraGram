@@ -367,7 +367,10 @@ public final class AuraUiHelper {
                 }
                 LinearLayout.LayoutParams fLp = (LinearLayout.LayoutParams) flexChild.getLayoutParams();
                 int remain = availH - fixedH - fLp.topMargin - fLp.bottomMargin;
-                int targetH = Math.min(flexMaxPx, Math.max(AndroidUtilities.dp(110), remain));
+                int maxAllowed = Math.min(flexMaxPx, Math.max(AndroidUtilities.dp(110), remain));
+                flexChild.measure(childWSpec, MeasureSpec.makeMeasureSpec(maxAllowed, MeasureSpec.AT_MOST));
+                int naturalH = flexChild.getMeasuredHeight();
+                int targetH = naturalH > 0 ? Math.min(maxAllowed, naturalH) : maxAllowed;
                 if (fLp.height != targetH) {
                     fLp.height = targetH;
                 }

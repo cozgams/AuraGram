@@ -189,8 +189,9 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         items.add(AuraUiHelper.colorRow(ID_CLOUD_CRONS, IconBackgroundColors.CYAN, R.drawable.aura_ic_cloud, "Cloud Automations", "24/7"));
         items.add(AuraUiHelper.colorRow(ID_PUBLISHED_SITES, IconBackgroundColors.GREEN, R.drawable.aura_ic_globe, "Published Live Sites", "HTTPS"));
         String bUrl = AuraAiWorkspace.getRemoteBridgeUrl(ctx);
-        items.add(AuraUiHelper.colorRow(ID_BRIDGE_URL, IconBackgroundColors.GRAY, R.drawable.aura_ic_terminal, "Compute Bridge", TextUtils.isEmpty(bUrl) ? "Local sh" : "Connected"));
-        items.add(AuraUiHelper.colorRow(ID_BRIDGE_SCRIPT, IconBackgroundColors.BLUE_ALT, R.drawable.msg_copy, "Copy Colab Bridge", "Script"));
+        if (!TextUtils.isEmpty(bUrl)) {
+            items.add(AuraUiHelper.colorRow(ID_BRIDGE_URL, IconBackgroundColors.GRAY, R.drawable.aura_ic_terminal, "Legacy Bridge", "Connected"));
+        }
         String ntfyTopic = AuraBuiltInPlugins.getNtfyTopic(ctx);
         String ntfyShort = TextUtils.isEmpty(ntfyTopic) ? "Off" : (ntfyTopic.length() > 14 ? ntfyTopic.substring(0, 13) + "\u2026" : ntfyTopic);
         items.add(AuraUiHelper.colorRow(ID_NTFY_PUSH, IconBackgroundColors.ORANGE_DEEP, R.drawable.aura_ic_remote, "Push Alerts", ntfyShort));
@@ -198,9 +199,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 || !TextUtils.isEmpty(AuraAiWorkspace.getE2bApiKey(ctx))
                 || !TextUtils.isEmpty(AuraBuiltInPlugins.getOnlineCompilerApiKey(ctx));
         items.add(AuraUiHelper.colorRow(ID_CLOUD_SANDBOX, IconBackgroundColors.ORANGE, R.drawable.aura_ic_terminal, "Cloud Sandboxes", hasSandbox ? "Configured" : "Modal \u00B7 E2B"));
-        items.add(AuraUiHelper.colorRow(ID_OPEN_COLAB, IconBackgroundColors.ORANGE, R.drawable.aura_ic_globe, "Open Google Colab", "Browser"));
-        items.add(AuraUiHelper.colorRow(ID_OPEN_CLOUDSHELL, IconBackgroundColors.BLUE_DEEP, R.drawable.aura_ic_cloud, "Open Cloud Shell", "Browser"));
-        items.add(UItem.asShadow("Light commands run in local sh at 0 MB idle RAM. Connect Colab, free Modal ($30/mo) / E2B ($100 credit) sandboxes, or ntfy.sh cross-device push alerts."));
+        items.add(UItem.asShadow("Connect Google Colab GPU, Cloud Shell, Kaggle, or SSH VPS inside VPS & Cloud Nodes, or configure Modal / E2B sandboxes and ntfy.sh alerts."));
 
         // 4. Workspaces & Memory
         items.add(UItem.asHeader("Workspaces & Memory"));
@@ -208,20 +207,20 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         items.add(AuraUiHelper.colorRow(ID_PROJECTS, IconBackgroundColors.BLUE, R.drawable.aura_ic_preview, "Mini App Projects", projs.size() + " project(s)"));
         items.add(AuraUiHelper.colorRow(ID_WORKSPACE_BROWSER, IconBackgroundColors.CYAN, R.drawable.msg_folders, "Workspace Files", "Explore"));
         String wsName = AuraAiWorkspace.getActiveWorkspace(ctx);
-        String wsShort = wsName.length() > 16 ? wsName.substring(0, 15) + "\u2026" : wsName;
+        String wsShort = wsName.length() > 11 ? wsName.substring(0, 10) + "\u2026" : wsName;
         items.add(AuraUiHelper.colorRow(ID_MEMORY, IconBackgroundColors.PURPLE, R.drawable.msg_edit, "Workspace Memory", wsShort));
         items.add(AuraUiHelper.colorRow(ID_USER_MD, IconBackgroundColors.ORANGE, R.drawable.aura_ic_sparkle, "Global USER.md", "Preferences"));
         items.add(AuraUiHelper.colorRow(ID_WS_EXPORT_ZIP, IconBackgroundColors.GREEN, R.drawable.msg_share, "Export Workspace",
-                cachedWorkspaceSize >= 0 ? AuraCacheManager.formatBytes(cachedWorkspaceSize) : "Calculating..."));
+                cachedWorkspaceSize >= 0 ? AuraCacheManager.formatBytes(cachedWorkspaceSize) : "Scanning"));
         items.add(AuraUiHelper.colorRow(ID_WS_IMPORT_ZIP, IconBackgroundColors.BLUE_ALT, R.drawable.msg_add, "Import Workspace", "Restore"));
         items.add(UItem.asShadow("Auto-Clean never deletes AI projects, sessions, skills, memory, or API keys."));
 
         // 5. Encrypted AI Cloud Backup
         items.add(UItem.asHeader("Encrypted AI Cloud Backup"));
-        items.add(AuraUiHelper.colorRow(ID_CLOUD_BACKUP, IconBackgroundColors.BLUE, R.drawable.aura_ic_cloud_upload, "Backup AI to Cloud", busyCloudRowId == ID_CLOUD_BACKUP ? "Syncing..." : "AES-256"));
-        items.add(AuraUiHelper.colorRow(ID_CLOUD_RESTORE, IconBackgroundColors.GREEN, R.drawable.aura_ic_cloud_download, "Restore AI from Cloud", busyCloudRowId == ID_CLOUD_RESTORE ? "Restoring..." : "Decrypt"));
-        items.add(AuraUiHelper.colorRow(ID_WS_CLOUD_BACKUP, IconBackgroundColors.CYAN, R.drawable.aura_ic_cloud_upload, "Backup Workspace", busyCloudRowId == ID_WS_CLOUD_BACKUP ? "Syncing..." : "GZIP+AES"));
-        items.add(AuraUiHelper.colorRow(ID_WS_CLOUD_RESTORE, IconBackgroundColors.PURPLE, R.drawable.aura_ic_cloud_download, "Restore Workspace", busyCloudRowId == ID_WS_CLOUD_RESTORE ? "Restoring..." : "Decrypt"));
+        items.add(AuraUiHelper.colorRow(ID_CLOUD_BACKUP, IconBackgroundColors.BLUE, R.drawable.aura_ic_cloud_upload, "Backup AI Cloud", busyCloudRowId == ID_CLOUD_BACKUP ? "Loading..." : "AES-256"));
+        items.add(AuraUiHelper.colorRow(ID_CLOUD_RESTORE, IconBackgroundColors.GREEN, R.drawable.aura_ic_cloud_download, "Restore AI Cloud", busyCloudRowId == ID_CLOUD_RESTORE ? "Loading..." : "Decrypt"));
+        items.add(AuraUiHelper.colorRow(ID_WS_CLOUD_BACKUP, IconBackgroundColors.CYAN, R.drawable.aura_ic_cloud_upload, "Backup Workspace", busyCloudRowId == ID_WS_CLOUD_BACKUP ? "Loading..." : "GZIP+AES"));
+        items.add(AuraUiHelper.colorRow(ID_WS_CLOUD_RESTORE, IconBackgroundColors.PURPLE, R.drawable.aura_ic_cloud_download, "Restore Workspace", busyCloudRowId == ID_WS_CLOUD_RESTORE ? "Loading..." : "Decrypt"));
         items.add(UItem.asShadow("Encrypts API keys, MCP servers, skills, plugins, loops, memory, and workspace files locally before uploading to Firebase."));
     }
 
@@ -322,7 +321,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 showCloudSandboxDialog(ctx);
                 break;
             case ID_CLOUD_BROWSER:
-                AuraCloudBrowserActivity.showProvidersSheet(this, ctx);
+                AuraCloudBrowserActivity.showProvidersSheet(this, ctx, this::safeUpdateList);
                 break;
             case ID_LIVE_TERMINAL:
                 presentFragment(new AuraTerminalActivity());
@@ -1023,9 +1022,12 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
 
     private void showEditTextDialog(Context ctx, String title, String initial, String hint, java.util.function.Consumer<String> onSave) {
         EditText et = AuraUiHelper.createStyledInput(ctx, hint, initial, true);
+        et.setMaxLines(10);
+        android.widget.ScrollView sv = new android.widget.ScrollView(ctx);
+        sv.addView(AuraUiHelper.wrapDialogField(ctx, et));
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(title);
-        b.setView(AuraUiHelper.wrapDialogField(ctx, et));
+        b.setView(sv);
         b.setPositiveButton("Save", (d, w) -> onSave.accept(et.getText().toString()));
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());

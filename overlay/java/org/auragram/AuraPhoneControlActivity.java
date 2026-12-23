@@ -213,7 +213,7 @@ public class AuraPhoneControlActivity extends AuraBaseFragment {
 
         b.setCustomView(root);
         BottomSheet sheet = b.create();
-        AuraUiHelper.configureScrollableSheet(sheet, sv, false);
+        AuraUiHelper.configureScrollableSheet(sheet, sv, true);
 
         copyBtn.setOnClickListener(v -> {
             AndroidUtilities.addToClipboard(content);
@@ -237,6 +237,7 @@ public class AuraPhoneControlActivity extends AuraBaseFragment {
                 AuraAccessibilityService.clearActionLog();
                 sheet.dismiss();
                 if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                AuraUiHelper.showDeleteBulletin(this, "Action log cleared");
             });
         }
 

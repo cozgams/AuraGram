@@ -94,7 +94,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
             AndroidUtilities.runOnUIThread(() -> {
                 managedCacheBytes = managed;
                 workspaceBytes = ws;
-                if (listView != null && listView.adapter != null && getParentActivity() != null) {
+                if (!isFinished && listView != null && listView.adapter != null && getParentActivity() != null) {
                     listView.adapter.update(false);
                 }
             });
@@ -128,7 +128,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         AuraVaultMonitor.VaultSummary mon = AuraVaultMonitor.scanLightSync(ctx);
         int attention = mon.attentionCount();
 
-        String heroTitle = lowMem ? "Low Device RAM" : (attention > 0 ? "Vault Attention Needed" : "System Healthy");
+        String heroTitle = lowMem ? "Low Device RAM" : (attention > 0 ? "Vault Attention" : "System Healthy");
         String heroBadge = lowMem ? "Low RAM" : (attention > 0 ? (attention + " Alert") : "Healthy");
         int sBg = lowMem ? AuraUiHelper.softRedBg() : (attention > 0 ? AuraUiHelper.softAmberBg() : AuraUiHelper.softGreenBg());
         int sTxt = lowMem ? AuraUiHelper.softRedText() : (attention > 0 ? AuraUiHelper.softAmberText() : AuraUiHelper.softGreenText());
@@ -145,7 +145,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         items.add(UItem.asHeader("Memory & Performance"));
         items.add(AuraUiHelper.colorRow(9101, IconBackgroundColors.BLUE, R.drawable.aura_ic_monitor, "Device RAM",
                 totalRamMb > 0 ? (freeRamMb + " / " + totalRamMb + " MB") : "--"));
-        items.add(AuraUiHelper.colorRow(9102, IconBackgroundColors.BLUE_DEEP, R.drawable.aura_ic_general, "AuraGram App Heap",
+        items.add(AuraUiHelper.colorRow(9102, IconBackgroundColors.BLUE_DEEP, R.drawable.aura_ic_general, "App Heap",
                 heapUsedMb + " / " + heapMaxMb + " MB"));
         items.add(AuraUiHelper.colorRow(9103, IconBackgroundColors.CYAN, R.drawable.aura_ic_vault, "Active Slots",
                 mon.activeCount + " / " + AuraConfig.maxActiveSlots + (AuraConfig.lowRamMode ? " · Turbo" : "")));
@@ -258,10 +258,15 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         translateStatus = "Checking...";
         firebaseProbeStatus = "Checking...";
         final boolean signedIn = AuraFirebaseCloud.isSignedIn(ctx);
-        cloudStatus = (signedIn ? "Signed in" : "Signed out") + " · Checking...";
+        cloudStatus = "Checking...";
         if (listView != null && listView.adapter != null) listView.adapter.update(true);
 
         final Context app = ctx.getApplicationContext();
+        final Runnable postRefresh = () -> AndroidUtilities.runOnUIThread(() -> {
+            if (!isFinished && listView != null && listView.adapter != null && getParentActivity() != null) {
+                listView.adapter.update(false);
+            }
+        });
         Thread coord = new Thread(() -> {
             try {
                 AuraVaultManager.syncActiveSlotsFromLive(app);
@@ -274,6 +279,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                         aiGatewayVersion = res[1];
                     } finally {
                         latch.countDown();
+                        postRefresh.run();
                     }
                 });
                 EXEC.execute(() -> {
@@ -283,6 +289,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                         cloudHubVersion = res[1];
                     } finally {
                         latch.countDown();
+                        postRefresh.run();
                     }
                 });
                 EXEC.execute(() -> {
@@ -292,6 +299,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                         cfWorkerVersion = res[1];
                     } finally {
                         latch.countDown();
+                        postRefresh.run();
                     }
                 });
                 EXEC.execute(() -> {
@@ -299,6 +307,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                         registryStatus = probeHttpGet("https://registry.modelcontextprotocol.io/v0.1/servers?limit=1", false);
                     } finally {
                         latch.countDown();
+                        postRefresh.run();
                     }
                 });
                 EXEC.execute(() -> {
@@ -306,6 +315,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                         translateStatus = probeHttpGet("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=hi", false);
                     } finally {
                         latch.countDown();
+                        postRefresh.run();
                     }
                 });
                 EXEC.execute(() -> {
@@ -313,9 +323,10 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                         String fbRes = probeHttpGet("https://firestore.googleapis.com/$discovery/rest?version=v1", false);
                         firebaseProbeStatus = fbRes;
                         String fbShort = fbRes.startsWith("Online · ") ? fbRes.substring("Online · ".length()) : fbRes;
-                        cloudStatus = (signedIn ? "Signed in · " : "Signed out · ") + fbShort;
+                        cloudStatus = (signedIn ? "Active · " : "Off · ") + fbShort;
                     } finally {
                         latch.countDown();
+                        postRefresh.run();
                     }
                 });
 
@@ -346,7 +357,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                     if (act != null && !act.isFinishing() && (Build.VERSION.SDK_INT < 17 || !act.isDestroyed())
                             && !isFinished && listView != null && listView.adapter != null) {
                         listView.adapter.update(true);
-                        Toast.makeText(act, "Live endpoint check complete", Toast.LENGTH_SHORT).show();
+                        AuraUiHelper.showSuccessBulletin(this, "Live endpoint check complete");
                     }
                 });
             } catch (Throwable ignore) {

@@ -518,12 +518,13 @@ public final class AuraAiWorkspace {
 
         String mode = !TextUtils.isEmpty(provider) ? provider.trim().toLowerCase(Locale.US) : "auto";
         if ("node".equals(mode) || "colab".equals(mode) || "cloud_shell".equals(mode) || "auto".equals(mode)) {
-            String nodeRes = AuraComputeNodeManager.tryAutoSandboxSync(ctx, code, lang);
+            String hint = "node".equals(mode) ? "auto" : mode;
+            String nodeRes = AuraComputeNodeManager.tryAutoSandboxSync(ctx, hint, code, lang, cancelled);
             if (nodeRes != null && (!nodeRes.startsWith("ERROR:") || !"auto".equals(mode))) {
                 return nodeRes;
             }
             if (!"auto".equals(mode)) {
-                return "ERROR: No online Cloud Compute Nodes connected. Open Aura AI Settings -> VPS & Cloud Nodes -> 1-Line Connect to link Google Colab, Cloud Shell, or a VPS.";
+                return "ERROR: No matching online Cloud Compute Node (" + mode + "). Open Aura AI Settings -> VPS & Cloud Nodes -> 1-Line Connect to link Google Colab, Cloud Shell, or a VPS.";
             }
         }
         String modalUrl = getModalSandboxUrl(ctx);

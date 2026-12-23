@@ -22,6 +22,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * AuraGram v41 Cloud Compute Nodes Bridge (Colab · Cloud Shell · Kaggle · Codespaces · VPS).
@@ -112,6 +114,23 @@ public final class AuraComputeNodeManager {
 
     private static volatile List<NodeInfo> CACHED_NODES = Collections.emptyList();
     private static volatile long LAST_FETCH_MS = 0L;
+    private static volatile boolean LAST_FETCH_OK = false;
+    private static final AtomicReference<HttpURLConnection> ACTIVE_NODE_CONN = new AtomicReference<>(null);
+    private static final AtomicBoolean NODE_CANCELLED = new AtomicBoolean(false);
+
+    public static void cancelActiveCommand() {
+        NODE_CANCELLED.set(true);
+        HttpURLConnection conn = ACTIVE_NODE_CONN.getAndSet(null);
+        if (conn != null) {
+            new Thread(() -> {
+                try { conn.disconnect(); } catch (Throwable ignore) {}
+            }, "AuraNodeCancel").start();
+        }
+    }
+
+    public static boolean wasLastFetchOk() {
+        return LAST_FETCH_OK;
+    }
 
     private AuraComputeNodeManager() {
     }
@@ -149,18 +168,20 @@ public final class AuraComputeNodeManager {
 
     public static String buildConnectCommand(Context ctx, String kind) {
         String tok = getOrCreateNodeToken(ctx);
+        String hubUrl = AuraAiKeyRouter.getHubGatewayUrl(ctx);
         String scriptUrl = getScriptUrl(ctx);
+        String hubFlag = AuraAiKeyRouter.DEFAULT_HUB_GATEWAY_URL.equalsIgnoreCase(hubUrl) ? "" : (" --hub " + hubUrl);
         String k = TextUtils.isEmpty(kind) ? "vps" : kind.trim().toLowerCase(Locale.US);
         if ("colab".equals(k)) {
-            return "!curl -sSL " + scriptUrl + " | python3 - --token " + tok + " --name colab-gpu";
+            return "!curl -sSL " + scriptUrl + " | python3 -" + hubFlag + " --token " + tok + " --name colab-gpu";
         }
         if ("kaggle".equals(k)) {
-            return "!curl -sSL " + scriptUrl + " | python3 - --token " + tok + " --name kaggle-gpu";
+            return "!curl -sSL " + scriptUrl + " | python3 -" + hubFlag + " --token " + tok + " --name kaggle-gpu";
         }
         if ("cloud_shell".equals(k) || "shell".equals(k)) {
-            return "curl -sSL " + scriptUrl + " | python3 - --token " + tok + " --name cloud-shell";
+            return "curl -sSL " + scriptUrl + " | python3 -" + hubFlag + " --token " + tok + " --name cloud-shell";
         }
-        return "curl -sSL " + scriptUrl + " | python3 - --token " + tok + " --name my-vps";
+        return "curl -sSL " + scriptUrl + " | python3 -" + hubFlag + " --token " + tok + " --name my-vps";
     }
 
     public static List<NodeInfo> getCachedNodes() {
@@ -205,47 +226,77 @@ public final class AuraComputeNodeManager {
     }
 
     private static JSONObject httpJson(Context ctx, String method, String path, JSONObject payload, int readTimeoutMs) throws Exception {
+        return httpJson(ctx, method, path, payload, readTimeoutMs, false, null);
+    }
+
+    private static JSONObject httpJson(Context ctx, String method, String path, JSONObject payload, int readTimeoutMs,
+                                       boolean trackActive, AtomicBoolean externalCancel) throws Exception {
+        if (trackActive) NODE_CANCELLED.set(false);
+        if (externalCancel != null && externalCancel.get()) {
+            throw new Exception("CANCELLED: Compute node request cancelled");
+        }
         String urlStr = AuraAiKeyRouter.getHubGatewayUrl(ctx) + path;
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setRequestMethod(method);
-        conn.setConnectTimeout(12000);
-        conn.setReadTimeout(readTimeoutMs);
-        conn.setRequestProperty("Authorization", "Bearer " + getOrCreateNodeToken(ctx));
-        conn.setRequestProperty("Accept", "application/json");
-        conn.setRequestProperty("User-Agent", USER_AGENT);
-        if (payload != null) {
-            byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setFixedLengthStreamingMode(body.length);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(body);
-            }
+        if (trackActive) ACTIVE_NODE_CONN.set(conn);
+        Thread cancelWatcher = null;
+        if (externalCancel != null) {
+            final HttpURLConnection watched = conn;
+            cancelWatcher = new Thread(() -> {
+                while (ACTIVE_NODE_CONN.get() == watched || !externalCancel.get()) {
+                    if (externalCancel.get()) {
+                        try { watched.disconnect(); } catch (Throwable ignore) {}
+                        break;
+                    }
+                    try { Thread.sleep(150); } catch (InterruptedException ie) { break; }
+                }
+            }, "AuraNodeCancelWatch");
+            cancelWatcher.setDaemon(true);
+            cancelWatcher.start();
         }
-        int code = conn.getResponseCode();
-        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        if (is != null) {
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = is.read(buf)) != -1) {
-                bos.write(buf, 0, n);
-                if (bos.size() > 9_000_000) break;
-            }
-            try { is.close(); } catch (Throwable ignore) {}
-        }
-        try { conn.disconnect(); } catch (Throwable ignore) {}
-        String raw = bos.toString("UTF-8").trim();
-        JSONObject out;
         try {
-            out = TextUtils.isEmpty(raw) ? new JSONObject() : new JSONObject(raw);
-        } catch (Throwable ignore) {
-            out = new JSONObject();
-            out.put("ok", false);
-            out.put("error", "HTTP " + code + ": " + raw.substring(0, Math.min(240, raw.length())));
+            conn.setRequestMethod(method);
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(readTimeoutMs);
+            conn.setRequestProperty("Authorization", "Bearer " + getOrCreateNodeToken(ctx));
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("User-Agent", USER_AGENT);
+            if (payload != null) {
+                byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                conn.setFixedLengthStreamingMode(body.length);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(body);
+                }
+            }
+            int code = conn.getResponseCode();
+            InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            if (is != null) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = is.read(buf)) != -1) {
+                    bos.write(buf, 0, n);
+                    if (bos.size() > 9_000_000) break;
+                }
+                try { is.close(); } catch (Throwable ignore) {}
+            }
+            String raw = bos.toString("UTF-8").trim();
+            JSONObject out;
+            try {
+                out = TextUtils.isEmpty(raw) ? new JSONObject() : new JSONObject(raw);
+            } catch (Throwable ignore) {
+                out = new JSONObject();
+                out.put("ok", false);
+                out.put("error", "HTTP " + code + ": " + raw.substring(0, Math.min(240, raw.length())));
+            }
+            out.put("_httpCode", code);
+            return out;
+        } finally {
+            if (cancelWatcher != null) cancelWatcher.interrupt();
+            if (trackActive) ACTIVE_NODE_CONN.compareAndSet(conn, null);
+            try { conn.disconnect(); } catch (Throwable ignore) {}
         }
-        out.put("_httpCode", code);
-        return out;
     }
 
     public static List<NodeInfo> fetchNodesSync(Context ctx) {
@@ -262,8 +313,12 @@ public final class AuraComputeNodeManager {
                 }
                 CACHED_NODES = list;
                 LAST_FETCH_MS = System.currentTimeMillis();
+                LAST_FETCH_OK = true;
+                return list;
             }
+            LAST_FETCH_OK = false;
         } catch (Throwable ignore) {
+            LAST_FETCH_OK = false;
         }
         return list;
     }
@@ -271,11 +326,16 @@ public final class AuraComputeNodeManager {
     public static String describeNodesSync(Context ctx) {
         List<NodeInfo> list = fetchNodesSync(ctx);
         if (list.isEmpty()) {
+            if (!LAST_FETCH_OK) {
+                return "ERROR: Could not reach AuraGram Cloud Hub to check online Compute Nodes. Check internet connection and retry.";
+            }
+            String scriptUrl = getScriptUrl(ctx);
             return "No Cloud Compute Nodes are online right now.\n"
-                    + "Connect any free heavy machine (Google Colab GPU, Google Cloud Shell, Kaggle, Codespaces, or Linux VPS) in 5 seconds by pasting:\n"
-                    + "- Google Colab cell:\n  " + buildConnectCommand(ctx, "colab") + "\n"
-                    + "- Google Cloud Shell / VPS:\n  " + buildConnectCommand(ctx, "cloud_shell") + "\n"
-                    + "Or open AuraGram -> AI Settings -> VPS & Cloud Nodes -> 1-Line Connect.";
+                    + "Connect any free heavy machine (Google Colab GPU, Google Cloud Shell, Kaggle, Codespaces, or Linux VPS) in 5 seconds:\n"
+                    + "Open AuraGram -> AI Settings -> VPS & Cloud Nodes -> 1-Line Connect to copy your private token command.\n"
+                    + "Format:\n"
+                    + "- Google Colab: !curl -sSL " + scriptUrl + " | python3 - --token <YOUR_NODE_TOKEN> --name colab-gpu\n"
+                    + "- Cloud Shell / VPS: curl -sSL " + scriptUrl + " | python3 - --token <YOUR_NODE_TOKEN> --name cloud-shell";
         }
         StringBuilder sb = new StringBuilder();
         sb.append("Online Cloud Compute Nodes (").append(list.size()).append("):\n");
@@ -295,6 +355,10 @@ public final class AuraComputeNodeManager {
     }
 
     public static String execCommandSync(Context ctx, String nodeHint, String command, int timeoutSec) {
+        return execCommandSync(ctx, nodeHint, command, timeoutSec, null);
+    }
+
+    public static String execCommandSync(Context ctx, String nodeHint, String command, int timeoutSec, AtomicBoolean externalCancel) {
         if (TextUtils.isEmpty(command)) return "ERROR: Command is required.";
         int sec = Math.max(6, Math.min(50, timeoutSec > 0 ? timeoutSec : 40));
         String label = TextUtils.isEmpty(nodeHint) || "auto".equalsIgnoreCase(nodeHint) ? "CloudNode" : nodeHint;
@@ -304,7 +368,10 @@ public final class AuraComputeNodeManager {
             req.put("node", TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim());
             req.put("command", command);
             req.put("timeoutSeconds", sec);
-            JSONObject res = httpJson(ctx, "POST", "/nodes/exec", req, (sec + 10) * 1000);
+            JSONObject res = httpJson(ctx, "POST", "/nodes/exec", req, (sec + 10) * 1000, true, externalCancel);
+            if (NODE_CANCELLED.get() || (externalCancel != null && externalCancel.get())) {
+                return "CANCELLED: Compute node command stopped.";
+            }
             if (!res.optBoolean("ok", false)) {
                 String err = res.optString("error", "Compute node command failed");
                 AuraVpsManager.appendTerminalLine("NODE ERROR: " + err, 2);
@@ -331,12 +398,19 @@ public final class AuraComputeNodeManager {
             if (TextUtils.isEmpty(stdout) && TextUtils.isEmpty(stderr)) out.append("(no output)");
             return out.toString().trim();
         } catch (Throwable t) {
+            if (NODE_CANCELLED.get() || (externalCancel != null && externalCancel.get())) {
+                return "CANCELLED: Compute node command stopped.";
+            }
             AuraVpsManager.appendTerminalLine("NODE ERROR: " + t.getMessage(), 2);
             return "ERROR: Compute node exec failed — " + t.getMessage();
         }
     }
 
     public static String execPythonSync(Context ctx, String nodeHint, String code, int timeoutSec) {
+        return execPythonSync(ctx, nodeHint, code, timeoutSec, null);
+    }
+
+    public static String execPythonSync(Context ctx, String nodeHint, String code, int timeoutSec, AtomicBoolean externalCancel) {
         if (TextUtils.isEmpty(code)) return "ERROR: Python code is required.";
         int sec = Math.max(6, Math.min(50, timeoutSec > 0 ? timeoutSec : 45));
         String label = TextUtils.isEmpty(nodeHint) || "auto".equalsIgnoreCase(nodeHint) ? "CloudNode" : nodeHint;
@@ -350,7 +424,10 @@ public final class AuraComputeNodeManager {
             req.put("code", code);
             req.put("preferGpu", true);
             req.put("timeoutSeconds", sec);
-            JSONObject res = httpJson(ctx, "POST", "/nodes/exec", req, (sec + 10) * 1000);
+            JSONObject res = httpJson(ctx, "POST", "/nodes/exec", req, (sec + 10) * 1000, true, externalCancel);
+            if (NODE_CANCELLED.get() || (externalCancel != null && externalCancel.get())) {
+                return "CANCELLED: Compute node Python stopped.";
+            }
             if (!res.optBoolean("ok", false)) {
                 String err = res.optString("error", "Compute node Python execution failed");
                 AuraVpsManager.appendTerminalLine("NODE ERROR: " + err, 2);
@@ -378,6 +455,9 @@ public final class AuraComputeNodeManager {
             if (TextUtils.isEmpty(stdout) && TextUtils.isEmpty(stderr)) out.append("(no output)");
             return out.toString().trim();
         } catch (Throwable t) {
+            if (NODE_CANCELLED.get() || (externalCancel != null && externalCancel.get())) {
+                return "CANCELLED: Compute node Python stopped.";
+            }
             AuraVpsManager.appendTerminalLine("NODE ERROR: " + t.getMessage(), 2);
             return "ERROR: Compute node Python failed — " + t.getMessage();
         }
@@ -464,25 +544,31 @@ public final class AuraComputeNodeManager {
     }
 
     /**
-     * Used by AuraAiWorkspace.runCloudSandbox() in auto/node mode:
-     * if any Colab / Cloud Shell / VPS Compute Node is online, executes directly on it!
+     * Used by AuraAiWorkspace.runCloudSandbox() in auto/node/colab/cloud_shell mode:
+     * honors nodeHint + cancellation and returns null for unsupported languages (e.g. cpp/java)
+     * so auto mode cleanly falls through to OnlineCompiler.
      */
-    public static String tryAutoSandboxSync(Context ctx, String code, String language) {
+    public static String tryAutoSandboxSync(Context ctx, String nodeHint, String code, String language, AtomicBoolean cancelled) {
+        if (cancelled != null && cancelled.get()) return "CANCELLED: Cloud sandbox cancelled.";
+        String lang = !TextUtils.isEmpty(language) ? language.trim().toLowerCase(Locale.US) : "python";
+        boolean isPy = "python".equals(lang) || "py".equals(lang) || "python3".equals(lang);
+        boolean isSh = "bash".equals(lang) || "sh".equals(lang) || "shell".equals(lang);
+        boolean isJs = "js".equals(lang) || "javascript".equals(lang) || "node".equals(lang);
+        if (!isPy && !isSh && !isJs) {
+            return null;
+        }
         List<NodeInfo> nodes = (System.currentTimeMillis() - LAST_FETCH_MS < 8000 && !CACHED_NODES.isEmpty())
                 ? CACHED_NODES
                 : fetchNodesSync(ctx);
         if (nodes == null || nodes.isEmpty()) return null;
-        String lang = !TextUtils.isEmpty(language) ? language.trim().toLowerCase(Locale.US) : "python";
-        if ("python".equals(lang) || "py".equals(lang)) {
-            return execPythonSync(ctx, "auto", code, 45);
+        String target = TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim();
+        if (isPy) {
+            return execPythonSync(ctx, target, code, 45, cancelled);
         }
-        if ("bash".equals(lang) || "sh".equals(lang) || "shell".equals(lang)) {
-            return execCommandSync(ctx, "auto", code, 45);
+        if (isSh) {
+            return execCommandSync(ctx, target, code, 45, cancelled);
         }
-        if ("js".equals(lang) || "javascript".equals(lang) || "node".equals(lang)) {
-            String b64 = Base64.encodeToString(code.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
-            return execCommandSync(ctx, "auto", "node -e \"eval(Buffer.from('" + b64 + "','base64').toString('utf8'))\"", 45);
-        }
-        return execPythonSync(ctx, "auto", code, 45);
+        String b64 = Base64.encodeToString(code.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+        return execCommandSync(ctx, target, "node -e \"eval(Buffer.from('" + b64 + "','base64').toString('utf8'))\"", 45, cancelled);
     }
 }

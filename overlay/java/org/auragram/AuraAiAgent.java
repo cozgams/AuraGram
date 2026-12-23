@@ -674,25 +674,37 @@ public final class AuraAiAgent {
                             if (toolArgs == null) toolArgs = callObj.optJSONObject("arguments");
                             if (toolArgs == null) toolArgs = new JSONObject();
 
-                            // Plan Mode strict read-only guardrail
-                            if (mode == MODE_PLAN && isMutatingTool(toolName)) {
+                            // Plan Mode strict read-only guardrail (allow read-only cloud_browser_action inspect)
+                            boolean isBrowserInspect = "cloud_browser_action".equals(toolName)
+                                    && "inspect".equalsIgnoreCase(optStr(toolArgs, "action", ""));
+                            if (mode == MODE_PLAN && isMutatingTool(toolName) && !isBrowserInspect) {
                                 batchResults.append("[PLAN MODE] Tool '").append(toolName).append("' is write/send blocked in Plan Mode. Summarize your plan for the user to approve instead.\n\n");
                                 traceBuf.append("Step ").append(step).append(" [blocked in Plan Mode]: ").append(toolName).append("\n");
                                 continue;
                             }
 
                             // Duplicate & A->B->A->B oscillation loop guard
+                            // Allow repeated inspect/scroll/back steps across multi-step browser & phone automation
+                            if (isMutatingTool(toolName) && !isBrowserInspect) {
+                                sigCounts.entrySet().removeIf(e -> e.getKey().startsWith("phone_ui_tree::")
+                                        || e.getKey().startsWith("cloud_browser_action::")
+                                        || e.getKey().startsWith("tg_webapp_inspect::")
+                                        || e.getKey().startsWith("aura_ui_state::"));
+                            }
                             String sig = toolName + "::" + toolArgs.toString();
                             int seenCount = (sigCounts.containsKey(sig) ? sigCounts.get(sig) : 0) + 1;
                             sigCounts.put(sig, seenCount);
-                            if (seenCount >= 2) {
+                            boolean repeatableNav = "phone_swipe".equals(toolName) || "phone_key".equals(toolName)
+                                    || ("cloud_browser_action".equals(toolName) && ("scroll".equalsIgnoreCase(optStr(toolArgs, "action", "")) || "back".equalsIgnoreCase(optStr(toolArgs, "action", ""))));
+                            int maxRepeat = repeatableNav ? 4 : 2;
+                            if (seenCount >= maxRepeat) {
                                 batchResults.append("[LOOP GUARD] You already called '").append(toolName).append("' with identical arguments earlier. Stop repeating tools and give your final answer based on what was already observed.\n\n");
                                 traceBuf.append("Step ").append(step).append(" [loop guard]: skipped repeated ").append(toolName).append("\n");
                                 continue;
                             }
 
                             // Ask-before-sending / deleting guardrail when Full Access is OFF
-                            if (!isFullAccess(ctx) && isApprovalRequiredTool(toolName)) {
+                            if (!isFullAccess(ctx) && isApprovalRequiredTool(toolName) && !isBrowserInspect) {
                                 String summary = describePendingAction(toolName, toolArgs);
                                 reply.text = stripToolTags(raw);
                                 if (reply.text.isEmpty()) {
@@ -1095,7 +1107,8 @@ public final class AuraAiAgent {
                 || "phone_swipe".equals(name)
                 || "phone_key".equals(name)
                 || "phone_open_app".equals(name)
-                || "cloud_browser_action".equals(name);
+                || "cloud_browser_action".equals(name)
+                || "aura_set_setting".equals(name);
     }
 
     private static String describePendingAction(String name, JSONObject args) {
@@ -1657,13 +1670,22 @@ public final class AuraAiAgent {
                 case "cloud_browser_open": {
                     String rawUrl = optStr(args, "url", "https://www.google.com");
                     String normUrl = AuraCloudBrowserEngine.normalizeUrl(rawUrl);
+                    if (!AuraCloudBrowserEngine.isSafePublicUrl(normUrl)) {
+                        return new ToolOutcome("Blocked: Only public internet http(s) URLs are allowed in Cloud Browser.", "", "");
+                    }
                     String engReq = optStr(args, "engine", "");
                     String statusMsg = optStr(args, "status", "Opening " + normUrl);
                     boolean openUi = args.optBoolean("openUi", true);
                     int eng = AuraCloudBrowserEngine.resolveEffectiveEngine(ctx, engReq);
                     String extra = "";
-                    if (eng != AuraCloudBrowserEngine.ENGINE_BUILTIN && TextUtils.isEmpty(AuraCloudBrowserEngine.getState().remoteLiveUrl)) {
-                        extra = "\n" + AuraCloudBrowserEngine.startRemoteSession(ctx, engReq);
+                    if (eng == AuraCloudBrowserEngine.ENGINE_BUILTIN && !TextUtils.isEmpty(AuraCloudBrowserEngine.getState().remoteLiveUrl)) {
+                        AuraCloudBrowserEngine.stopRemoteSession(ctx);
+                    } else if (eng != AuraCloudBrowserEngine.ENGINE_BUILTIN && TextUtils.isEmpty(AuraCloudBrowserEngine.getState().remoteLiveUrl)) {
+                        String startRes = AuraCloudBrowserEngine.startRemoteSession(ctx, engReq);
+                        if (startRes.startsWith("ERROR:")) {
+                            return new ToolOutcome(startRes, "", "");
+                        }
+                        extra = "\n" + startRes;
                     }
                     AuraCloudBrowserEngine.setAiWorking(statusMsg, normUrl);
                     runOnMainSync(() -> {
@@ -1686,7 +1708,8 @@ public final class AuraAiAgent {
                             optStr(args, "script", ""),
                             args.optBoolean("submit", false)
                     );
-                    return new ToolOutcome(r, "", "__AURA_BROWSER__");
+                    boolean closed = "close".equalsIgnoreCase(actName != null ? actName.trim() : "");
+                    return new ToolOutcome(r, "", closed ? "" : "__AURA_BROWSER__");
                 }
                 case "cloud_browser_screenshot": {
                     String url = optStr(args, "url", "");
@@ -1694,6 +1717,9 @@ public final class AuraAiAgent {
                             ctx, url, args.optBoolean("fullPage", false),
                             args.optInt("width", 1280), args.optInt("height", 800)
                     );
+                    if (r.startsWith("ERROR:")) {
+                        return new ToolOutcome(r, "", "");
+                    }
                     String thumb = AuraCloudBrowserEngine.getState().latestThumbRelPath;
                     return new ToolOutcome(r, "", !TextUtils.isEmpty(thumb) ? thumb : "__AURA_BROWSER__");
                 }
@@ -3858,10 +3884,17 @@ public final class AuraAiAgent {
                 AuraCloudBrowserEngine.setDesktopMode(ctx, b);
                 return "cloudBrowserDesktopMode set to " + b;
             case "phoneAgentEnabled":
+                if (b && !AuraAccessibilityService.isUserEnabled(ctx)) {
+                    return "Blocked: Enabling Phone Agent requires manual opt-in inside Aura AI Settings -> Phone Control.";
+                }
                 AuraAccessibilityService.setUserEnabled(ctx, b);
                 return "phoneAgentEnabled set to " + b;
             case "phoneAgentSafetyMode": {
-                int v = parseIntSafe(val, AuraAccessibilityService.getSafetyMode(ctx));
+                int cur = AuraAccessibilityService.getSafetyMode(ctx);
+                int v = parseIntSafe(val, cur);
+                if (v > cur) {
+                    return "Blocked: Lowering Phone Control safety mode requires manual change inside Aura AI Settings -> Phone Control.";
+                }
                 AuraAccessibilityService.setSafetyMode(ctx, v);
                 return "phoneAgentSafetyMode set to " + AuraAccessibilityService.getSafetyMode(ctx);
             }
@@ -3882,8 +3915,18 @@ public final class AuraAiAgent {
                 setMode(ctx, m);
                 return "aiMode set to " + MODE_NAMES[getMode(ctx)];
             }
-            case "aiFullAccess": setFullAccess(ctx, b); return "aiFullAccess set to " + b;
-            case "aiProtectSecrets": setProtectSecrets(ctx, b); return "aiProtectSecrets set to " + b;
+            case "aiFullAccess":
+                if (b && !isFullAccess(ctx)) {
+                    return "Blocked: Enabling Full App Access requires manual toggle inside Aura AI Settings.";
+                }
+                setFullAccess(ctx, b);
+                return "aiFullAccess set to " + b;
+            case "aiProtectSecrets":
+                if (!b && isProtectSecrets(ctx)) {
+                    return "Blocked: Disabling Protect Secret Chats requires manual toggle inside Aura AI Settings.";
+                }
+                setProtectSecrets(ctx, b);
+                return "aiProtectSecrets set to " + b;
             case "aiAutoCompact": setAutoCompact(ctx, b); return "aiAutoCompact set to " + b;
             case "aiMaxSteps": {
                 int v = parseIntSafe(val, getMaxSteps(ctx));

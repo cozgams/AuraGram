@@ -70,7 +70,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "41.0.0";
+    public static final String SERVER_VERSION = "41.1.0";
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
 
     private static volatile boolean running = false;
@@ -640,7 +640,11 @@ public final class AuraRemoteControl {
                 || out.startsWith("Push failed")
                 || out.startsWith("Sandbox failed")
                 || out.startsWith("Saved backup failed:")
-                || out.startsWith("Remote bridge ");
+                || out.startsWith("Remote bridge ")
+                || out.startsWith("APPROVAL_REQUIRED_OR_DENIED:")
+                || out.startsWith("PAUSED_USER_IN_CONTROL:")
+                || out.startsWith("CANCELLED:")
+                || out.endsWith(" cancelled]");
     }
 
     private static void handleLocalHttp(Context ctx, Socket sock) {

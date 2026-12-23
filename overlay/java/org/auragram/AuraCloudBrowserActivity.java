@@ -7,11 +7,13 @@ import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewTreeObserver;
+import android.view.inputmethod.EditorInfo;
 import android.webkit.WebView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -79,6 +81,9 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
 
     @Override
     public void onFragmentDestroy() {
+        if (webView != null) {
+            try { AndroidUtilities.hideKeyboard(webView); } catch (Throwable ignore) {}
+        }
         if (rootView != null && kbListener != null) {
             try {
                 rootView.getViewTreeObserver().removeOnGlobalLayoutListener(kbListener);
@@ -119,7 +124,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
 
         // 1. WebView host slot with clean top/bottom clearance so site headers & login footers are never blocked!
         webViewSlot = new FrameLayout(context);
-        webViewSlot.setBackgroundColor(Color.WHITE);
+        webViewSlot.setBackgroundColor(AuraUiHelper.cardBg());
         FrameLayout.LayoutParams slotLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
         slotLp.topMargin = topClearancePx;
@@ -297,18 +302,18 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         AuraCloudBrowserEngine.SessionState st = AuraCloudBrowserEngine.getState();
         String existingUrl = webView != null ? webView.getUrl() : "";
         if (!TextUtils.isEmpty(st.remoteLiveUrl)) {
-            if (!st.remoteLiveUrl.equals(existingUrl)) webView.loadUrl(st.remoteLiveUrl);
+            if (!st.remoteLiveUrl.equals(existingUrl)) AuraCloudBrowserEngine.loadUrlSafeOnMain(webView, st.remoteLiveUrl);
         } else if (!TextUtils.isEmpty(initialUrl)) {
             String target = AuraCloudBrowserEngine.normalizeUrl(initialUrl);
-            if (!target.equals(existingUrl)) {
+            if (!target.equals(existingUrl) && AuraCloudBrowserEngine.loadUrlSafeOnMain(webView, target)) {
                 AuraCloudBrowserEngine.updatePageMeta(target, "Loading...");
-                webView.loadUrl(target);
             }
         } else if (TextUtils.isEmpty(existingUrl)) {
             String target = !TextUtils.isEmpty(st.currentUrl) ? st.currentUrl : "https://www.google.com";
             if (!st.aiDriving) AuraCloudBrowserEngine.takeOver();
-            AuraCloudBrowserEngine.updatePageMeta(target, "Loading...");
-            webView.loadUrl(target);
+            if (AuraCloudBrowserEngine.loadUrlSafeOnMain(webView, target)) {
+                AuraCloudBrowserEngine.updatePageMeta(target, "Loading...");
+            }
         }
 
         applyState(AuraCloudBrowserEngine.getState());
@@ -322,7 +327,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
     }
 
     private void applyState(AuraCloudBrowserEngine.SessionState st) {
-        if (st == null || topTitleTv == null) return;
+        if (isFinishing() || st == null || topTitleTv == null) return;
         Context ctx = getParentActivity();
         boolean remote = !TextUtils.isEmpty(st.remoteLiveUrl);
 
@@ -388,8 +393,9 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
                 return;
             }
             new Thread(() -> {
-                String res = AuraCloudBrowserEngine.runBuiltInAction(ctx, "paste", "", txt, "", "", false);
+                String res = AuraCloudBrowserEngine.runBuiltInAction(ctx.getApplicationContext(), "paste", "", txt, "", "", false);
                 AndroidUtilities.runOnUIThread(() -> {
+                    if (isFinishing() || getParentActivity() == null) return;
                     if ("PASTED".equals(res)) AuraUiHelper.showSuccessBulletin(this, "Pasted clipboard into browser");
                     else AuraUiHelper.showInfoBulletin(this, "Tap an input box first, then press Paste");
                 });
@@ -413,8 +419,9 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         });
         o.add(R.drawable.aura_ic_preview, "Screenshot -> Image Studio", () -> {
             new Thread(() -> {
-                String saved = AuraCloudBrowserEngine.captureActiveWebViewScreenshotSync(ctx);
+                String saved = AuraCloudBrowserEngine.captureActiveWebViewScreenshotSync(ctx.getApplicationContext());
                 AndroidUtilities.runOnUIThread(() -> {
+                    if (isFinishing() || getParentActivity() == null) return;
                     if (!TextUtils.isEmpty(saved)) presentFragment(new AuraPreviewActivity(saved));
                     else AuraUiHelper.showErrorBulletin(this, "Could not capture screenshot");
                 });
@@ -424,8 +431,9 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             String url = webView != null ? webView.getUrl() : AuraCloudBrowserEngine.getState().currentUrl;
             AuraUiHelper.showInfoBulletin(this, "Rendering PDF via Cloudflare Cloud Browser...");
             new Thread(() -> {
-                String res = AuraCloudBrowserEngine.cloudPdf(ctx, url, null, false);
+                String res = AuraCloudBrowserEngine.cloudPdf(ctx.getApplicationContext(), url, null, false);
                 AndroidUtilities.runOnUIThread(() -> {
+                    if (isFinishing() || getParentActivity() == null) return;
                     if (res.startsWith("ERROR:")) AuraUiHelper.showErrorBulletin(this, res);
                     else AuraUiHelper.showSuccessBulletin(this, res);
                 });
@@ -456,6 +464,8 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         urlRow.setOrientation(LinearLayout.HORIZONTAL);
         urlRow.setGravity(Gravity.CENTER_VERTICAL);
         EditText urlEt = AuraUiHelper.createStyledInput(ctx, "https:// or search...", webView != null ? webView.getUrl() : "", false);
+        urlEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        urlEt.setImeOptions(EditorInfo.IME_ACTION_GO);
         urlRow.addView(urlEt, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 8, 0));
 
         TextView goBtn = new TextView(ctx);
@@ -487,7 +497,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
 
         b.setCustomView(root);
         BottomSheet sheet = b.create();
-        AuraUiHelper.configureScrollableSheet(sheet, sv, false);
+        AuraUiHelper.configureScrollableSheet(sheet, sv, true);
 
         List<AuraCloudBrowserEngine.TabInfo> tabs = AuraCloudBrowserEngine.getTabsSnapshot();
         int activeIdx = AuraCloudBrowserEngine.getActiveTabIndex();
@@ -541,14 +551,25 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             tabsBox.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
         }
 
-        goBtn.setOnClickListener(v -> {
+        Runnable doNavigate = () -> {
             String raw = urlEt.getText() != null ? urlEt.getText().toString().trim() : "";
             if (!TextUtils.isEmpty(raw) && webView != null) {
                 String target = AuraCloudBrowserEngine.normalizeUrl(raw);
-                AuraCloudBrowserEngine.updatePageMeta(target, "Loading...");
-                webView.loadUrl(target);
+                if (AuraCloudBrowserEngine.loadUrlSafeOnMain(webView, target)) {
+                    AuraCloudBrowserEngine.updatePageMeta(target, "Loading...");
+                } else {
+                    AuraUiHelper.showErrorBulletin(this, "Blocked local or unsupported URL");
+                }
             }
             sheet.dismiss();
+        };
+        goBtn.setOnClickListener(v -> doNavigate.run());
+        urlEt.setOnEditorActionListener((v, actionId, ev) -> {
+            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
+                doNavigate.run();
+                return true;
+            }
+            return false;
         });
         newTabBtn.setOnClickListener(v -> {
             AuraCloudBrowserEngine.addNewTab("https://www.google.com");
@@ -559,6 +580,10 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
     }
 
     public static void showProvidersSheet(BaseFragment host, Context ctx) {
+        showProvidersSheet(host, ctx, null);
+    }
+
+    public static void showProvidersSheet(BaseFragment host, Context ctx, Runnable onSaved) {
         BottomSheet.Builder b = new BottomSheet.Builder(ctx, true);
         AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(
                 ctx, "Cloud Browser Providers", "Zero-key Cloudflare + Built-In work out of the box. Add optional free Cloud Chrome keys below.");
@@ -594,10 +619,15 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         }
         radioViews[selectedEngine[0]].performClick();
 
+        int keyInputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
         EditText kernelEt = AuraUiHelper.createStyledInput(ctx, "Kernel API Key (~$5/mo free, optional)", AuraCloudBrowserEngine.getProviderKey(ctx, AuraCloudBrowserEngine.ENGINE_KERNEL), false);
+        kernelEt.setInputType(keyInputType);
         EditText steelEt = AuraUiHelper.createStyledInput(ctx, "Steel.dev API Key ($30 free credit, optional)", AuraCloudBrowserEngine.getProviderKey(ctx, AuraCloudBrowserEngine.ENGINE_STEEL), false);
+        steelEt.setInputType(keyInputType);
         EditText hyperEt = AuraUiHelper.createStyledInput(ctx, "Hyperbrowser API Key (5k free, optional)", AuraCloudBrowserEngine.getProviderKey(ctx, AuraCloudBrowserEngine.ENGINE_HYPERBROWSER), false);
+        hyperEt.setInputType(keyInputType);
         EditText selfSteelEt = AuraUiHelper.createStyledInput(ctx, "Self-Hosted Steel URL (e.g. https://vm:3000)", AuraCloudBrowserEngine.getSelfHostedSteelUrl(ctx), false);
+        selfSteelEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
 
         body.addView(kernelEt, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 6, 0, 8));
         body.addView(steelEt, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
@@ -616,7 +646,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
 
         b.setCustomView(root);
         BottomSheet sheet = b.create();
-        AuraUiHelper.configureScrollableSheet(sheet, sv, false);
+        AuraUiHelper.configureScrollableSheet(sheet, sv, true);
 
         saveBtn.setOnClickListener(v -> {
             AuraCloudBrowserEngine.setEngineMode(ctx, selectedEngine[0]);
@@ -625,6 +655,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             AuraCloudBrowserEngine.setProviderKey(ctx, AuraCloudBrowserEngine.ENGINE_HYPERBROWSER, hyperEt.getText().toString());
             AuraCloudBrowserEngine.setSelfHostedSteelUrl(ctx, selfSteelEt.getText().toString());
             sheet.dismiss();
+            if (onSaved != null) onSaved.run();
             AuraUiHelper.showSuccessBulletin(host, "Cloud Browser settings saved (" + AuraCloudBrowserEngine.getEngineShortLabel(ctx) + ")");
         });
         host.showDialog(sheet);

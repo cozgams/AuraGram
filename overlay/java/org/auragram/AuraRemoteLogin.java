@@ -40,6 +40,8 @@ public final class AuraRemoteLogin {
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile int pending2faSlot = -1;
+    private static volatile int pendingLoginSlot = -1;
+    private static final int[] pendingDcBySlot = new int[]{0, 0};
 
     private AuraRemoteLogin() {
     }
@@ -96,9 +98,15 @@ public final class AuraRemoteLogin {
         RpcResult out = new RpcResult();
         CountDownLatch latch = new CountDownLatch(1);
         int flags = ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin;
+        ConnectionsManager cm = ConnectionsManager.getInstance(slot);
+        try {
+            cm.setAppPaused(false, false);
+            cm.resumeNetworkMaybe();
+        } catch (Throwable ignore) {
+        }
         final int reqId;
         if (dcId > 0) {
-            reqId = ConnectionsManager.getInstance(slot).sendRequest(
+            reqId = cm.sendRequest(
                     req,
                     (response, error) -> {
                         out.response = response;
@@ -113,7 +121,7 @@ public final class AuraRemoteLogin {
                     true
             );
         } else {
-            reqId = ConnectionsManager.getInstance(slot).sendRequest(req, (response, error) -> {
+            reqId = cm.sendRequest(req, (response, error) -> {
                 out.response = response;
                 out.error = error;
                 latch.countDown();
@@ -124,11 +132,12 @@ public final class AuraRemoteLogin {
                 out.timedOut = true;
             }
         } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
             out.timedOut = true;
         }
         if (out.timedOut && reqId > 0) {
             try {
-                ConnectionsManager.getInstance(slot).cancelRequest(reqId, true);
+                cm.cancelRequest(reqId, true);
             } catch (Throwable ignore) {
             }
         }
@@ -136,21 +145,33 @@ public final class AuraRemoteLogin {
     }
 
     private static RpcResult sendAuthRpcWithMigrate(int slot, TLObject req, int timeoutSec) {
-        RpcResult res = sendAuthRpc(slot, req, timeoutSec, 0);
-        if (res.error != null && !TextUtils.isEmpty(res.error.text)
-                && (res.error.text.startsWith("PHONE_MIGRATE_")
-                || res.error.text.startsWith("NETWORK_MIGRATE_")
-                || res.error.text.startsWith("USER_MIGRATE_"))) {
-            try {
-                int dc = Integer.parseInt(res.error.text.replaceAll("[^0-9]", ""));
-                if (dc >= 1 && dc <= 5) {
-                    ConnectionsManager.getInstance(slot).setDefaultDatacenterId(dc);
-                    res = sendAuthRpc(slot, req, timeoutSec, dc);
+        int startDc = (slot >= 0 && slot < pendingDcBySlot.length) ? pendingDcBySlot[slot] : 0;
+        RpcResult res = sendAuthRpc(slot, req, timeoutSec, startDc);
+        for (int hop = 0; hop < 2; hop++) {
+            if (res.error != null && !TextUtils.isEmpty(res.error.text)
+                    && (res.error.text.startsWith("PHONE_MIGRATE_")
+                    || res.error.text.startsWith("NETWORK_MIGRATE_")
+                    || res.error.text.startsWith("USER_MIGRATE_"))) {
+                try {
+                    int dc = Integer.parseInt(res.error.text.replaceAll("[^0-9]", ""));
+                    if (dc >= 1 && dc <= 5) {
+                        if (slot >= 0 && slot < pendingDcBySlot.length) pendingDcBySlot[slot] = dc;
+                        ConnectionsManager.getInstance(slot).setDefaultDatacenterId(dc);
+                        res = sendAuthRpc(slot, req, timeoutSec, dc);
+                        continue;
+                    }
+                } catch (Throwable ignore) {
                 }
-            } catch (Throwable ignore) {
             }
+            break;
         }
         return res;
+    }
+
+    private static String normalizePhone(String phoneRaw) {
+        if (TextUtils.isEmpty(phoneRaw)) return "";
+        String digits = phoneRaw.replaceAll("[^0-9]", "");
+        return digits.length() >= 7 ? ("+" + digits) : "";
     }
 
     public static String sendLoginCode(Context ctx, String phoneRaw, int requestedSlot) {
@@ -162,11 +183,12 @@ public final class AuraRemoteLogin {
         if (slot < 0) {
             return "ERROR: All active slots (" + AuraConfig.maxActiveSlots + ") are currently logged in. Call aura_vault_prepare_new_slot first to move an active account safely to the sleeping Vault (0 MB RAM).";
         }
-        String phone = phoneRaw.trim().replaceAll("[^0-9+]", "");
-        if (!phone.startsWith("+")) phone = "+" + phone;
-        if (phone.replaceAll("[^0-9]", "").length() < 7) {
+        String phone = normalizePhone(phoneRaw);
+        if (TextUtils.isEmpty(phone)) {
             return "ERROR: Invalid phone number (include country code, e.g. +15551234567).";
         }
+        pendingLoginSlot = slot;
+        if (slot >= 0 && slot < pendingDcBySlot.length) pendingDcBySlot[slot] = 0;
 
         TLRPC.TL_auth_sendCode req = new TLRPC.TL_auth_sendCode();
         req.phone_number = phone;
@@ -207,22 +229,26 @@ public final class AuraRemoteLogin {
         if (TextUtils.isEmpty(phoneRaw) || TextUtils.isEmpty(phoneCodeHash) || TextUtils.isEmpty(code)) {
             return "ERROR: phoneNumber, phoneCodeHash, and code are all required.";
         }
-        int slot = resolveTargetSlot(requestedSlot, true);
+        int effReqSlot = (requestedSlot < 0 && pendingLoginSlot >= 0) ? pendingLoginSlot : requestedSlot;
+        int slot = resolveTargetSlot(effReqSlot, true);
         if (slot < 0) {
             return "ERROR: Requested or all active slot(s) are already logged in. Call aura_vault_prepare_new_slot first so you don't overwrite an active account.";
         }
 
-        String phone = phoneRaw.trim().replaceAll("[^0-9+]", "");
-        if (!phone.startsWith("+")) phone = "+" + phone;
-        if (phone.replaceAll("[^0-9]", "").length() < 7) {
+        String phone = normalizePhone(phoneRaw);
+        if (TextUtils.isEmpty(phone)) {
             return "ERROR: Invalid phone number (include country code, e.g. +15551234567).";
+        }
+        String cleanCode = code.replaceAll("[\\s-]+", "").trim();
+        if (TextUtils.isEmpty(cleanCode)) {
+            return "ERROR: OTP code is empty.";
         }
 
         TLRPC.TL_auth_signIn req = new TLRPC.TL_auth_signIn();
         req.flags = 1; // FLAG_0 -> phone_code present
         req.phone_number = phone;
         req.phone_code_hash = phoneCodeHash.trim();
-        req.phone_code = code.trim();
+        req.phone_code = cleanCode;
 
         RpcResult res = sendAuthRpcWithMigrate(slot, req, 15);
         if (res.timedOut) {

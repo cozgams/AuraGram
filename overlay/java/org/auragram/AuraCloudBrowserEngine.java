@@ -341,6 +341,7 @@ public final class AuraCloudBrowserEngine {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
+                if (view != PERSISTENT_WEBVIEW) return;
                 synchronized (STATE_LOCK) {
                     STATE.pageLoading = true;
                 }
@@ -350,6 +351,7 @@ public final class AuraCloudBrowserEngine {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                if (view != PERSISTENT_WEBVIEW) return;
                 synchronized (STATE_LOCK) {
                     STATE.pageLoading = false;
                 }
@@ -361,6 +363,7 @@ public final class AuraCloudBrowserEngine {
             @Override
             public void onReceivedTitle(WebView view, String title) {
                 super.onReceivedTitle(view, title);
+                if (view != PERSISTENT_WEBVIEW) return;
                 updatePageMeta(view.getUrl(), title);
             }
         });
@@ -415,16 +418,36 @@ public final class AuraCloudBrowserEngine {
         return PERSISTENT_WEBVIEW;
     }
 
+    public static boolean loadUrlSafeOnMain(WebView wv, String rawUrl) {
+        if (wv == null || TextUtils.isEmpty(rawUrl)) return false;
+        String clean = normalizeUrl(rawUrl);
+        try {
+            Uri u = Uri.parse(clean);
+            String scheme = u != null ? u.getScheme() : null;
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return false;
+            if (isBlockedLocalTarget(u)) return false;
+        } catch (Throwable t) {
+            return false;
+        }
+        wv.loadUrl(clean);
+        return true;
+    }
+
     public static void destroySession(Context ctx) {
         stopRemoteSession(ctx);
         CountDownLatch latch = HAND_BACK_LATCH;
         if (latch != null) latch.countDown();
         synchronized (STATE_LOCK) {
+            TABS.clear();
+            ACTIVE_TAB_INDEX = 0;
             STATE.active = false;
             STATE.aiDriving = false;
             STATE.userTookOver = false;
             STATE.waitingForHuman = false;
             STATE.pageLoading = false;
+            STATE.currentUrl = "";
+            STATE.pageTitle = "";
+            STATE.latestThumbRelPath = "";
             STATE.humanPrompt = "";
             STATE.statusText = "Closed";
             STATE.lastUpdatedMs = System.currentTimeMillis();
@@ -436,6 +459,8 @@ public final class AuraCloudBrowserEngine {
             WEBVIEW_CTX = null;
             if (wv != null) {
                 try {
+                    wv.setWebViewClient(new WebViewClient());
+                    wv.setWebChromeClient(null);
                     if (wv.getParent() instanceof ViewGroup) ((ViewGroup) wv.getParent()).removeView(wv);
                     wv.stopLoading();
                     wv.destroy();
@@ -462,21 +487,17 @@ public final class AuraCloudBrowserEngine {
         if (!TextUtils.isEmpty(cleanUrl)) {
             SessionState st = getState();
             String loadTarget = !TextUtils.isEmpty(st.remoteLiveUrl) ? st.remoteLiveUrl : cleanUrl;
-            updatePageMeta(cleanUrl, "Loading...");
-            wv.loadUrl(loadTarget);
+            if (loadUrlSafeOnMain(wv, loadTarget)) {
+                updatePageMeta(cleanUrl, "Loading...");
+            }
         }
         if (!openUi || act == null || act.isFinishing()) return;
 
-        AuraCloudBrowserActivity existing = ACTIVE_FRAGMENT.get();
-        if (existing != null && existing.getParentActivity() != null && !existing.isUiFinishing()) {
-            return;
-        }
         INavigationLayout nav = act.getActionBarLayout();
         if (nav != null) {
             List<BaseFragment> stack = nav.getFragmentStack();
             for (int i = stack.size() - 1; i >= 0; i--) {
                 if (stack.get(i) instanceof AuraCloudBrowserActivity) {
-                    // Pop any fragments above it or reuse cleanly
                     while (nav.getFragmentStack().size() - 1 > i) {
                         nav.closeLastFragment(false, true);
                     }
@@ -484,7 +505,8 @@ public final class AuraCloudBrowserEngine {
                 }
             }
         }
-        act.presentFragment(new AuraCloudBrowserActivity(cleanUrl));
+        // Pass null when we already triggered loadUrlSafeOnMain above to avoid double loadUrl()
+        act.presentFragment(new AuraCloudBrowserActivity(TextUtils.isEmpty(cleanUrl) ? null : null));
     }
 
     // ---- Listener & State Management ----
@@ -542,7 +564,7 @@ public final class AuraCloudBrowserEngine {
         if (!TextUtils.isEmpty(targetUrl)) {
             final String u = targetUrl;
             AndroidUtilities.runOnUIThread(() -> {
-                if (PERSISTENT_WEBVIEW != null) PERSISTENT_WEBVIEW.loadUrl(u);
+                if (PERSISTENT_WEBVIEW != null) loadUrlSafeOnMain(PERSISTENT_WEBVIEW, u);
             });
             notifyListeners();
         }
@@ -550,6 +572,7 @@ public final class AuraCloudBrowserEngine {
 
     public static void addNewTab(String url) {
         String clean = normalizeUrl(url);
+        if (!isSafePublicUrl(clean)) return;
         synchronized (STATE_LOCK) {
             if (TABS.size() >= 12) TABS.remove(0);
             TABS.add(new TabInfo("tab_" + System.currentTimeMillis(), "Loading...", clean));
@@ -559,7 +582,7 @@ public final class AuraCloudBrowserEngine {
             STATE.lastUpdatedMs = System.currentTimeMillis();
         }
         AndroidUtilities.runOnUIThread(() -> {
-            if (PERSISTENT_WEBVIEW != null) PERSISTENT_WEBVIEW.loadUrl(clean);
+            if (PERSISTENT_WEBVIEW != null) loadUrlSafeOnMain(PERSISTENT_WEBVIEW, clean);
         });
         notifyListeners();
     }
@@ -641,23 +664,26 @@ public final class AuraCloudBrowserEngine {
     }
 
     public static void handBack(Context ctx) {
+        CountDownLatch latch = HAND_BACK_LATCH;
+        boolean hasWaiter = (latch != null);
         synchronized (STATE_LOCK) {
             STATE.userTookOver = false;
             STATE.waitingForHuman = false;
             STATE.humanPrompt = "";
-            STATE.aiDriving = true;
-            STATE.statusText = "Resuming task...";
+            STATE.aiDriving = hasWaiter;
+            STATE.statusText = hasWaiter ? "Resuming task..." : "Ready";
             STATE.lastUpdatedMs = System.currentTimeMillis();
         }
         if (ctx != null) captureActiveWebViewThumbnailAsync(ctx.getApplicationContext());
-        CountDownLatch latch = HAND_BACK_LATCH;
         if (latch != null) latch.countDown();
         notifyListeners();
     }
 
     public static String waitForHumanHandBack(Context ctx, String prompt, int timeoutSec) {
+        CountDownLatch prev = HAND_BACK_LATCH;
         CountDownLatch latch = new CountDownLatch(1);
         HAND_BACK_LATCH = latch;
+        if (prev != null) prev.countDown();
         synchronized (STATE_LOCK) {
             STATE.active = true;
             STATE.userTookOver = true;
@@ -682,7 +708,7 @@ public final class AuraCloudBrowserEngine {
             Thread.currentThread().interrupt();
             return "CANCELLED: Wait for hand-back interrupted.";
         } finally {
-            HAND_BACK_LATCH = null;
+            if (HAND_BACK_LATCH == latch) HAND_BACK_LATCH = null;
         }
     }
 
@@ -818,9 +844,11 @@ public final class AuraCloudBrowserEngine {
             bmp.recycle();
             if (target.exists()) target.delete();
             if (!tmp.renameTo(target)) {
-                try (FileOutputStream fos = new FileOutputStream(target)) {
-                    byte[] raw = java.nio.file.Files.readAllBytes(tmp.toPath());
-                    fos.write(raw);
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(tmp);
+                     FileOutputStream fos = new FileOutputStream(target)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = fis.read(buf)) != -1) fos.write(buf, 0, n);
                 }
                 tmp.delete();
             }
@@ -924,15 +952,15 @@ public final class AuraCloudBrowserEngine {
     }
 
     public static String runBuiltInAction(Context ctx, String action, String selector, String text, String direction, String script, boolean submit) {
+        String act = action != null ? action.trim().toLowerCase(Locale.US) : "";
         SessionState st = getState();
-        if (st.userTookOver && !"inspect".equals(action) && !"close".equals(action)) {
+        if (st.userTookOver && !"inspect".equals(act) && !"close".equals(act) && !"paste".equals(act)) {
             return "PAUSED_USER_IN_CONTROL: The user currently tapped 'Take over'. Wait for them to tap 'Hand back'.";
         }
-        if (!TextUtils.isEmpty(st.remoteLiveUrl) && !"close".equals(action)) {
+        if (!TextUtils.isEmpty(st.remoteLiveUrl) && !"close".equals(act)) {
             return "REMOTE_LIVE_VIEW_ACTIVE: Currently streaming " + st.remoteProvider
                     + " Live View. User can interact directly via 'Take over' / 'Hand back', or use cloud_browser_extract / cloud_browser_screenshot for headless data, or switch to Built-In Agent Browser for direct DOM click/type.";
         }
-        String act = action != null ? action.trim().toLowerCase(Locale.US) : "";
         switch (act) {
             case "inspect":
                 setAiWorking("Inspecting page...", null);
@@ -1029,7 +1057,7 @@ public final class AuraCloudBrowserEngine {
                 return evalInActiveBrowserSync(ctx, "(function(){try{return String((function(){" + script + "})());}catch(e){return 'ERROR:'+e.message;}})()", 10);
             case "paste": {
                 String valJs = JSONObject.quote(text != null ? text : "");
-                return evalInActiveBrowserSync(ctx, "(function(){try{var el=document.activeElement;if(!el||el===document.body) el=document.querySelector('input:not([type=hidden]),textarea,[contenteditable=\"true\"]');if(!el)return 'NO_INPUT';el.focus();var val=(el.value||'')+" + valJs + ";if(el.isContentEditable){el.innerText=(el.innerText||'')+" + valJs + ";}else if(el.tagName==='INPUT'){var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');if(d&&d.set)d.set.call(el,val);else el.value=val;}else{el.value=val;}el.dispatchEvent(new Event('input',{bubbles:true}));return 'PASTED';}catch(e){return 'ERROR:'+e.message;}})()", 5);
+                return evalInActiveBrowserSync(ctx, "(function(){try{var el=document.activeElement;if(!el||el===document.body) el=document.querySelector('input:not([type=hidden]),textarea,[contenteditable=\"true\"]');if(!el)return 'NO_INPUT';el.focus();var val=(el.value||'')+" + valJs + ";if(el.isContentEditable){el.innerText=(el.innerText||'')+" + valJs + ";}else if(el.tagName==='TEXTAREA'){var d=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value');if(d&&d.set)d.set.call(el,val);else el.value=val;}else if(el.tagName==='INPUT'){var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');if(d&&d.set)d.set.call(el,val);else el.value=val;}else{el.value=val;}el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));return 'PASTED';}catch(e){return 'ERROR:'+e.message;}})()", 5);
             }
             case "close":
                 destroySession(ctx);
@@ -1260,9 +1288,9 @@ public final class AuraCloudBrowserEngine {
                 return "ERROR: " + provLabel + " start failed (HTTP " + code + "): " + (resp.length() > 200 ? resp.substring(0, 200) : resp);
             }
             JSONObject obj = new JSONObject(resp);
-            String sid = firstNonEmpty(obj.optString("id"), obj.optString("session_id"), obj.optString("sessionId"));
-            String liveUrl = firstNonEmpty(obj.optString("debugUrl"), obj.optString("liveUrl"), obj.optString("browser_live_view_url"), obj.optString("sessionViewerUrl"));
-            String cdpUrl = firstNonEmpty(obj.optString("websocketUrl"), obj.optString("wsEndpoint"), obj.optString("cdp_ws_url"));
+            String sid = firstNonNullJson(obj, "id", "session_id", "sessionId");
+            String liveUrl = firstNonNullJson(obj, "debugUrl", "liveUrl", "browser_live_view_url", "sessionViewerUrl");
+            String cdpUrl = firstNonNullJson(obj, "websocketUrl", "wsEndpoint", "cdp_ws_url");
 
             synchronized (STATE_LOCK) {
                 STATE.active = true;
@@ -1282,8 +1310,19 @@ public final class AuraCloudBrowserEngine {
         }
     }
 
+    private static String firstNonNullJson(JSONObject obj, String... keys) {
+        if (obj == null || keys == null) return "";
+        for (String k : keys) {
+            if (!obj.isNull(k)) {
+                String v = obj.optString(k, "").trim();
+                if (!TextUtils.isEmpty(v) && !"null".equalsIgnoreCase(v)) return v;
+            }
+        }
+        return "";
+    }
+
     public static String stopRemoteSession(Context ctx) {
-        String prov, sid;
+        final String prov, sid;
         synchronized (STATE_LOCK) {
             prov = STATE.remoteProvider;
             sid = STATE.remoteSessionId;
@@ -1294,6 +1333,15 @@ public final class AuraCloudBrowserEngine {
         }
         notifyListeners();
         if (TextUtils.isEmpty(sid)) return "No active remote Cloud Chrome session.";
+        final Context appCtx = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            new Thread(() -> releaseRemoteSessionHttp(appCtx, prov, sid), "AuraCbStopRemote").start();
+            return "Releasing " + prov + " session " + sid + "...";
+        }
+        return releaseRemoteSessionHttp(appCtx, prov, sid);
+    }
+
+    private static String releaseRemoteSessionHttp(Context ctx, String prov, String sid) {
         HttpURLConnection c = null;
         try {
             if ("Steel.dev".equals(prov) || "Self-Hosted Steel".equals(prov)) {

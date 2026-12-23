@@ -319,12 +319,14 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         controlBar.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
 
         workspacePill = createControlPill(context, AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), AuraUiHelper.textPrimary());
-        workspacePill.setMaxWidth(AndroidUtilities.dp(140));
+        workspacePill.setMaxWidth(AndroidUtilities.dp(120));
         workspacePill.setEllipsize(TextUtils.TruncateAt.END);
         workspacePill.setOnClickListener(v -> showWorkspacePicker(context));
         controlBar.addView(workspacePill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 8, 0));
 
         modePill = createControlPill(context, AuraUiHelper.softBlueBg(), 0, AuraUiHelper.softBlueText());
+        modePill.setMaxWidth(AndroidUtilities.dp(116));
+        modePill.setEllipsize(TextUtils.TruncateAt.END);
         modePill.setOnClickListener(v -> showModePicker(context));
         controlBar.addView(modePill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 8, 0));
 
@@ -472,21 +474,25 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         lbOpenBtn.setTextColor(Color.WHITE);
         lbOpenBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
         lbOpenBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 14));
-        lbOpenBtn.setOnClickListener(v -> openSubFragment(new AuraCloudBrowserActivity()));
+        lbOpenBtn.setOnClickListener(v -> openCloudBrowser(context));
         liveBrowserBanner.addView(lbOpenBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
-        liveBrowserBanner.setOnClickListener(v -> openSubFragment(new AuraCloudBrowserActivity()));
+        liveBrowserBanner.setOnClickListener(v -> openCloudBrowser(context));
         root.addView(liveBrowserBanner, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, 12, 48, 12, 0));
 
         browserStateListener = st -> {
             if (liveBrowserBanner == null || liveBrowserSubTv == null) return;
             if (st != null && st.active) {
                 liveBrowserBanner.setVisibility(View.VISIBLE);
-                String txt = st.waitingForHuman ? "Action needed · Tap Open browser"
-                        : (st.userTookOver ? "Browser · You're in control"
+                String txt = st.waitingForHuman ? "Action needed"
+                        : (st.userTookOver ? "You're in control"
                         : ("Browser · " + (!TextUtils.isEmpty(st.statusText) ? st.statusText : "Active")));
                 liveBrowserSubTv.setText(txt);
             } else {
                 liveBrowserBanner.setVisibility(View.GONE);
+            }
+            if (inputDock != null) {
+                int dockH = inputDock.getHeight() > 0 ? inputDock.getHeight() : AndroidUtilities.dp(74);
+                syncDockOffsets(dockH);
             }
         };
         AuraCloudBrowserEngine.addListener(browserStateListener);
@@ -545,13 +551,21 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         return tv;
     }
 
+    private void openCloudBrowser(Context ctx) {
+        if (org.telegram.ui.LaunchActivity.instance != null && !org.telegram.ui.LaunchActivity.instance.isFinishing()) {
+            AuraCloudBrowserEngine.openOrReuseBrowserOnMain(ctx, org.telegram.ui.LaunchActivity.instance, "", true);
+        } else {
+            openSubFragment(new AuraCloudBrowserActivity());
+        }
+    }
+
     private void showHeaderOverflowMenu(Context ctx, View anchor) {
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.msg_folders, "Sessions & Branches", () -> showSessionsDialog(ctx));
         o.add(R.drawable.aura_ic_store, "Aura Store · MCP", () -> openSubFragment(new AuraAiStoreActivity()));
-        o.add(R.drawable.aura_ic_globe, "Cloud Browser", () -> openSubFragment(new AuraCloudBrowserActivity()));
+        o.add(R.drawable.aura_ic_globe, "Cloud Browser", () -> openCloudBrowser(ctx));
         o.add(R.drawable.aura_ic_terminal, "Live Terminal (Local + Cloud)", () -> openSubFragment(new AuraTerminalActivity()));
-        o.add(R.drawable.aura_ic_cloud, "VPS & Cloud Nodes (Colab · Shell)", () -> openSubFragment(new AuraVpsManagerActivity()));
+        o.add(R.drawable.aura_ic_cloud, "VPS & Cloud Nodes", () -> openSubFragment(new AuraVpsManagerActivity()));
         o.add(R.drawable.aura_ic_shield, "Android Phone Control", () -> openSubFragment(new AuraPhoneControlActivity()));
         o.add(R.drawable.aura_ic_preview, "Live Preview Projects", () -> showProjectsPicker(ctx));
         o.add(R.drawable.msg_folders, "Browse Workspace Files", () -> openSubFragment(new AuraWorkspaceBrowserActivity()));
@@ -577,11 +591,14 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     private void syncDockOffsets(int dockH) {
         if (recyclerView != null) {
+            int wantTop = (liveBrowserBanner != null && liveBrowserBanner.getVisibility() == View.VISIBLE)
+                    ? AndroidUtilities.dp(106)
+                    : AndroidUtilities.dp(50);
             int wantPad = dockH + AndroidUtilities.dp(10);
-            if (recyclerView.getPaddingBottom() != wantPad) {
+            if (recyclerView.getPaddingBottom() != wantPad || recyclerView.getPaddingTop() != wantTop) {
                 recyclerView.setPadding(
                         AndroidUtilities.dp(10),
-                        AndroidUtilities.dp(50),
+                        wantTop,
                         AndroidUtilities.dp(10),
                         wantPad);
             }
@@ -1234,8 +1251,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 inputBox.setSelection(inputBox.getText().length());
             }
         });
-        o.add(R.drawable.aura_ic_globe, "Cloud Browser (Take over)", () -> openSubFragment(new AuraCloudBrowserActivity()));
-        o.add(R.drawable.aura_ic_terminal, "Live Terminal (Local + SSH)", () -> openSubFragment(new AuraTerminalActivity()));
+        o.add(R.drawable.aura_ic_globe, "Cloud Browser (Take over)", () -> openCloudBrowser(ctx));
+        o.add(R.drawable.aura_ic_terminal, "Live Terminal (Local + Cloud)", () -> openSubFragment(new AuraTerminalActivity()));
         o.add(R.drawable.msg_folders, "Mention Workspace File (@file)", () -> showMentionFilePicker(ctx));
         o.add(R.drawable.aura_ic_sync, "Compress Context (/compact)", () -> sendUserPrompt(ctx, "/compact", null, null));
         o.add(R.drawable.msg_folders, "Browse Workspace Files", () -> openSubFragment(new AuraWorkspaceBrowserActivity()));
@@ -2190,7 +2207,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 openBrowserBtn.setGravity(Gravity.CENTER);
                 openBrowserBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(11), AndroidUtilities.dp(14), AndroidUtilities.dp(11));
                 openBrowserBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 20));
-                openBrowserBtn.setOnClickListener(v -> openSubFragment(new AuraCloudBrowserActivity()));
+                openBrowserBtn.setOnClickListener(v -> openCloudBrowser(ctx));
                 bCard.addView(openBrowserBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 10, 0, 0));
 
                 bubble.addView(bCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 10, 0, 0));
@@ -2206,6 +2223,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 tTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f);
                 tTitle.setTypeface(AndroidUtilities.bold());
                 tTitle.setTextColor(0xFF38BDF8);
+                tTitle.setSingleLine(true);
+                tTitle.setEllipsize(TextUtils.TruncateAt.END);
                 tCard.addView(tTitle);
 
                 TextView openTermBtn = new TextView(ctx);

@@ -47,6 +47,7 @@ const RESERVED_SLUGS = new Set(["api", "health", "admin", "sites", "cron", "brow
 const MAX_NODE_FILE_B64 = 8_400_000; // ~6 MB binary decoded
 const MAX_NODES_PER_OWNER = 8;
 const NODE_STALE_MS = 48_000;
+const NODE_BUSY_STALE_MS = 90_000;
 
 const AURA_NODE_SCRIPT = `#!/usr/bin/env python3
 """
@@ -138,6 +139,34 @@ def http_json(hub, token, method, path, payload=None, timeout=30):
         return json.loads(raw) if raw.strip() else {}
 
 
+def run_subprocess_safe(argv_or_cmd, shell, workdir, timeout):
+    p = subprocess.Popen(
+        argv_or_cmd,
+        shell=shell,
+        cwd=workdir,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True
+    )
+    try:
+        out_b, err_b = p.communicate(timeout=timeout)
+        return p.returncode, (out_b or b"").decode("utf-8", errors="replace"), (err_b or b"").decode("utf-8", errors="replace"), False
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except Exception:
+            try:
+                p.kill()
+            except Exception:
+                pass
+        try:
+            out_b, err_b = p.communicate(timeout=3)
+        except Exception:
+            out_b, err_b = b"", b""
+        return 124, (out_b or b"").decode("utf-8", errors="replace"), (err_b or b"").decode("utf-8", errors="replace") + "\\n[Command timed out]", True
+
+
 def run_job(job, workdir):
     jtype = str(job.get("type") or "exec").lower()
     t0 = time.time()
@@ -145,15 +174,12 @@ def run_job(job, workdir):
         if jtype == "exec":
             cmd = str(job.get("command") or "")
             timeout = max(5, min(50, int(job.get("timeoutSeconds") or 35)))
-            p = subprocess.run(
-                cmd, shell=True, cwd=workdir, capture_output=True, text=True,
-                timeout=timeout, errors="replace"
-            )
+            rc, out_s, err_s, _ = run_subprocess_safe(cmd, True, workdir, timeout)
             return {
                 "ok": True,
-                "exitCode": p.returncode,
-                "stdout": (p.stdout or "")[:MAX_OUTPUT_CHARS],
-                "stderr": (p.stderr or "")[:MAX_OUTPUT_CHARS],
+                "exitCode": rc,
+                "stdout": out_s[:MAX_OUTPUT_CHARS],
+                "stderr": err_s[:MAX_OUTPUT_CHARS],
                 "durationMs": int((time.time() - t0) * 1000)
             }
 
@@ -164,15 +190,12 @@ def run_job(job, workdir):
             try:
                 tf.write(code)
                 tf.close()
-                p = subprocess.run(
-                    [sys.executable, tf.name], cwd=workdir, capture_output=True, text=True,
-                    timeout=timeout, errors="replace"
-                )
+                rc, out_s, err_s, _ = run_subprocess_safe([sys.executable, tf.name], False, workdir, timeout)
                 return {
                     "ok": True,
-                    "exitCode": p.returncode,
-                    "stdout": (p.stdout or "")[:MAX_OUTPUT_CHARS],
-                    "stderr": (p.stderr or "")[:MAX_OUTPUT_CHARS],
+                    "exitCode": rc,
+                    "stdout": out_s[:MAX_OUTPUT_CHARS],
+                    "stderr": err_s[:MAX_OUTPUT_CHARS],
                     "durationMs": int((time.time() - t0) * 1000)
                 }
             finally:
@@ -278,6 +301,7 @@ def main():
 
     def handle_stop(signum, frame):
         STOP_EVENT.set()
+        raise KeyboardInterrupt()
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
@@ -296,44 +320,50 @@ def main():
 
     last_reg = time.time()
     backoff = 1.0
-    while not STOP_EVENT.is_set():
-        try:
-            now = time.time()
-            if now - last_reg >= 120:
-                http_json(args.hub, token, "POST", "/nodes/register", meta, timeout=12)
-                last_reg = now
-            q = urllib.parse.urlencode({"nodeId": node_id, "wait": "22"})
-            res = http_json(args.hub, token, "GET", f"/nodes/poll?{q}", timeout=32)
-            backoff = 1.0
-            job = res.get("job") if isinstance(res, dict) else None
-            if job and isinstance(job, dict) and job.get("id"):
-                jid = job["id"]
-                jtype = job.get("type", "exec")
-                preview = str(job.get("command") or job.get("remotePath") or jtype)[:70].replace("\\n", " ")
-                print(f"[AuraNode] Running {jtype} ({jid}): {preview}", flush=True)
-                out = run_job(job, workdir)
-                out["jobId"] = jid
-                out["nodeId"] = node_id
-                http_json(args.hub, token, "POST", "/nodes/result", out, timeout=20)
-                print(f"[AuraNode] Done {jid} (ok={out.get('ok')} exit={out.get('exitCode', '-')}, {out.get('durationMs', 0)}ms)", flush=True)
-        except urllib.error.HTTPError as e:
-            if e.code == 401:
-                print("[AuraNode] Unauthorized (401) — token rotated or invalid. Exiting.", flush=True)
-                break
-            if e.code == 404:
-                try:
+    try:
+        while not STOP_EVENT.is_set():
+            try:
+                now = time.time()
+                if now - last_reg >= 120:
                     http_json(args.hub, token, "POST", "/nodes/register", meta, timeout=12)
-                    last_reg = time.time()
-                    continue
-                except Exception:
-                    pass
-            if not STOP_EVENT.is_set():
-                time.sleep(min(10.0, backoff))
-                backoff = min(10.0, backoff * 1.5)
-        except Exception:
-            if not STOP_EVENT.is_set():
-                time.sleep(min(10.0, backoff))
-                backoff = min(10.0, backoff * 1.5)
+                    last_reg = now
+                q = urllib.parse.urlencode({"nodeId": node_id, "wait": "22"})
+                res = http_json(args.hub, token, "GET", f"/nodes/poll?{q}", timeout=32)
+                backoff = 1.0
+                job = res.get("job") if isinstance(res, dict) else None
+                if job and isinstance(job, dict) and job.get("id"):
+                    jid = job["id"]
+                    jtype = job.get("type", "exec")
+                    preview = str(job.get("command") or job.get("remotePath") or jtype)[:70].replace("\\n", " ")
+                    print(f"[AuraNode] Running {jtype} ({jid}): {preview}", flush=True)
+                    out = run_job(job, workdir)
+                    out["jobId"] = jid
+                    out["nodeId"] = node_id
+                    http_json(args.hub, token, "POST", "/nodes/result", out, timeout=20)
+                    print(f"[AuraNode] Done {jid} (ok={out.get('ok')} exit={out.get('exitCode', '-')}, {out.get('durationMs', 0)}ms)", flush=True)
+            except urllib.error.HTTPError as e:
+                if e.code == 401:
+                    print("[AuraNode] Unauthorized (401) — token rotated or invalid. Exiting.", flush=True)
+                    break
+                if e.code == 404:
+                    try:
+                        http_json(args.hub, token, "POST", "/nodes/register", meta, timeout=12)
+                        last_reg = time.time()
+                        continue
+                    except Exception:
+                        pass
+                if not STOP_EVENT.is_set():
+                    time.sleep(min(10.0, backoff))
+                    backoff = min(10.0, backoff * 1.5)
+            except KeyboardInterrupt:
+                STOP_EVENT.set()
+                break
+            except Exception:
+                if not STOP_EVENT.is_set():
+                    time.sleep(min(10.0, backoff))
+                    backoff = min(10.0, backoff * 1.5)
+    except KeyboardInterrupt:
+        STOP_EVENT.set()
 
     try:
         http_json(args.hub, token, "POST", "/nodes/offline", {"nodeId": node_id}, timeout=6)
@@ -361,7 +391,7 @@ function buildColabNotebookJson(origin) {
         cell_type: "markdown",
         metadata: {},
         source: [
-          "# AuraGram Cloud Compute Node (Google Colab)\\n",
+          "# AuraGram Cloud Compute Node (Google Colab)\n",
           "Paste your **AuraGram Node Token** below (from **AuraGram -> AI Settings -> VPS & Cloud Nodes -> 1-Line Connect**) and click **Run** to give AuraGram on your phone instant access to this Colab Linux/GPU runtime."
         ]
       },
@@ -374,7 +404,7 @@ function buildColabNotebookJson(origin) {
           "#@title Connect Colab to AuraGram\n",
           "AURA_NODE_TOKEN = \"PASTE_YOUR_AURA_NODE_TOKEN_HERE\" #@param {type:\"string\"}\n",
           "NODE_NAME = \"colab-gpu\" #@param {type:\"string\"}\n",
-          `!curl -sSL ${scriptUrl} | python3 - --token "$AURA_NODE_TOKEN" --name "$NODE_NAME"`
+          `!curl -sSL ${scriptUrl} | python3 - --hub ${origin} --token "$AURA_NODE_TOKEN" --name "$NODE_NAME"`
         ]
       }
     ]
@@ -390,12 +420,38 @@ export class ComputeNodeDO extends DurableObject {
     this.jobWaiters = new Map();
   }
 
+  hasActiveJobWaiter(nid) {
+    for (const jw of this.jobWaiters.values()) {
+      if (jw.nodeId === nid) return true;
+    }
+    return false;
+  }
+
+  evictNode(nid, reason = "Compute node disconnected") {
+    this.nodes.delete(nid);
+    this.pendingQueues.delete(nid);
+    const pw = this.pollWaiters.get(nid);
+    if (pw) {
+      clearTimeout(pw.timer);
+      this.pollWaiters.delete(nid);
+      pw.resolve(null);
+    }
+    for (const [jid, jw] of this.jobWaiters.entries()) {
+      if (jw.nodeId === nid) {
+        clearTimeout(jw.timer);
+        this.jobWaiters.delete(jid);
+        jw.resolve({ ok: false, error: reason });
+      }
+    }
+  }
+
   pruneStaleNodes(now = Date.now()) {
     for (const [nid, info] of this.nodes.entries()) {
       const hasPoll = this.pollWaiters.has(nid);
-      if (!hasPoll && now - (info.lastSeenMs || 0) > NODE_STALE_MS) {
-        this.nodes.delete(nid);
-        this.pendingQueues.delete(nid);
+      const activeJob = Boolean(info.busy) || this.hasActiveJobWaiter(nid);
+      const staleLimit = activeJob ? NODE_BUSY_STALE_MS : NODE_STALE_MS;
+      if (!hasPoll && now - (info.lastSeenMs || 0) > staleLimit) {
+        this.evictNode(nid, "Compute node timed out (stale)");
       }
     }
   }
@@ -446,11 +502,10 @@ export class ComputeNodeDO extends DurableObject {
       this.pruneStaleNodes(now);
       const nid = String(body.nodeId).slice(0, 64);
       if (!this.nodes.has(nid) && this.nodes.size >= MAX_NODES_PER_OWNER) {
-        // Evict oldest inactive node
+        // Evict oldest inactive node cleanly
         const oldest = [...this.nodes.values()].sort((a, b) => (a.lastSeenMs || 0) - (b.lastSeenMs || 0))[0];
         if (oldest) {
-          this.nodes.delete(oldest.nodeId);
-          this.pendingQueues.delete(oldest.nodeId);
+          this.evictNode(oldest.nodeId, "Evicted due to max node limit");
         }
       }
       const prev = this.nodes.get(nid);
@@ -470,7 +525,8 @@ export class ComputeNodeDO extends DurableObject {
         connectedAt: prev ? prev.connectedAt : now,
         lastSeenMs: now,
         busy: prev ? prev.busy : false,
-        activeTask: prev ? prev.activeTask : ""
+        activeTask: prev ? prev.activeTask : "",
+        activeJobId: prev ? (prev.activeJobId || "") : ""
       };
       this.nodes.set(nid, entry);
       return jsonResp({ ok: true, nodeId: nid, onlineCount: this.nodes.size });
@@ -489,6 +545,7 @@ export class ComputeNodeDO extends DurableObject {
         const nextJob = queue.shift();
         node.busy = true;
         node.activeTask = nextJob.type;
+        node.activeJobId = nextJob.id;
         return jsonResp({ ok: true, job: nextJob });
       }
 
@@ -501,6 +558,7 @@ export class ComputeNodeDO extends DurableObject {
       }
 
       const waitSec = Math.max(2, Math.min(24, Math.trunc(Number(url.searchParams.get("wait")) || 20)));
+      let aborted = false;
       const job = await new Promise((resolve) => {
         const timer = setTimeout(() => {
           this.pollWaiters.delete(nid);
@@ -510,6 +568,7 @@ export class ComputeNodeDO extends DurableObject {
         if (request.signal) {
           request.signal.addEventListener("abort", () => {
             if (this.pollWaiters.get(nid)?.timer === timer) {
+              aborted = true;
               clearTimeout(timer);
               this.pollWaiters.delete(nid);
               resolve(null);
@@ -519,11 +578,12 @@ export class ComputeNodeDO extends DurableObject {
       });
 
       const live = this.nodes.get(nid);
-      if (live) live.lastSeenMs = Date.now();
+      if (live && !aborted) live.lastSeenMs = Date.now();
       if (job) {
         if (live) {
           live.busy = true;
           live.activeTask = job.type;
+          live.activeJobId = job.id;
         }
         return jsonResp({ ok: true, job });
       }
@@ -534,18 +594,36 @@ export class ComputeNodeDO extends DurableObject {
       const body = await request.json().catch(() => null);
       if (!body || !body.jobId) return jsonResp({ ok: false, error: "jobId required" }, 400);
       const jid = String(body.jobId);
-      const nid = String(body.nodeId || "");
-      const node = this.nodes.get(nid);
+      const waiter = this.jobWaiters.get(jid);
+      const reqNid = String(body.nodeId || "").slice(0, 64);
+      if (waiter && reqNid && waiter.nodeId && waiter.nodeId !== reqNid) {
+        return jsonResp({ ok: false, error: "Node mismatch for jobId" }, 403);
+      }
+      const nid = reqNid || (waiter ? waiter.nodeId : "");
+      const node = nid ? this.nodes.get(nid) : null;
       if (node) {
         node.lastSeenMs = now;
-        node.busy = false;
-        node.activeTask = "";
+        if (!node.activeJobId || node.activeJobId === jid) {
+          node.busy = false;
+          node.activeTask = "";
+          node.activeJobId = "";
+        }
       }
-      const waiter = this.jobWaiters.get(jid);
       if (waiter) {
         clearTimeout(waiter.timer);
         this.jobWaiters.delete(jid);
-        waiter.resolve(body);
+        const safeOut = {
+          ok: Boolean(body.ok),
+          exitCode: typeof body.exitCode === "number" ? body.exitCode : undefined,
+          stdout: typeof body.stdout === "string" ? body.stdout : undefined,
+          stderr: typeof body.stderr === "string" ? body.stderr : undefined,
+          error: typeof body.error === "string" ? body.error : undefined,
+          path: typeof body.path === "string" ? body.path : undefined,
+          sizeBytes: typeof body.sizeBytes === "number" ? body.sizeBytes : undefined,
+          base64: typeof body.base64 === "string" ? body.base64 : undefined,
+          durationMs: typeof body.durationMs === "number" ? body.durationMs : undefined
+        };
+        waiter.resolve(safeOut);
         return jsonResp({ ok: true, delivered: true });
       }
       return jsonResp({ ok: true, delivered: false });
@@ -555,21 +633,7 @@ export class ComputeNodeDO extends DurableObject {
       const body = await request.json().catch(() => ({}));
       const nid = String((body && body.nodeId) || "").slice(0, 64);
       if (nid) {
-        this.nodes.delete(nid);
-        this.pendingQueues.delete(nid);
-        const pw = this.pollWaiters.get(nid);
-        if (pw) {
-          clearTimeout(pw.timer);
-          this.pollWaiters.delete(nid);
-          pw.resolve(null);
-        }
-        for (const [jid, jw] of this.jobWaiters.entries()) {
-          if (jw.nodeId === nid) {
-            clearTimeout(jw.timer);
-            this.jobWaiters.delete(jid);
-            jw.resolve({ ok: false, error: "Compute node went offline during job" });
-          }
-        }
+        this.evictNode(nid, "Compute node went offline during job");
       }
       return jsonResp({ ok: true, offline: true });
     }
@@ -624,20 +688,55 @@ export class ComputeNodeDO extends DurableObject {
         timeoutSeconds: Math.max(5, timeoutSec - 3)
       };
 
+      const dequeueJob = () => {
+        const q = this.pendingQueues.get(node.nodeId);
+        if (!q) return;
+        const idx = q.findIndex(j => j.id === jobId);
+        if (idx >= 0) q.splice(idx, 1);
+      };
+
       const waiterPromise = new Promise((resolve) => {
+        const settle = (val) => {
+          const w = this.jobWaiters.get(jobId);
+          if (w) {
+            clearTimeout(w.timer);
+            this.jobWaiters.delete(jobId);
+          }
+          resolve(val);
+        };
         const timer = setTimeout(() => {
-          this.jobWaiters.delete(jobId);
+          dequeueJob();
           const n = this.nodes.get(node.nodeId);
-          if (n) { n.busy = false; n.activeTask = ""; }
-          resolve({ ok: false, error: `Compute node '${node.name}' timed out after ${timeoutSec}s` });
+          if (n && n.activeJobId === jobId) {
+            n.busy = false;
+            n.activeTask = "";
+            n.activeJobId = "";
+          }
+          settle({ ok: false, error: `Compute node '${node.name}' timed out after ${timeoutSec}s` });
         }, timeoutSec * 1000);
-        this.jobWaiters.set(jobId, { resolve, timer, nodeId: node.nodeId });
+        this.jobWaiters.set(jobId, { resolve: settle, timer, nodeId: node.nodeId });
+        if (request.signal) {
+          request.signal.addEventListener("abort", () => {
+            dequeueJob();
+            const n = this.nodes.get(node.nodeId);
+            if (n && n.activeJobId === jobId) {
+              n.busy = false;
+              n.activeTask = "";
+              n.activeJobId = "";
+            }
+            settle({ ok: false, error: "CANCELLED: Request aborted by client" });
+          }, { once: true });
+        }
       });
 
       const pollWaiter = this.pollWaiters.get(node.nodeId);
       if (pollWaiter) {
         clearTimeout(pollWaiter.timer);
         this.pollWaiters.delete(node.nodeId);
+        node.busy = true;
+        node.activeTask = job.type;
+        node.activeJobId = jobId;
+        node.lastSeenMs = Date.now();
         pollWaiter.resolve(job);
       } else {
         const q = this.pendingQueues.get(node.nodeId) || [];
@@ -1124,7 +1223,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-hub",
-        version: "41.0.0",
+        version: "41.1.0",
         d1Ready: Boolean(env.DB),
         aiReady: Boolean(env.AI),
         browserRenderingReady: Boolean(env.CF_BR_TOKEN && env.CF_ACCOUNT_ID),
@@ -1135,7 +1234,11 @@ export default {
 
     // ---- Public Compute Node Script & Colab Starter Notebook ----
     if (path === "/nodes/script" && request.method === "GET") {
-      return new Response(AURA_NODE_SCRIPT, {
+      const dynamicScript = AURA_NODE_SCRIPT.replace(
+        'DEFAULT_HUB = "https://auragram-hub.aaateam2.workers.dev"',
+        `DEFAULT_HUB = ${JSON.stringify(url.origin)}`
+      );
+      return new Response(dynamicScript, {
         status: 200,
         headers: {
           "Content-Type": "text/x-python; charset=utf-8",
@@ -1201,6 +1304,8 @@ export default {
       const stub = env.COMPUTE_NODES.get(env.COMPUTE_NODES.idFromName(ownerHash));
 
       if (sub === "register" && request.method === "POST") {
+        const waitSec = checkRate("node_reg", ownerHash, 30, ipHash);
+        if (waitSec > 0) return jsonResp({ ok: false, error: `Rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
         const parsed = await readJsonObject(request, 16_384);
         if (!parsed.ok) return parsed.resp;
         return await stub.fetch("https://do/register", {
@@ -1211,6 +1316,8 @@ export default {
       }
 
       if (sub === "poll" && request.method === "GET") {
+        const waitSec = checkRate("node_poll", ownerHash, 90, ipHash);
+        if (waitSec > 0) return jsonResp({ ok: false, error: `Rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
         return await stub.fetch(`https://do/poll${url.search}`, {
           method: "GET",
           signal: request.signal
@@ -1218,6 +1325,8 @@ export default {
       }
 
       if (sub === "result" && request.method === "POST") {
+        const waitSec = checkRate("node_res", ownerHash, 60, ipHash);
+        if (waitSec > 0) return jsonResp({ ok: false, error: `Rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
         const parsed = await readJsonObject(request, MAX_NODE_FILE_B64 + 131_072);
         if (!parsed.ok) return parsed.resp;
         return await stub.fetch("https://do/result", {
@@ -1228,6 +1337,8 @@ export default {
       }
 
       if (sub === "offline" && request.method === "POST") {
+        const waitSec = checkRate("node_off", ownerHash, 30, ipHash);
+        if (waitSec > 0) return jsonResp({ ok: false, error: `Rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
         const parsed = await readJsonObject(request, 4_096);
         if (!parsed.ok) return parsed.resp;
         return await stub.fetch("https://do/offline", {
@@ -1238,6 +1349,8 @@ export default {
       }
 
       if (sub === "list" && request.method === "GET") {
+        const waitSec = checkRate("node_list", ownerHash, 60, ipHash);
+        if (waitSec > 0) return jsonResp({ ok: false, error: `Rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
         return await stub.fetch("https://do/list", { method: "GET" });
       }
 
@@ -1261,6 +1374,7 @@ export default {
         }
         return await stub.fetch("https://do/dispatch", {
           method: "POST",
+          signal: request.signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload)
         });
@@ -1280,6 +1394,7 @@ export default {
         }
         return await stub.fetch("https://do/dispatch", {
           method: "POST",
+          signal: request.signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             type: "upload",
@@ -1302,6 +1417,7 @@ export default {
         }
         return await stub.fetch("https://do/dispatch", {
           method: "POST",
+          signal: request.signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             type: "download",

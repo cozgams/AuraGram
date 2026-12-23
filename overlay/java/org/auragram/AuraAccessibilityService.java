@@ -429,6 +429,9 @@ public class AuraAccessibilityService extends AccessibilityService {
                     return "NOT_FOUND: No visible element matching \"" + text + "\". Call phone_ui_tree to inspect exact labels/coordinates.";
                 }
             }
+            if (x < 0 || y < 0) {
+                return "ERROR: Coordinates must be non-negative (x >= 0, y >= 0).";
+            }
             if (x > 0 || y > 0) {
                 return dispatchTapGesture(svc, x, y, "Tapped (" + x + "," + y + ")");
             }
@@ -445,20 +448,6 @@ public class AuraAccessibilityService extends AccessibilityService {
         AccessibilityNodeInfo root = svc != null ? svc.getRootInActiveWindow() : null;
         if (root == null) return "ERROR: Active window unavailable.";
         try {
-            String pkg = root.getPackageName() != null ? root.getPackageName().toString() : LAST_PACKAGE;
-            int safety = getSafetyMode(ctx);
-            boolean needsConfirm = (safety == SAFETY_ASK_EVERY_TAP);
-            if (!needsConfirm && safety == SAFETY_CONFIRM_SENSITIVE) {
-                needsConfirm = isSensitiveContext(pkg, targetLabel, sampleScreenTextQuiet(root));
-            }
-            if (needsConfirm) {
-                String desc = "Type into " + (TextUtils.isEmpty(targetLabel) ? "active field" : ("\"" + targetLabel + "\"")) + " in " + pkg;
-                if (!requestUserApprovalSync(svc, desc)) {
-                    logAction("DENIED: " + desc);
-                    return "APPROVAL_REQUIRED_OR_DENIED: Sensitive screen typing was not approved.";
-                }
-            }
-
             AccessibilityNodeInfo target = null;
             if (!TextUtils.isEmpty(targetLabel)) {
                 target = findEditableByHintOrLabel(root, targetLabel.trim());
@@ -468,9 +457,19 @@ public class AuraAccessibilityService extends AccessibilityService {
             if (target == null) return "NOT_FOUND: No editable input box found on screen.";
 
             try {
-                if (target.isPassword() && safety != SAFETY_TRUSTED_AUTO) {
-                    if (!requestUserApprovalSync(svc, "Type into a password field in " + pkg)) {
-                        return "APPROVAL_REQUIRED_OR_DENIED: Password field typing was not approved.";
+                String pkg = root.getPackageName() != null ? root.getPackageName().toString() : LAST_PACKAGE;
+                int safety = getSafetyMode(ctx);
+                boolean isPw = target.isPassword();
+                boolean needsConfirm = (safety == SAFETY_ASK_EVERY_TAP)
+                        || (isPw && safety != SAFETY_TRUSTED_AUTO)
+                        || (safety == SAFETY_CONFIRM_SENSITIVE && isSensitiveContext(pkg, targetLabel, sampleScreenTextQuiet(root)));
+                if (needsConfirm) {
+                    String desc = isPw
+                            ? ("Type into password field in " + pkg)
+                            : ("Type into " + (TextUtils.isEmpty(targetLabel) ? "active field" : ("\"" + targetLabel + "\"")) + " in " + pkg);
+                    if (!requestUserApprovalSync(svc, desc)) {
+                        logAction("DENIED: " + desc);
+                        return "APPROVAL_REQUIRED_OR_DENIED: Sensitive screen typing was not approved.";
                     }
                 }
                 Bundle args = new Bundle();
@@ -501,6 +500,9 @@ public class AuraAccessibilityService extends AccessibilityService {
             else if ("left".equals(d)) { x1 = (int) (w * 0.80f); y1 = h / 2; x2 = (int) (w * 0.20f); y2 = h / 2; }
             else if ("right".equals(d)) { x1 = (int) (w * 0.20f); y1 = h / 2; x2 = (int) (w * 0.80f); y2 = h / 2; }
             else { x1 = w / 2; y1 = (int) (h * 0.75f); x2 = w / 2; y2 = (int) (h * 0.28f); }
+        }
+        if (x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0) {
+            return "ERROR: Swipe coordinates must be non-negative.";
         }
         Path path = new Path();
         path.moveTo(x1, y1);
@@ -538,35 +540,54 @@ public class AuraAccessibilityService extends AccessibilityService {
         if (TextUtils.isEmpty(query)) return "ERROR: app name or package ID is required.";
         Context appCtx = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
         if (appCtx == null) return "ERROR: Context unavailable.";
+        if (!isUserEnabled(appCtx)) {
+            return "ERROR: Phone Agent is toggled OFF. Enable it in Aura AI Settings -> Phone Control first.";
+        }
         PackageManager pm = appCtx.getPackageManager();
         String q = query.trim();
 
-        Intent direct = pm.getLaunchIntentForPackage(q);
-        if (direct != null) {
-            direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            appCtx.startActivity(direct);
-            logAction("Opened app: " + q);
-            return "Launched package: " + q;
+        String resolvedPkg = null;
+        String resolvedName = q;
+        Intent launch = pm.getLaunchIntentForPackage(q);
+        if (launch != null) {
+            resolvedPkg = q;
+        } else {
+            Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
+            mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+            List<ResolveInfo> apps = pm.queryIntentActivities(mainIntent, 0);
+            String qLow = q.toLowerCase(Locale.US);
+            ResolveInfo best = null;
+            for (ResolveInfo ri : apps) {
+                String lbl = ri.loadLabel(pm).toString().toLowerCase(Locale.US);
+                String pkg = ri.activityInfo.packageName.toLowerCase(Locale.US);
+                if (lbl.equals(qLow) || pkg.equals(qLow)) { best = ri; break; }
+                if (best == null && (lbl.contains(qLow) || pkg.contains(qLow))) best = ri;
+            }
+            if (best == null) return "NOT_FOUND: No installed launchable app matching '" + query + "'.";
+            resolvedPkg = best.activityInfo.packageName;
+            resolvedName = best.loadLabel(pm).toString();
+            launch = pm.getLaunchIntentForPackage(resolvedPkg);
+            if (launch == null) return "ERROR: Cannot launch " + resolvedPkg;
         }
-        Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
-        mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
-        List<ResolveInfo> apps = pm.queryIntentActivities(mainIntent, 0);
-        String qLow = q.toLowerCase(Locale.US);
-        ResolveInfo best = null;
-        for (ResolveInfo ri : apps) {
-            String lbl = ri.loadLabel(pm).toString().toLowerCase(Locale.US);
-            String pkg = ri.activityInfo.packageName.toLowerCase(Locale.US);
-            if (lbl.equals(qLow) || pkg.equals(qLow)) { best = ri; break; }
-            if (best == null && (lbl.contains(qLow) || pkg.contains(qLow))) best = ri;
+
+        AuraAccessibilityService svc = INSTANCE;
+        int safety = getSafetyMode(appCtx);
+        if (svc != null && (safety == SAFETY_ASK_EVERY_TAP || (safety == SAFETY_CONFIRM_SENSITIVE && isSensitiveContext(resolvedPkg, resolvedName, "")))) {
+            String desc = "Open app " + resolvedName + " (" + resolvedPkg + ")";
+            if (!requestUserApprovalSync(svc, desc)) {
+                logAction("DENIED: " + desc);
+                return "APPROVAL_REQUIRED_OR_DENIED: App launch was not approved.";
+            }
         }
-        if (best == null) return "NOT_FOUND: No installed launchable app matching '" + query + "'.";
-        Intent launch = pm.getLaunchIntentForPackage(best.activityInfo.packageName);
-        if (launch == null) return "ERROR: Cannot launch " + best.activityInfo.packageName;
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        appCtx.startActivity(launch);
-        String name = best.loadLabel(pm).toString();
-        logAction("Opened app: " + name);
-        return "Launched " + name + " (" + best.activityInfo.packageName + ").";
+        try {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            Context launchCtx = svc != null ? svc : appCtx;
+            launchCtx.startActivity(launch);
+            logAction("Opened app: " + resolvedName);
+            return "Launched " + resolvedName + " (" + resolvedPkg + ").";
+        } catch (Throwable t) {
+            return "ERROR: Could not launch " + resolvedName + " — " + t.getMessage();
+        }
     }
 
     // ---- Leak-Free Node Search Helpers ----
@@ -597,7 +618,11 @@ public class AuraAccessibilityService extends AccessibilityService {
         AccessibilityNodeInfo cur = node.getParent();
         for (int depth = 0; depth < 4 && cur != null; depth++) {
             try {
-                if (cur.isClickable()) return cur.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                if (cur.isClickable()) {
+                    boolean clicked = cur.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                    safeRecycle(cur);
+                    return clicked;
+                }
                 AccessibilityNodeInfo next = cur.getParent();
                 safeRecycle(cur);
                 cur = next;

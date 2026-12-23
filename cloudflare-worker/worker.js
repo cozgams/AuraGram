@@ -362,7 +362,8 @@ function isToolErrorText(out) {
     || out.startsWith("Remote bridge ")
     || out.startsWith("APPROVAL_REQUIRED_OR_DENIED:")
     || out.startsWith("PAUSED_USER_IN_CONTROL:")
-    || out.startsWith("CANCELLED:");
+    || out.startsWith("CANCELLED:")
+    || out.endsWith(" cancelled]");
 }
 
 async function getTokenHash(request) {
@@ -419,7 +420,7 @@ async function cleanupOldRows(db, now) {
     db.prepare(`DELETE FROM commands WHERE created_ms < ?`).bind(now - 300000),
     db.prepare(`DELETE FROM commands WHERE status = 'done' AND updated_ms < ?`).bind(now - 300000),
     db.prepare(`DELETE FROM heartbeats WHERE last_seen_ms < ?`).bind(now - 30 * 86400000),
-    db.prepare(`UPDATE commands SET status = 'done', result_text = 'Timed out waiting for AuraGram phone response (stale running task).', updated_ms = ? WHERE status = 'running' AND updated_ms < ?`).bind(now, now - 45000)
+    db.prepare(`UPDATE commands SET status = 'done', result_text = 'Timed out waiting for AuraGram phone response (stale running task).', updated_ms = ? WHERE status = 'running' AND updated_ms < ?`).bind(now, now - 65000)
   ]);
 }
 
@@ -516,7 +517,7 @@ export class McpRelayDO extends DurableObject {
 
       for (const oldWs of this.ctx.getWebSockets(tag)) {
         try { oldWs.close(1000, "Replaced by newer connection"); } catch (_) {}
-        this.rejectPendingForSocket(oldWs, "Replaced by newer connection");
+        this.gracePendingForSocket(oldWs, "Replaced by newer connection");
       }
 
       const openNow = this.getOpenSockets();
@@ -524,7 +525,7 @@ export class McpRelayDO extends DurableObject {
         const oldest = openNow.shift();
         if (!oldest) break;
         try { oldest.close(1000, "Socket cap reached"); } catch (_) {}
-        this.rejectPendingForSocket(oldest, "Closed by socket limit");
+        this.gracePendingForSocket(oldest, "Closed by socket limit");
       }
 
       const pair = new WebSocketPair();
@@ -545,7 +546,11 @@ export class McpRelayDO extends DurableObject {
             device = att.device || null;
             connectedAt = att.connectedAt || null;
           }
-        } catch (_) {}
+        } catch (_) {
+        if (signal && signal.aborted) {
+          return { jsonrpc: "2.0", id, error: { code: -32000, message: "Client disconnected before tool completed" } };
+        }
+      }
       }
       return jsonResp({ wsCount: sockets.length, device, connectedAt });
     }
@@ -621,6 +626,10 @@ export class McpRelayDO extends DurableObject {
         let onAbort = null;
         const cleanup = () => {
           clearTimeout(timer);
+          if (entry && entry.graceTimer) {
+            clearTimeout(entry.graceTimer);
+            entry.graceTimer = null;
+          }
           this.pending.delete(id);
           if (request.signal && onAbort) {
             try { request.signal.removeEventListener("abort", onAbort); } catch (_) {}
@@ -681,6 +690,20 @@ export class McpRelayDO extends DurableObject {
     }
   }
 
+  // Keep in-flight tool calls alive for a 15s grace window on transient WS blips so POST /phone/result can settle them.
+  gracePendingForSocket(targetWs, reason) {
+    for (const [id, entry] of this.pending.entries()) {
+      if (targetWs && entry.ws !== targetWs) continue;
+      if (entry.graceTimer) continue;
+      entry.ws = null;
+      entry.graceTimer = setTimeout(() => {
+        if (this.pending.get(id) === entry) {
+          entry.reject(reason);
+        }
+      }, 15000);
+    }
+  }
+
   webSocketMessage(ws, message) {
     let raw = "";
     if (typeof message === "string") {
@@ -717,12 +740,12 @@ export class McpRelayDO extends DurableObject {
 
   webSocketClose(ws, code, reason) {
     try { ws.close(code || 1000, reason || ""); } catch (_) {}
-    this.rejectPendingForSocket(ws, "WebSocket disconnected");
+    this.gracePendingForSocket(ws, "WebSocket disconnected");
   }
 
   webSocketError(ws) {
     try { ws.close(1011, "WebSocket error"); } catch (_) {}
-    this.rejectPendingForSocket(ws, "WebSocket error");
+    this.gracePendingForSocket(ws, "WebSocket error");
   }
 }
 
@@ -738,7 +761,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "41.0.0",
+        version: "41.1.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -942,7 +965,11 @@ export default {
                   };
                   controller.enqueue(encoder.encode("data: " + JSON.stringify(sseObj) + "\n\n"));
                 }
-              } catch (_) {}
+              } catch (_) {
+        if (signal && signal.aborted) {
+          return { jsonrpc: "2.0", id, error: { code: -32000, message: "Client disconnected before tool completed" } };
+        }
+      }
             };
             const ts = new TransformStream({
               transform(chunk, controller) {
@@ -1057,7 +1084,11 @@ export default {
           if (doData && doData.resolved) {
             return jsonResp({ ok: true, transport: "websocket-fallback" });
           }
-        } catch (_) {}
+        } catch (_) {
+        if (signal && signal.aborted) {
+          return { jsonrpc: "2.0", id, error: { code: -32000, message: "Client disconnected before tool completed" } };
+        }
+      }
       }
 
       try {
@@ -1084,7 +1115,11 @@ export default {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ connectedBeforeMs })
           });
-        } catch (_) {}
+        } catch (_) {
+        if (signal && signal.aborted) {
+          return { jsonrpc: "2.0", id, error: { code: -32000, message: "Client disconnected before tool completed" } };
+        }
+      }
       }
       if (env.DB) {
         try {
@@ -1095,7 +1130,11 @@ export default {
           } else {
             await env.DB.prepare(`DELETE FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).run();
           }
-        } catch (_) {}
+        } catch (_) {
+        if (signal && signal.aborted) {
+          return { jsonrpc: "2.0", id, error: { code: -32000, message: "Client disconnected before tool completed" } };
+        }
+      }
       }
       return jsonResp({ ok: true, phoneOnline: false });
     }
@@ -1121,7 +1160,11 @@ export default {
               wsRelayReady: true
             });
           }
-        } catch (_) {}
+        } catch (_) {
+        if (signal && signal.aborted) {
+          return { jsonrpc: "2.0", id, error: { code: -32000, message: "Client disconnected before tool completed" } };
+        }
+      }
       }
       try {
         await ensureD1(env);
@@ -1221,7 +1264,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "41.0.0" }
+        serverInfo: { name: "auragram-mcp", version: "41.1.0" }
       }
     };
   }
@@ -1265,7 +1308,11 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
           if (isToolErrorText(outText)) resPayload.isError = true;
           return { jsonrpc: "2.0", id, result: resPayload };
         }
-      } catch (_) {}
+      } catch (_) {
+        if (signal && signal.aborted) {
+          return { jsonrpc: "2.0", id, error: { code: -32000, message: "Client disconnected before tool completed" } };
+        }
+      }
     }
 
     // 2. HTTP Long-Poll D1 Fallback
@@ -1335,7 +1382,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
         id,
         result: {
           isError: true,
-          content: [{ type: "text", text: "Timed out waiting for AuraGram phone response (28s)." }]
+          content: [{ type: "text", text: "Timed out waiting for AuraGram phone response (55s)." }]
         }
       };
     } catch (dbErr) {

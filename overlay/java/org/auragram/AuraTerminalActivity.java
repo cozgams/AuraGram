@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.text.InputType;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
@@ -58,7 +59,15 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
     }
 
     @Override
+    public boolean isLightStatusBar() {
+        return false;
+    }
+
+    @Override
     public void onFragmentDestroy() {
+        if (cmdInput != null) {
+            try { AndroidUtilities.hideKeyboard(cmdInput); } catch (Throwable ignore) {}
+        }
         if (rootLayout != null && kbListener != null) {
             try {
                 rootLayout.getViewTreeObserver().removeOnGlobalLayoutListener(kbListener);
@@ -195,10 +204,11 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
         cmdInput.setHint("Type Linux command...");
         cmdInput.setHintTextColor(0xFF64748B);
         cmdInput.setTextColor(0xFFF8FAFC);
+        cmdInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         cmdInput.setTypeface(Typeface.MONOSPACE);
         cmdInput.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
         cmdInput.setSingleLine(true);
-        cmdInput.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        cmdInput.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         cmdInput.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
         cmdInput.setBackground(AuraUiHelper.makeRoundedDrawable(0xFF1E293B, 0x33FFFFFF, 22));
         cmdInput.setOnEditorActionListener((v, actionId, event) -> {
@@ -235,7 +245,15 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
         }
         renderSnapshot(AuraVpsManager.getTerminalSnapshot());
         final Context appCtx = context.getApplicationContext();
-        new Thread(() -> AuraComputeNodeManager.fetchNodesSync(appCtx), "AuraTermNodes").start();
+        new Thread(() -> {
+            AuraComputeNodeManager.fetchNodesSync(appCtx);
+            String curTarget = AuraVpsManager.getTerminalSnapshot().targetId;
+            if (AuraComputeNodeManager.isNodeTarget(curTarget)) {
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (!isFinished) AuraVpsManager.setActiveTarget(appCtx, curTarget);
+                });
+            }
+        }, "AuraTermNodes").start();
 
         fragmentView = root;
         return fragmentView;
@@ -251,6 +269,10 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
     }
 
     private void executeCommand(Context ctx, String cmd) {
+        if (AuraVpsManager.getTerminalSnapshot().running) {
+            AuraUiHelper.showInfoBulletin(this, "Command already running · tap Stop first");
+            return;
+        }
         String target = AuraVpsManager.getTerminalSnapshot().targetId;
         new Thread(() -> AuraVpsManager.runInTerminalSync(ctx.getApplicationContext(), target, cmd, 60), "AuraTermExec").start();
     }
@@ -264,8 +286,7 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
     private void cycleHistory() {
         List<String> hist = AuraVpsManager.getCommandHistory();
         if (hist.isEmpty() || cmdInput == null) return;
-        if (historyCursor < 0) historyCursor = hist.size() - 1;
-        else if (historyCursor > 0) historyCursor--;
+        historyCursor = (historyCursor <= 0 || historyCursor >= hist.size()) ? (hist.size() - 1) : (historyCursor - 1);
         String c = hist.get(historyCursor);
         cmdInput.setText(c);
         cmdInput.setSelection(c.length());
@@ -273,11 +294,12 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
 
     @Override
     public void onTerminalUpdated(AuraVpsManager.TerminalSnapshot snap) {
+        if (isFinished) return;
         renderSnapshot(snap);
     }
 
     private void renderSnapshot(AuraVpsManager.TerminalSnapshot snap) {
-        if (snap == null || outputTv == null) return;
+        if (isFinished || snap == null || outputTv == null) return;
         String titlePrefix = AuraVpsManager.TARGET_LOCAL.equals(snap.targetId)
                 ? "Phone Shell"
                 : (AuraComputeNodeManager.isNodeTarget(snap.targetId) ? "Cloud Node" : "SSH Terminal");
@@ -340,7 +362,7 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
             AndroidUtilities.addToClipboard(AuraVpsManager.getAllTerminalText());
             AuraUiHelper.showCopyBulletin(this, "Terminal output copied");
         });
-        o.add(R.drawable.aura_ic_cloud, "Manage VPS / Instabox SSH", () -> presentFragment(new AuraVpsManagerActivity()));
+        o.add(R.drawable.aura_ic_cloud, "Manage VPS & Cloud Nodes", () -> presentFragment(new AuraVpsManagerActivity()));
         o.add(R.drawable.msg_reset, "Clear Screen", AuraVpsManager::clearTerminal);
         o.add(R.drawable.msg_close, "Stop Running Command", true, AuraVpsManager::killActiveCommand);
         o.setGravity(Gravity.RIGHT).show();

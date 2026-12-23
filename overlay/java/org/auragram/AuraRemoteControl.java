@@ -53,7 +53,7 @@ import javax.net.ssl.SSLSocketFactory;
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
- *   1. Local MCP Server (HTTP JSON-RPC 2.0 on port 8765 over Wi-Fi / ADB / Tailscale, 104 tools)
+ *   1. Local MCP Server (HTTP JSON-RPC 2.0 on port 8765 over Wi-Fi / ADB / Tailscale, 125 tools)
  *   2. Cloudflare Worker Instant WebSocket Durable Object Relay (with automatic HTTP long-poll fallback)
  */
 public final class AuraRemoteControl {
@@ -70,7 +70,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "41.2.0";
+    public static final String SERVER_VERSION = "41.2.1";
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
 
     private static volatile boolean running = false;

@@ -152,6 +152,15 @@ def run_subprocess_safe(argv_or_cmd, shell, workdir, timeout):
     try:
         out_b, err_b = p.communicate(timeout=timeout)
         return p.returncode, (out_b or b"").decode("utf-8", errors="replace"), (err_b or b"").decode("utf-8", errors="replace"), False
+    except KeyboardInterrupt:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except Exception:
+            try:
+                p.kill()
+            except Exception:
+                pass
+        raise
     except subprocess.TimeoutExpired:
         try:
             os.killpg(p.pid, signal.SIGKILL)
@@ -1225,7 +1234,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-hub",
-        version: "41.2.0",
+        version: "41.2.1",
         d1Ready: Boolean(env.DB),
         aiReady: Boolean(env.AI),
         browserRenderingReady: Boolean(env.CF_BR_TOKEN && env.CF_ACCOUNT_ID),

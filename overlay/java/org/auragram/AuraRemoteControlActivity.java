@@ -242,7 +242,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                     AndroidUtilities.runOnUIThread(() -> {
                         testingCf = false;
                         Activity act = getParentActivity();
-                        if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+                        if (isFinished || act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
                             return;
                         }
                         AlertDialog.Builder b = new AlertDialog.Builder(act);

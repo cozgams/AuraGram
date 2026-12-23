@@ -60,7 +60,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
             webViewBytes = AuraCacheManager.getWebViewCacheBytes(app);
             sleepingDbBytes = AuraCacheManager.getSleepingDbBytes(app);
             AndroidUtilities.runOnUIThread(() -> {
-                if (listView != null && listView.adapter != null && getParentActivity() != null) {
+                if (!isFinished && listView != null && listView.adapter != null && getParentActivity() != null) {
                     listView.adapter.update(false);
                 }
             });
@@ -115,7 +115,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
         items.add(UItem.asButtonCheck(ID_AUTO_WEBVIEW, "Clean Mini App WebView", "Clear HTTP & GPU cache.").setChecked(AuraConfig.autoCleanWebView));
         items.add(AuraUiHelper.colorRow(ID_PER_CAP, IconBackgroundColors.BLUE_DEEP, R.drawable.aura_ic_density, "Per-Account Cache Limit", AuraConfig.perAccountCacheLimitMb == 0 ? "Unlimited" : AuraConfig.perAccountCacheLimitMb + " MB"));
         items.add(AuraUiHelper.colorRow(ID_GLOBAL_CAP, IconBackgroundColors.GREEN, R.drawable.aura_ic_shield, "Global Storage Guard", AuraConfig.globalCacheLimitMb == 0 ? "Unlimited" : AuraConfig.globalCacheLimitMb + " MB"));
-        items.add(AuraUiHelper.colorRow(ID_MAX_AGE, IconBackgroundColors.ORANGE_DEEP, R.drawable.aura_ic_timer, "Auto-Delete Media Older Than", AuraConfig.autoCleanMaxAgeDays == 0 ? "Off" : AuraConfig.autoCleanMaxAgeDays + " Days"));
+        items.add(AuraUiHelper.colorRow(ID_MAX_AGE, IconBackgroundColors.ORANGE_DEEP, R.drawable.aura_ic_timer, "Auto-Delete Older Than", AuraConfig.autoCleanMaxAgeDays == 0 ? "Off" : AuraConfig.autoCleanMaxAgeDays + " Days"));
         items.add(UItem.asShadow("When total storage exceeds the Global Guard, oldest sleeping accounts are trimmed automatically."));
 
         if (!cachedAccounts.isEmpty()) {
@@ -249,22 +249,31 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
             }
             case ID_CLEAN_ALL: {
                 if (cleaning) return;
-                cleaning = true;
-                final Context app = ctx.getApplicationContext();
-                AuraUiHelper.showInfoBulletin(this, "Cleaning temporary media...");
-                SIZE_EXEC.execute(() -> {
-                    try {
-                        long freed = AuraCacheManager.cleanAllCaches(app);
-                        AndroidUtilities.runOnUIThread(() -> {
-                            Context act = getParentActivity();
-                            if (act == null) return;
-                            AuraUiHelper.showSuccessBulletin(this, "Cleaned " + AuraCacheManager.formatBytes(freed) + " across all accounts");
-                            refreshSizesAsync(act);
-                        });
-                    } finally {
-                        cleaning = false;
-                    }
+                org.telegram.ui.ActionBar.AlertDialog.Builder b = new org.telegram.ui.ActionBar.AlertDialog.Builder(ctx);
+                b.setTitle("Clean All Temporary Media?");
+                b.setMessage("Clears cached photos, videos, and files across all accounts. Your logins and AI workspace are always protected.");
+                b.setPositiveButton("Clean Now", (d, w) -> {
+                    if (cleaning) return;
+                    cleaning = true;
+                    final Context app = ctx.getApplicationContext();
+                    AuraUiHelper.showInfoBulletin(this, "Cleaning temporary media...");
+                    SIZE_EXEC.execute(() -> {
+                        try {
+                            long freed = AuraCacheManager.cleanAllCaches(app);
+                            AndroidUtilities.runOnUIThread(() -> {
+                                Context act = getParentActivity();
+                                if (isFinished || act == null) return;
+                                AuraUiHelper.showSuccessBulletin(this, "Cleaned " + AuraCacheManager.formatBytes(freed) + " across all accounts");
+                                refreshSizesAsync(act);
+                            });
+                        } finally {
+                            cleaning = false;
+                        }
+                    });
                 });
+                b.setNegativeButton("Cancel", null);
+                b.makeRed(org.telegram.ui.ActionBar.AlertDialog.BUTTON_POSITIVE);
+                showDialog(b.create());
                 break;
             }
             case ID_AUTO_ON_SWITCH:

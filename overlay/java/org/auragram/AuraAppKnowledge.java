@@ -21,7 +21,7 @@ import java.util.Set;
  * Full AuraGram Self-Awareness & Personal Knowledge Base Engine (v38):
  * - Gives Aura AI and Remote Antigravity a live snapshot of AuraGram's exact build,
  *   active account, 100+ Vault, phone RAM/storage, Daily Bot Routine, AI modes,
- *   24 providers + OpenCode Free + Pollinations Free + 15 Cloudflare models, scheduled /loop & 24/7 Cloud crons, and 104 tools.
+ *   24 providers + OpenCode Free + Pollinations Free + 15 Cloudflare models, scheduled /loop & 24/7 Cloud crons, and 125 tools.
  * - Recursively searches personal notes/docs/chat exports inside aura_workspace/knowledge/.
  */
 public final class AuraAppKnowledge {

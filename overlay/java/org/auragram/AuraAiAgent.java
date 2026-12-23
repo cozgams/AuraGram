@@ -686,10 +686,16 @@ public final class AuraAiAgent {
                             // Duplicate & A->B->A->B oscillation loop guard
                             // Allow repeated inspect/scroll/back steps across multi-step browser & phone automation
                             if (isMutatingTool(toolName) && !isBrowserInspect) {
-                                sigCounts.entrySet().removeIf(e -> e.getKey().startsWith("phone_ui_tree::")
-                                        || e.getKey().startsWith("cloud_browser_action::")
-                                        || e.getKey().startsWith("tg_webapp_inspect::")
-                                        || e.getKey().startsWith("aura_ui_state::"));
+                                java.util.Iterator<java.util.Map.Entry<String, Integer>> it = sigCounts.entrySet().iterator();
+                                while (it.hasNext()) {
+                                    String k = it.next().getKey();
+                                    if (k.startsWith("phone_ui_tree::")
+                                            || k.startsWith("cloud_browser_action::")
+                                            || k.startsWith("tg_webapp_inspect::")
+                                            || k.startsWith("aura_ui_state::")) {
+                                        it.remove();
+                                    }
+                                }
                             }
                             String sig = toolName + "::" + toolArgs.toString();
                             int seenCount = (sigCounts.containsKey(sig) ? sigCounts.get(sig) : 0) + 1;

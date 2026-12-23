@@ -203,7 +203,7 @@ public final class AuraCacheManager {
             }
         }
         if (tinyTotal > SWITCH_AVATAR_BUDGET_BYTES) {
-            Collections.sort(tinyFiles, Comparator.comparingLong(File::lastModified));
+            Collections.sort(tinyFiles, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
             for (File f : tinyFiles) {
                 if (tinyTotal <= SWITCH_AVATAR_BUDGET_BYTES) break;
                 long len = f.length();
@@ -533,7 +533,7 @@ public final class AuraCacheManager {
         if (dir == null || !dir.exists() || isProtectedPath(dir)) return 0L;
         List<File> files = new ArrayList<>();
         collectFiles(dir, files);
-        Collections.sort(files, Comparator.comparingLong(File::lastModified));
+        Collections.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
         long freed = 0L;
         for (File f : files) {
             if (currentBytes - freed <= targetBytes) break;

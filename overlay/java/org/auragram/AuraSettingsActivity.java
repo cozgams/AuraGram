@@ -188,7 +188,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
         items.add(AuraUiHelper.colorRow(ID_EXPORT_ALL, IconBackgroundColors.BLUE_ALT, R.drawable.aura_ic_cloud_upload, "Export All Sessions", "ZIP"));
         items.add(AuraUiHelper.colorRow(ID_IMPORT_SESSIONS, IconBackgroundColors.BLUE_LIGHT, R.drawable.aura_ic_cloud_download, "Import Sessions", "Restore"));
         items.add(AuraUiHelper.colorRow(ID_DIAGNOSTICS, IconBackgroundColors.CYAN, R.drawable.aura_ic_monitor, "System Diagnostics", ctx != null ? AuraCacheManager.formatDeviceFreeStorage(ctx) : "Health"));
-        items.add(AuraUiHelper.colorRow(ID_CHECK_UPDATES, IconBackgroundColors.GREEN, R.drawable.msg_download, "Check for Updates", "GitHub"));
+        items.add(AuraUiHelper.colorRow(ID_CHECK_UPDATES, IconBackgroundColors.GREEN, R.drawable.msg_download, "Check for Updates", "CDN"));
         items.add(AuraUiHelper.colorRow(ID_SOURCE_CODE, IconBackgroundColors.GRAY, R.drawable.msg_link2, "View source code", "GitHub"));
         items.add(UItem.asShadow(null));
     }
@@ -242,11 +242,13 @@ public class AuraSettingsActivity extends AuraBaseFragment {
         if (signedIn) {
             o.add(R.drawable.aura_ic_cloud_upload, "Sync to Cloud", "Upload encrypted vault & settings", () ->
                     AuraFirebaseCloud.syncAllToCloud(ctx, (ok, msg) -> {
+                        if (isFinished || getParentActivity() == null) return;
                         if (ok) AuraUiHelper.showSuccessBulletin(this, msg);
                         else AuraUiHelper.showErrorBulletin(this, msg);
                     }));
             o.add(R.drawable.aura_ic_cloud_download, "Restore from Cloud", "Restore accounts & settings", () ->
                     AuraFirebaseCloud.restoreAllFromCloud(ctx, (ok, msg) -> {
+                        if (isFinished || getParentActivity() == null) return;
                         if (ok) AuraUiHelper.showSuccessBulletin(this, msg);
                         else AuraUiHelper.showErrorBulletin(this, msg);
                         if (listView != null && listView.adapter != null) listView.adapter.update(true);

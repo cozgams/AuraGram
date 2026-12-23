@@ -68,7 +68,8 @@ public final class AuraChatTools {
         if (INLINE_HIDDEN_KEYS.contains(k)) return false;
         if (INLINE_TRANSLATED_KEYS.contains(k)) return true;
         try {
-            TranslateController tc = TranslateController.getInstance(msg.currentAccount);
+            MessagesController mc = MessagesController.getInstance(msg.currentAccount);
+            org.telegram.messenger.TranslateController tc = mc != null ? mc.getTranslateController() : null;
             if (tc != null && tc.isTranslateDialogHidden(msg.getDialogId())) {
                 return false;
             }

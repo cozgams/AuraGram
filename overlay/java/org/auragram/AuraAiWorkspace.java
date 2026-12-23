@@ -504,6 +504,7 @@ public final class AuraAiWorkspace {
         if (cancelled != null && cancelled.get()) return "[Cloud Sandbox cancelled]";
 
         String lang = !TextUtils.isEmpty(language) ? language.trim().toLowerCase(Locale.US) : "python";
+        boolean isCompiledLang = "cpp".equals(lang) || "c++".equals(lang) || "java".equals(lang);
         String cmd;
         if ("bash".equals(lang) || "sh".equals(lang) || "shell".equals(lang)) {
             cmd = code;
@@ -517,6 +518,9 @@ public final class AuraAiWorkspace {
         }
 
         String mode = !TextUtils.isEmpty(provider) ? provider.trim().toLowerCase(Locale.US) : "auto";
+        if (isCompiledLang && ("modal".equals(mode) || "e2b".equals(mode) || "bridge".equals(mode))) {
+            return "ERROR: Language '" + lang + "' is not supported by " + mode + " sandbox; use provider='onlinecompiler' or 'auto'.";
+        }
         if ("node".equals(mode) || "colab".equals(mode) || "cloud_shell".equals(mode) || "auto".equals(mode)) {
             String hint = "node".equals(mode) ? "auto" : mode;
             String nodeRes = AuraComputeNodeManager.tryAutoSandboxSync(ctx, hint, code, lang, cancelled);
@@ -535,7 +539,7 @@ public final class AuraAiWorkspace {
         String bridgeTok = getRemoteBridgeToken(ctx);
         String autoErr = "";
 
-        if ("modal".equals(mode) || ("auto".equals(mode) && !TextUtils.isEmpty(modalUrl))) {
+        if ("modal".equals(mode) || ("auto".equals(mode) && !isCompiledLang && !TextUtils.isEmpty(modalUrl))) {
             if (TextUtils.isEmpty(modalUrl) || (!modalUrl.startsWith("http://") && !modalUrl.startsWith("https://"))) {
                 String msg = "ERROR: Modal Sandbox URL must start with http:// or https://. Configure it in Aura AI Settings -> Cloud Sandboxes (Modal / E2B).";
                 if ("modal".equals(mode)) return msg;
@@ -552,7 +556,7 @@ public final class AuraAiWorkspace {
             }
         }
 
-        if ("e2b".equals(mode) || ("auto".equals(mode) && !TextUtils.isEmpty(e2bKey))) {
+        if ("e2b".equals(mode) || ("auto".equals(mode) && !isCompiledLang && !TextUtils.isEmpty(e2bKey))) {
             if (TextUtils.isEmpty(e2bKey)) {
                 return !TextUtils.isEmpty(autoErr) ? autoErr : "ERROR: E2B API key is not set. Add a free key ($100 credit) in Aura AI Settings -> Cloud Sandboxes (Modal / E2B).";
             }
@@ -568,13 +572,13 @@ public final class AuraAiWorkspace {
                 return !TextUtils.isEmpty(autoErr) ? autoErr : "ERROR: OnlineCompiler.io API key is not set. Configure it in Aura AI Settings -> Cloud Sandboxes.";
             }
             String ocRes = runOnlineCompilerSandbox(ocKey, code, lang, cancelled);
-            if (!ocRes.startsWith("Sandbox failed") || "onlinecompiler".equals(mode) || TextUtils.isEmpty(bridgeUrl)) {
+            if (!ocRes.startsWith("Sandbox failed") || "onlinecompiler".equals(mode) || isCompiledLang || TextUtils.isEmpty(bridgeUrl)) {
                 return ocRes;
             }
             if (TextUtils.isEmpty(autoErr)) autoErr = ocRes;
         }
 
-        if ("bridge".equals(mode) || ("auto".equals(mode) && !TextUtils.isEmpty(bridgeUrl))) {
+        if ("bridge".equals(mode) || ("auto".equals(mode) && !isCompiledLang && !TextUtils.isEmpty(bridgeUrl))) {
             if (TextUtils.isEmpty(bridgeUrl) || (!bridgeUrl.startsWith("http://") && !bridgeUrl.startsWith("https://"))) {
                 return !TextUtils.isEmpty(autoErr) ? autoErr : "ERROR: Remote Compute Bridge URL is not set in Aura AI Settings.";
             }

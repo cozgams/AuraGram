@@ -1039,19 +1039,41 @@ public final class AuraWebAppHelper {
      */
     public static long clearWebViewCacheAndCookies(Context ctx, boolean includeCookies) {
         long freed = 0L;
-        try {
-            if (includeCookies) {
-                CookieManager cm = CookieManager.getInstance();
-                if (cm != null) {
-                    cm.removeAllCookies(null);
-                    cm.flush();
+        if (includeCookies) {
+            Runnable clearTask = () -> {
+                try {
+                    CookieManager cm = CookieManager.getInstance();
+                    if (cm != null) {
+                        cm.removeAllCookies(null);
+                        cm.flush();
+                    }
+                } catch (Throwable ignore) {
                 }
-                WebStorage ws = WebStorage.getInstance();
-                if (ws != null) {
-                    ws.deleteAllData();
+                try {
+                    WebStorage ws = WebStorage.getInstance();
+                    if (ws != null) {
+                        ws.deleteAllData();
+                    }
+                } catch (Throwable ignore) {
+                }
+            };
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                clearTask.run();
+            } else {
+                CountDownLatch latch = new CountDownLatch(1);
+                MAIN.post(() -> {
+                    try {
+                        clearTask.run();
+                    } finally {
+                        latch.countDown();
+                    }
+                });
+                try {
+                    latch.await(2, TimeUnit.SECONDS);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
                 }
             }
-        } catch (Throwable ignore) {
         }
         freed += AuraCacheManager.cleanWebViewCacheDirs(ctx);
         return freed;

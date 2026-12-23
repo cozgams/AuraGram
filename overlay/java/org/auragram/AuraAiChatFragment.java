@@ -2042,9 +2042,6 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             brandTv.setPadding(AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), 0);
             headerRow.addView(brandTv, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
 
-            View headerSpacer = new View(ctx);
-            headerRow.addView(headerSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
-
             boolean isLiveTurn = isRunning && position == messages.size() - 1;
             boolean isThinking = isLiveTurn && "...".equals(msg.text);
             if (isLiveTurn) {
@@ -2056,8 +2053,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 statusTv.setTextColor(AuraUiHelper.accentBlue());
                 statusTv.setSingleLine(true);
                 statusTv.setEllipsize(TextUtils.TruncateAt.END);
+                statusTv.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
                 statusTv.setPadding(0, 0, AndroidUtilities.dp(6), 0);
-                headerRow.addView(statusTv, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
+                LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, LayoutHelper.WRAP_CONTENT, 1f);
+                stLp.gravity = Gravity.CENTER_VERTICAL;
+                headerRow.addView(statusTv, stLp);
 
                 ProgressBar spin = new ProgressBar(ctx, null, android.R.attr.progressBarStyleSmall);
                 if (spin.getIndeterminateDrawable() != null) {
@@ -2071,7 +2071,10 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 metaTv.setTextColor(AuraUiHelper.textSecondary());
                 metaTv.setSingleLine(true);
                 metaTv.setEllipsize(TextUtils.TruncateAt.END);
-                headerRow.addView(metaTv, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
+                metaTv.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+                LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(0, LayoutHelper.WRAP_CONTENT, 1f);
+                mLp.gravity = Gravity.CENTER_VERTICAL;
+                headerRow.addView(metaTv, mLp);
             }
             bubble.addView(headerRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 

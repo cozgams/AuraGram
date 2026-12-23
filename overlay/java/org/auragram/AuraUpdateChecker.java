@@ -117,6 +117,12 @@ public final class AuraUpdateChecker {
                         }
                     }
                 }
+                if (TextUtils.isEmpty(apkUrl)) {
+                    apkUrl = rel.optString("download_url", "");
+                }
+                if (apkSize <= 0) {
+                    apkSize = rel.optLong("size", 0L);
+                }
 
                 final int remoteBuild = parseCiBuild(tag);
                 final boolean isUpToDate = AuraConfig.BUILD_NUMBER > 0 && remoteBuild > 0 && remoteBuild <= AuraConfig.BUILD_NUMBER;
@@ -316,7 +322,9 @@ public final class AuraUpdateChecker {
                     throw new IllegalStateException("Too many redirects");
                 }
 
-                long totalBytes = conn.getContentLengthLong();
+                long totalBytes = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                        ? conn.getContentLengthLong()
+                        : conn.getContentLength();
                 if (totalBytes <= 0 && expectedSize > 0) totalBytes = expectedSize;
                 final long totalFinal = totalBytes;
 

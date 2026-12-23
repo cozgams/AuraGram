@@ -405,6 +405,9 @@ public class AuraAccessibilityService extends AccessibilityService {
                     logAction("DENIED: " + desc);
                     return "APPROVAL_REQUIRED_OR_DENIED: Sensitive screen action (" + desc + ") was not approved.";
                 }
+                // Re-fetch fresh node tree after approval overlay dismisses
+                safeRecycle(root);
+                root = svc.getRootInActiveWindow();
             }
 
             if (!TextUtils.isEmpty(text) && root != null) {
@@ -471,6 +474,18 @@ public class AuraAccessibilityService extends AccessibilityService {
                         logAction("DENIED: " + desc);
                         return "APPROVAL_REQUIRED_OR_DENIED: Sensitive screen typing was not approved.";
                     }
+                    // Recycle pre-overlay nodes and re-resolve fresh focus/target after approval overlay closes
+                    if (target != root) safeRecycle(target);
+                    target = null;
+                    safeRecycle(root);
+                    root = svc.getRootInActiveWindow();
+                    if (root == null) return "ERROR: Active window unavailable after approval.";
+                    if (!TextUtils.isEmpty(targetLabel)) {
+                        target = findEditableByHintOrLabel(root, targetLabel.trim());
+                    }
+                    if (target == null) target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                    if (target == null) target = findFirstEditable(root);
+                    if (target == null) return "NOT_FOUND: Input field closed after approval.";
                 }
                 Bundle args = new Bundle();
                 args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text != null ? text : "");
@@ -540,9 +555,12 @@ public class AuraAccessibilityService extends AccessibilityService {
         if (TextUtils.isEmpty(query)) return "ERROR: app name or package ID is required.";
         Context appCtx = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
         if (appCtx == null) return "ERROR: Context unavailable.";
-        if (!isUserEnabled(appCtx)) {
-            return "ERROR: Phone Agent is toggled OFF. Enable it in Aura AI Settings -> Phone Control first.";
+        String readyErr = checkReadyError(appCtx);
+        if (readyErr != null) {
+            return readyErr;
         }
+        AuraAccessibilityService svc = INSTANCE;
+        if (svc == null) return "ERROR: Service unavailable.";
         PackageManager pm = appCtx.getPackageManager();
         String q = query.trim();
 
@@ -570,9 +588,8 @@ public class AuraAccessibilityService extends AccessibilityService {
             if (launch == null) return "ERROR: Cannot launch " + resolvedPkg;
         }
 
-        AuraAccessibilityService svc = INSTANCE;
         int safety = getSafetyMode(appCtx);
-        if (svc != null && (safety == SAFETY_ASK_EVERY_TAP || (safety == SAFETY_CONFIRM_SENSITIVE && isSensitiveContext(resolvedPkg, resolvedName, "")))) {
+        if (safety == SAFETY_ASK_EVERY_TAP || (safety == SAFETY_CONFIRM_SENSITIVE && isSensitiveContext(resolvedPkg, resolvedName, ""))) {
             String desc = "Open app " + resolvedName + " (" + resolvedPkg + ")";
             if (!requestUserApprovalSync(svc, desc)) {
                 logAction("DENIED: " + desc);
@@ -581,8 +598,7 @@ public class AuraAccessibilityService extends AccessibilityService {
         }
         try {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            Context launchCtx = svc != null ? svc : appCtx;
-            launchCtx.startActivity(launch);
+            svc.startActivity(launch);
             logAction("Opened app: " + resolvedName);
             return "Launched " + resolvedName + " (" + resolvedPkg + ").";
         } catch (Throwable t) {

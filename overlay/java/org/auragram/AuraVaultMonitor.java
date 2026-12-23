@@ -288,10 +288,11 @@ public final class AuraVaultMonitor {
                 File pDir = AuraVaultManager.getProfileDirExisting(app, rec.id);
                 File filesDir = new File(pDir, "files");
                 File prefsDir = new File(pDir, "prefs");
-                String[] fList = filesDir.list();
-                boolean hasFiles = fList != null && fList.length > 0;
-                boolean hasPref = new File(prefsDir, "userconfing.xml").exists();
-                h.sessionValid = hasFiles || hasPref;
+                boolean hasTgnet = new File(filesDir, "tgnet.dat").length() > 0
+                        || new File(filesDir, "tgnet.dat.bak").length() > 0;
+                boolean hasPref = new File(prefsDir, "userconfing.xml").length() > 0
+                        || new File(prefsDir, "userconfing.xml.bak").length() > 0;
+                h.sessionValid = hasTgnet && hasPref;
                 if (!h.sessionValid && "OK".equals(h.lastHealthNote)) {
                     h.lastHealthNote = "Missing session files";
                 }

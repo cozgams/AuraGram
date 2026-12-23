@@ -1697,7 +1697,7 @@ public final class AuraAiAgent {
                     String actName = optStr(args, "action", "inspect");
                     if ("wait_for_human".equalsIgnoreCase(actName)) {
                         String pr = optStr(args, "prompt", "Please complete sign-in or verification in Cloud Browser, then tap Hand back.");
-                        return new ToolOutcome(AuraCloudBrowserEngine.waitForHumanHandBack(ctx, pr, args.optInt("timeoutSeconds", 60)), "", "__AURA_BROWSER__");
+                        return new ToolOutcome(AuraCloudBrowserEngine.waitForHumanHandBack(ctx, pr, args.optInt("timeoutSeconds", 60), cancelled), "", "__AURA_BROWSER__");
                     }
                     String r = AuraCloudBrowserEngine.runBuiltInAction(
                             ctx,
@@ -1764,7 +1764,7 @@ public final class AuraAiAgent {
                     String srv = optStr(args, "server", "");
                     int to = args.optInt("timeoutSeconds", 45);
                     if (TextUtils.isEmpty(cmd)) return new ToolOutcome("ERROR: command is required.", "", "");
-                    return new ToolOutcome(AuraVpsManager.execSshCommand(ctx, srv, cmd, to), "", "__AURA_TERMINAL__");
+                    return new ToolOutcome(AuraVpsManager.execSshCommand(ctx, srv, cmd, to, cancelled), "", "__AURA_TERMINAL__");
                 }
                 case "vps_upload":
                     return new ToolOutcome(AuraVpsManager.uploadFile(ctx, optStr(args, "server", ""), optStr(args, "localPath", ""), optStr(args, "remotePath", "")), "", "");
@@ -1777,14 +1777,14 @@ public final class AuraAiAgent {
                     String nd = optStr(args, "node", "auto");
                     int to = args.optInt("timeoutSeconds", 40);
                     if (TextUtils.isEmpty(cmd)) return new ToolOutcome("ERROR: command is required.", "", "");
-                    return new ToolOutcome(AuraComputeNodeManager.execCommandSync(ctx, nd, cmd, to), "", "__AURA_TERMINAL__");
+                    return new ToolOutcome(AuraComputeNodeManager.execCommandSync(ctx, nd, cmd, to, cancelled), "", "__AURA_TERMINAL__");
                 }
                 case "node_python": {
                     String code = optStr(args, "code", "");
                     String nd = optStr(args, "node", "auto");
                     int to = args.optInt("timeoutSeconds", 45);
                     if (TextUtils.isEmpty(code)) return new ToolOutcome("ERROR: code is required.", "", "");
-                    return new ToolOutcome(AuraComputeNodeManager.execPythonSync(ctx, nd, code, to), "", "__AURA_TERMINAL__");
+                    return new ToolOutcome(AuraComputeNodeManager.execPythonSync(ctx, nd, code, to, cancelled), "", "__AURA_TERMINAL__");
                 }
                 case "node_upload":
                     return new ToolOutcome(AuraComputeNodeManager.uploadFileSync(ctx, optStr(args, "node", "auto"), optStr(args, "localPath", ""), optStr(args, "remotePath", "")), "", "");
@@ -3892,7 +3892,12 @@ public final class AuraAiAgent {
             case "phoneAgentSafetyMode": {
                 int cur = AuraAccessibilityService.getSafetyMode(ctx);
                 int v = parseIntSafe(val, cur);
-                if (v > cur) {
+                // Strictness rank: SAFETY_ASK_EVERY_TAP (1) = 2 (strictest) > SAFETY_CONFIRM_SENSITIVE (0) = 1 > SAFETY_TRUSTED_AUTO (2) = 0
+                int curRank = cur == AuraAccessibilityService.SAFETY_ASK_EVERY_TAP ? 2
+                        : (cur == AuraAccessibilityService.SAFETY_CONFIRM_SENSITIVE ? 1 : 0);
+                int nextRank = v == AuraAccessibilityService.SAFETY_ASK_EVERY_TAP ? 2
+                        : (v == AuraAccessibilityService.SAFETY_CONFIRM_SENSITIVE ? 1 : 0);
+                if (nextRank < curRank) {
                     return "Blocked: Lowering Phone Control safety mode requires manual change inside Aura AI Settings -> Phone Control.";
                 }
                 AuraAccessibilityService.setSafetyMode(ctx, v);

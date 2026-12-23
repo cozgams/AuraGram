@@ -953,19 +953,21 @@ function isPublicHttpUrl(rawUrl) {
     const u = new URL(String(rawUrl || "").trim());
     if (u.protocol !== "http:" && u.protocol !== "https:") return false;
     if (u.username || u.password) return false;
-    const host = (u.hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+    const host = (u.hostname || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
     if (!host) return false;
     if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
       return false;
     }
     if (host.includes(":")) {
-      if (host === "::1" || host === "::" || /^(0+:){1,7}0*1?$/.test(host)
-          || /^fe[89ab][0-9a-f]{0,2}:/.test(host) || /^f[cd][0-9a-f]{0,2}:/.test(host)) {
+      if (host === "::1" || host === "::" || /^0+:/.test(host)
+          || /^::[0-9a-f]{1,4}(:[0-9a-f]{1,4})?$/.test(host)
+          || /^::ffff:/i.test(host)
+          || /^64:ff9b:/i.test(host)
+          || /^100::/i.test(host)
+          || /^fe[89ab][0-9a-f]{0,2}:/i.test(host)
+          || /^f[cd][0-9a-f]{0,2}:/i.test(host)
+          || /^ff[0-9a-f]{2}:/i.test(host)) {
         return false;
-      }
-      if (host.startsWith("::ffff:")) {
-        const mapped = host.slice(7);
-        if (!isPublicHttpUrl("http://" + mapped + "/")) return false;
       }
       return true;
     }
@@ -1223,7 +1225,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-hub",
-        version: "41.1.0",
+        version: "41.2.0",
         d1Ready: Boolean(env.DB),
         aiReady: Boolean(env.AI),
         browserRenderingReady: Boolean(env.CF_BR_TOKEN && env.CF_ACCOUNT_ID),

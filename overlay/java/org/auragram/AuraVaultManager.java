@@ -345,104 +345,129 @@ public final class AuraVaultManager {
 
     /**
      * Synchronizes currently live Telegram active slots (0..maxActiveSlots-1) into vault_index.json.
+     * Samples live unread counts and avatar thumbs outside the class lock to prevent ABBA UI stalls.
      */
-    public static synchronized void syncActiveSlotsFromLive(Context ctx) {
+    public static void syncActiveSlotsFromLive(Context ctx) {
         if (ctx == null) return;
         AuraConfig.ensureLoaded();
-        List<AccountRecord> accounts = loadAccounts(ctx);
-        boolean changed = false;
 
-        Set<Integer> liveActiveSlots = new HashSet<>();
-        for (int slot = 0; slot < Math.min(2, UserConfig.MAX_ACCOUNT_COUNT); slot++) {
+        int maxSlots = Math.min(2, UserConfig.MAX_ACCOUNT_COUNT);
+        int[] sampledUnread = new int[maxSlots];
+        for (int i = 0; i < maxSlots; i++) sampledUnread[i] = -1;
+        for (int slot = 0; slot < maxSlots; slot++) {
             try {
                 UserConfig uc = UserConfig.getInstance(slot);
                 if (uc != null && uc.isClientActivated()) {
-                    liveActiveSlots.add(slot);
-                    TLRPC.User user = uc.getCurrentUser();
-                    long uid = uc.getClientUserId();
-                    String displayName = buildDisplayName(user);
-                    String username = user != null && user.username != null ? user.username : "";
-                    String phone = user != null && user.phone != null ? user.phone : "";
-
-                    AccountRecord existing = findByUserIdOrSlot(accounts, uid, slot);
-                    if (existing == null) {
-                        existing = new AccountRecord();
-                        existing.id = generateVaultId(accounts.size());
-                        existing.group = DEFAULT_GROUP;
-                        existing.colorIndex = Math.abs((int) (uid % 8));
-                        existing.createdMs = System.currentTimeMillis();
-                        applyPendingNewMetaIfAny(ctx, slot, existing);
-                        accounts.add(existing);
-                        changed = true;
-                    }
-
-                    // Ensure no other record claims this active slot
-                    for (AccountRecord other : accounts) {
-                        if (other != existing && other.activeSlot == slot) {
-                            other.activeSlot = -1;
-                            changed = true;
-                        }
-                    }
-
-                    if (existing.activeSlot != slot) {
-                        existing.activeSlot = slot;
-                        changed = true;
-                    }
-                    if (uid > 0 && existing.userId != uid) {
-                        existing.userId = uid;
-                        changed = true;
-                    }
-                    if (!TextUtils.isEmpty(displayName) && !displayName.equals(existing.displayName)) {
-                        existing.displayName = displayName;
-                        changed = true;
-                    }
-                    if (!username.equals(existing.username)) {
-                        existing.username = username;
-                        changed = true;
-                    }
-                    if (!TextUtils.isEmpty(phone) && !phone.equals(existing.phone)) {
-                        existing.phone = phone;
-                        changed = true;
-                    }
-                    long now = System.currentTimeMillis();
-                    if (slot == UserConfig.selectedAccount && (now - existing.lastUsedMs > 60_000L || existing.lastUsedMs <= 0)) {
-                        existing.lastUsedMs = now;
-                        changed = true;
-                    }
-                    int liveUnread = getActiveSlotUnreadCount(slot);
-                    if (liveUnread >= 0 && (existing.lastUnreadCount != liveUnread || existing.lastUnreadMs <= 0)) {
-                        existing.lastUnreadCount = liveUnread;
-                        existing.lastUnreadMs = now;
-                        changed = true;
-                    }
-                    if (!"OK".equals(existing.lastHealthNote)) {
-                        existing.lastHealthNote = "OK";
-                        changed = true;
-                    }
-                    captureActiveAvatarThumb(ctx, slot, existing.id);
+                    sampledUnread[slot] = getActiveSlotUnreadCount(slot);
                 }
             } catch (Throwable ignore) {
             }
         }
 
-        // Clear activeSlot for records whose slot is no longer activated
-        for (AccountRecord rec : accounts) {
-            if (rec.activeSlot >= 0 && !liveActiveSlots.contains(rec.activeSlot)) {
-                File pFiles = new File(getProfileDirExisting(ctx, rec.id), "files");
-                rec.activeSlot = -1;
-                if (pFiles.exists() && pFiles.list() != null && pFiles.list().length > 0) {
-                    changed = true;
-                } else {
-                    if ("OK".equals(rec.lastHealthNote)) {
-                        rec.lastHealthNote = "Logged out";
+        List<String[]> avatarCaptures = new ArrayList<>();
+        synchronized (AuraVaultManager.class) {
+            List<AccountRecord> accounts = loadAccounts(ctx);
+            boolean changed = false;
+
+            Set<Integer> liveActiveSlots = new HashSet<>();
+            for (int slot = 0; slot < maxSlots; slot++) {
+                try {
+                    UserConfig uc = UserConfig.getInstance(slot);
+                    if (uc != null && uc.isClientActivated()) {
+                        liveActiveSlots.add(slot);
+                        TLRPC.User user = uc.getCurrentUser();
+                        long uid = uc.getClientUserId();
+                        String displayName = buildDisplayName(user);
+                        String username = user != null && user.username != null ? user.username : "";
+                        String phone = user != null && user.phone != null ? user.phone : "";
+
+                        AccountRecord existing = findByUserIdOrSlot(accounts, uid, slot);
+                        if (existing == null) {
+                            existing = new AccountRecord();
+                            existing.id = generateVaultId(accounts.size());
+                            existing.group = DEFAULT_GROUP;
+                            existing.colorIndex = Math.abs((int) (uid % 8));
+                            existing.createdMs = System.currentTimeMillis();
+                            applyPendingNewMetaIfAny(ctx, slot, existing);
+                            accounts.add(existing);
+                            changed = true;
+                        }
+
+                        // Ensure no other record claims this active slot
+                        for (AccountRecord other : accounts) {
+                            if (other != existing && other.activeSlot == slot) {
+                                other.activeSlot = -1;
+                                changed = true;
+                            }
+                        }
+
+                        if (existing.activeSlot != slot) {
+                            existing.activeSlot = slot;
+                            changed = true;
+                        }
+                        if (uid > 0 && existing.userId != uid) {
+                            existing.userId = uid;
+                            changed = true;
+                        }
+                        if (!TextUtils.isEmpty(displayName) && !displayName.equals(existing.displayName)) {
+                            existing.displayName = displayName;
+                            changed = true;
+                        }
+                        if (!username.equals(existing.username)) {
+                            existing.username = username;
+                            changed = true;
+                        }
+                        if (!TextUtils.isEmpty(phone) && !phone.equals(existing.phone)) {
+                            existing.phone = phone;
+                            changed = true;
+                        }
+                        long now = System.currentTimeMillis();
+                        if (slot == UserConfig.selectedAccount && (now - existing.lastUsedMs > 60_000L || existing.lastUsedMs <= 0)) {
+                            existing.lastUsedMs = now;
+                            changed = true;
+                        }
+                        int liveUnread = sampledUnread[slot];
+                        if (liveUnread >= 0 && (existing.lastUnreadCount != liveUnread || existing.lastUnreadMs <= 0)) {
+                            existing.lastUnreadCount = liveUnread;
+                            existing.lastUnreadMs = now;
+                            changed = true;
+                        }
+                        if (!"OK".equals(existing.lastHealthNote)) {
+                            existing.lastHealthNote = "OK";
+                            changed = true;
+                        }
+                        avatarCaptures.add(new String[]{String.valueOf(slot), existing.id});
                     }
-                    changed = true;
+                } catch (Throwable ignore) {
                 }
+            }
+
+            // Clear activeSlot for records whose slot is no longer activated
+            for (AccountRecord rec : accounts) {
+                if (rec.activeSlot >= 0 && !liveActiveSlots.contains(rec.activeSlot)) {
+                    File pFiles = new File(getProfileDirExisting(ctx, rec.id), "files");
+                    rec.activeSlot = -1;
+                    if (pFiles.exists() && pFiles.list() != null && pFiles.list().length > 0) {
+                        changed = true;
+                    } else {
+                        if ("OK".equals(rec.lastHealthNote)) {
+                            rec.lastHealthNote = "Logged out";
+                        }
+                        changed = true;
+                    }
+                }
+            }
+
+            if (changed) {
+                saveAccounts(ctx, accounts);
             }
         }
 
-        if (changed) {
-            saveAccounts(ctx, accounts);
+        for (String[] cap : avatarCaptures) {
+            try {
+                captureActiveAvatarThumb(ctx, Integer.parseInt(cap[0]), cap[1]);
+            } catch (Throwable ignore) {
+            }
         }
         if (!monitorScheduledOnce) {
             monitorScheduledOnce = true;

@@ -343,7 +343,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
         }
     }
 
-    private void showLanguageSheet(String title, int startIndex, String selectedCode, java.util.function.Consumer<String> onPick) {
+    private void showLanguageSheet(String title, int startIndex, String selectedCode, org.telegram.messenger.Utilities.Callback<String> onPick) {
         Context ctx = getParentActivity();
         if (ctx == null) return;
         AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(ctx, title, null);
@@ -395,7 +395,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
             row.addView(badge);
             row.setOnClickListener(v -> {
                 sheet.dismiss();
-                onPick.accept(code);
+                onPick.run(code);
             });
             col.addView(row);
         }

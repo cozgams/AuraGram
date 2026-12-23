@@ -25,6 +25,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.Utilities;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BottomSheet;
@@ -369,18 +370,22 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             });
         });
         o.add(R.drawable.aura_ic_ai, "Switch Live Model", () -> {
+            final Context app = ctx.getApplicationContext();
             Toast.makeText(ctx, "Fetching latest models from " + entry.providerId + "...", Toast.LENGTH_SHORT).show();
-            AuraAiKeyRouter.fetchModelsAsync(ctx, entry.providerId, entry.baseUrl, entry.apiKey, entry.isGemini, (ok, models, msg) -> {
-                if (getParentActivity() == null) return;
+            AuraAiKeyRouter.fetchModelsAsync(app, entry.providerId, entry.baseUrl, entry.apiKey, entry.isGemini, (ok, models, msg) -> {
+                Activity act = getParentActivity();
+                if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
                 if (!ok || models.isEmpty()) {
-                    Toast.makeText(getParentActivity(), "Fetch failed: " + msg, Toast.LENGTH_LONG).show();
+                    Toast.makeText(act, "Fetch failed: " + msg, Toast.LENGTH_LONG).show();
                     return;
                 }
-                showSearchableModelPicker(getParentActivity(), entry.displayName() + " · Live Models (" + models.size() + ")", models, picked -> {
+                showSearchableModelPicker(act, entry.displayName() + " · Live Models (" + models.size() + ")", models, picked -> {
                     entry.model = picked;
-                    AuraAiKeyRouter.upsertKey(getParentActivity(), entry);
+                    AuraAiKeyRouter.upsertKey(app, entry);
+                    Activity cur = getParentActivity();
+                    if (cur == null || cur.isFinishing() || (Build.VERSION.SDK_INT >= 17 && cur.isDestroyed())) return;
                     if (listView != null && listView.adapter != null) listView.adapter.update(true);
-                    Toast.makeText(getParentActivity(), "Updated model to " + picked, Toast.LENGTH_SHORT).show();
+                    Toast.makeText(cur, "Updated model to " + picked, Toast.LENGTH_SHORT).show();
                 });
             });
         });
@@ -504,7 +509,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         final boolean[] autoFillAllowed = new boolean[]{isNew || TextUtils.isEmpty(entry.model)};
         final AlertDialog[] dlgRef = new AlertDialog[1];
 
-        java.util.function.Consumer<Boolean> runLiveFetch = openPickerAfter -> {
+        Utilities.Callback<Boolean> runLiveFetch = openPickerAfter -> {
             String rawKey = keyEt.getText().toString().trim();
             String curKey = (isOpenCode && TextUtils.isEmpty(rawKey)) ? "public"
                     : (isCloudflare && TextUtils.isEmpty(rawKey) ? AuraAiKeyRouter.getOrCreateAiGatewayToken(ctx) : rawKey);
@@ -565,12 +570,12 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                     autoFillAllowed[0] = false;
                 });
             } else {
-                runLiveFetch.accept(true);
+                runLiveFetch.run(true);
             }
         });
         fetchModelBtn.setOnLongClickListener(v -> {
             fetchedModels.clear();
-            runLiveFetch.accept(true);
+            runLiveFetch.run(true);
             return true;
         });
 
@@ -594,7 +599,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             triggerFetchRef[0] = () -> {
                 lastAutoSig[0] = sig;
                 fetchedModels.clear();
-                runLiveFetch.accept(false);
+                runLiveFetch.run(false);
             };
             debounceHandler.postDelayed(triggerFetchRef[0], 650);
         };
@@ -616,69 +621,76 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(isNew ? "Add API Key" : "Edit API Key");
         b.setView(scrollWrap);
-        b.setPositiveButton("Save & Test", (d, w) -> {
-            if (triggerFetchRef[0] != null) debounceHandler.removeCallbacks(triggerFetchRef[0]);
-            String nextLabel = labelEt.getText().toString().trim();
-            String rawKey = keyEt.getText().toString().trim();
-            String nextApiKey = (isOpenCode && TextUtils.isEmpty(rawKey)) ? "public"
-                    : (isCloudflare && TextUtils.isEmpty(rawKey) ? AuraAiKeyRouter.getOrCreateAiGatewayToken(ctx) : rawKey);
-            String nextModel = modelEt.getText().toString().trim();
-            String rawBaseUrl = urlEt.getText().toString().trim();
-            final String nextBaseUrl = (isCloudflare && TextUtils.isEmpty(rawBaseUrl))
-                    ? (AuraAiKeyRouter.getAiGatewayUrl(ctx) + "/v1/chat/completions")
-                    : rawBaseUrl;
-            int nextTier = selectedTier[0];
-            if (TextUtils.isEmpty(nextBaseUrl) && !entry.isGemini && !isOpenCode) {
-                Toast.makeText(ctx, "Base URL is required", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            if (!TextUtils.isEmpty(nextBaseUrl) && !nextBaseUrl.startsWith("http://") && !nextBaseUrl.startsWith("https://")) {
-                Toast.makeText(ctx, "Base URL must start with http:// or https://", Toast.LENGTH_LONG).show();
-                return;
-            }
-            if (TextUtils.isEmpty(nextApiKey) && !AuraAiKeyRouter.isKeylessAllowed(entry.providerId, nextBaseUrl)) {
-                Toast.makeText(ctx, "API Key is required (unless using localhost / OpenCode / Pollinations)", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            if (TextUtils.isEmpty(nextModel)) {
-                Toast.makeText(ctx, "Fetching latest live model from provider...", Toast.LENGTH_SHORT).show();
-                AuraAiKeyRouter.fetchModelsAsync(ctx, entry.providerId, nextBaseUrl, nextApiKey, entry.isGemini, (ok, models, msg) -> {
-                    Activity act = getParentActivity();
-                    if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
-                        return;
-                    }
-                    if (ok && !models.isEmpty()) {
-                        entry.label = nextLabel;
-                        entry.apiKey = nextApiKey;
-                        entry.baseUrl = nextBaseUrl;
-                        entry.tier = nextTier;
-                        entry.model = models.get(0);
-                        saveAndTestKey(act, entry);
-                    } else {
-                        Toast.makeText(act, "Could not auto-detect model: " + msg, Toast.LENGTH_LONG).show();
-                    }
-                });
-                return;
-            }
-            entry.label = nextLabel;
-            entry.apiKey = nextApiKey;
-            entry.model = nextModel;
-            entry.baseUrl = nextBaseUrl;
-            entry.tier = nextTier;
-            saveAndTestKey(ctx, entry);
-        });
+        b.setPositiveButton("Save & Test", null);
         b.setNegativeButton("Cancel", (d, w) -> {
             if (triggerFetchRef[0] != null) debounceHandler.removeCallbacks(triggerFetchRef[0]);
         });
         AlertDialog dlg = b.create();
         dlgRef[0] = dlg;
-        dlg.setOnDismissListener(d -> {
+        showDialog(dlg, false, d -> {
             if (triggerFetchRef[0] != null) debounceHandler.removeCallbacks(triggerFetchRef[0]);
         });
-        showDialog(dlg);
+        View posBtn = dlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (posBtn != null) {
+            posBtn.setOnClickListener(v -> {
+                if (triggerFetchRef[0] != null) debounceHandler.removeCallbacks(triggerFetchRef[0]);
+                String nextLabel = labelEt.getText().toString().trim();
+                String rawKey = keyEt.getText().toString().trim();
+                String nextApiKey = (isOpenCode && TextUtils.isEmpty(rawKey)) ? "public"
+                        : (isCloudflare && TextUtils.isEmpty(rawKey) ? AuraAiKeyRouter.getOrCreateAiGatewayToken(ctx) : rawKey);
+                String nextModel = modelEt.getText().toString().trim();
+                String rawBaseUrl = urlEt.getText().toString().trim();
+                final String nextBaseUrl = (isCloudflare && TextUtils.isEmpty(rawBaseUrl))
+                        ? (AuraAiKeyRouter.getAiGatewayUrl(ctx) + "/v1/chat/completions")
+                        : rawBaseUrl;
+                int nextTier = selectedTier[0];
+                if (TextUtils.isEmpty(nextBaseUrl) && !entry.isGemini && !isOpenCode) {
+                    Toast.makeText(ctx, "Base URL is required", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (!TextUtils.isEmpty(nextBaseUrl) && !nextBaseUrl.startsWith("http://") && !nextBaseUrl.startsWith("https://")) {
+                    Toast.makeText(ctx, "Base URL must start with http:// or https://", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (TextUtils.isEmpty(nextApiKey) && !AuraAiKeyRouter.isKeylessAllowed(entry.providerId, nextBaseUrl)) {
+                    Toast.makeText(ctx, "API Key is required (unless using localhost / OpenCode / Pollinations)", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (TextUtils.isEmpty(nextModel)) {
+                    posBtn.setEnabled(false);
+                    Toast.makeText(ctx, "Fetching latest live model from provider...", Toast.LENGTH_SHORT).show();
+                    AuraAiKeyRouter.fetchModelsAsync(ctx, entry.providerId, nextBaseUrl, nextApiKey, entry.isGemini, (ok, models, msg) -> {
+                        posBtn.setEnabled(true);
+                        Activity act = getParentActivity();
+                        if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+                            return;
+                        }
+                        if (ok && !models.isEmpty()) {
+                            entry.label = nextLabel;
+                            entry.apiKey = nextApiKey;
+                            entry.baseUrl = nextBaseUrl;
+                            entry.tier = nextTier;
+                            entry.model = models.get(0);
+                            if (dlg.isShowing()) dlg.dismiss();
+                            saveAndTestKey(act, entry);
+                        } else {
+                            Toast.makeText(act, "Could not auto-detect model: " + msg, Toast.LENGTH_LONG).show();
+                        }
+                    });
+                    return;
+                }
+                entry.label = nextLabel;
+                entry.apiKey = nextApiKey;
+                entry.model = nextModel;
+                entry.baseUrl = nextBaseUrl;
+                entry.tier = nextTier;
+                dlg.dismiss();
+                saveAndTestKey(ctx, entry);
+            });
+        }
         if (initialAutoFetch) {
             lastAutoSig[0] = (entry.baseUrl != null ? entry.baseUrl.trim() : "") + "|" + (entry.apiKey != null ? entry.apiKey.trim() : "");
-            runLiveFetch.accept(false);
+            runLiveFetch.run(false);
         }
     }
 
@@ -693,7 +705,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         });
     }
 
-    private void showSearchableModelPicker(Context ctx, String title, List<String> allModels, java.util.function.Consumer<String> onPick) {
+    private void showSearchableModelPicker(Context ctx, String title, List<String> allModels, Utilities.Callback<String> onPick) {
         Activity act = getParentActivity();
         if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
         AuraUiHelper.SheetRootLayout wrap = AuraUiHelper.createBottomSheetRoot(ctx, title, null);
@@ -812,7 +824,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         });
         lv.setOnItemClickListener((parent, view, pos, id) -> {
             if (pos >= 0 && pos < filtered.size()) {
-                onPick.accept(filtered.get(pos));
+                onPick.run(filtered.get(pos));
                 dlg.dismiss();
             }
         });

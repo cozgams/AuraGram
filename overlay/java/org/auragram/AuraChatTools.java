@@ -67,6 +67,13 @@ public final class AuraChatTools {
         String k = msgKey(msg);
         if (INLINE_HIDDEN_KEYS.contains(k)) return false;
         if (INLINE_TRANSLATED_KEYS.contains(k)) return true;
+        try {
+            TranslateController tc = TranslateController.getInstance(msg.currentAccount);
+            if (tc != null && tc.isTranslateDialogHidden(msg.getDialogId())) {
+                return false;
+            }
+        } catch (Throwable ignore) {
+        }
         return AuraConfig.freeTranslation && msg.messageOwner != null && msg.messageOwner.translatedText != null;
     }
 

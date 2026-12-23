@@ -203,7 +203,7 @@ public final class AuraLoginTools {
         b.setNeutralButton("Copy Link", null);
         b.setNegativeButton("Cancel", null);
         final AlertDialog dlg = b.create();
-        dlg.setOnDismissListener(d -> {
+        fragment.showDialog(dlg, false, d -> {
             dismissed[0] = true;
             if (pollTask[0] != null) MAIN.removeCallbacks(pollTask[0]);
             if (activeReqId[0] != 0) {
@@ -214,7 +214,6 @@ public final class AuraLoginTools {
                 activeReqId[0] = 0;
             }
         });
-        fragment.showDialog(dlg);
         View copyBtn = dlg.getButton(android.content.DialogInterface.BUTTON_NEUTRAL);
         if (copyBtn != null) {
             copyBtn.setOnClickListener(v -> {

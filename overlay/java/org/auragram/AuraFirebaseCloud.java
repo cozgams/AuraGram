@@ -38,6 +38,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -63,6 +64,7 @@ import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 import javax.crypto.Cipher;
+import javax.crypto.Mac;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.PBEKeySpec;
@@ -154,7 +156,7 @@ public final class AuraFirebaseCloud {
     }
 
     public static long getLastVaultBackupMs(Context ctx) {
-        return prefs(ctx).getLong(KEY_LAST_VAULT_BACKUP_MS, getLastSyncMs(ctx));
+        return prefs(ctx).getLong(KEY_LAST_VAULT_BACKUP_MS, 0L);
     }
 
     public static int getLastCloudAccountCount(Context ctx) {
@@ -587,7 +589,7 @@ public final class AuraFirebaseCloud {
                     String url = "https://firestore.googleapis.com/v1/projects/" + projectId
                             + "/databases/(default)/documents/users/" + uid + "/vault_accounts?pageSize=200"
                             + (!TextUtils.isEmpty(pageToken) ? "&pageToken=" + URLEncoder.encode(pageToken, "UTF-8") : "");
-                    HttpResult res = httpJson("GET", url, token, null);
+                    HttpResult res = httpJsonAuthRetry(app, "GET", url, token, null);
                     if (res.code < 200 || res.code >= 300) {
                         post(cb, false, parseFirebaseError(res.body, "Restore failed (" + res.code + ")"));
                         return;
@@ -1107,7 +1109,7 @@ public final class AuraFirebaseCloud {
                 for (int i = 0; i < total; i++) {
                     int start = i * chunkSize;
                     int end = Math.min(tokenPayload.length(), start + chunkSize);
-                    msgs.add("#AuraGramBackupPart " + (i + 1) + "/" + total + " id=" + partId + "\n" + tokenPayload.substring(start, end));
+                    msgs.add("#AuraGramBackupPart " + (i + 1) + "/" + total + " id=" + partId + " #AuraGramBackup\n" + tokenPayload.substring(start, end));
                 }
             }
 
@@ -1231,6 +1233,39 @@ public final class AuraFirebaseCloud {
                     tokenPayload = extractSavedBackupPayload(searchTexts);
                 }
             }
+            if (TextUtils.isEmpty(tokenPayload)) {
+                final List<String> partSearchTexts = new ArrayList<>();
+                CountDownLatch partLatch = new CountDownLatch(1);
+                TLRPC.TL_messages_search pReq = new TLRPC.TL_messages_search();
+                pReq.peer = new TLRPC.TL_inputPeerSelf();
+                pReq.q = "#AuraGramBackupPart";
+                pReq.filter = new TLRPC.TL_inputMessagesFilterEmpty();
+                pReq.limit = 50;
+                int partReqId = cm.sendRequest(pReq, (response, error) -> {
+                    try {
+                        if (response instanceof TLRPC.messages_Messages) {
+                            TLRPC.messages_Messages mm = (TLRPC.messages_Messages) response;
+                            if (mm.messages != null) {
+                                synchronized (partSearchTexts) {
+                                    for (TLRPC.Message m : mm.messages) {
+                                        if (m != null && !TextUtils.isEmpty(m.message)) {
+                                            partSearchTexts.add(m.message);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } finally {
+                        partLatch.countDown();
+                    }
+                });
+                if (!partLatch.await(12, TimeUnit.SECONDS) && partReqId != 0) {
+                    cm.cancelRequest(partReqId, true);
+                }
+                synchronized (partSearchTexts) {
+                    tokenPayload = extractSavedBackupPayload(partSearchTexts);
+                }
+            }
 
             // 2. Fallback to local SQLite Saved Messages if offline or MTProto returned empty
             if (TextUtils.isEmpty(tokenPayload)) {
@@ -1317,7 +1352,7 @@ public final class AuraFirebaseCloud {
         if (msgsNewestFirst == null || msgsNewestFirst.isEmpty()) return "";
         Map<String, String[]> buckets = new LinkedHashMap<>();
         Pattern singlePat = Pattern.compile("AURABAK1:[A-Za-z0-9+/=\\s]+");
-        Pattern partPat = Pattern.compile("^#AuraGramBackupPart\\s+(\\d{1,2})/(\\d{1,2})\\s+id=([A-Za-z0-9_-]+)\\r?\\n([\\s\\S]+)$");
+        Pattern partPat = Pattern.compile("^#AuraGramBackupPart\\s+(\\d{1,2})/(\\d{1,2})\\s+id=([A-Za-z0-9_-]+)[^\\r\\n]*\\r?\\n([\\s\\S]+)$");
         for (String raw : msgsNewestFirst) {
             if (TextUtils.isEmpty(raw)) continue;
             if (raw.contains("#AuraGramBackup ") || raw.startsWith("#AuraGramBackup\n") || raw.startsWith("#AuraGramBackup\r\n")) {
@@ -1711,45 +1746,62 @@ public final class AuraFirebaseCloud {
      */
     private static byte[] packCompactSessionBytes(Context ctx, AuraVaultManager.AccountRecord rec) throws Exception {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        int added = 0;
+        boolean hasTgnet = false;
+        boolean hasUserPref = false;
         try (ZipOutputStream zos = new ZipOutputStream(baos)) {
             if (rec.activeSlot >= 0) {
                 try {
                     UserConfig uc = UserConfig.getInstance(rec.activeSlot);
-                    if (uc != null && uc.isClientActivated()) uc.saveConfig(false);
+                    if (uc != null && uc.isClientActivated()) {
+                        uc.saveConfig(false);
+                        try {
+                            uc.getPreferences().edit().commit();
+                        } catch (Throwable ignore) {
+                        }
+                    }
                 } catch (Throwable ignore) {
                 }
                 File fDir = rec.activeSlot == 0 ? ctx.getFilesDir() : new File(ctx.getFilesDir(), "account" + rec.activeSlot);
                 for (String name : new String[]{"tgnet.dat", "tgnet.dat.bak", "stats2.dat"}) {
                     File f = new File(fDir, name);
-                    if (f.exists() && f.isFile()) {
+                    if (f.exists() && f.isFile() && f.length() > 0) {
                         addFile(zos, f, "files/" + name);
-                        added++;
+                        if (name.startsWith("tgnet.dat")) hasTgnet = true;
                     }
                 }
                 File pDir = new File(ctx.getFilesDir().getParentFile(), "shared_prefs");
-                File u = new File(pDir, rec.activeSlot == 0 ? "userconfing.xml" : "userconfig" + rec.activeSlot + ".xml");
+                String uName = rec.activeSlot == 0 ? "userconfing.xml" : "userconfig" + rec.activeSlot + ".xml";
+                File u = new File(pDir, uName);
+                if (!u.exists() || u.length() == 0) {
+                    File uBak = new File(pDir, uName + ".bak");
+                    if (uBak.exists() && uBak.length() > 0) u = uBak;
+                }
                 File m = new File(pDir, rec.activeSlot == 0 ? "mainconfig.xml" : "mainconfig" + rec.activeSlot + ".xml");
                 File n = new File(pDir, rec.activeSlot == 0 ? "Notifications.xml" : "Notifications" + rec.activeSlot + ".xml");
-                if (u.exists()) { addFile(zos, u, "prefs/userconfing.xml"); added++; }
-                if (m.exists()) { addFile(zos, m, "prefs/mainconfig.xml"); added++; }
-                if (n.exists()) { addFile(zos, n, "prefs/Notifications.xml"); added++; }
+                if (u.exists() && u.length() > 0) { addFile(zos, u, "prefs/userconfing.xml"); hasUserPref = true; }
+                if (m.exists() && m.length() > 0) { addFile(zos, m, "prefs/mainconfig.xml"); }
+                if (n.exists() && n.length() > 0) { addFile(zos, n, "prefs/Notifications.xml"); }
             } else {
                 File pDir = AuraVaultManager.getProfileDir(ctx, rec.id);
                 File fDir = new File(pDir, "files");
                 for (String name : new String[]{"tgnet.dat", "tgnet.dat.bak", "stats2.dat"}) {
                     File f = new File(fDir, name);
-                    if (f.exists() && f.isFile()) {
+                    if (f.exists() && f.isFile() && f.length() > 0) {
                         addFile(zos, f, "files/" + name);
-                        added++;
+                        if (name.startsWith("tgnet.dat")) hasTgnet = true;
                     }
                 }
                 File prefDir = new File(pDir, "prefs");
-                for (String name : new String[]{"userconfing.xml", "mainconfig.xml", "Notifications.xml"}) {
+                File u = new File(prefDir, "userconfing.xml");
+                if (!u.exists() || u.length() == 0) {
+                    File uBak = new File(prefDir, "userconfing.xml.bak");
+                    if (uBak.exists() && uBak.length() > 0) u = uBak;
+                }
+                if (u.exists() && u.length() > 0) { addFile(zos, u, "prefs/userconfing.xml"); hasUserPref = true; }
+                for (String name : new String[]{"mainconfig.xml", "Notifications.xml"}) {
                     File f = new File(prefDir, name);
-                    if (f.exists() && f.isFile()) {
+                    if (f.exists() && f.isFile() && f.length() > 0) {
                         addFile(zos, f, "prefs/" + name);
-                        added++;
                     }
                 }
             }
@@ -1761,7 +1813,7 @@ public final class AuraFirebaseCloud {
                 zos.closeEntry();
             }
         }
-        return added > 0 ? baos.toByteArray() : null;
+        return (hasTgnet && hasUserPref) ? baos.toByteArray() : null;
     }
 
     private static String unpackCompactSessionBytes(Context ctx, String vaultId, byte[] zipBytes) throws Exception {
@@ -1841,9 +1893,45 @@ public final class AuraFirebaseCloud {
     }
 
     private static SecretKeySpec deriveKey(String seed, byte[] salt) throws Exception {
-        PBEKeySpec spec = new PBEKeySpec(("auragram_v1_" + seed).toCharArray(), salt, 10000, 256);
-        byte[] keyBytes = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
-        return new SecretKeySpec(keyBytes, "AES");
+        String password = "auragram_v1_" + seed;
+        try {
+            PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, 10000, 256);
+            byte[] keyBytes = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
+            return new SecretKeySpec(keyBytes, "AES");
+        } catch (NoSuchAlgorithmException e) {
+            // Android 6.0-7.1 (API 23-25) lacks PBKDF2WithHmacSHA256 in SecretKeyFactory:
+            // RFC 2898 PBKDF2-HMAC-SHA256 fallback produces bit-for-bit identical 256-bit keys.
+            byte[] keyBytes = pbkdf2HmacSha256(password.getBytes(StandardCharsets.UTF_8), salt, 10000, 32);
+            return new SecretKeySpec(keyBytes, "AES");
+        }
+    }
+
+    private static byte[] pbkdf2HmacSha256(byte[] password, byte[] salt, int iterations, int dkLen) throws Exception {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(password, "HmacSHA256"));
+        int hLen = mac.getMacLength();
+        int blocks = (dkLen + hLen - 1) / hLen;
+        byte[] out = new byte[dkLen];
+        byte[] saltBlock = new byte[salt.length + 4];
+        System.arraycopy(salt, 0, saltBlock, 0, salt.length);
+        int outPos = 0;
+        for (int b = 1; b <= blocks; b++) {
+            saltBlock[salt.length] = (byte) (b >>> 24);
+            saltBlock[salt.length + 1] = (byte) (b >>> 16);
+            saltBlock[salt.length + 2] = (byte) (b >>> 8);
+            saltBlock[salt.length + 3] = (byte) b;
+            byte[] u = mac.doFinal(saltBlock);
+            byte[] t = new byte[u.length];
+            System.arraycopy(u, 0, t, 0, u.length);
+            for (int i = 1; i < iterations; i++) {
+                u = mac.doFinal(u);
+                for (int j = 0; j < t.length; j++) t[j] ^= u[j];
+            }
+            int copyLen = Math.min(hLen, dkLen - outPos);
+            System.arraycopy(t, 0, out, outPos, copyLen);
+            outPos += copyLen;
+        }
+        return out;
     }
 
     private static JSONObject fsString(String v) throws Exception {

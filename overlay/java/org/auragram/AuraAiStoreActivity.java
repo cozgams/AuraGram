@@ -31,6 +31,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.Utilities;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
@@ -1705,7 +1706,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         o.setGravity(Gravity.RIGHT).show();
     }
 
-    private void showPluginKeyDialog(Context ctx, String title, String hint, String currentVal, java.util.function.Consumer<String> onSave) {
+    private void showPluginKeyDialog(Context ctx, String title, String hint, String currentVal, Utilities.Callback<String> onSave) {
         EditText et = AuraUiHelper.createStyledInput(ctx, hint, currentVal, false);
         et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
@@ -1713,7 +1714,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         b.setView(AuraUiHelper.wrapDialogField(ctx, et));
         b.setPositiveButton("Save", (d, w) -> {
             String val = et.getText() != null ? et.getText().toString().trim() : "";
-            onSave.accept(val);
+            onSave.run(val);
             AuraUiHelper.showSuccessBulletin(this, val.isEmpty() ? (title + " cleared") : (title + " saved"));
         });
         b.setNegativeButton("Cancel", null);

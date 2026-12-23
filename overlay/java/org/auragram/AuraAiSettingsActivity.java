@@ -1020,7 +1020,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         showDialog(b.create());
     }
 
-    private void showEditTextDialog(Context ctx, String title, String initial, String hint, java.util.function.Consumer<String> onSave) {
+    private void showEditTextDialog(Context ctx, String title, String initial, String hint, org.telegram.messenger.Utilities.Callback<String> onSave) {
         EditText et = AuraUiHelper.createStyledInput(ctx, hint, initial, true);
         et.setMaxLines(10);
         android.widget.ScrollView sv = new android.widget.ScrollView(ctx);
@@ -1028,7 +1028,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(title);
         b.setView(sv);
-        b.setPositiveButton("Save", (d, w) -> onSave.accept(et.getText().toString()));
+        b.setPositiveButton("Save", (d, w) -> onSave.run(et.getText().toString()));
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
     }

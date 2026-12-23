@@ -379,6 +379,19 @@ public final class AuraMcpClient {
         saveServers(ctx, list);
     }
 
+    /** Updates an existing server entry only if it has not been deleted while an async test was in flight. */
+    public static synchronized void updateServerIfExists(Context ctx, McpServer server) {
+        if (ctx == null || server == null || TextUtils.isEmpty(server.id)) return;
+        List<McpServer> list = loadServers(ctx);
+        for (int i = 0; i < list.size(); i++) {
+            if (server.id.equals(list.get(i).id)) {
+                list.set(i, server);
+                saveServers(ctx, list);
+                return;
+            }
+        }
+    }
+
     public static synchronized void deleteServer(Context ctx, String id) {
         List<McpServer> list = loadServers(ctx);
         for (int i = list.size() - 1; i >= 0; i--) {
@@ -425,7 +438,7 @@ public final class AuraMcpClient {
                 String err = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
                 if (err.length() > 80) err = err.substring(0, 80);
                 server.lastStatus = "Error: " + err;
-                upsertServer(app, server);
+                updateServerIfExists(app, server);
                 final String finalErr = server.lastStatus;
                 if (cb != null) MAIN.post(() -> cb.onDone(false, finalErr, server.tools));
             }
@@ -521,7 +534,7 @@ public final class AuraMcpClient {
             if (!discResources.isEmpty()) st.append(" \u00B7 ").append(discResources.size()).append(" res");
             if (!discPrompts.isEmpty()) st.append(" \u00B7 ").append(discPrompts.size()).append(" prompts");
             server.lastStatus = st.toString();
-            upsertServer(app, server);
+            updateServerIfExists(app, server);
             final String summary = server.lastStatus;
             if (cb != null) MAIN.post(() -> cb.onDone(true, summary, discovered));
         } catch (Exception e) {
@@ -597,7 +610,7 @@ public final class AuraMcpClient {
                     String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
                     if (msg.length() > 70) msg = msg.substring(0, 70);
                     s.lastStatus = "Error: " + msg;
-                    upsertServer(app, s);
+                    updateServerIfExists(app, s);
                     report.append("\u2717 ").append(s.name).append(": ").append(s.lastStatus).append("\n");
                 }
             }
@@ -1115,6 +1128,7 @@ public final class AuraMcpClient {
 
                 conn = (HttpURLConnection) new URL(tokenEp).openConnection();
                 conn.setRequestMethod("POST");
+                conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(12000);
                 conn.setReadTimeout(15000);
                 conn.setDoOutput(true);
@@ -1224,28 +1238,44 @@ public final class AuraMcpClient {
     }
 
     private static JSONObject fetchJsonQuiet(String urlStr) {
-        HttpURLConnection conn = null;
-        try {
-            conn = (HttpURLConnection) new URL(urlStr).openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(6000);
-            conn.setReadTimeout(8000);
-            conn.setRequestProperty("Accept", "application/json");
-            if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
-                return new JSONObject(readBody(conn.getInputStream()));
+        String current = urlStr;
+        for (int hop = 0; hop < 3; hop++) {
+            if (!isSafeOAuthUrl(current)) return null;
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(current).openConnection();
+                conn.setRequestMethod("GET");
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(8000);
+                conn.setRequestProperty("Accept", "application/json");
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    if (TextUtils.isEmpty(loc)) return null;
+                    current = new URL(new URL(current), loc).toString();
+                    continue;
+                }
+                if (code >= 200 && code < 300) {
+                    return new JSONObject(readBody(conn.getInputStream()));
+                }
+                return null;
+            } catch (Throwable ignore) {
+                return null;
+            } finally {
+                if (conn != null) conn.disconnect();
             }
-        } catch (Throwable ignore) {
-        } finally {
-            if (conn != null) conn.disconnect();
         }
         return null;
     }
 
     private static JSONObject postJsonQuiet(String urlStr, String jsonBody) {
+        if (!isSafeOAuthUrl(urlStr)) return null;
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
             conn.setRequestMethod("POST");
+            conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(8000);
             conn.setDoOutput(true);
@@ -1316,6 +1346,7 @@ public final class AuraMcpClient {
                 }
                 conn = (HttpURLConnection) new URL(server.tokenEndpoint).openConnection();
                 conn.setRequestMethod("POST");
+                conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(12000);
                 conn.setDoOutput(true);
@@ -1327,14 +1358,14 @@ public final class AuraMcpClient {
                 int httpCode = conn.getResponseCode();
                 if (httpCode < 200 || httpCode >= 300) return false;
                 JSONObject tok = new JSONObject(readBody(conn.getInputStream()));
-                String nextAccess = tok.optString("access_token", "");
+                String nextAccess = optJsonStr(tok, "access_token", "");
                 if (TextUtils.isEmpty(nextAccess)) return false;
                 server.authToken = nextAccess;
-                String nextRefresh = tok.optString("refresh_token", "");
+                String nextRefresh = optJsonStr(tok, "refresh_token", "");
                 if (!TextUtils.isEmpty(nextRefresh)) {
                     server.refreshToken = nextRefresh;
                 }
-                upsertServer(app, server);
+                updateServerIfExists(app, server);
                 return true;
             } catch (Throwable ignore) {
                 return false;

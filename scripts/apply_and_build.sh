@@ -1604,6 +1604,11 @@ elif [ -f "$ROOT_DIR/../google-services.json" ]; then
   cp "$ROOT_DIR/../google-services.json" "$SRC_DIR/TMessagesProj/google-services.json"
   cp "$ROOT_DIR/../google-services.json" "$SRC_DIR/TMessagesProj_AppStandalone/google-services.json"
   echo "Copied local Firebase google-services.json"
+else
+  for gs in "$SRC_DIR/TMessagesProj/google-services.json" "$SRC_DIR/TMessagesProj_AppStandalone/google-services.json"; do
+    [ -f "$gs" ] && sed -i 's/"org\.auragram\.messenger"/"com.auragram.messenger"/g' "$gs"
+  done
+  echo "Normalized fallback google-services.json package name to com.auragram.messenger"
 fi
 
 mkdir -p "$SRC_DIR/TMessagesProj/src/main/java/org/auragram"

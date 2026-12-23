@@ -179,7 +179,8 @@
   <script>
     function renderReleaseMeta(rel) {
       if (!rel) return;
-      const apk = (rel.assets || []).find(a => a.name && a.name.endsWith('.apk'));
+      const apk = (rel.assets || []).find(a => a.name && a.name.endsWith('.apk'))
+        || (rel.download_url ? { browser_download_url: rel.download_url, name: rel.apk_name || 'AuraGram-v13.4.6-personal.apk', size: Number(rel.size || 0) } : null);
       const metaEl = document.getElementById('releaseMeta');
       if (apk) {
         document.getElementById('apkBtn').href = apk.browser_download_url;

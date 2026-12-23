@@ -12,8 +12,10 @@ import android.util.Base64;
 import com.jcraft.jsch.ChannelExec;
 import com.jcraft.jsch.ChannelSftp;
 import com.jcraft.jsch.HostKey;
+import com.jcraft.jsch.HostKeyRepository;
 import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.Session;
+import com.jcraft.jsch.UserInfo;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -537,19 +539,25 @@ public final class AuraVpsManager {
 
     public static void killActiveCommand() {
         AuraComputeNodeManager.cancelActiveCommand();
-        Process p = ACTIVE_LOCAL_PROC.getAndSet(null);
-        if (p != null) {
-            try { p.getInputStream().close(); } catch (Throwable ignore) {}
-            try { p.getErrorStream().close(); } catch (Throwable ignore) {}
-            try { p.destroyForcibly(); } catch (Throwable ignore) {}
-        }
-        ChannelExec ch = ACTIVE_SSH_CHAN.getAndSet(null);
-        if (ch != null) {
-            try { ch.disconnect(); } catch (Throwable ignore) {}
-        }
-        Session s = ACTIVE_SSH_SESS.getAndSet(null);
-        if (s != null) {
-            try { s.disconnect(); } catch (Throwable ignore) {}
+        final Process p = ACTIVE_LOCAL_PROC.getAndSet(null);
+        final ChannelExec ch = ACTIVE_SSH_CHAN.getAndSet(null);
+        final Session s = ACTIVE_SSH_SESS.getAndSet(null);
+        if (p != null || ch != null || s != null) {
+            Thread t = new Thread(() -> {
+                if (p != null) {
+                    try { p.getInputStream().close(); } catch (Throwable ignore) {}
+                    try { p.getErrorStream().close(); } catch (Throwable ignore) {}
+                    try { p.destroyForcibly(); } catch (Throwable ignore) {}
+                }
+                if (ch != null) {
+                    try { ch.disconnect(); } catch (Throwable ignore) {}
+                }
+                if (s != null) {
+                    try { s.disconnect(); } catch (Throwable ignore) {}
+                }
+            }, "AuraKillCmd");
+            t.setDaemon(true);
+            t.start();
         }
         if (TERM_RUNNING) {
             TERM_RUNNING = false;
@@ -559,13 +567,49 @@ public final class AuraVpsManager {
         }
     }
 
-    // ---- SSH2 Session Builder with TOFU Host Key Pinning ----
+    // ---- SSH2 Session Builder with Pre-Auth TOFU Host Key Pinning ----
 
     private static Session openSshSession(Context ctx, VpsProfile p, int connectTimeoutMs) throws Exception {
         if (p == null || TextUtils.isEmpty(p.host)) {
             throw new Exception("VPS host is empty.");
         }
-        JSch jsch = new JSch();
+        final JSch jsch = new JSch();
+        final String[] mismatchErr = new String[1];
+        final String[] newlyPinnedFp = new String[1];
+        final String expectedFp = p.hostKeyFingerprint != null ? p.hostKeyFingerprint.trim() : "";
+
+        // Enforce TOFU host-key check DURING KEX before UserAuth sends any password/key.
+        jsch.setHostKeyRepository(new HostKeyRepository() {
+            @Override
+            public int check(String host, byte[] key) {
+                try {
+                    HostKey hk = new HostKey(host, key);
+                    String fp = hk.getFingerPrint(jsch);
+                    if (TextUtils.isEmpty(fp)) return NOT_INCLUDED;
+                    if (TextUtils.isEmpty(expectedFp)) {
+                        newlyPinnedFp[0] = fp;
+                        return OK;
+                    }
+                    if (expectedFp.equals(fp)) {
+                        return OK;
+                    }
+                    mismatchErr[0] = "SSH host key mismatch for " + p.name
+                            + " (expected " + expectedFp + ", got " + fp
+                            + "). Connection aborted before authentication. If you rebuilt this VM, tap Reset Pinned Host Key in VPS & Cloud Nodes.";
+                    return CHANGED;
+                } catch (Throwable t) {
+                    mismatchErr[0] = "SSH host key verification failed: " + t.getMessage();
+                    return CHANGED;
+                }
+            }
+            @Override public void add(HostKey hostkey, UserInfo ui) {}
+            @Override public void remove(String host, String type) {}
+            @Override public void remove(String host, String type, byte[] key) {}
+            @Override public String getKnownHostsRepositoryID() { return "auragram-tofu"; }
+            @Override public HostKey[] getHostKey() { return new HostKey[0]; }
+            @Override public HostKey[] getHostKey(String host, String type) { return new HostKey[0]; }
+        });
+
         if ("key".equalsIgnoreCase(p.authType)) {
             if (TextUtils.isEmpty(p.secret)) {
                 throw new Exception("SSH private key is empty.");
@@ -583,25 +627,23 @@ public final class AuraVpsManager {
             session.setPassword(p.secret != null ? p.secret : "");
         }
         Properties cfg = new Properties();
-        cfg.put("StrictHostKeyChecking", "no");
+        cfg.put("StrictHostKeyChecking", "yes");
         cfg.put("PreferredAuthentications", "key".equalsIgnoreCase(p.authType)
                 ? "publickey,keyboard-interactive,password"
                 : "password,keyboard-interactive,publickey");
         session.setConfig(cfg);
         session.setServerAliveInterval(15000);
-        session.connect(connectTimeoutMs);
-        HostKey hk = session.getHostKey();
-        if (hk != null) {
-            String fp = hk.getFingerPrint(jsch);
-            if (!TextUtils.isEmpty(fp)) {
-                if (TextUtils.isEmpty(p.hostKeyFingerprint)) {
-                    p.hostKeyFingerprint = fp;
-                    persistHostKey(ctx, p.id, fp);
-                } else if (!p.hostKeyFingerprint.equals(fp)) {
-                    try { session.disconnect(); } catch (Throwable ignore) {}
-                    throw new Exception("SSH host key mismatch for " + p.name + " (expected " + p.hostKeyFingerprint + ", got " + fp + "). If you rebuilt this VM, tap Reset Host Key in VPS & Cloud Nodes.");
-                }
+        try {
+            session.connect(connectTimeoutMs);
+        } catch (Exception e) {
+            if (!TextUtils.isEmpty(mismatchErr[0])) {
+                throw new Exception(mismatchErr[0]);
             }
+            throw e;
+        }
+        if (!TextUtils.isEmpty(newlyPinnedFp[0]) && TextUtils.isEmpty(p.hostKeyFingerprint)) {
+            p.hostKeyFingerprint = newlyPinnedFp[0];
+            persistHostKey(ctx, p.id, newlyPinnedFp[0]);
         }
         return session;
     }
@@ -724,11 +766,17 @@ public final class AuraVpsManager {
     }
 
     public static String execSshCommand(Context ctx, String serverHint, String command, int timeoutSec) {
+        return execSshCommand(ctx, serverHint, command, timeoutSec, null);
+    }
+
+    public static String execSshCommand(Context ctx, String serverHint, String command, int timeoutSec, AtomicBoolean cancelled) {
+        if (cancelled != null && cancelled.get()) return "[SSH command cancelled]";
         VpsProfile p = resolveProfile(ctx, serverHint);
         if (p == null) {
             return "ERROR: No VPS / Instabox servers configured. Add one in Aura AI Settings -> VPS & Instabox SSH.";
         }
         synchronized (EXEC_LOCK) {
+            if (cancelled != null && cancelled.get()) return "[SSH command cancelled]";
             ACTIVE_TARGET_ID = p.id;
             ACTIVE_TARGET_LABEL = p.name + " · " + p.username + "@" + p.host;
             TERM_RUNNING = true;
@@ -742,6 +790,9 @@ public final class AuraVpsManager {
             try {
                 sess = openSshSession(ctx, p, 14000);
                 ACTIVE_SSH_SESS.set(sess);
+                if (cancelled != null && cancelled.get()) {
+                    return "[SSH command cancelled]";
+                }
                 ch = (ChannelExec) sess.openChannel("exec");
                 ACTIVE_SSH_CHAN.set(ch);
                 String fullCmd = command;
@@ -757,13 +808,25 @@ public final class AuraVpsManager {
                 final Session runningSess = sess;
                 final int limitSec = Math.max(8, Math.min(180, timeoutSec));
                 final AtomicBoolean timedOut = new AtomicBoolean(false);
+                final AtomicBoolean wasCancelled = new AtomicBoolean(false);
                 Thread killer = new Thread(() -> {
+                    long deadline = System.currentTimeMillis() + limitSec * 1000L;
                     try {
-                        Thread.sleep(limitSec * 1000L);
-                        if (!runningCh.isClosed()) {
-                            timedOut.set(true);
-                            try { runningCh.disconnect(); } catch (Throwable ignore) {}
-                            try { runningSess.disconnect(); } catch (Throwable ignore) {}
+                        while (!runningCh.isClosed()) {
+                            if (cancelled != null && cancelled.get()) {
+                                wasCancelled.set(true);
+                                try { runningCh.disconnect(); } catch (Throwable ignore) {}
+                                try { runningSess.disconnect(); } catch (Throwable ignore) {}
+                                return;
+                            }
+                            long rem = deadline - System.currentTimeMillis();
+                            if (rem <= 0) {
+                                timedOut.set(true);
+                                try { runningCh.disconnect(); } catch (Throwable ignore) {}
+                                try { runningSess.disconnect(); } catch (Throwable ignore) {}
+                                return;
+                            }
+                            Thread.sleep(Math.min(200L, rem));
                         }
                     } catch (InterruptedException ignore) {
                     }
@@ -798,6 +861,10 @@ public final class AuraVpsManager {
                 try { errReader.join(1500); } catch (InterruptedException ignore) {}
                 killer.interrupt();
 
+                if (wasCancelled.get() || (cancelled != null && cancelled.get())) {
+                    appendTerminalLine("^C [SSH command cancelled]", 2);
+                    return "[SSH command cancelled]";
+                }
                 if (timedOut.get()) {
                     appendTerminalLine("[Timed out after " + limitSec + "s]", 2);
                     synchronized (out) { out.append("\n[Timed out]"); }
@@ -814,6 +881,9 @@ public final class AuraVpsManager {
                 synchronized (out) { txt = out.toString().trim(); }
                 return "[" + p.name + " exit=" + code + "]\n" + (TextUtils.isEmpty(txt) ? "(no output)" : txt);
             } catch (Throwable t) {
+                if (cancelled != null && cancelled.get()) {
+                    return "[SSH command cancelled]";
+                }
                 appendTerminalLine("SSH ERROR: " + t.getMessage(), 2);
                 return "ERROR: SSH exec failed on " + p.name + " — " + t.getMessage();
             } finally {

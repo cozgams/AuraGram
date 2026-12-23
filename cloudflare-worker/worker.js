@@ -546,11 +546,7 @@ export class McpRelayDO extends DurableObject {
             device = att.device || null;
             connectedAt = att.connectedAt || null;
           }
-        } catch (_) {
-        if (signal && signal.aborted) {
-          return { jsonrpc: "2.0", id, error: { code: -32000, message: "Client disconnected before tool completed" } };
-        }
-      }
+        } catch (_) {}
       }
       return jsonResp({ wsCount: sockets.length, device, connectedAt });
     }
@@ -761,7 +757,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "41.1.0",
+        version: "41.2.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -965,11 +961,7 @@ export default {
                   };
                   controller.enqueue(encoder.encode("data: " + JSON.stringify(sseObj) + "\n\n"));
                 }
-              } catch (_) {
-        if (signal && signal.aborted) {
-          return { jsonrpc: "2.0", id, error: { code: -32000, message: "Client disconnected before tool completed" } };
-        }
-      }
+              } catch (_) {}
             };
             const ts = new TransformStream({
               transform(chunk, controller) {
@@ -1084,11 +1076,7 @@ export default {
           if (doData && doData.resolved) {
             return jsonResp({ ok: true, transport: "websocket-fallback" });
           }
-        } catch (_) {
-        if (signal && signal.aborted) {
-          return { jsonrpc: "2.0", id, error: { code: -32000, message: "Client disconnected before tool completed" } };
-        }
-      }
+        } catch (_) {}
       }
 
       try {
@@ -1115,11 +1103,7 @@ export default {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ connectedBeforeMs })
           });
-        } catch (_) {
-        if (signal && signal.aborted) {
-          return { jsonrpc: "2.0", id, error: { code: -32000, message: "Client disconnected before tool completed" } };
-        }
-      }
+        } catch (_) {}
       }
       if (env.DB) {
         try {
@@ -1130,11 +1114,7 @@ export default {
           } else {
             await env.DB.prepare(`DELETE FROM heartbeats WHERE token_hash = ?`).bind(tokenHash).run();
           }
-        } catch (_) {
-        if (signal && signal.aborted) {
-          return { jsonrpc: "2.0", id, error: { code: -32000, message: "Client disconnected before tool completed" } };
-        }
-      }
+        } catch (_) {}
       }
       return jsonResp({ ok: true, phoneOnline: false });
     }
@@ -1160,11 +1140,7 @@ export default {
               wsRelayReady: true
             });
           }
-        } catch (_) {
-        if (signal && signal.aborted) {
-          return { jsonrpc: "2.0", id, error: { code: -32000, message: "Client disconnected before tool completed" } };
-        }
-      }
+        } catch (_) {}
       }
       try {
         await ensureD1(env);
@@ -1264,7 +1240,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "41.1.0" }
+        serverInfo: { name: "auragram-mcp", version: "41.2.0" }
       }
     };
   }

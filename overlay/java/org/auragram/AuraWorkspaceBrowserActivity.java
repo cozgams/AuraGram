@@ -393,7 +393,11 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
             if (rawName.isEmpty()) return;
             String rel = TextUtils.isEmpty(currentRelDir) ? rawName : (currentRelDir + "/" + rawName);
             AuraAiWorkspace.EditResult er = AuraAiWorkspace.writeFile(ctx, rel, contentEt.getText().toString());
-            AuraUiHelper.showSuccessBulletin(this, er.message);
+            if (er.ok) {
+                AuraUiHelper.showSuccessBulletin(this, er.message);
+            } else {
+                AuraUiHelper.showErrorBulletin(this, er.message);
+            }
             listView.adapter.update(true);
         });
         b.setNegativeButton("Cancel", null);
@@ -592,47 +596,59 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
 
         if (isPreviewableFile(targetFile.getName()) && !isRasterImageFile(targetFile.getName())) {
             TextView prevBtn = new TextView(ctx);
-            prevBtn.setText("Save & Preview");
+            prevBtn.setText("Preview");
+            prevBtn.setSingleLine(true);
+            prevBtn.setEllipsize(TextUtils.TruncateAt.END);
             prevBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
             prevBtn.setTypeface(AndroidUtilities.bold());
             prevBtn.setTextColor(AuraUiHelper.softBlueText());
             prevBtn.setGravity(Gravity.CENTER);
             prevBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 11));
-            prevBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+            prevBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10));
             prevBtn.setOnClickListener(v -> {
-                AuraAiWorkspace.writeFile(ctx, relPath, et.getText().toString());
+                AuraAiWorkspace.EditResult er = AuraAiWorkspace.writeFile(ctx, relPath, et.getText().toString());
+                if (!er.ok) {
+                    AuraUiHelper.showErrorBulletin(AuraWorkspaceBrowserActivity.this, er.message);
+                    return;
+                }
                 sheet.dismiss();
                 if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 presentFragment(new AuraPreviewActivity(relPath));
             });
-            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f);
+            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f);
             pLp.rightMargin = AndroidUtilities.dp(8);
             footer.addView(prevBtn, pLp);
         }
 
         TextView closeBtn = new TextView(ctx);
         closeBtn.setText("Close");
+        closeBtn.setSingleLine(true);
         closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         closeBtn.setTypeface(AndroidUtilities.bold());
         closeBtn.setTextColor(AuraUiHelper.softGrayText());
         closeBtn.setGravity(Gravity.CENTER);
         closeBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softGrayBg(), 0, 11));
-        closeBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+        closeBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10));
         closeBtn.setOnClickListener(v -> sheet.dismiss());
-        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f);
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f);
         cLp.rightMargin = AndroidUtilities.dp(8);
         footer.addView(closeBtn, cLp);
 
         TextView saveBtn = new TextView(ctx);
         saveBtn.setText("Save");
+        saveBtn.setSingleLine(true);
         saveBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
         saveBtn.setTypeface(AndroidUtilities.bold());
         saveBtn.setTextColor(Color.WHITE);
         saveBtn.setGravity(Gravity.CENTER);
         saveBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 11));
-        saveBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
+        saveBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
         saveBtn.setOnClickListener(v -> {
-            AuraAiWorkspace.writeFile(ctx, relPath, et.getText().toString());
+            AuraAiWorkspace.EditResult er = AuraAiWorkspace.writeFile(ctx, relPath, et.getText().toString());
+            if (!er.ok) {
+                AuraUiHelper.showErrorBulletin(AuraWorkspaceBrowserActivity.this, er.message);
+                return;
+            }
             sheet.dismiss();
             AuraUiHelper.showSuccessBulletin(AuraWorkspaceBrowserActivity.this, "Saved " + targetFile.getName());
             if (listView != null && listView.adapter != null) listView.adapter.update(true);

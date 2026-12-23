@@ -9,6 +9,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Looper;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.Base64;
@@ -37,6 +38,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -238,14 +240,19 @@ public final class AuraCloudBrowserEngine {
 
     public static void setDesktopMode(Context ctx, boolean desktop) {
         prefs(ctx).edit().putBoolean(KEY_DESKTOP_MODE, desktop).apply();
-        AndroidUtilities.runOnUIThread(() -> {
+        Runnable applyUa = () -> {
             if (PERSISTENT_WEBVIEW != null) {
                 try {
                     PERSISTENT_WEBVIEW.getSettings().setUserAgentString(desktop ? DESKTOP_UA : null);
                 } catch (Throwable ignore) {
                 }
             }
-        });
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            applyUa.run();
+        } else {
+            AndroidUtilities.runOnUIThread(applyUa);
+        }
     }
 
     public static String getProviderKey(Context ctx, int engine) {
@@ -680,6 +687,11 @@ public final class AuraCloudBrowserEngine {
     }
 
     public static String waitForHumanHandBack(Context ctx, String prompt, int timeoutSec) {
+        return waitForHumanHandBack(ctx, prompt, timeoutSec, null);
+    }
+
+    public static String waitForHumanHandBack(Context ctx, String prompt, int timeoutSec, java.util.concurrent.atomic.AtomicBoolean cancelled) {
+        if (cancelled != null && cancelled.get()) return "[Browser wait cancelled]";
         CountDownLatch prev = HAND_BACK_LATCH;
         CountDownLatch latch = new CountDownLatch(1);
         HAND_BACK_LATCH = latch;
@@ -695,8 +707,25 @@ public final class AuraCloudBrowserEngine {
         }
         notifyListeners();
         int wait = Math.max(10, Math.min(180, timeoutSec));
+        long deadline = System.currentTimeMillis() + wait * 1000L;
         try {
-            boolean done = latch.await(wait, TimeUnit.SECONDS);
+            boolean done = false;
+            while (System.currentTimeMillis() < deadline) {
+                if (cancelled != null && cancelled.get()) {
+                    synchronized (STATE_LOCK) {
+                        STATE.waitingForHuman = false;
+                        STATE.statusText = "Paused";
+                    }
+                    notifyListeners();
+                    return "[Browser wait cancelled]";
+                }
+                long rem = Math.min(250L, deadline - System.currentTimeMillis());
+                if (rem <= 0) break;
+                if (latch.await(rem, TimeUnit.MILLISECONDS)) {
+                    done = true;
+                    break;
+                }
+            }
             SessionState cur = getState();
             if (!cur.active) return "CANCELLED: Browser session was closed.";
             if (done) {
@@ -751,15 +780,18 @@ public final class AuraCloudBrowserEngine {
 
     private static boolean isBlockedLocalTarget(Uri u) {
         if (u == null) return true;
-        String host = u.getHost();
-        if (TextUtils.isEmpty(host)) return true;
-        String h = host.toLowerCase(Locale.US).replace("[", "").replace("]", "");
-        if ("localhost".equals(h) || "127.0.0.1".equals(h) || "0.0.0.0".equals(h) || "::1".equals(h) || h.endsWith(".localhost")) {
-            return true;
-        }
-        if (u.getPort() == 8765 && (h.startsWith("127.") || h.startsWith("10.") || h.startsWith("192.168."))) {
-            return true;
-        }
+        String scheme = u.getScheme();
+        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return true;
+        if (u.getPort() == 8765) return true;
+        return !isSafePublicUrl(u.toString());
+    }
+
+    private static boolean isPrivateIpv4Octets(int a, int b) {
+        if (a == 0 || a == 10 || a == 127 || a >= 224) return true;
+        if (a == 169 && b == 254) return true;
+        if (a == 172 && b >= 16 && b <= 31) return true;
+        if (a == 192 && b == 168) return true;
+        if (a == 100 && b >= 64 && b <= 127) return true;
         return false;
     }
 
@@ -772,35 +804,65 @@ public final class AuraCloudBrowserEngine {
             if (!TextUtils.isEmpty(u.getUserInfo())) return false;
             String host = u.getHost();
             if (TextUtils.isEmpty(host)) return false;
-            String h = host.toLowerCase(Locale.US).replace("[", "").replace("]", "");
+            String h = host.toLowerCase(Locale.US).replace("[", "").replace("]", "").replaceAll("\\.+$", "");
+            if (TextUtils.isEmpty(h)) return false;
             if ("localhost".equals(h) || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return false;
             if (h.contains(":")) {
-                if ("::1".equals(h) || "::".equals(h) || h.startsWith("fe8") || h.startsWith("fe9") || h.startsWith("fea") || h.startsWith("feb")
-                        || h.startsWith("fc") || h.startsWith("fd") || h.startsWith("::ffff:")) {
+                // Validate numeric IPv6 literals via InetAddress (no DNS lookup for numeric literals)
+                if (!h.matches("^[0-9a-f:.]+$")) return false;
+                InetAddress addr = InetAddress.getByName("[" + h + "]");
+                if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+                        || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
                     return false;
+                }
+                byte[] b = addr.getAddress();
+                if (b.length == 4) {
+                    return !isPrivateIpv4Octets(b[0] & 0xFF, b[1] & 0xFF);
+                }
+                if (b.length == 16) {
+                    int b0 = b[0] & 0xFF;
+                    int b1 = b[1] & 0xFF;
+                    // ULA fc00::/7, link-local fe80::/10, discard 100::/64, NAT64 64:ff9b::/96
+                    if ((b0 & 0xFE) == 0xFC) return false;
+                    if (b0 == 0xFE && (b1 & 0xC0) == 0x80) return false;
+                    if (b0 == 0x01 && b1 == 0x00) return false;
+                    if (b0 == 0x00 && b1 == 0x64 && (b[2] & 0xFF) == 0xFF && (b[3] & 0xFF) == 0x9B) return false;
+                    // IPv4-compatible ::w.x.y.z or IPv4-mapped ::ffff:w.x.y.z (first 10 bytes zero)
+                    boolean first10Zero = true;
+                    for (int i = 0; i < 10; i++) {
+                        if (b[i] != 0) { first10Zero = false; break; }
+                    }
+                    if (first10Zero) {
+                        int m10 = b[10] & 0xFF;
+                        int m11 = b[11] & 0xFF;
+                        if ((m10 == 0 && m11 == 0) || (m10 == 0xFF && m11 == 0xFF)) {
+                            return !isPrivateIpv4Octets(b[12] & 0xFF, b[13] & 0xFF);
+                        }
+                    }
                 }
                 return true;
             }
-            if (h.matches("^(0x[0-9a-f]+|0[0-7]+|\\d+)$")) return false;
-            String[] parts = h.split("\\.");
-            if (parts.length == 4) {
-                boolean allNum = true;
+            String[] parts = h.split("\\.", -1);
+            if (parts.length < 2) return false;
+            boolean allNumericLike = true;
+            for (String part : parts) {
+                if (TextUtils.isEmpty(part)) return false;
+                if (!part.matches("^(0x[0-9a-f]+|0[0-7]+|\\d+)$")) {
+                    allNumericLike = false;
+                }
+            }
+            if (allNumericLike) {
+                // Only allow canonical 4-octet decimal IPv4 with no leading zeros (blocks shorthand 127.1, octal 0177.*, hex 0x7f.*)
+                if (parts.length != 4) return false;
                 int[] oct = new int[4];
                 for (int i = 0; i < 4; i++) {
-                    if (!parts[i].matches("\\d{1,3}")) { allNum = false; break; }
+                    if (!parts[i].matches("^(0|[1-9]\\d{0,2})$")) return false;
                     oct[i] = Integer.parseInt(parts[i]);
                     if (oct[i] > 255) return false;
                 }
-                if (allNum) {
-                    int a = oct[0], b = oct[1];
-                    if (a == 0 || a == 10 || a == 127 || a >= 224) return false;
-                    if (a == 169 && b == 254) return false;
-                    if (a == 172 && b >= 16 && b <= 31) return false;
-                    if (a == 192 && b == 168) return false;
-                    if (a == 100 && b >= 64 && b <= 127) return false;
-                }
+                return !isPrivateIpv4Octets(oct[0], oct[1]);
             }
-            return h.contains(".");
+            return true;
         } catch (Throwable t) {
             return false;
         }

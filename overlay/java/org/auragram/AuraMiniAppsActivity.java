@@ -193,10 +193,10 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                 AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, !AuraConfig.miniAppBackgroundKeepAlive);
                 if (AuraConfig.miniAppBackgroundKeepAlive) {
                     AuraBackgroundService.syncOpenWebViewsKeepAlive(ctx);
-                    AuraWebAppHelper.applyAntiPauseToActiveWebViews();
                 } else {
                     AuraBackgroundService.syncServiceState(ctx);
                 }
+                AuraWebAppHelper.applyAntiPauseToActiveWebViews();
                 listView.adapter.update(true);
                 break;
             case ID_MUTE_AUDIO:

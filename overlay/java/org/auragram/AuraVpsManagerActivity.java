@@ -399,6 +399,8 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         if (!TextUtils.isEmpty(p.hostKeyFingerprint)) {
             o.add(R.drawable.aura_ic_shield, "Reset Pinned Host Key", () -> {
                 AuraVpsManager.resetHostKey(ctx, p.id);
+                p.hostKeyFingerprint = "";
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
                 AuraUiHelper.showInfoBulletin(this, "Cleared pinned SSH host key for " + p.name);
             });
         }
@@ -533,6 +535,8 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                 return;
             }
             AuraVpsManager.VpsProfile p = existing != null ? existing : new AuraVpsManager.VpsProfile();
+            String prevHost = existing != null && existing.host != null ? existing.host.trim() : "";
+            int prevPort = existing != null ? existing.port : 22;
             String nm = nameEt.getText().toString().trim();
             p.name = TextUtils.isEmpty(nm) ? host : nm;
             p.host = host;
@@ -542,6 +546,9 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
             } catch (Throwable ignore) {
             }
             p.port = Math.max(1, Math.min(65535, port));
+            if (existing != null && (!host.equalsIgnoreCase(prevHost) || p.port != prevPort)) {
+                p.hostKeyFingerprint = "";
+            }
             String u = userEt.getText().toString().trim();
             p.username = TextUtils.isEmpty(u) ? "root" : u;
             p.authType = useKey[0] ? "key" : "password";

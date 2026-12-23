@@ -106,7 +106,7 @@ function pruneRateBucketsIfNeeded(now, forceSweep = false) {
     for (const [k, stamps] of rateBuckets.entries()) {
       const fresh = stamps.filter(t => t > cutoff);
       if (fresh.length === 0) rateBuckets.delete(k);
-      else touchRateBucket(k, fresh);
+      else if (fresh.length !== stamps.length) rateBuckets.set(k, fresh);
     }
   }
   if (rateBuckets.size > MAX_RATE_BUCKETS && !forceSweep) {
@@ -297,7 +297,7 @@ export default {
         ok: true,
         service: "auragram-ai",
         role: "ai-gateway",
-        version: "37.0.0",
+        version: "37.1.0",
         workersAiReady: Boolean(env.AI),
         capabilities: {
           chat: true,

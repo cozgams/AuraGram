@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v40.0.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v41.0.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -134,6 +134,11 @@ const TOOLS = [
   { name: "vps_exec", description: "Execute a Linux command on a saved VPS / Instabox over SSH2 and stream output to Aura Terminal", inputSchema: { type: "object", properties: { command: { type: "string" }, server: { type: "string" }, timeoutSeconds: { type: "integer" } }, required: ["command"] } },
   { name: "vps_upload", description: "Upload a file from aura_workspace/ to a saved VPS / Instabox via SFTP", inputSchema: { type: "object", properties: { localPath: { type: "string" }, remotePath: { type: "string" }, server: { type: "string" } }, required: ["localPath", "remotePath"] } },
   { name: "vps_download", description: "Download a file from a saved VPS / Instabox into aura_workspace/ via SFTP", inputSchema: { type: "object", properties: { remotePath: { type: "string" }, localPath: { type: "string" }, server: { type: "string" } }, required: ["remotePath", "localPath"] } },
+  { name: "node_list", description: "List online Cloud Compute Nodes (Google Colab GPU, Cloud Shell, Kaggle, Codespaces, VPS) or get 1-line connect command", inputSchema: { type: "object", properties: {} } },
+  { name: "node_exec", description: "Run a Linux shell command on an online Cloud Compute Node (Colab, Cloud Shell, Kaggle, VPS) and stream output to Aura Terminal", inputSchema: { type: "object", properties: { command: { type: "string" }, node: { type: "string" }, timeoutSeconds: { type: "integer" } }, required: ["command"] } },
+  { name: "node_python", description: "Run a Python script (including GPU/ML/FFmpeg) on an online Cloud Compute Node (Colab, Cloud Shell, Kaggle, VPS)", inputSchema: { type: "object", properties: { code: { type: "string" }, node: { type: "string" }, timeoutSeconds: { type: "integer" } }, required: ["code"] } },
+  { name: "node_upload", description: "Upload a workspace file (<= 6 MB) to an online Cloud Compute Node", inputSchema: { type: "object", properties: { localPath: { type: "string" }, remotePath: { type: "string" }, node: { type: "string" } }, required: ["localPath", "remotePath"] } },
+  { name: "node_download", description: "Download a file (<= 6 MB) from an online Cloud Compute Node into aura_workspace/", inputSchema: { type: "object", properties: { remotePath: { type: "string" }, localPath: { type: "string" }, node: { type: "string" } }, required: ["remotePath", "localPath"] } },
   { name: "phone_ui_tree", description: "Read visible UI elements and active app on Android via opt-in Accessibility Phone Agent (password fields redacted)", inputSchema: { type: "object", properties: { maxNodes: { type: "integer" } } } },
   { name: "phone_tap", description: "Tap a button by visible text or screen (x, y) coordinates via opt-in Android Phone Agent (honors sensitive-screen approval)", inputSchema: { type: "object", properties: { text: { type: "string" }, x: { type: "integer" }, y: { type: "integer" } } } },
   { name: "phone_type", description: "Type text into a focused or labeled field on Android via opt-in Phone Agent", inputSchema: { type: "object", properties: { text: { type: "string" }, target: { type: "string" } }, required: ["text"] } },
@@ -733,7 +738,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "40.0.0",
+        version: "41.0.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -1216,7 +1221,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "40.0.0" }
+        serverInfo: { name: "auragram-mcp", version: "41.0.0" }
       }
     };
   }

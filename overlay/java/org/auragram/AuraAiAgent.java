@@ -886,7 +886,7 @@ public final class AuraAiAgent {
                 sb.append("AUTO MODE: For simple requests answer or run tools directly. For complex multi-file builds or major actions, plan briefly and execute cleanly step-by-step.\n");
             }
 
-            sb.append("\nAvailable Native Tools (120):\n");
+            sb.append("\nAvailable Native Tools (125):\n");
             sb.append("- tg_list_chats {limit?:number, unreadOnly?:boolean}\n");
             sb.append("- tg_resolve_username {username:string}\n");
             sb.append("- tg_read_messages {dialogId?:number, username?:string, limit?:number}\n");
@@ -942,6 +942,7 @@ public final class AuraAiAgent {
             sb.append("- cloud_browser_open {url:string, engine?:string, status?:string, openUi?:boolean}, cloud_browser_action {action:\"inspect\"|\"click\"|\"type\"|\"scroll\"|\"back\"|\"reload\"|\"eval_js\"|\"wait_for_human\"|\"close\", selector?:string, text?:string, direction?:string, script?:string, prompt?:string, submit?:boolean}\n");
             sb.append("- cloud_browser_screenshot {url?:string, fullPage?:boolean, width?:number, height?:number}, cloud_browser_pdf {url?:string, html?:string, landscape?:boolean}, cloud_browser_extract {url:string, mode?:\"markdown\"|\"scrape\"|\"links\"|\"json\"|\"content\", selectors?:string[], prompt?:string}, cloud_browser_session {action:\"start\"|\"status\"|\"stop\"|\"providers\", provider?:string}\n");
             sb.append("- vps_list {}, vps_exec {command:string, server?:string, timeoutSeconds?:number}, vps_upload {localPath:string, remotePath:string, server?:string}, vps_download {remotePath:string, localPath:string, server?:string}\n");
+            sb.append("- node_list {}, node_exec {command:string, node?:string, timeoutSeconds?:number}, node_python {code:string, node?:string, timeoutSeconds?:number}, node_upload {localPath:string, remotePath:string, node?:string}, node_download {remotePath:string, localPath:string, node?:string}\n");
             sb.append("- phone_ui_tree {maxNodes?:number}, phone_tap {text?:string, x?:number, y?:number}, phone_type {text:string, target?:string}, phone_swipe {direction?:\"up\"|\"down\"|\"left\"|\"right\", x1?:number, y1?:number, x2?:number, y2?:number, durationMs?:number}, phone_key {key:\"back\"|\"home\"|\"recents\"|\"notifications\"|\"quick_settings\"}, phone_open_app {app:string}\n");
 
             // Dynamic MCP tools, resources & prompts
@@ -1046,6 +1047,7 @@ public final class AuraAiAgent {
                 || "cloud_browser_screenshot".equals(name) || "cloud_browser_pdf".equals(name)
                 || "cloud_browser_session".equals(name)
                 || "vps_exec".equals(name) || "vps_upload".equals(name) || "vps_download".equals(name)
+                || "node_exec".equals(name) || "node_python".equals(name) || "node_upload".equals(name) || "node_download".equals(name)
                 || "phone_tap".equals(name) || "phone_type".equals(name)
                 || "phone_swipe".equals(name) || "phone_key".equals(name) || "phone_open_app".equals(name)
                 || "mcp_call".equals(name) || "plugin_call".equals(name);
@@ -1084,6 +1086,10 @@ public final class AuraAiAgent {
                 || "vps_exec".equals(name)
                 || "vps_upload".equals(name)
                 || "vps_download".equals(name)
+                || "node_exec".equals(name)
+                || "node_python".equals(name)
+                || "node_upload".equals(name)
+                || "node_download".equals(name)
                 || "phone_tap".equals(name)
                 || "phone_type".equals(name)
                 || "phone_swipe".equals(name)
@@ -1101,6 +1107,18 @@ public final class AuraAiAgent {
         }
         if ("vps_download".equals(name)) {
             return "Download VPS:" + optStr(args, "remotePath", "") + " -> " + optStr(args, "localPath", "");
+        }
+        if ("node_exec".equals(name)) {
+            return "Run shell command on Cloud Compute Node (" + optStr(args, "node", "auto") + "):\n" + optStr(args, "command", "");
+        }
+        if ("node_python".equals(name)) {
+            return "Run Python script on Cloud Compute Node (" + optStr(args, "node", "auto") + ")";
+        }
+        if ("node_upload".equals(name)) {
+            return "Upload " + optStr(args, "localPath", "") + " -> Compute Node:" + optStr(args, "remotePath", "");
+        }
+        if ("node_download".equals(name)) {
+            return "Download Compute Node:" + optStr(args, "remotePath", "") + " -> " + optStr(args, "localPath", "");
         }
         if ("phone_tap".equals(name)) {
             return "Tap Android UI: " + (!TextUtils.isEmpty(optStr(args, "text", "")) ? ("\"" + optStr(args, "text", "") + "\"") : ("(" + args.optInt("x") + "," + args.optInt("y") + ")"));
@@ -1726,6 +1744,26 @@ public final class AuraAiAgent {
                     return new ToolOutcome(AuraVpsManager.uploadFile(ctx, optStr(args, "server", ""), optStr(args, "localPath", ""), optStr(args, "remotePath", "")), "", "");
                 case "vps_download":
                     return new ToolOutcome(AuraVpsManager.downloadFile(ctx, optStr(args, "server", ""), optStr(args, "remotePath", ""), optStr(args, "localPath", "")), "", "");
+                case "node_list":
+                    return new ToolOutcome(AuraComputeNodeManager.describeNodesSync(ctx), "", "");
+                case "node_exec": {
+                    String cmd = optStr(args, "command", "");
+                    String nd = optStr(args, "node", "auto");
+                    int to = args.optInt("timeoutSeconds", 40);
+                    if (TextUtils.isEmpty(cmd)) return new ToolOutcome("ERROR: command is required.", "", "");
+                    return new ToolOutcome(AuraComputeNodeManager.execCommandSync(ctx, nd, cmd, to), "", "__AURA_TERMINAL__");
+                }
+                case "node_python": {
+                    String code = optStr(args, "code", "");
+                    String nd = optStr(args, "node", "auto");
+                    int to = args.optInt("timeoutSeconds", 45);
+                    if (TextUtils.isEmpty(code)) return new ToolOutcome("ERROR: code is required.", "", "");
+                    return new ToolOutcome(AuraComputeNodeManager.execPythonSync(ctx, nd, code, to), "", "__AURA_TERMINAL__");
+                }
+                case "node_upload":
+                    return new ToolOutcome(AuraComputeNodeManager.uploadFileSync(ctx, optStr(args, "node", "auto"), optStr(args, "localPath", ""), optStr(args, "remotePath", "")), "", "");
+                case "node_download":
+                    return new ToolOutcome(AuraComputeNodeManager.downloadFileSync(ctx, optStr(args, "node", "auto"), optStr(args, "remotePath", ""), optStr(args, "localPath", "")), "", "");
                 case "phone_ui_tree":
                     return new ToolOutcome(AuraAccessibilityService.dumpUiTree(ctx, args.optInt("maxNodes", 45)), "", "");
                 case "phone_tap":
@@ -3028,8 +3066,10 @@ public final class AuraAiAgent {
                         break;
                     }
                     case "vps":
+                    case "nodes":
+                    case "compute_nodes":
                         act.presentFragment(new AuraVpsManagerActivity());
-                        resRef.set("Opened VPS & Cloud VMs.");
+                        resRef.set("Opened VPS & Cloud Nodes.");
                         break;
                     case "phone_control":
                         act.presentFragment(new AuraPhoneControlActivity());
@@ -3088,6 +3128,7 @@ public final class AuraAiAgent {
                 sb.append("\nCloud Browser: ").append(bst.active ? ("ACTIVE (" + bst.statusText + " · " + bst.currentUrl + ")") : "IDLE");
                 AuraVpsManager.TerminalSnapshot ts = AuraVpsManager.getTerminalSnapshot();
                 sb.append("\nLive Terminal: ").append(ts.targetLabel).append(ts.running ? " (RUNNING)" : " (idle)");
+                sb.append("\nCloud Compute Nodes: ").append(AuraComputeNodeManager.getCachedSummary());
                 sb.append("\nAndroid Phone Agent: ").append(AuraAccessibilityService.getStatusSummary(ctx))
                         .append(" · activeApp=").append(AuraAccessibilityService.getActivePackageName());
                 resRef.set(sb.toString().trim());

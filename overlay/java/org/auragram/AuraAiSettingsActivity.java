@@ -178,9 +178,11 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         }
         items.add(AuraUiHelper.colorRow(ID_STORE, IconBackgroundColors.PURPLE, R.drawable.aura_ic_store, "Aura Store · MCP", (mcpCount + plugCount + skillCount) + " active").accent());
         items.add(AuraUiHelper.colorRow(ID_CLOUD_BROWSER, IconBackgroundColors.BLUE, R.drawable.aura_ic_globe, "Cloud Browser", AuraCloudBrowserEngine.getEngineShortLabel(ctx)));
-        items.add(AuraUiHelper.colorRow(ID_LIVE_TERMINAL, IconBackgroundColors.GRAY, R.drawable.aura_ic_terminal, "Live Terminal", "Local + SSH"));
+        items.add(AuraUiHelper.colorRow(ID_LIVE_TERMINAL, IconBackgroundColors.GRAY, R.drawable.aura_ic_terminal, "Live Terminal", "Local + Cloud"));
         int vpsCount = AuraVpsManager.loadProfiles(ctx).size();
-        items.add(AuraUiHelper.colorRow(ID_VPS_SSH, IconBackgroundColors.BLUE_DEEP, R.drawable.aura_ic_cloud, "VPS & Instabox SSH", vpsCount > 0 ? (vpsCount + " VM(s)") : "Add VM"));
+        int liveNodeCount = AuraComputeNodeManager.getCachedNodes().size();
+        String vpsVal = liveNodeCount > 0 ? (liveNodeCount + " Live") : (vpsCount > 0 ? (vpsCount + " SSH") : "Colab · VPS");
+        items.add(AuraUiHelper.colorRow(ID_VPS_SSH, IconBackgroundColors.BLUE_DEEP, R.drawable.aura_ic_cloud, "VPS & Cloud Nodes", vpsVal));
         items.add(AuraUiHelper.colorRow(ID_PHONE_CONTROL, AuraAccessibilityService.isReady(ctx) ? IconBackgroundColors.GREEN : IconBackgroundColors.ORANGE_DEEP, R.drawable.aura_ic_shield, "Phone Control", AuraAccessibilityService.getStatusSummary(ctx)));
         int loopCount = AuraAiWorkspace.loadLoops(ctx).size();
         items.add(AuraUiHelper.colorRow(ID_LOOPS, IconBackgroundColors.BLUE, R.drawable.aura_ic_timer, "Automations (/loop)", loopCount + " saved"));

@@ -394,6 +394,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 }
                 boolean hasBr = o.has("browserRenderingReady");
                 boolean brReady = o.optBoolean("browserRenderingReady", false);
+                boolean nodesReady = o.optBoolean("computeNodesReady", false);
                 int tools = o.optInt("toolsCount", 0);
                 if (tools > 0) {
                     return new String[]{tools + " tools · " + ms + " ms", ver};
@@ -403,7 +404,8 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                     return new String[]{models.length() + " models · " + ms + " ms", ver};
                 }
                 if (hasD1) {
-                    return new String[]{(hasBr && brReady ? "D1+BR" : "D1 OK") + " · " + ms + " ms", ver};
+                    String tag = (hasBr && brReady) ? (nodesReady ? "Full Hub" : "D1+BR") : "D1 OK";
+                    return new String[]{tag + " · " + ms + " ms", ver};
                 }
                 return new String[]{"Online · " + ms + " ms", ver};
             }

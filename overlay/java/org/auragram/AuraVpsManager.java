@@ -323,6 +323,15 @@ public final class AuraVpsManager {
         if (TextUtils.isEmpty(targetId) || TARGET_LOCAL.equals(targetId)) {
             ACTIVE_TARGET_ID = TARGET_LOCAL;
             ACTIVE_TARGET_LABEL = "Phone · sh";
+        } else if (AuraComputeNodeManager.isNodeTarget(targetId)) {
+            String hint = AuraComputeNodeManager.extractNodeHint(targetId);
+            AuraComputeNodeManager.NodeInfo node = AuraComputeNodeManager.findCachedNode(hint);
+            ACTIVE_TARGET_ID = targetId;
+            if (node != null) {
+                ACTIVE_TARGET_LABEL = node.name + " · " + node.shortKindLabel();
+            } else {
+                ACTIVE_TARGET_LABEL = (TextUtils.isEmpty(hint) ? "Cloud Node" : hint) + " · Cloud";
+            }
         } else {
             VpsProfile p = resolveProfile(ctx, targetId);
             if (p != null) {
@@ -485,6 +494,24 @@ public final class AuraVpsManager {
         recordHistory(command.trim());
         if (TextUtils.isEmpty(targetId) || TARGET_LOCAL.equals(targetId)) {
             return execLocalShell(ctx, command, timeoutSec);
+        }
+        if (AuraComputeNodeManager.isNodeTarget(targetId)) {
+            synchronized (EXEC_LOCK) {
+                String hint = AuraComputeNodeManager.extractNodeHint(targetId);
+                ACTIVE_TARGET_ID = targetId;
+                AuraComputeNodeManager.NodeInfo n = AuraComputeNodeManager.findCachedNode(hint);
+                ACTIVE_TARGET_LABEL = n != null ? (n.name + " · " + n.shortKindLabel()) : (hint + " · Cloud");
+                TERM_RUNNING = true;
+                ACTIVE_COMMAND = command;
+                notifyTerminalImmediate(true);
+                try {
+                    return AuraComputeNodeManager.execCommandSync(ctx, hint, command, timeoutSec);
+                } finally {
+                    TERM_RUNNING = false;
+                    ACTIVE_COMMAND = "";
+                    notifyTerminalImmediate(true);
+                }
+            }
         }
         return execSshCommand(ctx, targetId, command, timeoutSec);
     }

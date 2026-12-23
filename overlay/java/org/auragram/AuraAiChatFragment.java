@@ -550,8 +550,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         o.add(R.drawable.msg_folders, "Sessions & Branches", () -> showSessionsDialog(ctx));
         o.add(R.drawable.aura_ic_store, "Aura Store · MCP", () -> openSubFragment(new AuraAiStoreActivity()));
         o.add(R.drawable.aura_ic_globe, "Cloud Browser", () -> openSubFragment(new AuraCloudBrowserActivity()));
-        o.add(R.drawable.aura_ic_terminal, "Live Terminal (Local + VPS)", () -> openSubFragment(new AuraTerminalActivity()));
-        o.add(R.drawable.aura_ic_cloud, "VPS / Instabox SSH", () -> openSubFragment(new AuraVpsManagerActivity()));
+        o.add(R.drawable.aura_ic_terminal, "Live Terminal (Local + Cloud)", () -> openSubFragment(new AuraTerminalActivity()));
+        o.add(R.drawable.aura_ic_cloud, "VPS & Cloud Nodes (Colab · Shell)", () -> openSubFragment(new AuraVpsManagerActivity()));
         o.add(R.drawable.aura_ic_shield, "Android Phone Control", () -> openSubFragment(new AuraPhoneControlActivity()));
         o.add(R.drawable.aura_ic_preview, "Live Preview Projects", () -> showProjectsPicker(ctx));
         o.add(R.drawable.msg_folders, "Browse Workspace Files", () -> openSubFragment(new AuraWorkspaceBrowserActivity()));

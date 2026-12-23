@@ -1,0 +1,488 @@
+package org.auragram;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.text.TextUtils;
+import android.util.Base64;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * AuraGram v41 Cloud Compute Nodes Bridge (Colab · Cloud Shell · Kaggle · Codespaces · VPS).
+ *
+ * Connects any heavy Linux/GPU machine behind any firewall/NAT using a 1-line zero-dependency
+ * Python 3 reverse-connect agent routed through auragram-hub ComputeNodeDO (0 D1 reads/writes).
+ * Strictly decoupled from Remote MCP and Telegram sessions via its own rotatable token.
+ */
+public final class AuraComputeNodeManager {
+
+    private static final String PREFS = "auragram_compute_nodes";
+    private static final String KEY_NODE_TOKEN = "node_token_v1";
+    private static final int MAX_FILE_BYTES = 6 * 1024 * 1024;
+    private static final String USER_AGENT = "AuraGram/41.0";
+
+    public static final String TARGET_PREFIX = "node:";
+
+    public static final class NodeInfo {
+        public String nodeId = "";
+        public String name = "";
+        public String kind = "vps";
+        public String hostname = "";
+        public String os = "";
+        public String arch = "";
+        public int cpu = 1;
+        public double ramGb = 0.0;
+        public String gpu = "";
+        public String python = "";
+        public String cwd = "";
+        public List<String> capabilities = new ArrayList<>();
+        public boolean busy = false;
+        public String activeTask = "";
+        public int ageSec = 0;
+
+        public String shortKindLabel() {
+            if ("colab".equalsIgnoreCase(kind)) return "Colab";
+            if ("cloud_shell".equalsIgnoreCase(kind)) return "Cloud Shell";
+            if ("kaggle".equalsIgnoreCase(kind)) return "Kaggle";
+            if ("codespaces".equalsIgnoreCase(kind)) return "Codespaces";
+            if ("termux".equalsIgnoreCase(kind)) return "Termux";
+            return "Linux Node";
+        }
+
+        public String shortSpecBadge() {
+            StringBuilder sb = new StringBuilder();
+            if (!TextUtils.isEmpty(gpu)) {
+                String g = gpu;
+                int comma = g.indexOf(',');
+                if (comma > 0) g = g.substring(0, comma).trim();
+                g = g.replace("Tesla ", "").replace("NVIDIA ", "");
+                if (g.length() > 12) g = g.substring(0, 12);
+                sb.append(g);
+            } else {
+                sb.append(cpu).append("c");
+            }
+            if (ramGb > 0.5) {
+                sb.append(" · ").append(String.format(Locale.US, "%.0fG", ramGb));
+            }
+            return sb.toString();
+        }
+
+        public static NodeInfo fromJson(JSONObject o) {
+            NodeInfo n = new NodeInfo();
+            n.nodeId = o.optString("nodeId", "");
+            n.name = o.optString("name", n.nodeId);
+            n.kind = o.optString("kind", "vps");
+            n.hostname = o.optString("hostname", "");
+            n.os = o.optString("os", "");
+            n.arch = o.optString("arch", "");
+            n.cpu = Math.max(1, o.optInt("cpu", 1));
+            n.ramGb = Math.max(0.0, o.optDouble("ramGb", 0.0));
+            n.gpu = o.optString("gpu", "");
+            n.python = o.optString("python", "");
+            n.cwd = o.optString("cwd", "");
+            n.busy = o.optBoolean("busy", false);
+            n.activeTask = o.optString("activeTask", "");
+            n.ageSec = Math.max(0, o.optInt("ageSec", 0));
+            JSONArray caps = o.optJSONArray("capabilities");
+            if (caps != null) {
+                for (int i = 0; i < caps.length(); i++) {
+                    String c = caps.optString(i, "");
+                    if (!TextUtils.isEmpty(c)) n.capabilities.add(c);
+                }
+            }
+            return n;
+        }
+    }
+
+    private static volatile List<NodeInfo> CACHED_NODES = Collections.emptyList();
+    private static volatile long LAST_FETCH_MS = 0L;
+
+    private AuraComputeNodeManager() {
+    }
+
+    private static SharedPreferences prefs(Context ctx) {
+        return ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    public static synchronized String getOrCreateNodeToken(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        String tok = p.getString(KEY_NODE_TOKEN, "");
+        if (!TextUtils.isEmpty(tok) && tok.length() >= 16) return tok;
+        return rotateNodeToken(ctx);
+    }
+
+    public static synchronized String rotateNodeToken(Context ctx) {
+        byte[] rnd = new byte[16];
+        new SecureRandom().nextBytes(rnd);
+        StringBuilder sb = new StringBuilder("aura_node_");
+        for (byte b : rnd) sb.append(String.format(Locale.US, "%02x", b & 0xFF));
+        String tok = sb.toString();
+        prefs(ctx).edit().putString(KEY_NODE_TOKEN, tok).apply();
+        CACHED_NODES = Collections.emptyList();
+        LAST_FETCH_MS = 0L;
+        return tok;
+    }
+
+    public static String getScriptUrl(Context ctx) {
+        return AuraAiKeyRouter.getHubGatewayUrl(ctx) + "/nodes/script";
+    }
+
+    public static String getColabNotebookUrl(Context ctx) {
+        return AuraAiKeyRouter.getHubGatewayUrl(ctx) + "/nodes/colab.ipynb";
+    }
+
+    public static String buildConnectCommand(Context ctx, String kind) {
+        String tok = getOrCreateNodeToken(ctx);
+        String scriptUrl = getScriptUrl(ctx);
+        String k = TextUtils.isEmpty(kind) ? "vps" : kind.trim().toLowerCase(Locale.US);
+        if ("colab".equals(k)) {
+            return "!curl -sSL " + scriptUrl + " | python3 - --token " + tok + " --name colab-gpu";
+        }
+        if ("kaggle".equals(k)) {
+            return "!curl -sSL " + scriptUrl + " | python3 - --token " + tok + " --name kaggle-gpu";
+        }
+        if ("cloud_shell".equals(k) || "shell".equals(k)) {
+            return "curl -sSL " + scriptUrl + " | python3 - --token " + tok + " --name cloud-shell";
+        }
+        return "curl -sSL " + scriptUrl + " | python3 - --token " + tok + " --name my-vps";
+    }
+
+    public static List<NodeInfo> getCachedNodes() {
+        return new ArrayList<>(CACHED_NODES);
+    }
+
+    public static String getCachedSummary() {
+        List<NodeInfo> list = CACHED_NODES;
+        if (list == null || list.isEmpty()) return "0 online";
+        int gpus = 0;
+        for (NodeInfo n : list) {
+            if (!TextUtils.isEmpty(n.gpu)) gpus++;
+        }
+        if (gpus > 0) return list.size() + " online (" + gpus + " GPU)";
+        return list.size() + " online";
+    }
+
+    public static boolean isNodeTarget(String targetId) {
+        return targetId != null && targetId.startsWith(TARGET_PREFIX);
+    }
+
+    public static String extractNodeHint(String targetId) {
+        return isNodeTarget(targetId) ? targetId.substring(TARGET_PREFIX.length()) : "";
+    }
+
+    public static String makeNodeTarget(String nodeIdOrName) {
+        return TARGET_PREFIX + (nodeIdOrName != null ? nodeIdOrName : "auto");
+    }
+
+    public static NodeInfo findCachedNode(String hint) {
+        List<NodeInfo> list = CACHED_NODES;
+        if (list == null || list.isEmpty()) return null;
+        if (TextUtils.isEmpty(hint) || "auto".equalsIgnoreCase(hint)) return list.get(0);
+        String q = hint.trim().toLowerCase(Locale.US);
+        for (NodeInfo n : list) {
+            if (n.nodeId.equalsIgnoreCase(q) || n.name.equalsIgnoreCase(q) || n.kind.equalsIgnoreCase(q)) return n;
+        }
+        for (NodeInfo n : list) {
+            if (n.name.toLowerCase(Locale.US).contains(q) || n.kind.toLowerCase(Locale.US).contains(q)) return n;
+        }
+        return null;
+    }
+
+    private static JSONObject httpJson(Context ctx, String method, String path, JSONObject payload, int readTimeoutMs) throws Exception {
+        String urlStr = AuraAiKeyRouter.getHubGatewayUrl(ctx) + path;
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod(method);
+        conn.setConnectTimeout(12000);
+        conn.setReadTimeout(readTimeoutMs);
+        conn.setRequestProperty("Authorization", "Bearer " + getOrCreateNodeToken(ctx));
+        conn.setRequestProperty("Accept", "application/json");
+        conn.setRequestProperty("User-Agent", USER_AGENT);
+        if (payload != null) {
+            byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setFixedLengthStreamingMode(body.length);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body);
+            }
+        }
+        int code = conn.getResponseCode();
+        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        if (is != null) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) != -1) {
+                bos.write(buf, 0, n);
+                if (bos.size() > 9_000_000) break;
+            }
+            try { is.close(); } catch (Throwable ignore) {}
+        }
+        try { conn.disconnect(); } catch (Throwable ignore) {}
+        String raw = bos.toString("UTF-8").trim();
+        JSONObject out;
+        try {
+            out = TextUtils.isEmpty(raw) ? new JSONObject() : new JSONObject(raw);
+        } catch (Throwable ignore) {
+            out = new JSONObject();
+            out.put("ok", false);
+            out.put("error", "HTTP " + code + ": " + raw.substring(0, Math.min(240, raw.length())));
+        }
+        out.put("_httpCode", code);
+        return out;
+    }
+
+    public static List<NodeInfo> fetchNodesSync(Context ctx) {
+        List<NodeInfo> list = new ArrayList<>();
+        try {
+            JSONObject res = httpJson(ctx, "GET", "/nodes/list", null, 12000);
+            if (res.optBoolean("ok", false)) {
+                JSONArray arr = res.optJSONArray("nodes");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o != null) list.add(NodeInfo.fromJson(o));
+                    }
+                }
+                CACHED_NODES = list;
+                LAST_FETCH_MS = System.currentTimeMillis();
+            }
+        } catch (Throwable ignore) {
+        }
+        return list;
+    }
+
+    public static String describeNodesSync(Context ctx) {
+        List<NodeInfo> list = fetchNodesSync(ctx);
+        if (list.isEmpty()) {
+            return "No Cloud Compute Nodes are online right now.\n"
+                    + "Connect any free heavy machine (Google Colab GPU, Google Cloud Shell, Kaggle, Codespaces, or Linux VPS) in 5 seconds by pasting:\n"
+                    + "- Google Colab cell:\n  " + buildConnectCommand(ctx, "colab") + "\n"
+                    + "- Google Cloud Shell / VPS:\n  " + buildConnectCommand(ctx, "cloud_shell") + "\n"
+                    + "Or open AuraGram -> AI Settings -> VPS & Cloud Nodes -> 1-Line Connect.";
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("Online Cloud Compute Nodes (").append(list.size()).append("):\n");
+        for (NodeInfo n : list) {
+            sb.append("- ").append(n.name)
+                    .append(" [").append(n.shortKindLabel()).append("]")
+                    .append(" (id=").append(n.nodeId).append(")")
+                    .append(" · ").append(n.cpu).append(" CPU");
+            if (n.ramGb > 0.1) sb.append(", ").append(String.format(Locale.US, "%.1f GB RAM", n.ramGb));
+            if (!TextUtils.isEmpty(n.gpu)) sb.append(", GPU: ").append(n.gpu);
+            if (!TextUtils.isEmpty(n.python)) sb.append(", Python ").append(n.python);
+            if (!n.capabilities.isEmpty()) sb.append(" · caps=").append(TextUtils.join(",", n.capabilities));
+            sb.append(" · ").append(n.busy ? ("Busy (" + n.activeTask + ")") : ("Idle (" + n.ageSec + "s ago)"));
+            sb.append('\n');
+        }
+        return sb.toString().trim();
+    }
+
+    public static String execCommandSync(Context ctx, String nodeHint, String command, int timeoutSec) {
+        if (TextUtils.isEmpty(command)) return "ERROR: Command is required.";
+        int sec = Math.max(6, Math.min(50, timeoutSec > 0 ? timeoutSec : 40));
+        String label = TextUtils.isEmpty(nodeHint) || "auto".equalsIgnoreCase(nodeHint) ? "CloudNode" : nodeHint;
+        AuraVpsManager.appendTerminalLine("[" + label + "] $ " + command, 1);
+        try {
+            JSONObject req = new JSONObject();
+            req.put("node", TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim());
+            req.put("command", command);
+            req.put("timeoutSeconds", sec);
+            JSONObject res = httpJson(ctx, "POST", "/nodes/exec", req, (sec + 10) * 1000);
+            if (!res.optBoolean("ok", false)) {
+                String err = res.optString("error", "Compute node command failed");
+                AuraVpsManager.appendTerminalLine("NODE ERROR: " + err, 2);
+                return "ERROR: " + err;
+            }
+            String nodeName = res.optString("nodeName", label);
+            String kind = res.optString("nodeKind", "node");
+            int exitCode = res.optInt("exitCode", 0);
+            String stdout = res.optString("stdout", "");
+            String stderr = res.optString("stderr", "");
+            long ms = res.optLong("durationMs", 0L);
+
+            if (!TextUtils.isEmpty(stdout)) AuraVpsManager.appendTerminalLine(stdout.trim(), 0);
+            if (!TextUtils.isEmpty(stderr)) AuraVpsManager.appendTerminalLine(stderr.trim(), 2);
+            if (exitCode != 0) AuraVpsManager.appendTerminalLine("[exit " + exitCode + "]", 2);
+
+            StringBuilder out = new StringBuilder();
+            out.append("[").append(nodeName).append(" (").append(kind).append(") exit=").append(exitCode).append(" · ").append(ms).append("ms]\n");
+            if (!TextUtils.isEmpty(stdout)) out.append(stdout.trim());
+            if (!TextUtils.isEmpty(stderr)) {
+                if (!TextUtils.isEmpty(stdout)) out.append("\n--- stderr ---\n");
+                out.append(stderr.trim());
+            }
+            if (TextUtils.isEmpty(stdout) && TextUtils.isEmpty(stderr)) out.append("(no output)");
+            return out.toString().trim();
+        } catch (Throwable t) {
+            AuraVpsManager.appendTerminalLine("NODE ERROR: " + t.getMessage(), 2);
+            return "ERROR: Compute node exec failed — " + t.getMessage();
+        }
+    }
+
+    public static String execPythonSync(Context ctx, String nodeHint, String code, int timeoutSec) {
+        if (TextUtils.isEmpty(code)) return "ERROR: Python code is required.";
+        int sec = Math.max(6, Math.min(50, timeoutSec > 0 ? timeoutSec : 45));
+        String label = TextUtils.isEmpty(nodeHint) || "auto".equalsIgnoreCase(nodeHint) ? "CloudNode" : nodeHint;
+        String firstLine = code.trim().split("\n")[0];
+        if (firstLine.length() > 64) firstLine = firstLine.substring(0, 64) + "...";
+        AuraVpsManager.appendTerminalLine("[" + label + " py] " + firstLine, 1);
+        try {
+            JSONObject req = new JSONObject();
+            req.put("node", TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim());
+            req.put("language", "python");
+            req.put("code", code);
+            req.put("preferGpu", true);
+            req.put("timeoutSeconds", sec);
+            JSONObject res = httpJson(ctx, "POST", "/nodes/exec", req, (sec + 10) * 1000);
+            if (!res.optBoolean("ok", false)) {
+                String err = res.optString("error", "Compute node Python execution failed");
+                AuraVpsManager.appendTerminalLine("NODE ERROR: " + err, 2);
+                return "ERROR: " + err;
+            }
+            String nodeName = res.optString("nodeName", label);
+            String gpu = res.optString("nodeGpu", "");
+            int exitCode = res.optInt("exitCode", 0);
+            String stdout = res.optString("stdout", "");
+            String stderr = res.optString("stderr", "");
+            long ms = res.optLong("durationMs", 0L);
+
+            if (!TextUtils.isEmpty(stdout)) AuraVpsManager.appendTerminalLine(stdout.trim(), 0);
+            if (!TextUtils.isEmpty(stderr)) AuraVpsManager.appendTerminalLine(stderr.trim(), 2);
+
+            StringBuilder out = new StringBuilder();
+            out.append("[").append(nodeName);
+            if (!TextUtils.isEmpty(gpu)) out.append(" · ").append(gpu);
+            out.append(" py exit=").append(exitCode).append(" · ").append(ms).append("ms]\n");
+            if (!TextUtils.isEmpty(stdout)) out.append(stdout.trim());
+            if (!TextUtils.isEmpty(stderr)) {
+                if (!TextUtils.isEmpty(stdout)) out.append("\n--- stderr ---\n");
+                out.append(stderr.trim());
+            }
+            if (TextUtils.isEmpty(stdout) && TextUtils.isEmpty(stderr)) out.append("(no output)");
+            return out.toString().trim();
+        } catch (Throwable t) {
+            AuraVpsManager.appendTerminalLine("NODE ERROR: " + t.getMessage(), 2);
+            return "ERROR: Compute node Python failed — " + t.getMessage();
+        }
+    }
+
+    public static String uploadFileSync(Context ctx, String nodeHint, String localRelPath, String remotePath) {
+        if (TextUtils.isEmpty(localRelPath) || TextUtils.isEmpty(remotePath)) {
+            return "ERROR: localPath and remotePath are required.";
+        }
+        File local;
+        try {
+            local = AuraAiWorkspace.resolveSafe(ctx, localRelPath);
+        } catch (Throwable e) {
+            return "ERROR: Invalid workspace localPath: " + e.getMessage();
+        }
+        if (local == null || !local.exists() || !local.isFile()) {
+            return "ERROR: Local workspace file not found: " + localRelPath;
+        }
+        if (local.length() > MAX_FILE_BYTES) {
+            return "ERROR: File exceeds 6 MB Compute Node upload limit.";
+        }
+        try {
+            byte[] raw;
+            try (FileInputStream fis = new FileInputStream(local);
+                 ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = fis.read(buf)) != -1) bos.write(buf, 0, n);
+                raw = bos.toByteArray();
+            }
+            JSONObject req = new JSONObject();
+            req.put("node", TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim());
+            req.put("remotePath", remotePath.trim());
+            req.put("base64", Base64.encodeToString(raw, Base64.NO_WRAP));
+            JSONObject res = httpJson(ctx, "POST", "/nodes/upload", req, 48000);
+            if (!res.optBoolean("ok", false)) {
+                return "ERROR: " + res.optString("error", "Compute node upload failed");
+            }
+            String nodeName = res.optString("nodeName", "CloudNode");
+            String resolved = res.optString("path", remotePath);
+            AuraVpsManager.appendTerminalLine("[Node ↑ " + nodeName + "] " + localRelPath + " -> " + resolved, 3);
+            return "Uploaded " + localRelPath + " (" + AuraCacheManager.formatBytes(raw.length) + ") -> " + nodeName + ":" + resolved;
+        } catch (Throwable t) {
+            return "ERROR: Compute node upload failed — " + t.getMessage();
+        }
+    }
+
+    public static String downloadFileSync(Context ctx, String nodeHint, String remotePath, String localRelPath) {
+        if (TextUtils.isEmpty(remotePath) || TextUtils.isEmpty(localRelPath)) {
+            return "ERROR: remotePath and localPath are required.";
+        }
+        File local;
+        try {
+            local = AuraAiWorkspace.resolveSafe(ctx, localRelPath);
+        } catch (Throwable e) {
+            return "ERROR: Invalid workspace localPath: " + e.getMessage();
+        }
+        if (local == null) return "ERROR: Invalid workspace localPath.";
+        try {
+            JSONObject req = new JSONObject();
+            req.put("node", TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim());
+            req.put("remotePath", remotePath.trim());
+            JSONObject res = httpJson(ctx, "POST", "/nodes/download", req, 48000);
+            if (!res.optBoolean("ok", false)) {
+                return "ERROR: " + res.optString("error", "Compute node download failed");
+            }
+            String b64 = res.optString("base64", "");
+            byte[] data = Base64.decode(b64, Base64.DEFAULT);
+            if (data.length > MAX_FILE_BYTES) {
+                return "ERROR: Remote file exceeds 6 MB limit.";
+            }
+            File parent = local.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            try (FileOutputStream fos = new FileOutputStream(local)) {
+                fos.write(data);
+            }
+            String nodeName = res.optString("nodeName", "CloudNode");
+            String resolved = res.optString("path", remotePath);
+            AuraVpsManager.appendTerminalLine("[Node ↓ " + nodeName + "] " + resolved + " -> " + localRelPath, 3);
+            return "Downloaded " + nodeName + ":" + resolved + " (" + AuraCacheManager.formatBytes(data.length) + ") -> " + localRelPath;
+        } catch (Throwable t) {
+            return "ERROR: Compute node download failed — " + t.getMessage();
+        }
+    }
+
+    /**
+     * Used by AuraAiWorkspace.runCloudSandbox() in auto/node mode:
+     * if any Colab / Cloud Shell / VPS Compute Node is online, executes directly on it!
+     */
+    public static String tryAutoSandboxSync(Context ctx, String code, String language) {
+        List<NodeInfo> nodes = (System.currentTimeMillis() - LAST_FETCH_MS < 8000 && !CACHED_NODES.isEmpty())
+                ? CACHED_NODES
+                : fetchNodesSync(ctx);
+        if (nodes == null || nodes.isEmpty()) return null;
+        String lang = !TextUtils.isEmpty(language) ? language.trim().toLowerCase(Locale.US) : "python";
+        if ("python".equals(lang) || "py".equals(lang)) {
+            return execPythonSync(ctx, "auto", code, 45);
+        }
+        if ("bash".equals(lang) || "sh".equals(lang) || "shell".equals(lang)) {
+            return execCommandSync(ctx, "auto", code, 45);
+        }
+        if ("js".equals(lang) || "javascript".equals(lang) || "node".equals(lang)) {
+            String b64 = Base64.encodeToString(code.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+            return execCommandSync(ctx, "auto", "node -e \"eval(Buffer.from('" + b64 + "','base64').toString('utf8'))\"", 45);
+        }
+        return execPythonSync(ctx, "auto", code, 45);
+    }
+}

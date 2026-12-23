@@ -1,9 +1,21 @@
+import { DurableObject } from "cloudflare:workers";
+
 /**
- * AuraGram Cloud Hub Worker (v40.0.0)
- * 100% Free Tier (Workers + D1 + Cron Triggers + Workers AI + Full Cloudflare Cloud Browser Rendering)
+ * AuraGram Cloud Hub Worker (v41.0.0)
+ * 100% Free Tier (Workers + D1 + SQLite Durable Objects + Cron Triggers + Workers AI + Cloud Browser Rendering)
  *
  * Endpoints:
  *   GET  /health               Liveness & capabilities check
+ *   GET  /nodes/script         Public zero-dependency Python 3 agent (aura-node.py) for Colab/Cloud Shell/VPS
+ *   GET  /nodes/colab.ipynb    Public 1-click Google Colab starter notebook (.ipynb)
+ *   POST /nodes/register       Register a heavy Linux/GPU compute node (Bearer isolated)
+ *   GET  /nodes/poll           Instant in-memory HTTP long-poll for compute node jobs (0 D1 reads/writes)
+ *   POST /nodes/result         Deliver compute node job result back to waiting AuraGram phone
+ *   POST /nodes/offline        Gracefully disconnect compute node on exit
+ *   GET  /nodes/list           List online Colab / Cloud Shell / Kaggle / Codespaces / VPS nodes
+ *   POST /nodes/exec           Run shell or Python job on an online compute node
+ *   POST /nodes/upload         Upload workspace file (<= 6 MB) to an online compute node
+ *   POST /nodes/download       Download file (<= 6 MB) from an online compute node
  *   POST /sites/publish        Publish up to 512 KB HTML/CSS/JS Mini App to instant HTTPS URL
  *   GET  /s/<slug>             Publicly serve published Mini App / website
  *   GET  /sites/list           List owner's published sites (Bearer isolated via SHA-256)
@@ -31,7 +43,625 @@ const CORS = {
 const MAX_SITE_BYTES = 524_288;
 const MAX_SITES_PER_OWNER = 25;
 const MAX_CRONS_PER_OWNER = 10;
-const RESERVED_SLUGS = new Set(["api", "health", "admin", "sites", "cron", "browser", "s", "static", "assets"]);
+const RESERVED_SLUGS = new Set(["api", "health", "admin", "sites", "cron", "browser", "nodes", "s", "static", "assets"]);
+const MAX_NODE_FILE_B64 = 8_400_000; // ~6 MB binary decoded
+const MAX_NODES_PER_OWNER = 8;
+const NODE_STALE_MS = 48_000;
+
+const AURA_NODE_SCRIPT = `#!/usr/bin/env python3
+"""
+AuraGram Cloud Compute Node Agent (v41.0.0)
+Zero-dependency Python 3 reverse-connect bridge for:
+  - Google Colab (free T4 GPU / 12 GB RAM)
+  - Google Cloud Shell (free 5 GB persistent $HOME)
+  - Kaggle Notebooks (30 hrs/wk free GPU)
+  - GitHub Codespaces (60 hrs/mo free Linux)
+  - Any Linux VPS, Instabox, Termux, or PC (no public IP or SSH ports needed!)
+
+Usage:
+  curl -sSL https://auragram-hub.aaateam2.workers.dev/nodes/script | python3 - --token YOUR_TOKEN --name my-node
+"""
+import argparse, base64, json, os, platform, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+
+DEFAULT_HUB = "https://auragram-hub.aaateam2.workers.dev"
+MAX_FILE_BYTES = 6 * 1024 * 1024
+MAX_OUTPUT_CHARS = 60000
+STOP_EVENT = threading.Event()
+
+
+def detect_kind():
+    env = os.environ
+    if env.get("COLAB_RELEASE_TAG") or env.get("COLAB_GPU") or os.path.isdir("/content"):
+        return "colab"
+    if env.get("CLOUD_SHELL") or env.get("DEVSHELL_PROJECT_ID"):
+        return "cloud_shell"
+    if env.get("KAGGLE_KERNEL_RUN_TYPE") or os.path.isdir("/kaggle/working"):
+        return "kaggle"
+    if env.get("CODESPACES"):
+        return "codespaces"
+    if env.get("TERMUX_VERSION"):
+        return "termux"
+    return "vps"
+
+
+def detect_ram_gb():
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    kb = int(line.split()[1])
+                    return round(kb / (1024 * 1024), 1)
+    except Exception:
+        pass
+    return 0.0
+
+
+def detect_gpu():
+    try:
+        r = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=4
+        )
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip().splitlines()[0].strip()[:80]
+    except Exception:
+        pass
+    return ""
+
+
+def detect_capabilities(gpu):
+    caps = ["shell", "python", "files"]
+    if gpu:
+        caps.append("gpu")
+    if shutil.which("ffmpeg"):
+        caps.append("ffmpeg")
+    if shutil.which("node"):
+        caps.append("node")
+    if shutil.which("playwright") or shutil.which("chromium") or shutil.which("google-chrome"):
+        caps.append("browser")
+    return caps
+
+
+def http_json(hub, token, method, path, payload=None, timeout=30):
+    url = hub.rstrip("/") + path
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {
+        "Authorization": "Bearer " + token,
+        "User-Agent": "AuraNode/41.0.0",
+        "Accept": "application/json"
+    }
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode("utf-8", errors="replace")
+        return json.loads(raw) if raw.strip() else {}
+
+
+def run_job(job, workdir):
+    jtype = str(job.get("type") or "exec").lower()
+    t0 = time.time()
+    try:
+        if jtype == "exec":
+            cmd = str(job.get("command") or "")
+            timeout = max(5, min(50, int(job.get("timeoutSeconds") or 35)))
+            p = subprocess.run(
+                cmd, shell=True, cwd=workdir, capture_output=True, text=True,
+                timeout=timeout, errors="replace"
+            )
+            return {
+                "ok": True,
+                "exitCode": p.returncode,
+                "stdout": (p.stdout or "")[:MAX_OUTPUT_CHARS],
+                "stderr": (p.stderr or "")[:MAX_OUTPUT_CHARS],
+                "durationMs": int((time.time() - t0) * 1000)
+            }
+
+        if jtype == "python":
+            code = str(job.get("code") or job.get("command") or "")
+            timeout = max(5, min(50, int(job.get("timeoutSeconds") or 40)))
+            tf = tempfile.NamedTemporaryFile("w", suffix=".py", dir=workdir, delete=False, encoding="utf-8")
+            try:
+                tf.write(code)
+                tf.close()
+                p = subprocess.run(
+                    [sys.executable, tf.name], cwd=workdir, capture_output=True, text=True,
+                    timeout=timeout, errors="replace"
+                )
+                return {
+                    "ok": True,
+                    "exitCode": p.returncode,
+                    "stdout": (p.stdout or "")[:MAX_OUTPUT_CHARS],
+                    "stderr": (p.stderr or "")[:MAX_OUTPUT_CHARS],
+                    "durationMs": int((time.time() - t0) * 1000)
+                }
+            finally:
+                try:
+                    os.unlink(tf.name)
+                except Exception:
+                    pass
+
+        if jtype == "upload":
+            rpath = os.path.expanduser(str(job.get("remotePath") or "").strip())
+            if not rpath:
+                return {"ok": False, "error": "remotePath is required"}
+            if not os.path.isabs(rpath):
+                rpath = os.path.join(workdir, rpath)
+            raw = base64.b64decode(str(job.get("base64") or ""))
+            if len(raw) > MAX_FILE_BYTES:
+                return {"ok": False, "error": "File exceeds 6 MB limit"}
+            parent = os.path.dirname(rpath)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(rpath, "wb") as f:
+                f.write(raw)
+            return {
+                "ok": True,
+                "path": rpath,
+                "sizeBytes": len(raw),
+                "durationMs": int((time.time() - t0) * 1000)
+            }
+
+        if jtype == "download":
+            rpath = os.path.expanduser(str(job.get("remotePath") or "").strip())
+            if not rpath:
+                return {"ok": False, "error": "remotePath is required"}
+            if not os.path.isabs(rpath):
+                rpath = os.path.join(workdir, rpath)
+            if not os.path.isfile(rpath):
+                return {"ok": False, "error": "Remote file not found: " + rpath}
+            sz = os.path.getsize(rpath)
+            if sz > MAX_FILE_BYTES:
+                return {"ok": False, "error": f"File exceeds 6 MB cap ({sz} bytes)"}
+            with open(rpath, "rb") as f:
+                data = f.read()
+            return {
+                "ok": True,
+                "path": rpath,
+                "sizeBytes": len(data),
+                "base64": base64.b64encode(data).decode("ascii"),
+                "durationMs": int((time.time() - t0) * 1000)
+            }
+
+        return {"ok": False, "error": "Unknown job type: " + jtype}
+    except subprocess.TimeoutExpired as e:
+        return {
+            "ok": True,
+            "exitCode": 124,
+            "stdout": (e.stdout.decode("utf-8", errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or ""))[:MAX_OUTPUT_CHARS],
+            "stderr": ((e.stderr.decode("utf-8", errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or "")) + "\\n[Command timed out]")[:MAX_OUTPUT_CHARS],
+            "durationMs": int((time.time() - t0) * 1000)
+        }
+    except Exception as e:
+        return {"ok": False, "error": str(e), "durationMs": int((time.time() - t0) * 1000)}
+
+
+def main():
+    ap = argparse.ArgumentParser(description="AuraGram Cloud Compute Node Agent")
+    ap.add_argument("--token", default=os.environ.get("AURA_NODE_TOKEN", ""), help="AuraGram Compute Node Bearer token")
+    ap.add_argument("--name", default="", help="Friendly node name (e.g. colab-gpu, cloud-shell, my-vps)")
+    ap.add_argument("--hub", default=os.environ.get("AURA_HUB_URL", DEFAULT_HUB), help="AuraGram Cloud Hub URL")
+    ap.add_argument("--kind", default="", help="Override node kind (colab, cloud_shell, kaggle, codespaces, vps)")
+    ap.add_argument("--cwd", default="", help="Working directory (default: current directory)")
+    args = ap.parse_args()
+
+    token = args.token.strip()
+    if len(token) < 12:
+        print("[AuraNode] ERROR: Provide --token <YOUR_AURA_NODE_TOKEN> (copy it from AuraGram -> VPS & Cloud Nodes -> 1-Line Connect).", flush=True)
+        sys.exit(2)
+
+    kind = (args.kind or detect_kind()).strip().lower()
+    host = socket.gethostname() or "linux"
+    name = (args.name or f"{kind}-{host[:10]}").strip()[:40]
+    workdir = os.path.abspath(os.path.expanduser(args.cwd)) if args.cwd else os.getcwd()
+    os.makedirs(workdir, exist_ok=True)
+    gpu = detect_gpu()
+    ram = detect_ram_gb()
+    cpus = os.cpu_count() or 1
+    caps = detect_capabilities(gpu)
+    node_id = f"{kind}_{uuid.uuid4().hex[:8]}"
+
+    meta = {
+        "nodeId": node_id,
+        "name": name,
+        "kind": kind,
+        "hostname": host[:64],
+        "os": f"{platform.system()} {platform.release()}"[:64],
+        "arch": platform.machine()[:24],
+        "cpu": cpus,
+        "ramGb": ram,
+        "gpu": gpu,
+        "python": platform.python_version(),
+        "cwd": workdir[:240],
+        "capabilities": caps
+    }
+
+    def handle_stop(signum, frame):
+        STOP_EVENT.set()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            signal.signal(sig, handle_stop)
+        except Exception:
+            pass
+
+    print(f"[AuraNode] Registering '{name}' ({kind}) | CPU={cpus} RAM={ram}GB GPU={gpu or 'none'} | caps={','.join(caps)}", flush=True)
+    try:
+        http_json(args.hub, token, "POST", "/nodes/register", meta, timeout=15)
+        print(f"[AuraNode] ONLINE as {node_id} -> {args.hub}", flush=True)
+        print("[AuraNode] Ready! Leave this running while using AuraGram on your phone. Press Ctrl+C to stop.", flush=True)
+    except Exception as e:
+        print(f"[AuraNode] Registration failed: {e}", flush=True)
+        sys.exit(1)
+
+    last_reg = time.time()
+    backoff = 1.0
+    while not STOP_EVENT.is_set():
+        try:
+            now = time.time()
+            if now - last_reg >= 120:
+                http_json(args.hub, token, "POST", "/nodes/register", meta, timeout=12)
+                last_reg = now
+            q = urllib.parse.urlencode({"nodeId": node_id, "wait": "22"})
+            res = http_json(args.hub, token, "GET", f"/nodes/poll?{q}", timeout=32)
+            backoff = 1.0
+            job = res.get("job") if isinstance(res, dict) else None
+            if job and isinstance(job, dict) and job.get("id"):
+                jid = job["id"]
+                jtype = job.get("type", "exec")
+                preview = str(job.get("command") or job.get("remotePath") or jtype)[:70].replace("\\n", " ")
+                print(f"[AuraNode] Running {jtype} ({jid}): {preview}", flush=True)
+                out = run_job(job, workdir)
+                out["jobId"] = jid
+                out["nodeId"] = node_id
+                http_json(args.hub, token, "POST", "/nodes/result", out, timeout=20)
+                print(f"[AuraNode] Done {jid} (ok={out.get('ok')} exit={out.get('exitCode', '-')}, {out.get('durationMs', 0)}ms)", flush=True)
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                print("[AuraNode] Unauthorized (401) — token rotated or invalid. Exiting.", flush=True)
+                break
+            if e.code == 404:
+                try:
+                    http_json(args.hub, token, "POST", "/nodes/register", meta, timeout=12)
+                    last_reg = time.time()
+                    continue
+                except Exception:
+                    pass
+            if not STOP_EVENT.is_set():
+                time.sleep(min(10.0, backoff))
+                backoff = min(10.0, backoff * 1.5)
+        except Exception:
+            if not STOP_EVENT.is_set():
+                time.sleep(min(10.0, backoff))
+                backoff = min(10.0, backoff * 1.5)
+
+    try:
+        http_json(args.hub, token, "POST", "/nodes/offline", {"nodeId": node_id}, timeout=6)
+    except Exception:
+        pass
+    print("[AuraNode] Disconnected cleanly.", flush=True)
+
+
+if __name__ == "__main__":
+    main()
+`;
+
+function buildColabNotebookJson(origin) {
+  const scriptUrl = `${origin}/nodes/script`;
+  return {
+    nbformat: 4,
+    nbformat_minor: 0,
+    metadata: {
+      colab: { name: "AuraGram_Compute_Node.ipynb", provenance: [], gpuType: "T4" },
+      kernelspec: { name: "python3", display_name: "Python 3" },
+      accelerator: "GPU"
+    },
+    cells: [
+      {
+        cell_type: "markdown",
+        metadata: {},
+        source: [
+          "# AuraGram Cloud Compute Node (Google Colab)\\n",
+          "Paste your **AuraGram Node Token** below (from **AuraGram -> AI Settings -> VPS & Cloud Nodes -> 1-Line Connect**) and click **Run** to give AuraGram on your phone instant access to this Colab Linux/GPU runtime."
+        ]
+      },
+      {
+        cell_type: "code",
+        metadata: { cellView: "form" },
+        execution_count: null,
+        outputs: [],
+        source: [
+          "#@title Connect Colab to AuraGram\n",
+          "AURA_NODE_TOKEN = \"PASTE_YOUR_AURA_NODE_TOKEN_HERE\" #@param {type:\"string\"}\n",
+          "NODE_NAME = \"colab-gpu\" #@param {type:\"string\"}\n",
+          `!curl -sSL ${scriptUrl} | python3 - --token "$AURA_NODE_TOKEN" --name "$NODE_NAME"`
+        ]
+      }
+    ]
+  };
+}
+
+export class ComputeNodeDO extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.nodes = new Map();
+    this.pollWaiters = new Map();
+    this.pendingQueues = new Map();
+    this.jobWaiters = new Map();
+  }
+
+  pruneStaleNodes(now = Date.now()) {
+    for (const [nid, info] of this.nodes.entries()) {
+      const hasPoll = this.pollWaiters.has(nid);
+      if (!hasPoll && now - (info.lastSeenMs || 0) > NODE_STALE_MS) {
+        this.nodes.delete(nid);
+        this.pendingQueues.delete(nid);
+      }
+    }
+  }
+
+  resolveOnlineNode(hint, preferGpu = false) {
+    this.pruneStaleNodes();
+    const list = [...this.nodes.values()];
+    if (list.length === 0) return null;
+    const q = String(hint || "").trim().toLowerCase();
+    if (q && q !== "auto") {
+      if (q === "gpu") {
+        const gpuNode = list.find(n => n.gpu && !n.busy) || list.find(n => n.gpu);
+        if (gpuNode) return gpuNode;
+      }
+      const exact = list.find(n =>
+        n.nodeId.toLowerCase() === q ||
+        n.name.toLowerCase() === q ||
+        n.kind.toLowerCase() === q
+      );
+      if (exact) return exact;
+      const partial = list.find(n =>
+        n.name.toLowerCase().includes(q) ||
+        n.kind.toLowerCase().includes(q) ||
+        (n.gpu && n.gpu.toLowerCase().includes(q))
+      );
+      if (partial) return partial;
+      return null;
+    }
+    if (preferGpu) {
+      const gpuIdle = list.find(n => n.gpu && !n.busy);
+      if (gpuIdle) return gpuIdle;
+    }
+    list.sort((a, b) => {
+      if (Boolean(a.busy) !== Boolean(b.busy)) return a.busy ? 1 : -1;
+      return (b.lastSeenMs || 0) - (a.lastSeenMs || 0);
+    });
+    return list[0];
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const p = url.pathname;
+    const now = Date.now();
+
+    if (p === "/register" && request.method === "POST") {
+      const body = await request.json().catch(() => null);
+      if (!body || !body.nodeId) return jsonResp({ ok: false, error: "nodeId required" }, 400);
+      this.pruneStaleNodes(now);
+      const nid = String(body.nodeId).slice(0, 64);
+      if (!this.nodes.has(nid) && this.nodes.size >= MAX_NODES_PER_OWNER) {
+        // Evict oldest inactive node
+        const oldest = [...this.nodes.values()].sort((a, b) => (a.lastSeenMs || 0) - (b.lastSeenMs || 0))[0];
+        if (oldest) {
+          this.nodes.delete(oldest.nodeId);
+          this.pendingQueues.delete(oldest.nodeId);
+        }
+      }
+      const prev = this.nodes.get(nid);
+      const entry = {
+        nodeId: nid,
+        name: String(body.name || nid).slice(0, 48),
+        kind: String(body.kind || "vps").toLowerCase().slice(0, 24),
+        hostname: String(body.hostname || "").slice(0, 64),
+        os: String(body.os || "").slice(0, 64),
+        arch: String(body.arch || "").slice(0, 24),
+        cpu: Math.max(1, Math.min(256, Math.trunc(Number(body.cpu) || 1))),
+        ramGb: Math.max(0, Math.min(2048, Number(body.ramGb) || 0)),
+        gpu: String(body.gpu || "").slice(0, 80),
+        python: String(body.python || "").slice(0, 24),
+        cwd: String(body.cwd || "").slice(0, 240),
+        capabilities: Array.isArray(body.capabilities) ? body.capabilities.slice(0, 12).map(s => String(s).slice(0, 24)) : ["shell", "python", "files"],
+        connectedAt: prev ? prev.connectedAt : now,
+        lastSeenMs: now,
+        busy: prev ? prev.busy : false,
+        activeTask: prev ? prev.activeTask : ""
+      };
+      this.nodes.set(nid, entry);
+      return jsonResp({ ok: true, nodeId: nid, onlineCount: this.nodes.size });
+    }
+
+    if (p === "/poll" && request.method === "GET") {
+      const nid = String(url.searchParams.get("nodeId") || "").slice(0, 64);
+      if (!nid || !this.nodes.has(nid)) {
+        return jsonResp({ ok: false, error: "Node not registered" }, 404);
+      }
+      const node = this.nodes.get(nid);
+      node.lastSeenMs = now;
+
+      const queue = this.pendingQueues.get(nid);
+      if (queue && queue.length > 0) {
+        const nextJob = queue.shift();
+        node.busy = true;
+        node.activeTask = nextJob.type;
+        return jsonResp({ ok: true, job: nextJob });
+      }
+
+      // Cancel any prior poll waiter for the same node
+      const oldWaiter = this.pollWaiters.get(nid);
+      if (oldWaiter) {
+        clearTimeout(oldWaiter.timer);
+        this.pollWaiters.delete(nid);
+        oldWaiter.resolve(null);
+      }
+
+      const waitSec = Math.max(2, Math.min(24, Math.trunc(Number(url.searchParams.get("wait")) || 20)));
+      const job = await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          this.pollWaiters.delete(nid);
+          resolve(null);
+        }, waitSec * 1000);
+        this.pollWaiters.set(nid, { resolve, timer });
+        if (request.signal) {
+          request.signal.addEventListener("abort", () => {
+            if (this.pollWaiters.get(nid)?.timer === timer) {
+              clearTimeout(timer);
+              this.pollWaiters.delete(nid);
+              resolve(null);
+            }
+          }, { once: true });
+        }
+      });
+
+      const live = this.nodes.get(nid);
+      if (live) live.lastSeenMs = Date.now();
+      if (job) {
+        if (live) {
+          live.busy = true;
+          live.activeTask = job.type;
+        }
+        return jsonResp({ ok: true, job });
+      }
+      return jsonResp({ ok: true, job: null });
+    }
+
+    if (p === "/result" && request.method === "POST") {
+      const body = await request.json().catch(() => null);
+      if (!body || !body.jobId) return jsonResp({ ok: false, error: "jobId required" }, 400);
+      const jid = String(body.jobId);
+      const nid = String(body.nodeId || "");
+      const node = this.nodes.get(nid);
+      if (node) {
+        node.lastSeenMs = now;
+        node.busy = false;
+        node.activeTask = "";
+      }
+      const waiter = this.jobWaiters.get(jid);
+      if (waiter) {
+        clearTimeout(waiter.timer);
+        this.jobWaiters.delete(jid);
+        waiter.resolve(body);
+        return jsonResp({ ok: true, delivered: true });
+      }
+      return jsonResp({ ok: true, delivered: false });
+    }
+
+    if (p === "/offline" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const nid = String((body && body.nodeId) || "").slice(0, 64);
+      if (nid) {
+        this.nodes.delete(nid);
+        this.pendingQueues.delete(nid);
+        const pw = this.pollWaiters.get(nid);
+        if (pw) {
+          clearTimeout(pw.timer);
+          this.pollWaiters.delete(nid);
+          pw.resolve(null);
+        }
+        for (const [jid, jw] of this.jobWaiters.entries()) {
+          if (jw.nodeId === nid) {
+            clearTimeout(jw.timer);
+            this.jobWaiters.delete(jid);
+            jw.resolve({ ok: false, error: "Compute node went offline during job" });
+          }
+        }
+      }
+      return jsonResp({ ok: true, offline: true });
+    }
+
+    if (p === "/list" && request.method === "GET") {
+      this.pruneStaleNodes(now);
+      const nodes = [...this.nodes.values()].map(n => ({
+        nodeId: n.nodeId,
+        name: n.name,
+        kind: n.kind,
+        hostname: n.hostname,
+        os: n.os,
+        arch: n.arch,
+        cpu: n.cpu,
+        ramGb: n.ramGb,
+        gpu: n.gpu,
+        python: n.python,
+        cwd: n.cwd,
+        capabilities: n.capabilities,
+        busy: Boolean(n.busy),
+        activeTask: n.activeTask || "",
+        ageSec: Math.max(0, Math.round((now - (n.lastSeenMs || now)) / 1000)),
+        connectedAt: n.connectedAt
+      }));
+      return jsonResp({ ok: true, count: nodes.length, nodes });
+    }
+
+    if (p === "/dispatch" && request.method === "POST") {
+      const body = await request.json().catch(() => null);
+      if (!body || !body.type) return jsonResp({ ok: false, error: "Job type required" }, 400);
+      const preferGpu = Boolean(body.preferGpu);
+      const node = this.resolveOnlineNode(body.node || "", preferGpu);
+      if (!node) {
+        const hint = String(body.node || "").trim();
+        return jsonResp({
+          ok: false,
+          error: hint && hint !== "auto"
+            ? `No online compute node matched '${hint}'.`
+            : "No online Cloud Compute Nodes connected. Paste the 1-line command in Google Colab, Cloud Shell, or any VPS."
+        }, 503);
+      }
+
+      const jobId = "job_" + crypto.randomUUID().slice(0, 10);
+      const timeoutSec = Math.max(6, Math.min(52, Math.trunc(Number(body.timeoutSeconds) || 40)));
+      const job = {
+        id: jobId,
+        type: String(body.type),
+        command: body.command,
+        code: body.code,
+        remotePath: body.remotePath,
+        base64: body.base64,
+        timeoutSeconds: Math.max(5, timeoutSec - 3)
+      };
+
+      const waiterPromise = new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          this.jobWaiters.delete(jobId);
+          const n = this.nodes.get(node.nodeId);
+          if (n) { n.busy = false; n.activeTask = ""; }
+          resolve({ ok: false, error: `Compute node '${node.name}' timed out after ${timeoutSec}s` });
+        }, timeoutSec * 1000);
+        this.jobWaiters.set(jobId, { resolve, timer, nodeId: node.nodeId });
+      });
+
+      const pollWaiter = this.pollWaiters.get(node.nodeId);
+      if (pollWaiter) {
+        clearTimeout(pollWaiter.timer);
+        this.pollWaiters.delete(node.nodeId);
+        pollWaiter.resolve(job);
+      } else {
+        const q = this.pendingQueues.get(node.nodeId) || [];
+        if (q.length >= 6) {
+          const w = this.jobWaiters.get(jobId);
+          if (w) { clearTimeout(w.timer); this.jobWaiters.delete(jobId); }
+          return jsonResp({ ok: false, error: `Compute node '${node.name}' queue is full` }, 429);
+        }
+        q.push(job);
+        this.pendingQueues.set(node.nodeId, q);
+      }
+
+      const result = await waiterPromise;
+      return jsonResp({
+        ...result,
+        nodeName: node.name,
+        nodeKind: node.kind,
+        nodeGpu: node.gpu || ""
+      }, result && result.ok === false && !("exitCode" in result) ? 502 : 200);
+    }
+
+    return jsonResp({ ok: false, error: "Not found" }, 404);
+  }
+}
 
 const COIN_ALIASES = {
   btc: "bitcoin",
@@ -494,11 +1124,36 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-hub",
-        version: "40.0.0",
+        version: "41.0.0",
         d1Ready: Boolean(env.DB),
         aiReady: Boolean(env.AI),
         browserRenderingReady: Boolean(env.CF_BR_TOKEN && env.CF_ACCOUNT_ID),
+        computeNodesReady: Boolean(env.COMPUTE_NODES),
         browserEndpoints: ["render", "screenshot", "pdf", "scrape", "links", "json", "content"]
+      });
+    }
+
+    // ---- Public Compute Node Script & Colab Starter Notebook ----
+    if (path === "/nodes/script" && request.method === "GET") {
+      return new Response(AURA_NODE_SCRIPT, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/x-python; charset=utf-8",
+          "Cache-Control": "public, max-age=60",
+          ...CORS
+        }
+      });
+    }
+
+    if (path === "/nodes/colab.ipynb" && request.method === "GET") {
+      return new Response(JSON.stringify(buildColabNotebookJson(url.origin), null, 2), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Content-Disposition": "attachment; filename=\"AuraGram_Compute_Node.ipynb\"",
+          "Cache-Control": "public, max-age=60",
+          ...CORS
+        }
       });
     }
 
@@ -536,6 +1191,129 @@ export default {
       return jsonResp({ ok: false, error: "Missing or invalid Bearer token (min 12 chars)" }, 401);
     }
     const ipHash = await getIpHash(request);
+
+    // ---- Cloud Compute Nodes Bridge (Colab · Cloud Shell · Kaggle · Codespaces · VPS) ----
+    if (path.startsWith("/nodes/")) {
+      if (!env.COMPUTE_NODES) {
+        return jsonResp({ ok: false, error: "Compute Nodes Durable Object binding not enabled" }, 503);
+      }
+      const sub = path.slice(7).trim();
+      const stub = env.COMPUTE_NODES.get(env.COMPUTE_NODES.idFromName(ownerHash));
+
+      if (sub === "register" && request.method === "POST") {
+        const parsed = await readJsonObject(request, 16_384);
+        if (!parsed.ok) return parsed.resp;
+        return await stub.fetch("https://do/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(parsed.body)
+        });
+      }
+
+      if (sub === "poll" && request.method === "GET") {
+        return await stub.fetch(`https://do/poll${url.search}`, {
+          method: "GET",
+          signal: request.signal
+        });
+      }
+
+      if (sub === "result" && request.method === "POST") {
+        const parsed = await readJsonObject(request, MAX_NODE_FILE_B64 + 131_072);
+        if (!parsed.ok) return parsed.resp;
+        return await stub.fetch("https://do/result", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(parsed.body)
+        });
+      }
+
+      if (sub === "offline" && request.method === "POST") {
+        const parsed = await readJsonObject(request, 4_096);
+        if (!parsed.ok) return parsed.resp;
+        return await stub.fetch("https://do/offline", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(parsed.body)
+        });
+      }
+
+      if (sub === "list" && request.method === "GET") {
+        return await stub.fetch("https://do/list", { method: "GET" });
+      }
+
+      if (sub === "exec" && request.method === "POST") {
+        const waitSec = checkRate("node_exec", ownerHash, 30, ipHash);
+        if (waitSec > 0) return jsonResp({ ok: false, error: `Compute Node rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
+        const parsed = await readJsonObject(request, 160_000);
+        if (!parsed.ok) return parsed.resp;
+        const b = parsed.body;
+        const isPy = String(b.language || b.type || "").toLowerCase() === "python";
+        const payload = {
+          type: isPy ? "python" : "exec",
+          node: String(b.node || "auto"),
+          command: isPy ? undefined : String(b.command || ""),
+          code: isPy ? String(b.code || b.command || "") : undefined,
+          preferGpu: Boolean(b.preferGpu || isPy),
+          timeoutSeconds: Number(b.timeoutSeconds) || 40
+        };
+        if (isPy ? !payload.code.trim() : !payload.command.trim()) {
+          return jsonResp({ ok: false, error: isPy ? "code is required" : "command is required" }, 400);
+        }
+        return await stub.fetch("https://do/dispatch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+      }
+
+      if (sub === "upload" && request.method === "POST") {
+        const waitSec = checkRate("node_io", ownerHash, 20, ipHash);
+        if (waitSec > 0) return jsonResp({ ok: false, error: `Rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
+        const parsed = await readJsonObject(request, MAX_NODE_FILE_B64 + 32_768);
+        if (!parsed.ok) return parsed.resp;
+        const b = parsed.body;
+        if (!b.remotePath || typeof b.base64 !== "string") {
+          return jsonResp({ ok: false, error: "remotePath and base64 are required" }, 400);
+        }
+        if (b.base64.length > MAX_NODE_FILE_B64) {
+          return jsonResp({ ok: false, error: "File exceeds 6 MB limit" }, 413);
+        }
+        return await stub.fetch("https://do/dispatch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: "upload",
+            node: String(b.node || "auto"),
+            remotePath: String(b.remotePath),
+            base64: b.base64,
+            timeoutSeconds: 40
+          })
+        });
+      }
+
+      if (sub === "download" && request.method === "POST") {
+        const waitSec = checkRate("node_io", ownerHash, 20, ipHash);
+        if (waitSec > 0) return jsonResp({ ok: false, error: `Rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
+        const parsed = await readJsonObject(request, 8_192);
+        if (!parsed.ok) return parsed.resp;
+        const b = parsed.body;
+        if (!b.remotePath) {
+          return jsonResp({ ok: false, error: "remotePath is required" }, 400);
+        }
+        return await stub.fetch("https://do/dispatch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: "download",
+            node: String(b.node || "auto"),
+            remotePath: String(b.remotePath),
+            timeoutSeconds: 40
+          })
+        });
+      }
+
+      return jsonResp({ ok: false, error: "Unknown /nodes/ endpoint: " + sub }, 404);
+    }
 
     // ---- Cloudflare Cloud Browser Rendering Suite (Zero D1 dependency, Free 10 min/day) ----
     if (path.startsWith("/browser/") && request.method === "POST") {

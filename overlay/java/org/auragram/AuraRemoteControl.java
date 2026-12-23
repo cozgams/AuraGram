@@ -70,7 +70,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "40.0.0";
+    public static final String SERVER_VERSION = "41.0.0";
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
 
     private static volatile boolean running = false;
@@ -1050,6 +1050,11 @@ public final class AuraRemoteControl {
             {"vps_exec", "Execute a Linux command on a saved VPS / Instabox over SSH2 and stream output to Aura Terminal", "command:string,server:string,timeoutSeconds:integer", "command"},
             {"vps_upload", "Upload a file from aura_workspace/ to a saved VPS / Instabox via SFTP", "localPath:string,remotePath:string,server:string", "localPath,remotePath"},
             {"vps_download", "Download a file from a saved VPS / Instabox into aura_workspace/ via SFTP", "remotePath:string,localPath:string,server:string", "remotePath,localPath"},
+            {"node_list", "List online Cloud Compute Nodes (Google Colab GPU, Cloud Shell, Kaggle, Codespaces, VPS) or get 1-line connect command", "", ""},
+            {"node_exec", "Run a Linux shell command on an online Cloud Compute Node (Colab, Cloud Shell, Kaggle, VPS) and stream output to Aura Terminal", "command:string,node:string,timeoutSeconds:integer", "command"},
+            {"node_python", "Run a Python script (including GPU/ML/FFmpeg) on an online Cloud Compute Node (Colab, Cloud Shell, Kaggle, VPS)", "code:string,node:string,timeoutSeconds:integer", "code"},
+            {"node_upload", "Upload a workspace file (<= 6 MB) to an online Cloud Compute Node", "localPath:string,remotePath:string,node:string", "localPath,remotePath"},
+            {"node_download", "Download a file (<= 6 MB) from an online Cloud Compute Node into aura_workspace/", "remotePath:string,localPath:string,node:string", "remotePath,localPath"},
             {"phone_ui_tree", "Read visible UI elements and active app on Android via opt-in Accessibility Phone Agent (password fields redacted)", "maxNodes:integer", ""},
             {"phone_tap", "Tap a button by visible text or screen (x, y) coordinates via opt-in Android Phone Agent", "text:string,x:integer,y:integer", ""},
             {"phone_type", "Type text into a focused or labeled field on Android via opt-in Phone Agent", "text:string,target:string", "text"},

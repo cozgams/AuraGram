@@ -1,7 +1,10 @@
 package org.auragram;
 
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.net.Uri;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -25,19 +28,57 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * AuraGram v40 Flagship VPS / Instabox SSH Manager Screen (native Telegram 13.4.6 AuraBaseFragment).
+ * AuraGram v41 Flagship VPS & Cloud Compute Nodes Screen (native Telegram 13.4.6 AuraBaseFragment).
+ *
+ * Unifies:
+ * 1. Live 1-Line Cloud Compute Nodes (Google Colab GPU, Google Cloud Shell, Kaggle, Codespaces, VPS)
+ *    — zero SSH ports, zero public IP, zero pip install.
+ * 2. Saved Encrypted SSH2 + SFTP Servers (Instabox, Cloud VPS, Linux PC).
  */
 public class AuraVpsManagerActivity extends AuraBaseFragment {
 
-    private static final int ID_ADD_SERVER = 1;
-    private static final int ID_OPEN_TERMINAL = 2;
-    private static final int ID_SERVER_BASE = 100;
+    private static final int ID_ONE_LINE_CONNECT = 1;
+    private static final int ID_REFRESH_NODES = 2;
+    private static final int ID_ADD_SERVER = 3;
+    private static final int ID_OPEN_TERMINAL = 4;
+    private static final int ID_NODE_BASE = 200;
+    private static final int ID_SERVER_BASE = 400;
 
-    private List<AuraVpsManager.VpsProfile> cached = new ArrayList<>();
+    private List<AuraComputeNodeManager.NodeInfo> liveNodes = new ArrayList<>();
+    private List<AuraVpsManager.VpsProfile> cachedServers = new ArrayList<>();
+    private volatile boolean refreshingNodes = false;
 
     @Override
     protected CharSequence getTitle() {
-        return "VPS & Cloud VMs";
+        return "VPS & Cloud Nodes";
+    }
+
+    @Override
+    public View createView(Context context) {
+        View v = super.createView(context);
+        refreshLiveNodesAsync(context, false);
+        return v;
+    }
+
+    private void refreshLiveNodesAsync(Context ctx, boolean showToast) {
+        if (refreshingNodes || ctx == null) return;
+        refreshingNodes = true;
+        final Context app = ctx.getApplicationContext();
+        new Thread(() -> {
+            List<AuraComputeNodeManager.NodeInfo> fetched = AuraComputeNodeManager.fetchNodesSync(app);
+            refreshingNodes = false;
+            AndroidUtilities.runOnUIThread(() -> {
+                liveNodes = fetched != null ? fetched : new ArrayList<>();
+                if (!isFinished && listView != null && listView.adapter != null) {
+                    listView.adapter.update(true);
+                }
+                if (showToast && !isFinished && getParentActivity() != null) {
+                    AuraUiHelper.showInfoBulletin(this, liveNodes.isEmpty()
+                            ? "No Cloud Nodes online yet · tap 1-Line Connect"
+                            : (liveNodes.size() + " Cloud Node(s) online"));
+                }
+            });
+        }, "AuraNodesRefresh").start();
     }
 
     @Override
@@ -45,30 +86,57 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         Context ctx = getParentActivity();
         if (ctx == null) return;
 
-        cached = AuraVpsManager.loadProfiles(ctx);
+        cachedServers = AuraVpsManager.loadProfiles(ctx);
+        if (liveNodes.isEmpty()) {
+            liveNodes = AuraComputeNodeManager.getCachedNodes();
+        }
         String defId = AuraVpsManager.getDefaultProfileId(ctx);
+        int total = liveNodes.size() + cachedServers.size();
+        String badge = !liveNodes.isEmpty()
+                ? (liveNodes.size() + " Live")
+                : (cachedServers.size() + " SSH");
 
         items.add(UItem.asCustomShadow(AuraUiHelper.createStatusHeroCard(
                 ctx,
                 R.drawable.aura_ic_terminal,
                 0xFF0EA5E9,
                 0xFF2563EB,
-                "Cloud VMs & SSH",
-                cached.size() + " VM(s)",
-                cached.isEmpty() ? AuraUiHelper.softBlueBg() : AuraUiHelper.softGreenBg(),
-                cached.isEmpty() ? AuraUiHelper.softBlueText() : AuraUiHelper.softGreenText(),
-                "Connect Instabox, free cloud VPSes, or Linux PCs for SSH & SFTP."
+                "Cloud Nodes & VPS",
+                badge,
+                !liveNodes.isEmpty() ? AuraUiHelper.softGreenBg() : (total > 0 ? AuraUiHelper.softBlueBg() : AuraUiHelper.softBlueBg()),
+                !liveNodes.isEmpty() ? AuraUiHelper.softGreenText() : AuraUiHelper.softBlueText(),
+                "Plug in Google Colab GPU, Cloud Shell, Kaggle, or SSH VPSes for heavy AI & Linux tasks."
         )));
 
-        items.add(UItem.asHeader("Quick Actions"));
-        items.add(AuraUiHelper.colorRow(ID_ADD_SERVER, IconBackgroundColors.GREEN, R.drawable.msg_add, "Add VPS / Instabox", "SSH2").accent());
-        items.add(AuraUiHelper.colorRow(ID_OPEN_TERMINAL, IconBackgroundColors.BLUE_DEEP, R.drawable.aura_ic_terminal, "Open Live Terminal", "Local + SSH"));
-        items.add(UItem.asShadow("SSH passwords and private keys are AES-256-GCM encrypted on-device. Aura AI uses your default VM for vps_exec and SFTP tools."));
+        // Section 1: 1-Line Cloud Compute Nodes (No SSH ports / No public IP)
+        items.add(UItem.asHeader("Cloud Compute Nodes (Colab · Shell)"));
+        items.add(AuraUiHelper.colorRow(ID_ONE_LINE_CONNECT, IconBackgroundColors.GREEN, R.drawable.aura_ic_cloud, "1-Line Connect", "Colab · Shell").accent());
+        items.add(AuraUiHelper.colorRow(ID_REFRESH_NODES, IconBackgroundColors.CYAN, R.drawable.aura_ic_remote,
+                "Online Nodes", refreshingNodes ? "Checking..." : (liveNodes.size() + " online")));
+        for (int i = 0; i < liveNodes.size(); i++) {
+            AuraComputeNodeManager.NodeInfo n = liveNodes.get(i);
+            String label = n.name;
+            if (label.length() > 20) label = label.substring(0, 19) + "\u2026";
+            String right = n.shortSpecBadge();
+            if (right.length() > 14) right = right.substring(0, 13) + "\u2026";
+            items.add(AuraUiHelper.colorRow(
+                    ID_NODE_BASE + i,
+                    !TextUtils.isEmpty(n.gpu) ? IconBackgroundColors.PURPLE : IconBackgroundColors.GREEN,
+                    R.drawable.aura_ic_terminal,
+                    label,
+                    right
+            ));
+        }
+        items.add(UItem.asShadow("Paste 1 line in Google Colab, Cloud Shell, Kaggle, Codespaces, or any Linux VPS. Zero SSH ports or pip installs needed."));
 
-        if (!cached.isEmpty()) {
-            items.add(UItem.asHeader("Saved Servers"));
-            for (int i = 0; i < cached.size(); i++) {
-                AuraVpsManager.VpsProfile p = cached.get(i);
+        // Section 2: Quick Actions & Saved SSH Servers
+        items.add(UItem.asHeader("SSH Servers & Terminal"));
+        items.add(AuraUiHelper.colorRow(ID_OPEN_TERMINAL, IconBackgroundColors.BLUE_DEEP, R.drawable.aura_ic_terminal, "Open Live Terminal", "Local + Cloud"));
+        items.add(AuraUiHelper.colorRow(ID_ADD_SERVER, IconBackgroundColors.BLUE, R.drawable.msg_add, "Add VPS / Instabox", "SSH2"));
+
+        if (!cachedServers.isEmpty()) {
+            for (int i = 0; i < cachedServers.size(); i++) {
+                AuraVpsManager.VpsProfile p = cachedServers.get(i);
                 boolean isDef = p.id.equals(defId);
                 boolean ok = p.lastConnectedMs > 0 && (TextUtils.isEmpty(p.lastStatus) || !p.lastStatus.startsWith("Error"));
                 String label = (isDef ? "\u2605 " : "") + p.name;
@@ -76,29 +144,37 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                 if (val.length() > 14) val = val.substring(0, 13) + "\u2026";
                 items.add(AuraUiHelper.colorRow(
                         ID_SERVER_BASE + i,
-                        ok ? IconBackgroundColors.GREEN : IconBackgroundColors.BLUE,
+                        ok ? IconBackgroundColors.GREEN : IconBackgroundColors.BLUE_LIGHT,
                         R.drawable.aura_ic_terminal,
                         label,
                         val
                 ));
             }
-            items.add(UItem.asShadow("Tap any server to open an interactive SSH terminal, test connectivity, transfer files, or edit credentials."));
         }
+        items.add(UItem.asShadow("SSH passwords and private keys are AES-256-GCM encrypted on-device. Node tokens can be rotated anytime in 1-Line Connect."));
     }
 
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
         Context ctx = getParentActivity();
         if (ctx == null) return;
-        if (item.id == ID_ADD_SERVER) {
+        if (item.id == ID_ONE_LINE_CONNECT) {
+            showOneLineConnectSheet(ctx);
+        } else if (item.id == ID_REFRESH_NODES) {
+            refreshLiveNodesAsync(ctx, true);
+        } else if (item.id == ID_ADD_SERVER) {
             showEditServerSheet(ctx, null);
         } else if (item.id == ID_OPEN_TERMINAL) {
             presentFragment(new AuraTerminalActivity());
+        } else if (item.id >= ID_NODE_BASE && item.id < ID_SERVER_BASE) {
+            int idx = item.id - ID_NODE_BASE;
+            if (idx >= 0 && idx < liveNodes.size()) {
+                showLiveNodeOptions(ctx, view, liveNodes.get(idx));
+            }
         } else if (item.id >= ID_SERVER_BASE) {
             int idx = item.id - ID_SERVER_BASE;
-            if (idx >= 0 && idx < cached.size()) {
-                AuraVpsManager.VpsProfile p = cached.get(idx);
-                showServerOptions(ctx, view, p);
+            if (idx >= 0 && idx < cachedServers.size()) {
+                showServerOptions(ctx, view, cachedServers.get(idx));
             }
         }
     }
@@ -106,6 +182,156 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
     @Override
     protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
         return false;
+    }
+
+    private void showLiveNodeOptions(Context ctx, View anchor, AuraComputeNodeManager.NodeInfo n) {
+        ItemOptions o = ItemOptions.makeOptions(this, anchor);
+        o.add(R.drawable.aura_ic_terminal, "Open in Live Terminal", () -> {
+            String tid = AuraComputeNodeManager.makeNodeTarget(n.nodeId);
+            AuraVpsManager.setActiveTarget(ctx, tid);
+            presentFragment(new AuraTerminalActivity(tid));
+        });
+        o.add(R.drawable.aura_ic_sparkle, "Run Quick Test (uname + python)", () -> {
+            AuraUiHelper.showInfoBulletin(this, "Testing " + n.name + "...");
+            new Thread(() -> {
+                String res = AuraComputeNodeManager.execCommandSync(ctx.getApplicationContext(), n.nodeId, "uname -srm && python3 --version", 20);
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (res.startsWith("ERROR:")) {
+                        AuraUiHelper.showErrorBulletin(this, res);
+                    } else {
+                        AuraUiHelper.showSuccessBulletin(this, res.replace('\n', ' '));
+                    }
+                });
+            }, "AuraNodeTest").start();
+        });
+        o.add(R.drawable.msg_copy, "Copy Node Hardware Info", () -> {
+            String info = n.name + " (" + n.shortKindLabel() + ")\n"
+                    + "CPU: " + n.cpu + " · RAM: " + n.ramGb + " GB"
+                    + (TextUtils.isEmpty(n.gpu) ? "" : ("\nGPU: " + n.gpu))
+                    + "\nOS: " + n.os + " · Python: " + n.python
+                    + "\nCaps: " + TextUtils.join(", ", n.capabilities);
+            AndroidUtilities.addToClipboard(info);
+            AuraUiHelper.showCopyBulletin(this, "Copied " + n.name + " info");
+        });
+        o.setGravity(Gravity.RIGHT).show();
+    }
+
+    private void showOneLineConnectSheet(Context ctx) {
+        BottomSheet.Builder b = new BottomSheet.Builder(ctx, true);
+        AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(
+                ctx,
+                "Connect Free Cloud Compute",
+                "Run 1 line in Google Colab, Cloud Shell, Kaggle, or any VPS — zero SSH ports or pip install."
+        );
+
+        ScrollView sv = new ScrollView(ctx);
+        LinearLayout body = new LinearLayout(ctx);
+        body.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(body, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        root.addView(sv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 6, 0, 10));
+        root.setFlexChild(sv, AndroidUtilities.dp(370));
+
+        TextView colabCodeTv = addCommandCard(ctx, body, "1. Google Colab (Free GPU / 12 GB RAM)",
+                AuraComputeNodeManager.buildConnectCommand(ctx, "colab"),
+                "Copy Colab Cell", "Open Colab", "https://colab.research.google.com/#create=true");
+
+        TextView shellCodeTv = addCommandCard(ctx, body, "2. Google Cloud Shell / Linux VPS / Instabox",
+                AuraComputeNodeManager.buildConnectCommand(ctx, "cloud_shell"),
+                "Copy Shell Command", "Open Cloud Shell", "https://shell.cloud.google.com");
+
+        TextView kaggleCodeTv = addCommandCard(ctx, body, "3. Kaggle Notebook (30 hrs/wk GPU)",
+                AuraComputeNodeManager.buildConnectCommand(ctx, "kaggle"),
+                "Copy Kaggle Cell", "Open Kaggle", "https://www.kaggle.com/code");
+
+        LinearLayout footerRow = new LinearLayout(ctx);
+        footerRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        TextView rotateBtn = new TextView(ctx);
+        rotateBtn.setText("Rotate Token");
+        rotateBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        rotateBtn.setTypeface(AndroidUtilities.bold());
+        rotateBtn.setTextColor(0xFFDC2626);
+        rotateBtn.setGravity(Gravity.CENTER);
+        rotateBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(11), AndroidUtilities.dp(12), AndroidUtilities.dp(11));
+        rotateBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(0x18DC2626, 0x33DC2626, 12));
+        rotateBtn.setOnClickListener(v -> {
+            AuraComputeNodeManager.rotateNodeToken(ctx);
+            colabCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "colab"));
+            shellCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "cloud_shell"));
+            kaggleCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "kaggle"));
+            liveNodes = new ArrayList<>();
+            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            AuraUiHelper.showSuccessBulletin(this, "Node token rotated · old links revoked");
+        });
+        footerRow.addView(rotateBtn, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 6, 0));
+
+        TextView refreshBtn = new TextView(ctx);
+        refreshBtn.setText("Check Online");
+        refreshBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        refreshBtn.setTypeface(AndroidUtilities.bold());
+        refreshBtn.setTextColor(Color.WHITE);
+        refreshBtn.setGravity(Gravity.CENTER);
+        refreshBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(11), AndroidUtilities.dp(12), AndroidUtilities.dp(11));
+        refreshBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 12));
+        footerRow.addView(refreshBtn, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 6, 0, 0, 0));
+
+        root.addView(footerRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        b.setCustomView(root);
+        BottomSheet sheet = b.create();
+        AuraUiHelper.configureScrollableSheet(sheet, sv, false);
+
+        refreshBtn.setOnClickListener(v -> {
+            sheet.dismiss();
+            refreshLiveNodesAsync(ctx, true);
+        });
+        showDialog(sheet);
+    }
+
+    private TextView addCommandCard(Context ctx, LinearLayout parent, String heading, String command,
+                                    String copyLabel, String openLabel, String openUrl) {
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+        card.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 14));
+
+        TextView h = new TextView(ctx);
+        h.setText(heading);
+        h.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        h.setTypeface(AndroidUtilities.bold());
+        h.setTextColor(AuraUiHelper.textPrimary());
+        card.addView(h, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 6));
+
+        TextView codeTv = new TextView(ctx);
+        codeTv.setText(command);
+        codeTv.setTypeface(Typeface.MONOSPACE);
+        codeTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.2f);
+        codeTv.setTextColor(0xFFE2E8F0);
+        codeTv.setTextIsSelectable(true);
+        codeTv.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(8));
+        codeTv.setBackground(AuraUiHelper.makeRoundedDrawable(0xFF0F172A, 0x33FFFFFF, 10));
+        card.addView(codeTv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
+
+        LinearLayout btnRow = new LinearLayout(ctx);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        TextView copyBtn = makePresetPill(ctx, copyLabel, () -> {
+            AndroidUtilities.addToClipboard(codeTv.getText().toString());
+            AuraUiHelper.showCopyBulletin(this, "Copied command");
+        });
+        btnRow.addView(copyBtn, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1.2f, 0, 0, 6, 0));
+
+        TextView openBtn = makePresetPill(ctx, openLabel, () -> {
+            try {
+                ctx.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(openUrl)));
+            } catch (Throwable ignore) {
+            }
+        });
+        btnRow.addView(openBtn, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 0.9f, 6, 0, 0, 0));
+
+        card.addView(btnRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        parent.addView(card, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 10));
+        return codeTv;
     }
 
     private void showServerOptions(Context ctx, View anchor, AuraVpsManager.VpsProfile p) {
@@ -163,7 +389,6 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         portEt.setInputType(InputType.TYPE_CLASS_NUMBER);
         EditText userEt = AuraUiHelper.createStyledInput(ctx, "Username (e.g. root or user)", existing != null ? existing.username : "root", false);
 
-        // Auth mode toggle row (Password vs Private Key)
         boolean[] useKey = new boolean[]{existing != null && "key".equalsIgnoreCase(existing.authType)};
         LinearLayout authRow = new LinearLayout(ctx);
         authRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -210,7 +435,6 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         authRow.addView(passTab, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 6, 0));
         authRow.addView(keyTab, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 6, 0, 0, 0));
 
-        // Quick preset buttons for beginners
         if (existing == null) {
             LinearLayout presetRow = new LinearLayout(ctx);
             presetRow.setOrientation(LinearLayout.HORIZONTAL);

@@ -231,9 +231,11 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
         AuraVpsManager.addListener(this);
         AuraVpsManager.TerminalSnapshot init = AuraVpsManager.getTerminalSnapshot();
         if (init.lines.isEmpty()) {
-            AuraVpsManager.appendTerminalLine("AuraGram Terminal ready · Tap top pill to switch between Phone sh and VPS/Instabox SSH.", 3);
+            AuraVpsManager.appendTerminalLine("AuraGram Terminal ready · Tap top pill to switch between Phone sh, Colab/Cloud Shell Nodes, and VPS SSH.", 3);
         }
         renderSnapshot(AuraVpsManager.getTerminalSnapshot());
+        final Context appCtx = context.getApplicationContext();
+        new Thread(() -> AuraComputeNodeManager.fetchNodesSync(appCtx), "AuraTermNodes").start();
 
         fragmentView = root;
         return fragmentView;
@@ -276,7 +278,10 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
 
     private void renderSnapshot(AuraVpsManager.TerminalSnapshot snap) {
         if (snap == null || outputTv == null) return;
-        targetTitleTv.setText((AuraVpsManager.TARGET_LOCAL.equals(snap.targetId) ? "Phone Shell" : "SSH Terminal") + " ▾");
+        String titlePrefix = AuraVpsManager.TARGET_LOCAL.equals(snap.targetId)
+                ? "Phone Shell"
+                : (AuraComputeNodeManager.isNodeTarget(snap.targetId) ? "Cloud Node" : "SSH Terminal");
+        targetTitleTv.setText(titlePrefix + " ▾");
         targetSubTv.setText(snap.running ? ("Running: " + snap.activeCommand) : snap.targetLabel);
         targetSubTv.setTextColor(snap.running ? 0xFFFBBF24 : 0xFF38BDF8);
 
@@ -309,6 +314,15 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
             AuraVpsManager.setActiveTarget(ctx, AuraVpsManager.TARGET_LOCAL);
             AuraVpsManager.appendTerminalLine("[Switched to Phone · sh]", 3);
         });
+        List<AuraComputeNodeManager.NodeInfo> nodes = AuraComputeNodeManager.getCachedNodes();
+        for (AuraComputeNodeManager.NodeInfo n : nodes) {
+            String tid = AuraComputeNodeManager.makeNodeTarget(n.nodeId);
+            String label = n.name + " (" + n.shortKindLabel() + " · " + n.shortSpecBadge() + ")";
+            o.addChecked(tid.equals(cur), label, () -> {
+                AuraVpsManager.setActiveTarget(ctx, tid);
+                AuraVpsManager.appendTerminalLine("[Switched to Cloud Node · " + n.name + " (" + n.shortKindLabel() + ")]", 3);
+            });
+        }
         List<AuraVpsManager.VpsProfile> servers = AuraVpsManager.loadProfiles(ctx);
         for (AuraVpsManager.VpsProfile p : servers) {
             o.addChecked(p.id.equals(cur), p.name + " (" + p.username + "@" + p.host + ")", () -> {
@@ -316,7 +330,7 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
                 AuraVpsManager.appendTerminalLine("[Switched to SSH · " + p.name + "]", 3);
             });
         }
-        o.add(R.drawable.msg_add, "Manage VPS / Instabox Servers", () -> presentFragment(new AuraVpsManagerActivity()));
+        o.add(R.drawable.msg_add, "Manage VPS & Cloud Nodes", () -> presentFragment(new AuraVpsManagerActivity()));
         o.setGravity(Gravity.CENTER_HORIZONTAL).show();
     }
 

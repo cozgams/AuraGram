@@ -517,6 +517,15 @@ public final class AuraAiWorkspace {
         }
 
         String mode = !TextUtils.isEmpty(provider) ? provider.trim().toLowerCase(Locale.US) : "auto";
+        if ("node".equals(mode) || "colab".equals(mode) || "cloud_shell".equals(mode) || "auto".equals(mode)) {
+            String nodeRes = AuraComputeNodeManager.tryAutoSandboxSync(ctx, code, lang);
+            if (nodeRes != null && (!nodeRes.startsWith("ERROR:") || !"auto".equals(mode))) {
+                return nodeRes;
+            }
+            if (!"auto".equals(mode)) {
+                return "ERROR: No online Cloud Compute Nodes connected. Open Aura AI Settings -> VPS & Cloud Nodes -> 1-Line Connect to link Google Colab, Cloud Shell, or a VPS.";
+            }
+        }
         String modalUrl = getModalSandboxUrl(ctx);
         String modalTok = getModalSandboxToken(ctx);
         String e2bKey = getE2bApiKey(ctx);

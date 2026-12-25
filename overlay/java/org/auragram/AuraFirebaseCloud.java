@@ -435,9 +435,10 @@ public final class AuraFirebaseCloud {
             expiresIn = Long.parseLong(o.optString("expires_in", "3600"));
         } catch (Throwable ignore) {
         }
+        String nextRefresh = o.isNull("refresh_token") ? "" : o.optString("refresh_token", "");
         p.edit()
                 .putString(KEY_ID_TOKEN, newToken)
-                .putString(KEY_REFRESH_TOKEN, o.optString("refresh_token", refresh))
+                .putString(KEY_REFRESH_TOKEN, TextUtils.isEmpty(nextRefresh) ? refresh : nextRefresh)
                 .putLong(KEY_TOKEN_EXPIRY, System.currentTimeMillis() + Math.max(60L, expiresIn - 120L) * 1000L)
                 .apply();
         return newToken;
@@ -597,7 +598,7 @@ public final class AuraFirebaseCloud {
 
                     JSONObject root = new JSONObject(res.body);
                     JSONArray docs = root.optJSONArray("documents");
-                    pageToken = root.optString("nextPageToken", "");
+                    pageToken = root.isNull("nextPageToken") ? "" : root.optString("nextPageToken", "");
 
                     if (docs != null) {
                         totalCloudDocs += docs.length();

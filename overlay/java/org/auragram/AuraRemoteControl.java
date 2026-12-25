@@ -70,7 +70,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "41.2.1";
+    public static final String SERVER_VERSION = "41.2.2";
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
 
     private static volatile boolean running = false;
@@ -1223,9 +1223,10 @@ public final class AuraRemoteControl {
                             for (int i = 0; i < cmds.length(); i++) {
                                 JSONObject c = cmds.optJSONObject(i);
                                 if (c == null) continue;
-                                final String cmdId = c.optString("id", "");
-                                final String tool = c.optString("tool", "");
-                                final String argsJsonStr = c.optString("args_json", "{}");
+                                final String cmdId = c.isNull("id") ? "" : c.optString("id", "");
+                                final String tool = c.isNull("tool") ? "" : c.optString("tool", "");
+                                final String argsJsonStr = c.isNull("args_json") ? "{}" : c.optString("args_json", "{}");
+                                if (TextUtils.isEmpty(cmdId) || TextUtils.isEmpty(tool)) continue;
                                 CF_CMD_POOL.execute(() -> {
                                     if (!running || myGen != POLLER_GEN.get()) {
                                         postCloudflareResult(baseUrl, tok, cmdId, "ERROR: Remote relay restarted before tool ran.");
@@ -1514,9 +1515,10 @@ public final class AuraRemoteControl {
             JSONObject msg = new JSONObject(text);
             String type = msg.optString("type", "");
             if (!"cmd".equals(type)) return;
-            final String cmdId = msg.optString("id", "");
-            final String tool = msg.optString("tool", "");
-            final String argsJsonStr = msg.optString("args_json", "{}");
+            final String cmdId = msg.isNull("id") ? "" : msg.optString("id", "");
+            final String tool = msg.isNull("tool") ? "" : msg.optString("tool", "");
+            final String argsJsonStr = msg.isNull("args_json") ? "{}" : msg.optString("args_json", "{}");
+            if (TextUtils.isEmpty(cmdId) || TextUtils.isEmpty(tool)) return;
             CF_CMD_POOL.execute(() -> {
                 String result;
                 if (!running || myGen != POLLER_GEN.get()) {

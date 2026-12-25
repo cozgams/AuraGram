@@ -238,11 +238,12 @@ public final class AuraComputeNodeManager {
         String urlStr = AuraAiKeyRouter.getHubGatewayUrl(ctx) + path;
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         if (trackActive) ACTIVE_NODE_CONN.set(conn);
+        final AtomicBoolean callDone = new AtomicBoolean(false);
         Thread cancelWatcher = null;
         if (externalCancel != null) {
             final HttpURLConnection watched = conn;
             cancelWatcher = new Thread(() -> {
-                while (ACTIVE_NODE_CONN.get() == watched || !externalCancel.get()) {
+                while (!callDone.get()) {
                     if (externalCancel.get()) {
                         try { watched.disconnect(); } catch (Throwable ignore) {}
                         break;
@@ -293,6 +294,7 @@ public final class AuraComputeNodeManager {
             out.put("_httpCode", code);
             return out;
         } finally {
+            callDone.set(true);
             if (cancelWatcher != null) cancelWatcher.interrupt();
             if (trackActive) ACTIVE_NODE_CONN.compareAndSet(conn, null);
             try { conn.disconnect(); } catch (Throwable ignore) {}

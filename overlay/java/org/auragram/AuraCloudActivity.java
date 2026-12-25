@@ -379,27 +379,28 @@ public class AuraCloudActivity extends AuraBaseFragment {
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
         if (requestCode == RC_GOOGLE_SIGN_IN && getParentActivity() != null) {
-            final Context appCtx = getParentActivity().getApplicationContext();
+            final Activity act = getParentActivity();
+            if (act == null || act.isFinishing()) return;
             try {
                 Task<GoogleSignInAccount> task = GoogleSignIn.getSignedInAccountFromIntent(data);
                 GoogleSignInAccount account = task.getResult(ApiException.class);
                 if (account != null && !TextUtils.isEmpty(account.getIdToken())) {
                     busyActionId = ID_GOOGLE_SIGNIN;
                     safeUpdateList();
-                    AuraFirebaseCloud.signInWithGoogleIdToken(getParentActivity(), account.getIdToken(), (ok, msg) -> {
+                    AuraFirebaseCloud.signInWithGoogleIdToken(act, account.getIdToken(), (ok, msg) -> {
                         busyActionId = 0;
                         showToastSafe(ok, msg);
                         safeUpdateList();
                     });
                 } else {
-                    Toast.makeText(getParentActivity(), "Google Sign-In did not return an ID token. Use Email Sign-In.", Toast.LENGTH_LONG).show();
+                    Toast.makeText(act, "Google Sign-In did not return an ID token. Use Email Sign-In.", Toast.LENGTH_LONG).show();
                 }
             } catch (ApiException e) {
                 int code = e.getStatusCode();
                 String detail = code == 12501 ? "Google Sign-In cancelled" : ("Google Sign-In failed (code " + code + "). You can use Email Sign-In.");
-                Toast.makeText(getParentActivity(), detail, Toast.LENGTH_LONG).show();
+                Toast.makeText(act, detail, Toast.LENGTH_LONG).show();
             } catch (Throwable e) {
-                Toast.makeText(getParentActivity(), "Google Sign-In unavailable. Use Email Sign-In.", Toast.LENGTH_SHORT).show();
+                Toast.makeText(act, "Google Sign-In unavailable. Use Email Sign-In.", Toast.LENGTH_SHORT).show();
             }
         }
     }

@@ -819,16 +819,15 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             }
         }
         modelPickerDlg = dlg;
-        dlg.setOnDismissListener(d -> {
-            if (modelPickerDlg == dlg) modelPickerDlg = null;
-        });
         lv.setOnItemClickListener((parent, view, pos, id) -> {
             if (pos >= 0 && pos < filtered.size()) {
                 onPick.run(filtered.get(pos));
                 dlg.dismiss();
             }
         });
-        showDialog(dlg);
+        showDialog(dlg, false, d -> {
+            if (modelPickerDlg == dlg) modelPickerDlg = null;
+        });
     }
 
     private void addLabelOnly(Context ctx, LinearLayout parent, String text) {

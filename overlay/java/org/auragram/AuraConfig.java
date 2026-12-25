@@ -101,7 +101,7 @@ public final class AuraConfig {
     public static volatile int autoCleanMaxAgeDays = 3;
     public static volatile boolean lowRamMode = true;
     public static volatile boolean blockSponsoredAds = true;
-    public static volatile boolean hidePremiumUpsells = true;
+    public static volatile boolean hidePremiumUpsells = false;
     public static volatile boolean ghostReadMode = false;
     public static volatile boolean hideTypingStatus = false;
     public static volatile boolean anonymousStories = false;
@@ -113,10 +113,10 @@ public final class AuraConfig {
     public static volatile boolean hidePhoneNumber = false;
     public static volatile boolean showIdAndDc = true;
     public static volatile boolean hideStoriesBar = false;
-    public static volatile boolean disableAttachCamera = true;
+    public static volatile boolean disableAttachCamera = false;
     public static volatile boolean disableNextChannelSwipe = true;
     public static volatile boolean exactTimestampsSeconds = false;
-    public static volatile boolean disableTrendingStickers = true;
+    public static volatile boolean disableTrendingStickers = false;
     public static volatile boolean skipUndoDelay = false;
     public static volatile int translatorType = 0; // 0 = In message, 1 = Popup
     public static volatile boolean translatorWithOriginal = true;
@@ -193,7 +193,7 @@ public final class AuraConfig {
         autoCleanMaxAgeDays = p.getInt(KEY_AUTO_CLEAN_MAX_AGE_DAYS, 3);
         lowRamMode = p.getBoolean(KEY_LOW_RAM_MODE, true);
         blockSponsoredAds = p.getBoolean(KEY_BLOCK_SPONSORED_ADS, true);
-        hidePremiumUpsells = p.getBoolean(KEY_HIDE_PREMIUM_UPSELLS, true);
+        hidePremiumUpsells = p.getBoolean(KEY_HIDE_PREMIUM_UPSELLS, false);
         ghostReadMode = p.getBoolean(KEY_GHOST_READ_MODE, false);
         hideTypingStatus = p.getBoolean(KEY_HIDE_TYPING_STATUS, false);
         anonymousStories = p.getBoolean(KEY_ANONYMOUS_STORIES, false);
@@ -205,10 +205,10 @@ public final class AuraConfig {
         hidePhoneNumber = p.getBoolean(KEY_HIDE_PHONE_NUMBER, false);
         showIdAndDc = p.getBoolean(KEY_SHOW_ID_AND_DC, true);
         hideStoriesBar = p.getBoolean(KEY_HIDE_STORIES_BAR, false);
-        disableAttachCamera = p.getBoolean(KEY_DISABLE_ATTACH_CAMERA, true);
+        disableAttachCamera = p.getBoolean(KEY_DISABLE_ATTACH_CAMERA, false);
         disableNextChannelSwipe = p.getBoolean(KEY_DISABLE_NEXT_CHANNEL, true);
         exactTimestampsSeconds = p.getBoolean(KEY_EXACT_TIMESTAMPS, false);
-        disableTrendingStickers = p.getBoolean(KEY_DISABLE_TRENDING_STICKERS, true);
+        disableTrendingStickers = p.getBoolean(KEY_DISABLE_TRENDING_STICKERS, false);
         skipUndoDelay = p.getBoolean(KEY_SKIP_UNDO_DELAY, false);
         translatorType = p.getInt(KEY_TRANSLATOR_TYPE, 0);
         translatorWithOriginal = p.getBoolean(KEY_TRANSLATOR_WITH_ORIGINAL, true);
@@ -248,6 +248,17 @@ public final class AuraConfig {
         disableAutoContactSync = p.getBoolean(KEY_DISABLE_AUTO_CONTACT_SYNC, true);
         rebuildSpamFilterCache();
         applyCustomApiToBuildVars();
+        if (!p.getBoolean("v42_unhide_features_v1", false)) {
+            hidePremiumUpsells = false;
+            disableAttachCamera = false;
+            disableTrendingStickers = false;
+            p.edit()
+                .putBoolean(KEY_HIDE_PREMIUM_UPSELLS, false)
+                .putBoolean(KEY_DISABLE_ATTACH_CAMERA, false)
+                .putBoolean(KEY_DISABLE_TRENDING_STICKERS, false)
+                .putBoolean("v42_unhide_features_v1", true)
+                .apply();
+        }
         loaded = true;
     }
 

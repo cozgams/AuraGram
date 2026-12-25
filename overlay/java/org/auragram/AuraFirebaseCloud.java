@@ -1654,14 +1654,14 @@ public final class AuraFirebaseCloud {
             AuraConfig.setInt(AuraConfig.KEY_AUTO_CLEAN_MAX_AGE_DAYS, p.optInt("autoCleanMaxAgeDays", 3));
             AuraConfig.setBoolean(AuraConfig.KEY_LOW_RAM_MODE, p.optBoolean("lowRamMode", true));
             AuraConfig.setBoolean(AuraConfig.KEY_BLOCK_SPONSORED_ADS, p.optBoolean("blockSponsoredAds", true));
-            AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PREMIUM_UPSELLS, p.optBoolean("hidePremiumUpsells", true));
+            if (p.has("hidePremiumUpsells")) AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PREMIUM_UPSELLS, p.optBoolean("hidePremiumUpsells", false));
             AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_PROVIDER, p.optInt("translatorProvider", 0));
             AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_WITH_ORIGINAL, p.optBoolean("translatorWithOriginal", true));
             AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_TARGET_LANG, p.optString("translatorTargetLang", "app"));
             AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_AUTO, p.optBoolean("translatorAutoTranslate", true));
             AuraConfig.setInt(AuraConfig.KEY_CHAT_ID_MODE, p.optInt("chatIdDisplayMode", 1));
             AuraConfig.setBoolean(AuraConfig.KEY_HIDE_STORIES_BAR, p.optBoolean("hideStoriesBar", false));
-            AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_ATTACH_CAMERA, p.optBoolean("disableAttachCamera", true));
+            if (p.has("disableAttachCamera")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_ATTACH_CAMERA, p.optBoolean("disableAttachCamera", false));
             AuraConfig.setBoolean(AuraConfig.KEY_KEEP_DELETED_MESSAGES, p.optBoolean("keepDeletedMessages", true));
             AuraConfig.setBoolean(AuraConfig.KEY_KEEP_EDIT_HISTORY, p.optBoolean("keepEditHistory", true));
             AuraConfig.setBoolean(AuraConfig.KEY_FORWARD_NO_QUOTE, p.optBoolean("forwardNoQuote", false));
@@ -1689,7 +1689,7 @@ public final class AuraFirebaseCloud {
             if (p.has("hidePhoneNumber")) AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PHONE_NUMBER, p.optBoolean("hidePhoneNumber", false));
             if (p.has("disableNextChannelSwipe")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_NEXT_CHANNEL, p.optBoolean("disableNextChannelSwipe", true));
             if (p.has("exactTimestampsSeconds")) AuraConfig.setBoolean(AuraConfig.KEY_EXACT_TIMESTAMPS, p.optBoolean("exactTimestampsSeconds", false));
-            if (p.has("disableTrendingStickers")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_TRENDING_STICKERS, p.optBoolean("disableTrendingStickers", true));
+            if (p.has("disableTrendingStickers")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_TRENDING_STICKERS, p.optBoolean("disableTrendingStickers", false));
             if (p.has("skipUndoDelay")) AuraConfig.setBoolean(AuraConfig.KEY_SKIP_UNDO_DELAY, p.optBoolean("skipUndoDelay", false));
             if (p.has("translatorType")) AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_TYPE, p.optInt("translatorType", 0));
             if (p.has("translatorDoNotTranslate")) AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_DO_NOT_TRANSLATE, p.optString("translatorDoNotTranslate", "en"));

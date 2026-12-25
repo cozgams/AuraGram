@@ -219,14 +219,14 @@ index c4a3632..6cdc295 100644
  
 -    // You can use this flag to disable Google Play Billing (If you're making fork and want it to be in Google Play)
 -    public static boolean IS_BILLING_UNAVAILABLE = false;
-+    // Disable Google Play Billing for standalone personal client
-+    public static boolean IS_BILLING_UNAVAILABLE = true;
++    // Keep false for standalone invoice billing so Send a Gift, Stars & Premium stay enabled
++    public static boolean IS_BILLING_UNAVAILABLE = false;
  
 -    // works only on official app ids, disable on your forks
 -    public static boolean SUPPORTS_PASSKEYS = true;
 -    public static boolean SUPPORTS_FPNV = true;
-+    // works only on official app ids, disable on forks
-+    public static boolean SUPPORTS_PASSKEYS = false;
++    // Keep passkeys enabled (MTProto management + 3rd-party credential managers); FPNV requires official Play signing
++    public static boolean SUPPORTS_PASSKEYS = true;
 +    public static boolean SUPPORTS_FPNV = false;
  
      static {
@@ -674,24 +674,10 @@ index 6c90195..4bf864a 100644
 +        if (!org.auragram.AuraConfig.hidePremiumUpsells && !getMessagesController().premiumFeaturesBlocked()) {
              items.add(SettingCell.Factory.of(11, 0xFFB659FF, 0xFF617CFF, R.drawable.settings_premium, getString(R.string.TelegramPremium)));
          }
--        if (getMessagesController().starsPurchaseAvailable()) {
-+        if (!org.auragram.AuraConfig.hidePremiumUpsells && getMessagesController().starsPurchaseAvailable()) {
+         if (getMessagesController().starsPurchaseAvailable()) {
              StarsController c = StarsController.getInstance(currentAccount);
              long balance = c.getBalance().amount;
              items.add(SettingCell.Factory.of(12, 0xFFEFA612, 0xFFE77512, R.drawable.settings_stars, getString(R.string.TelegramStars), null, c.balanceAvailable() && balance > 0 ? StarsIntroActivity.formatStarsAmount(c.getBalance(), 0.85f, ' ') : ""));
-@@ -825,10 +837,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
-             items.add(SettingCell.Factory.of(13, 0xFF1BA4ED, 0xFF1488E1, R.drawable.filled_gram_earnings, getString(R.string.GramEarnings), null, StarsIntroActivity.formatStarsAmount(tonBalance, 0.85f, ' ')));
-         }
- 
--        if (!getMessagesController().premiumFeaturesBlocked()) {
-+        if (!org.auragram.AuraConfig.hidePremiumUpsells && !getMessagesController().premiumFeaturesBlocked()) {
-             items.add(SettingCell.Factory.of(15, 0xFFF45255, 0xFFDF3955, R.drawable.settings_business, getString(R.string.TelegramBusiness)));
-         }
--        if (!getMessagesController().premiumPurchaseBlocked()) {
-+        if (!org.auragram.AuraConfig.hidePremiumUpsells && !getMessagesController().premiumPurchaseBlocked()) {
-             items.add(SettingCell.Factory.of(16, 0xFFF38B31, 0xFFE26314, R.drawable.settings_gift, getString(R.string.SendAGift)));
-         }
-         if (items.get(items.size() - 1).viewType != UniversalAdapter.VIEW_TYPE_SHADOW)
 @@ -907,6 +919,15 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
              return;
          }

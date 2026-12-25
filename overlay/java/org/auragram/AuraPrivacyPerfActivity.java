@@ -56,7 +56,7 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
 
         items.add(UItem.asHeader("Clean Experience & Free Unlocks"));
         items.add(UItem.asCheck(ID_BLOCK_ADS, "Block sponsored channel ads").setChecked(AuraConfig.blockSponsoredAds));
-        items.add(UItem.asCheck(ID_HIDE_UPSELLS, "Hide Subscribe & Premium").setChecked(AuraConfig.hidePremiumUpsells));
+        items.add(UItem.asButtonCheck(ID_HIDE_UPSELLS, "Hide Telegram Premium row", "Keeps Stars, Gifts, Wallet & Business visible.").setChecked(AuraConfig.hidePremiumUpsells));
         items.add(UItem.asButtonCheck(ID_UNLOCK_LOCAL_STT, "On-device voice-to-text", "Free offline tinyasr speech.").setChecked(AuraConfig.unlockLocalStt));
         items.add(UItem.asButtonCheck(ID_ALLOW_RESTRICTED_MEDIA, "Save restricted media", "Copy & save protected posts.").setChecked(AuraConfig.allowSaveRestrictedMedia));
         items.add(UItem.asCheck(ID_LIGHT_THEME, "Always use light theme").setChecked(AuraConfig.forceLightTheme));

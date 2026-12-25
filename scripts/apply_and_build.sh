@@ -31,31 +31,8 @@ python3 - "$SRC_DIR" << 'PY'
 import os, sys
 src = sys.argv[1]
 
-# 1. Remove ALL Premium/Stars subscribe upsells app-wide via official Telegram flags
+# 1. Respect official Telegram 13.4.6 server flags natively for Stars, Gifts, Business, AI Compose & Premium
 mc = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java")
-with open(mc, "r", encoding="utf-8") as f:
-    s = f.read()
-old_mc = """    public boolean starsPurchaseAvailable() {
-        return !config.starsLocked.get();
-    }
-    public boolean premiumFeaturesBlocked() {
-        return config.premiumLocked.get() && !getUserConfig().isPremium();
-    }
-    public boolean premiumPurchaseBlocked() {
-        return config.premiumLocked.get();
-    }"""
-new_mc = """    public boolean starsPurchaseAvailable() {
-        return !org.auragram.AuraConfig.hidePremiumUpsells && !config.starsLocked.get();
-    }
-    public boolean premiumFeaturesBlocked() {
-        return (org.auragram.AuraConfig.hidePremiumUpsells || config.premiumLocked.get()) && !getUserConfig().isPremium();
-    }
-    public boolean premiumPurchaseBlocked() {
-        return org.auragram.AuraConfig.hidePremiumUpsells || config.premiumLocked.get();
-    }"""
-assert old_mc in s, "MessagesController hook not found"
-with open(mc, "w", encoding="utf-8") as f:
-    f.write(s.replace(old_mc, new_mc, 1))
 
 # 2. Brand IntroActivity welcome screen as AuraGram, hide dark-mode moon, add Account Vault button
 ia = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/IntroActivity.java")
@@ -269,7 +246,14 @@ new_after_lang = '''        items.add(SettingCell.Factory.of(10, IconBackgroundC
         items.add(SettingCell.Factory.of(912, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.msg_archive, "Archived Chats"));
         items.add(SettingCell.Factory.of(913, IconBackgroundColors.ORANGE_DEEP.top, IconBackgroundColors.ORANGE_DEEP.bottom, R.drawable.msg_contacts, "Contacts"));
         items.add(SettingCell.Factory.of(914, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.msg_calls, "Calls"));
-        items.add(UItem.asShadow(null));'''
+        if (getMessagesController().newsFeedAllowed()) {
+            items.add(SettingCell.Factory.of(916, IconBackgroundColors.BLUE_LIGHT.top, IconBackgroundColors.BLUE_LIGHT.bottom, R.drawable.msg_channel, "News Feed"));
+        }
+        items.add(UItem.asShadow(null));
+        if (!getMessagesController().config.walletAvailable.get()) {
+            items.add(SettingCell.Factory.of(915, 0, 0, Theme.isCurrentThemeDark() ? R.drawable.settings_wallet_dark : R.drawable.settings_wallet, "Wallet", null, "@wallet"));
+            items.add(UItem.asShadow(null));
+        }'''
 assert anchor_lang in s, "SettingsActivity Language anchor not found"
 s = s.replace(anchor_lang, new_after_lang, 1)
 
@@ -306,6 +290,12 @@ new_sa_click = '''            case 903:
                 break;
             case 914:
                 presentSettingFragment(new CallLogActivity(null));
+                break;
+            case 915:
+                Browser.openUrl(getContext(), "https://t.me/wallet?startapp");
+                break;
+            case 916:
+                presentSettingFragment(new NewsActivity());
                 break;'''
 assert old_sa_click in s, "SettingsActivity click hook not found"
 s = s.replace(old_sa_click, new_sa_click, 1)
@@ -717,6 +707,11 @@ old_news_init = "        newsTabShown = getMessagesController().newsFeedAllowed(
 new_news_init = "        newsTabShown = !org.auragram.AuraConfig.showAiBottomTab && getMessagesController().newsFeedAllowed();"
 assert old_news_init in s, "MainTabsActivity newsTabShown init hook not found"
 s = s.replace(old_news_init, new_news_init, 1)
+
+old_news_check = "        final boolean news = getMessagesController().newsFeedAllowed();"
+new_news_check = "        final boolean news = !org.auragram.AuraConfig.showAiBottomTab && getMessagesController().newsFeedAllowed();"
+assert old_news_check in s, "MainTabsActivity checkOptionalTabs news hook not found"
+s = s.replace(old_news_check, new_news_check, 1)
 
 old_contacts_tab = "        tabs[INDEX_CONTACTS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CONTACTS, R.string.MainTabsContacts);"
 new_contacts_tab = """        tabs[INDEX_CONTACTS] = org.auragram.AuraConfig.showAiBottomTab
@@ -1593,7 +1588,110 @@ if "com.github.mwiede:jsch" not in bg_s:
     with open(bg_p, "w", encoding="utf-8") as f:
         f.write(bg_s)
 
-print("Applied AuraGram v40 (Cloud Browser Take-Over/Hand-Back, Live Terminal, VPS/Instabox SSH & SFTP, Opt-In Android Phone Control & 120-Tool Parity) cleanly!")
+# 27. Official Telegram Wallet (@wallet fallback in DialogsActivity menu) + graceful Passkey AssetLinks guidance
+with open(da_p, "r", encoding="utf-8") as f:
+    da_s = f.read()
+old_da_wallet = """        } else {
+            TLRPC.TL_attachMenuBots menuBots = MediaDataController.getInstance(UserConfig.selectedAccount).getAttachMenuBots();
+            if (launchActivity != null && menuBots != null && menuBots.bots != null && !menuBots.bots.isEmpty()) {
+                for (TLRPC.TL_attachMenuBot attachMenuBot : menuBots.bots) {
+                    if (attachMenuBot.show_in_side_menu) {
+                        io.addBot(attachMenuBot, () -> {"""
+new_da_wallet = """        } else {
+            boolean auraHasWalletBot = false;
+            TLRPC.TL_attachMenuBots menuBots = MediaDataController.getInstance(UserConfig.selectedAccount).getAttachMenuBots();
+            if (launchActivity != null && menuBots != null && menuBots.bots != null && !menuBots.bots.isEmpty()) {
+                for (TLRPC.TL_attachMenuBot attachMenuBot : menuBots.bots) {
+                    if (attachMenuBot.show_in_side_menu) {
+                        if (attachMenuBot.bot_id == 1985737506L || "wallet".equalsIgnoreCase(attachMenuBot.short_name) || "walt".equalsIgnoreCase(attachMenuBot.short_name)) {
+                            auraHasWalletBot = true;
+                        }
+                        io.addBot(attachMenuBot, () -> {"""
+assert old_da_wallet in da_s, "DialogsActivity wallet menu start hook not found"
+da_s = da_s.replace(old_da_wallet, new_da_wallet, 1)
+
+old_da_wallet_end = """                        }, () -> BotWebViewSheet.deleteBot(currentAccount, attachMenuBot.bot_id, null));
+                    }
+                }
+            }
+        }
+        if (getMessagesController().callsTabShown()) {"""
+new_da_wallet_end = """                        }, () -> BotWebViewSheet.deleteBot(currentAccount, attachMenuBot.bot_id, null));
+                    }
+                }
+            }
+            if (!auraHasWalletBot) {
+                io.add(R.drawable.ic_gram, "Wallet", () -> {
+                    Browser.openUrl(getContext(), "https://t.me/wallet?startapp");
+                });
+            }
+        }
+        if (getMessagesController().callsTabShown()) {"""
+assert old_da_wallet_end in da_s, "DialogsActivity wallet menu end hook not found"
+da_s = da_s.replace(old_da_wallet_end, new_da_wallet_end, 1)
+with open(da_p, "w", encoding="utf-8") as f:
+    f.write(da_s)
+
+pc_p = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/messenger/PasskeysController.java")
+with open(pc_p, "r", encoding="utf-8") as f:
+    pc_s = f.read()
+old_pc_create = """                        } else if (err2 != null) {
+                            FileLog.e(err2);
+                            AndroidUtilities.runOnUIThread(() -> {
+                                done.run(null, err2.getMessage());
+                            });
+                            return;
+                        }"""
+new_pc_create = """                        } else if (err2 != null) {
+                            FileLog.e(err2);
+                            final String rawMsg = err2.getMessage();
+                            final String low = rawMsg != null ? rawMsg.toLowerCase(java.util.Locale.US) : "";
+                            final boolean assetErr = low.contains("origin") || low.contains("asset") || low.contains("not allowed") || low.contains("privileged") || low.contains("28436") || low.contains("calling app") || low.contains("relying party") || low.contains("sha");
+                            final String friendly = assetErr
+                                ? "Google Password Manager restricts passkeys to official Telegram. Use a third-party passkey manager (Bitwarden, KeePassDX, Proton Pass, 1Password) to create passkeys here - you can view and delete existing passkeys directly."
+                                : rawMsg;
+                            AndroidUtilities.runOnUIThread(() -> {
+                                done.run(null, friendly);
+                            });
+                            return;
+                        }"""
+assert old_pc_create in pc_s, "PasskeysController create error hook not found"
+pc_s = pc_s.replace(old_pc_create, new_pc_create, 1)
+
+old_pc_login = """                        } else if (err2 != null) {
+                            done.run(0L, null, err2.getMessage());
+                        }"""
+new_pc_login = """                        } else if (err2 != null) {
+                            final String rawMsg = err2.getMessage();
+                            final String low = rawMsg != null ? rawMsg.toLowerCase(java.util.Locale.US) : "";
+                            final boolean assetErr = low.contains("origin") || low.contains("asset") || low.contains("not allowed") || low.contains("privileged") || low.contains("28436") || low.contains("calling app") || low.contains("relying party") || low.contains("sha");
+                            final String friendly = assetErr
+                                ? "Google Password Manager restricts passkeys to official Telegram. Use a third-party passkey manager or tap Login options -> QR Login."
+                                : rawMsg;
+                            done.run(0L, null, friendly);
+                        }"""
+assert old_pc_login in pc_s, "PasskeysController login error hook not found"
+pc_s = pc_s.replace(old_pc_login, new_pc_login, 1)
+with open(pc_p, "w", encoding="utf-8") as f:
+    f.write(pc_s)
+
+with open(la_p, "r", encoding="utf-8") as f:
+    la_s = f.read()
+old_la_pk = """                } else if (err != null) {
+                    if (BuildVars.DEBUG_VERSION)
+                        BulletinFactory.of(LoginActivity.this).showForError(err);
+                    return;
+                }"""
+new_la_pk = """                } else if (err != null) {
+                    if (clickedButton || BuildVars.DEBUG_VERSION)
+                        BulletinFactory.of(LoginActivity.this).showForError(err);
+                    return;
+                }"""
+assert old_la_pk in la_s, "LoginActivity passkey error hook not found"
+with open(la_p, "w", encoding="utf-8") as f:
+    f.write(la_s.replace(old_la_pk, new_la_pk, 1))
+
+print("Applied AuraGram v42 (Full Official Telegram 13.4.6 Unlocks: Wallet, Passkeys, Stars, Gifts, Business, News Feed + 125-Tool Parity) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

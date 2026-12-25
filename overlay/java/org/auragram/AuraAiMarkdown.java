@@ -377,7 +377,7 @@ public final class AuraAiMarkdown {
         hScroll.setHorizontalScrollBarEnabled(true);
 
         TextView codeTv = new TextView(ctx);
-        codeTv.setText(highlightCode(langLabel, cleanCode));
+        codeTv.setText(highlightCode(langHeader, cleanCode));
         codeTv.setTypeface(Typeface.MONOSPACE);
         codeTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
         codeTv.setTextColor(0xFFF1F5F9);

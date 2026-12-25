@@ -686,7 +686,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 }
                 entry.label = nextLabel;
                 entry.apiKey = nextApiKey;
-                entry.model = TextUtils.isEmpty(nextModel) && isOpenCode ? "auto" : nextModel;
+                entry.model = (TextUtils.isEmpty(nextModel) && isOpenCode) ? "" : nextModel;
                 entry.baseUrl = nextBaseUrl;
                 entry.tier = nextTier;
                 dlg.dismiss();

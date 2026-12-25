@@ -803,6 +803,7 @@ public final class AuraBuiltInPlugins {
                     + "img{width:100%;border-radius:10px;display:block}h3{margin:0 0 12px;font-size:16px}</style></head>"
                     + "<body><div class='card'><h3>" + safeTitle + "</h3><img src='" + pngFile.getName() + "' alt='Chart'></div></body></html>";
             AuraAiWorkspace.writeFileInternal(ctx, htmlRel, html, false);
+            AuraAiWorkspace.writeFileInternal(ctx, "projects/charts/index.html", html, false);
             return new String[]{pngRel, htmlRel};
         } catch (Throwable e) {
             return new String[]{"ERROR: Chart generation failed: " + e.getMessage(), ""};
@@ -850,6 +851,7 @@ public final class AuraBuiltInPlugins {
                     + "img{width:100%;max-width:300px;border-radius:10px}p{font-size:13px;color:#555;word-break:break-all;margin:12px 0 0}</style></head>"
                     + "<body><div class='card'><img src='" + pngFile.getName() + "' alt='QR Code'><p>" + safeText + "</p></div></body></html>";
             AuraAiWorkspace.writeFileInternal(ctx, htmlRel, html, false);
+            AuraAiWorkspace.writeFileInternal(ctx, "projects/qr/index.html", html, false);
             return new String[]{pngRel, htmlRel};
         } catch (Throwable e) {
             return new String[]{"ERROR: QR generation failed: " + e.getMessage(), ""};

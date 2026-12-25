@@ -51,7 +51,7 @@ const NODE_BUSY_STALE_MS = 90_000;
 
 const AURA_NODE_SCRIPT = `#!/usr/bin/env python3
 """
-AuraGram Cloud Compute Node Agent (v42.1.0)
+AuraGram Cloud Compute Node Agent (v42.2.0)
 Zero-dependency Python 3 reverse-connect bridge for:
   - Google Colab (free T4 GPU / 12 GB RAM)
   - Google Cloud Shell (free 5 GB persistent $HOME)
@@ -1021,7 +1021,7 @@ async function safeFetchText(rawUrl, maxBytes = 128_000, timeoutMs = 10_000) {
     const res = await fetch(current, {
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { "User-Agent": "AuraGram-Hub/42.1.0" }
+      headers: { "User-Agent": "AuraGram-Hub/42.2.0" }
     });
     if (res.status >= 300 && res.status < 400) {
       try { await res.body?.cancel(); } catch (_) {}
@@ -1103,7 +1103,7 @@ async function sendNtfy(topic, title, message, priority = 3) {
       signal: AbortSignal.timeout(8000),
       headers: {
         "Content-Type": "application/json; charset=utf-8",
-        "User-Agent": "AuraGram-Hub/42.1.0"
+        "User-Agent": "AuraGram-Hub/42.2.0"
       },
       body: JSON.stringify({
         topic: topic.trim(),
@@ -1138,7 +1138,7 @@ async function executeCronJob(env, job) {
       const cgUrl = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=usd&include_24hr_change=true`;
       const res = await fetch(cgUrl, {
         signal: AbortSignal.timeout(10000),
-        headers: { "User-Agent": "AuraGram-Hub/42.1.0" }
+        headers: { "User-Agent": "AuraGram-Hub/42.2.0" }
       });
       if (!res.ok) throw new Error("CoinGecko HTTP " + res.status);
       const data = await res.json();
@@ -1254,7 +1254,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-hub",
-        version: "42.1.0",
+        version: "42.2.0",
         d1Ready: Boolean(env.DB),
         aiReady: Boolean(env.AI),
         browserRenderingReady: Boolean(env.CF_BR_TOKEN && env.CF_ACCOUNT_ID),
@@ -1480,8 +1480,16 @@ export default {
       const body = parsed.body;
       const targetUrl = String(body.url || "").trim();
       const rawHtml = typeof body.html === "string" ? body.html.slice(0, 220_000) : "";
+      const hasHtmlInput = typeof body.html === "string" && body.html.trim().length > 0;
+      const safePdfHtml = hasHtmlInput
+        ? rawHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "").trim()
+        : "";
 
-      if (sub !== "pdf" || !rawHtml) {
+      if (sub === "pdf" && hasHtmlInput) {
+        if (!safePdfHtml) {
+          return jsonResp({ ok: false, error: "PDF html content is empty after sanitization" }, 400);
+        }
+      } else {
         if (!isPublicHttpUrl(targetUrl)) {
           return jsonResp({ ok: false, error: "Invalid or blocked URL" }, 400);
         }
@@ -1545,8 +1553,7 @@ export default {
         }
 
         if (sub === "pdf") {
-          const safePdfHtml = rawHtml ? rawHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "") : "";
-          const payload = safePdfHtml
+          const payload = hasHtmlInput
             ? { html: safePdfHtml, pdfOptions: { printBackground: true, landscape: Boolean(body.landscape) } }
             : { url: targetUrl, pdfOptions: { printBackground: true, landscape: Boolean(body.landscape) }, gotoOptions: { waitUntil: "networkidle2", timeout: 14000 } };
           const cfResp = await fetch(`${cfBase}/pdf`, {

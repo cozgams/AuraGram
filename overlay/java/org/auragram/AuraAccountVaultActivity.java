@@ -492,31 +492,38 @@ public class AuraAccountVaultActivity extends BaseFragment {
         stopKeepAliveTicker();
         final Context app = ctx.getApplicationContext();
         IO_EXEC.execute(() -> {
-            String curId = AuraVaultMonitor.getKeepAliveCurrentId(app);
-            if (!TextUtils.isEmpty(curId)) {
-                AuraVaultManager.syncActiveSlotsFromLive(app);
-                List<AuraVaultManager.AccountRecord> list = AuraVaultManager.loadAccounts(app);
-                for (AuraVaultManager.AccountRecord r : list) {
-                    if (curId.equals(r.id)) {
-                        r.lastUsedMs = System.currentTimeMillis();
-                        break;
+            String nextId = "";
+            try {
+                String curId = AuraVaultMonitor.getKeepAliveCurrentId(app);
+                if (!TextUtils.isEmpty(curId)) {
+                    AuraVaultManager.syncActiveSlotsFromLive(app);
+                    synchronized (AuraVaultManager.class) {
+                        List<AuraVaultManager.AccountRecord> list = AuraVaultManager.loadAccounts(app);
+                        for (AuraVaultManager.AccountRecord r : list) {
+                            if (curId.equals(r.id)) {
+                                r.lastUsedMs = System.currentTimeMillis();
+                                break;
+                            }
+                        }
+                        AuraVaultManager.saveAccounts(app, list);
                     }
                 }
-                AuraVaultManager.saveAccounts(app, list);
+                nextId = AuraVaultMonitor.markKeepAliveCurrentDoneAndPeekNext(app);
+            } catch (Throwable ignore) {
             }
-            final String nextId = AuraVaultMonitor.markKeepAliveCurrentDoneAndPeekNext(app);
+            final String finalNextId = nextId;
             AndroidUtilities.runOnUIThread(() -> {
                 advancingKeepAlive = false;
                 Activity act = getParentActivity();
-                if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
-                if (TextUtils.isEmpty(nextId)) {
+                if (isFinished || act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
+                if (TextUtils.isEmpty(finalNextId)) {
                     AuraUiHelper.showSuccessBulletin(AuraAccountVaultActivity.this, "Keep-Alive Queue finished!");
                     refreshVaultAsync(act);
                     syncKeepAliveBanner(act);
                     return;
                 }
                 int slot = AuraVaultManager.pickTargetSlot(act);
-                AuraVaultManager.requestActivateForKeepAlive(act, nextId, slot);
+                AuraVaultManager.requestActivateForKeepAlive(act, finalNextId, slot);
             });
         });
     }

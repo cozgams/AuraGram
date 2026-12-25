@@ -49,6 +49,10 @@ public class AuraBackgroundService extends Service {
         @Override
         public void run() {
             if (serviceRunning) {
+                if (!isMiniAppActive() && !remoteControlActive) {
+                    stopSelf();
+                    return;
+                }
                 refreshWakeLock();
                 handler.postDelayed(this, 30L * 60L * 1000L);
             }

@@ -146,7 +146,11 @@ public final class AuraRemoteLogin {
     }
 
     private static RpcResult sendAuthRpcWithMigrate(int slot, TLObject req, int timeoutSec) {
-        int startDc = (slot >= 0 && slot < pendingDcBySlot.length()) ? pendingDcBySlot.get(slot) : 0;
+        return sendAuthRpcWithMigrate(slot, req, timeoutSec, true);
+    }
+
+    private static RpcResult sendAuthRpcWithMigrate(int slot, TLObject req, int timeoutSec, boolean usePendingDc) {
+        int startDc = (usePendingDc && slot >= 0 && slot < pendingDcBySlot.length()) ? pendingDcBySlot.get(slot) : 0;
         RpcResult res = sendAuthRpc(slot, req, timeoutSec, startDc);
         for (int hop = 0; hop < 2; hop++) {
             if (res.error != null && !TextUtils.isEmpty(res.error.text)
@@ -293,7 +297,8 @@ public final class AuraRemoteLogin {
             return null;
         }
         int safeSlot = Math.max(0, Math.min(1, slot >= 0 ? slot : 0));
-        RpcResult pwRes = sendAuthRpcWithMigrate(safeSlot, new TL_account.getPassword(), 15);
+        boolean usePendingDc = (safeSlot == pending2faSlot);
+        RpcResult pwRes = sendAuthRpcWithMigrate(safeSlot, new TL_account.getPassword(), 15, usePendingDc);
         if (pwRes.timedOut) {
             if (errorOut != null) errorOut.set("ERROR: Timed out fetching 2FA SRP parameters.");
             return null;
@@ -324,7 +329,7 @@ public final class AuraRemoteLogin {
 
         TLRPC.TL_auth_checkPassword checkReq = new TLRPC.TL_auth_checkPassword();
         checkReq.password = srp;
-        RpcResult authRes = sendAuthRpcWithMigrate(safeSlot, checkReq, 15);
+        RpcResult authRes = sendAuthRpcWithMigrate(safeSlot, checkReq, 15, usePendingDc);
         if (authRes.timedOut) {
             if (errorOut != null) errorOut.set("ERROR: Timed out verifying 2FA password.");
             return null;
@@ -365,6 +370,9 @@ public final class AuraRemoteLogin {
         if (auth == null || auth.user == null) {
             return "ERROR: Empty user in Telegram authorization.";
         }
+        pendingLoginSlot = -1;
+        pending2faSlot = -1;
+        if (slot >= 0 && slot < pendingDcBySlot.length()) pendingDcBySlot.set(slot, 0);
         TLRPC.User user = auth.user;
         AtomicReference<String> errRef = new AtomicReference<>("");
         CountDownLatch uiLatch = new CountDownLatch(1);

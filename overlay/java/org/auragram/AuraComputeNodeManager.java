@@ -26,9 +26,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 
+import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -47,7 +48,7 @@ public final class AuraComputeNodeManager {
     private static final String KEY_NODE_TOKEN = "node_token_v1";
     private static final String KEYSTORE_ALIAS = "auragram_node_aes_v2";
     private static final int MAX_FILE_BYTES = 6 * 1024 * 1024;
-    private static final String USER_AGENT = "AuraGram/42.1";
+    private static final String USER_AGENT = "AuraGram/42.2";
 
     public static final String TARGET_PREFIX = "node:";
 
@@ -122,24 +123,32 @@ public final class AuraComputeNodeManager {
         }
     }
 
-    private static volatile List<NodeInfo> CACHED_NODES = Collections.emptyList();
-    private static volatile long LAST_FETCH_MS = 0L;
-    private static volatile boolean LAST_FETCH_OK = false;
-    private static final AtomicReference<HttpURLConnection> ACTIVE_NODE_CONN = new AtomicReference<>(null);
-    private static final AtomicReference<AtomicBoolean> ACTIVE_NODE_CANCEL = new AtomicReference<>(null);
-
-    public static void cancelActiveCommand() {
-        AtomicBoolean c = ACTIVE_NODE_CANCEL.get();
-        if (c != null) c.set(true);
-        HttpURLConnection conn = ACTIVE_NODE_CONN.getAndSet(null);
-        if (conn != null) {
-            new Thread(() -> {
-                try { conn.disconnect(); } catch (Throwable ignore) {}
-            }, "AuraNodeCancel").start();
+    private static final class ActiveCall {
+        final AtomicBoolean cancel;
+        volatile HttpURLConnection conn;
+        ActiveCall(AtomicBoolean cancel) {
+            this.cancel = cancel;
         }
     }
 
-    private static SecretKey getOrCreateKeystoreKey() {
+    private static volatile List<NodeInfo> CACHED_NODES = Collections.emptyList();
+    private static volatile long LAST_FETCH_MS = 0L;
+    private static volatile boolean LAST_FETCH_OK = false;
+    private static final CopyOnWriteArraySet<ActiveCall> ACTIVE_CALLS = new CopyOnWriteArraySet<>();
+
+    public static void cancelActiveCommand() {
+        for (ActiveCall call : ACTIVE_CALLS) {
+            call.cancel.set(true);
+            final HttpURLConnection conn = call.conn;
+            if (conn != null) {
+                new Thread(() -> {
+                    try { conn.disconnect(); } catch (Throwable ignore) {}
+                }, "AuraNodeCancel").start();
+            }
+        }
+    }
+
+    private static synchronized SecretKey getOrCreateKeystoreKey() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null;
         try {
             KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
@@ -183,12 +192,18 @@ public final class AuraComputeNodeManager {
         return plain;
     }
 
+    /**
+     * Returns decrypted token, "" if missing/corrupted permanently, or null on transient KeyStore error
+     * so callers do NOT silently overwrite/rotate a valid encrypted token.
+     */
     private static String decryptNodeToken(String stored) {
         if (TextUtils.isEmpty(stored)) return "";
         if (!stored.startsWith("v2:")) return stored;
         try {
             SecretKey ksKey = getOrCreateKeystoreKey();
-            if (ksKey == null) return "";
+            if (ksKey == null) {
+                return Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? null : "";
+            }
             byte[] raw = Base64.decode(stored.substring(3), Base64.NO_WRAP);
             if (raw.length < 14) return "";
             int ivLen = raw[0] & 0xFF;
@@ -200,8 +215,10 @@ public final class AuraComputeNodeManager {
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
             c.init(Cipher.DECRYPT_MODE, ksKey, new GCMParameterSpec(128, iv));
             return new String(c.doFinal(ct), StandardCharsets.UTF_8);
-        } catch (Throwable ignore) {
+        } catch (AEADBadTagException | IllegalArgumentException permanent) {
             return "";
+        } catch (Throwable transientErr) {
+            return null;
         }
     }
 
@@ -220,6 +237,10 @@ public final class AuraComputeNodeManager {
         SharedPreferences p = prefs(ctx);
         String stored = p.getString(KEY_NODE_TOKEN, "");
         String tok = decryptNodeToken(stored);
+        if (tok == null) {
+            // Transient KeyStore unavailability: keep existing v2: ciphertext untouched!
+            return "";
+        }
         if (!TextUtils.isEmpty(tok) && tok.length() >= 16) {
             if (!stored.startsWith("v2:")) {
                 String enc = encryptNodeToken(tok);
@@ -319,23 +340,29 @@ public final class AuraComputeNodeManager {
 
     private static JSONObject httpJson(Context ctx, String method, String path, JSONObject payload, int readTimeoutMs,
                                        boolean trackActive, AtomicBoolean externalCancel) throws Exception {
-        if (trackActive) ACTIVE_NODE_CANCEL.set(externalCancel);
-        if (externalCancel != null && externalCancel.get()) {
-            if (trackActive) ACTIVE_NODE_CANCEL.compareAndSet(externalCancel, null);
+        final AtomicBoolean callCancel = externalCancel != null ? externalCancel : new AtomicBoolean(false);
+        if (callCancel.get()) {
             throw new Exception("CANCELLED: Compute node request cancelled");
+        }
+        String token = getOrCreateNodeToken(ctx);
+        if (TextUtils.isEmpty(token)) {
+            throw new Exception("Compute node KeyStore temporarily locked; retry in a moment.");
         }
         String urlStr = AuraAiKeyRouter.getHubGatewayUrl(ctx) + path;
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        if (trackActive) ACTIVE_NODE_CONN.set(conn);
+        final ActiveCall activeCall = trackActive ? new ActiveCall(callCancel) : null;
+        if (activeCall != null) {
+            activeCall.conn = conn;
+            ACTIVE_CALLS.add(activeCall);
+        }
         final AtomicBoolean callDone = new AtomicBoolean(false);
         Thread cancelWatcher = null;
-        if (externalCancel != null) {
+        if (trackActive || externalCancel != null) {
             final HttpURLConnection watched = conn;
             cancelWatcher = new Thread(() -> {
                 while (!callDone.get()) {
-                    if (externalCancel.get()) {
+                    if (callCancel.get()) {
                         try { watched.disconnect(); } catch (Throwable ignore) {}
-                        break;
                     }
                     try { Thread.sleep(150); } catch (InterruptedException ie) { break; }
                 }
@@ -347,7 +374,7 @@ public final class AuraComputeNodeManager {
             conn.setRequestMethod(method);
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(readTimeoutMs);
-            conn.setRequestProperty("Authorization", "Bearer " + getOrCreateNodeToken(ctx));
+            conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("User-Agent", USER_AGENT);
             if (payload != null) {
@@ -355,9 +382,15 @@ public final class AuraComputeNodeManager {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 conn.setFixedLengthStreamingMode(body.length);
+                if (callCancel.get()) {
+                    throw new Exception("CANCELLED: Compute node request cancelled");
+                }
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body);
                 }
+            }
+            if (callCancel.get()) {
+                throw new Exception("CANCELLED: Compute node request cancelled");
             }
             int code = conn.getResponseCode();
             InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
@@ -385,9 +418,8 @@ public final class AuraComputeNodeManager {
         } finally {
             callDone.set(true);
             if (cancelWatcher != null) cancelWatcher.interrupt();
-            if (trackActive) {
-                ACTIVE_NODE_CONN.compareAndSet(conn, null);
-                ACTIVE_NODE_CANCEL.compareAndSet(externalCancel, null);
+            if (activeCall != null) {
+                ACTIVE_CALLS.remove(activeCall);
             }
             try { conn.disconnect(); } catch (Throwable ignore) {}
         }
@@ -458,7 +490,6 @@ public final class AuraComputeNodeManager {
         String label = TextUtils.isEmpty(nodeHint) || "auto".equalsIgnoreCase(nodeHint) ? "CloudNode" : nodeHint;
         AuraVpsManager.appendTerminalLine("[" + label + "] $ " + command, 1);
         final AtomicBoolean callCancel = externalCancel != null ? externalCancel : new AtomicBoolean(false);
-        ACTIVE_NODE_CANCEL.set(callCancel);
         try {
             JSONObject req = new JSONObject();
             req.put("node", TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim());
@@ -499,8 +530,6 @@ public final class AuraComputeNodeManager {
             }
             AuraVpsManager.appendTerminalLine("NODE ERROR: " + t.getMessage(), 2);
             return "ERROR: Compute node exec failed — " + t.getMessage();
-        } finally {
-            ACTIVE_NODE_CANCEL.compareAndSet(callCancel, null);
         }
     }
 
@@ -516,7 +545,6 @@ public final class AuraComputeNodeManager {
         if (firstLine.length() > 64) firstLine = firstLine.substring(0, 64) + "...";
         AuraVpsManager.appendTerminalLine("[" + label + " py] " + firstLine, 1);
         final AtomicBoolean callCancel = externalCancel != null ? externalCancel : new AtomicBoolean(false);
-        ACTIVE_NODE_CANCEL.set(callCancel);
         try {
             JSONObject req = new JSONObject();
             req.put("node", TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim());
@@ -560,8 +588,6 @@ public final class AuraComputeNodeManager {
             }
             AuraVpsManager.appendTerminalLine("NODE ERROR: " + t.getMessage(), 2);
             return "ERROR: Compute node Python failed — " + t.getMessage();
-        } finally {
-            ACTIVE_NODE_CANCEL.compareAndSet(callCancel, null);
         }
     }
 
@@ -594,7 +620,7 @@ public final class AuraComputeNodeManager {
             req.put("node", TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim());
             req.put("remotePath", remotePath.trim());
             req.put("base64", Base64.encodeToString(raw, Base64.NO_WRAP));
-            JSONObject res = httpJson(ctx, "POST", "/nodes/upload", req, 48000);
+            JSONObject res = httpJson(ctx, "POST", "/nodes/upload", req, 48000, true, new AtomicBoolean(false));
             if (!res.optBoolean("ok", false)) {
                 return "ERROR: " + res.optString("error", "Compute node upload failed");
             }
@@ -618,11 +644,12 @@ public final class AuraComputeNodeManager {
             return "ERROR: Invalid workspace localPath: " + e.getMessage();
         }
         if (local == null) return "ERROR: Invalid workspace localPath.";
+        File tmp = null;
         try {
             JSONObject req = new JSONObject();
             req.put("node", TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim());
             req.put("remotePath", remotePath.trim());
-            JSONObject res = httpJson(ctx, "POST", "/nodes/download", req, 48000);
+            JSONObject res = httpJson(ctx, "POST", "/nodes/download", req, 48000, true, new AtomicBoolean(false));
             if (!res.optBoolean("ok", false)) {
                 return "ERROR: " + res.optString("error", "Compute node download failed");
             }
@@ -636,20 +663,19 @@ public final class AuraComputeNodeManager {
             }
             File parent = local.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
-            File tmp = new File(parent, local.getName() + ".tmp");
+            tmp = File.createTempFile("node_", ".tmp", parent);
             try (FileOutputStream fos = new FileOutputStream(tmp)) {
                 fos.write(data);
                 fos.flush();
             }
-            if (local.exists()) local.delete();
             if (!tmp.renameTo(local)) {
                 try (FileInputStream fis = new FileInputStream(tmp);
                      FileOutputStream fos = new FileOutputStream(local)) {
                     byte[] buf = new byte[8192];
                     int n;
                     while ((n = fis.read(buf)) != -1) fos.write(buf, 0, n);
+                    fos.flush();
                 }
-                tmp.delete();
             }
             String nodeName = res.optString("nodeName", "CloudNode");
             String resolved = res.optString("path", remotePath);
@@ -657,6 +683,10 @@ public final class AuraComputeNodeManager {
             return "Downloaded " + nodeName + ":" + resolved + " (" + AuraCacheManager.formatBytes(data.length) + ") -> " + localRelPath;
         } catch (Throwable t) {
             return "ERROR: Compute node download failed — " + t.getMessage();
+        } finally {
+            if (tmp != null && tmp.exists()) {
+                try { tmp.delete(); } catch (Throwable ignore) {}
+            }
         }
     }
 

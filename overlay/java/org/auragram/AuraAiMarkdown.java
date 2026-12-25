@@ -51,7 +51,8 @@ public final class AuraAiMarkdown {
     private static final Pattern TABLE_SEP_RE = Pattern.compile("^\\|?(?:\\s*:?-{2,}:?\\s*\\|)+\\s*:?-{2,}:?\\s*\\|?\\s*$");
     private static final Pattern CODE_TAG_RE = Pattern.compile("</?[A-Za-z][A-Za-z0-9:-]*");
     private static final Pattern CODE_STRING_RE = Pattern.compile("\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|`(?:\\\\.|[^`\\\\])*`");
-    private static final Pattern CODE_COMMENT_RE = Pattern.compile("//[^\\n]*|/\\*[\\s\\S]*?\\*/|#[^\\n]*");
+    private static final Pattern CODE_COMMENT_SLASH_RE = Pattern.compile("(?<![:'\"\\w])//[^\\n]*|/\\*[\\s\\S]*?\\*/");
+    private static final Pattern CODE_COMMENT_HASH_RE = Pattern.compile("(?<![&'\"\\w])#[^\\n]*");
     private static final Pattern CODE_KW_RE = Pattern.compile("\\b(?:const|let|var|function|return|if|else|for|while|import|export|from|class|public|private|static|void|new|true|false|null|undefined|async|await|def|try|catch|final|int|boolean|String)\\b");
     private static final Pattern CODE_NUM_RE = Pattern.compile("\\b\\d+(?:\\.\\d+)?\\b");
 
@@ -376,7 +377,7 @@ public final class AuraAiMarkdown {
         hScroll.setHorizontalScrollBarEnabled(true);
 
         TextView codeTv = new TextView(ctx);
-        codeTv.setText(highlightCode(cleanCode));
+        codeTv.setText(highlightCode(langLabel, cleanCode));
         codeTv.setTypeface(Typeface.MONOSPACE);
         codeTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
         codeTv.setTextColor(0xFFF1F5F9);
@@ -397,17 +398,26 @@ public final class AuraAiMarkdown {
         container.addView(card, lp);
     }
 
-    private static CharSequence highlightCode(String code) {
+    private static CharSequence highlightCode(String langHeader, String code) {
         if (TextUtils.isEmpty(code) || code.length() > 16_000) {
             return code != null ? code : "";
         }
+        String lang = langHeader != null ? langHeader.trim().toLowerCase(Locale.US) : "";
+        boolean allowHashComment = lang.equals("sh") || lang.equals("bash") || lang.equals("shell")
+                || lang.equals("zsh") || lang.equals("py") || lang.equals("python")
+                || lang.equals("yml") || lang.equals("yaml") || lang.equals("toml")
+                || lang.equals("rb") || lang.equals("ruby") || lang.equals("makefile") || lang.equals("ini");
         SpannableStringBuilder ssb = new SpannableStringBuilder(code);
         try {
             applyRegexColor(ssb, CODE_TAG_RE, 0xFFF472B6);
             applyRegexColor(ssb, CODE_KW_RE, 0xFF93C5FD);
             applyRegexColor(ssb, CODE_NUM_RE, 0xFFFDBA74);
+            applyRegexColor(ssb, CODE_COMMENT_SLASH_RE, 0xFF64748B);
+            if (allowHashComment) {
+                applyRegexColor(ssb, CODE_COMMENT_HASH_RE, 0xFF64748B);
+            }
+            // Apply strings after comments so "https://..." and "#hex" inside quotes stay string-colored
             applyRegexColor(ssb, CODE_STRING_RE, 0xFF86EFAC);
-            applyRegexColor(ssb, CODE_COMMENT_RE, 0xFF64748B);
         } catch (Throwable ignore) {
         }
         return ssb;

@@ -2152,6 +2152,7 @@ public final class AuraAiWorkspace {
             while (rel.startsWith("/")) rel = rel.substring(1);
             if (!isAllowedWorkspaceSubpath(rel)) continue;
             File dest = resolveSafe(app, rel);
+            if (dest.isDirectory()) continue;
             writeTextRawStrict(dest, item.optString("content", ""));
             restored++;
         }

@@ -549,12 +549,8 @@ public final class AuraAiAgent {
                         reply.text = imgRes;
                         reply.meta = "Flux Image Error";
                     } else {
-                        int dot = imgRes.lastIndexOf('.');
-                        String previewHtml = dot > 0
-                                ? (imgRes.substring(0, dot) + ".html")
-                                : "projects/images/index.html";
                         reply.text = "Generated image via " + imgEngine + " saved to `" + imgRes + "`.\nTap Open Live Preview below to view it.";
-                        reply.previewRelPath = previewHtml;
+                        reply.previewRelPath = imgRes;
                         reply.meta = imgEngine + " · Free";
                     }
                     finish(cb, reply);
@@ -1065,7 +1061,6 @@ public final class AuraAiAgent {
                 || "aura_notify_push".equals(name)
                 || "cloud_sandbox_run".equals(name)
                 || "aura_saved_backup".equals(name)
-                || "aura_transcribe_audio".equals(name)
                 || "aura_text_to_speech".equals(name)
                 || "site_publish".equals(name) || "site_delete".equals(name)
                 || "cloud_cron_create".equals(name) || "cloud_cron_delete".equals(name) || "cloud_cron_run".equals(name)
@@ -1131,7 +1126,12 @@ public final class AuraAiAgent {
                 || "phone_key".equals(name)
                 || "phone_open_app".equals(name)
                 || "cloud_browser_action".equals(name)
-                || "aura_set_setting".equals(name);
+                || "aura_set_setting".equals(name)
+                || "loop_create".equals(name)
+                || "loop_run".equals(name)
+                || "loop_delete".equals(name)
+                || "mcp_call".equals(name)
+                || "plugin_call".equals(name);
     }
 
     private static String describePendingAction(String name, JSONObject args) {
@@ -1245,8 +1245,20 @@ public final class AuraAiAgent {
         if ("aura_workspace_backup".equals(name)) {
             return "Run workspace backup action: " + optStr(args, "action", "export_zip");
         }
-        if ("aura_transcribe_audio".equals(name)) {
-            return "Transcribe audio file via Whisper: " + optStr(args, "path", "");
+        if ("loop_create".equals(name)) {
+            return "Create scheduled /loop task (every " + args.optInt("intervalMinutes", 60) + "m): " + optStr(args, "prompt", "");
+        }
+        if ("loop_run".equals(name)) {
+            return "Run scheduled /loop task now: " + optStr(args, "id", "(first)");
+        }
+        if ("loop_delete".equals(name)) {
+            return "Delete scheduled /loop task: " + optStr(args, "id", "");
+        }
+        if ("mcp_call".equals(name)) {
+            return "Call MCP tool '" + optStr(args, "tool", "") + "' on server '" + optStr(args, "server", "") + "'";
+        }
+        if ("plugin_call".equals(name)) {
+            return "Call custom plugin webhook: " + optStr(args, "name", "");
         }
         if ("site_publish".equals(name)) {
             return "Publish live website/Mini App (slug: " + optStr(args, "slug", "auto") + ")";
@@ -1369,11 +1381,7 @@ public final class AuraAiAgent {
                     if (imgRes[0].startsWith("ERROR:")) {
                         return new ToolOutcome(imgRes[0], "", "");
                     }
-                    int dot = imgRes[0].lastIndexOf('.');
-                    String previewHtml = dot > 0
-                            ? (imgRes[0].substring(0, dot) + ".html")
-                            : "projects/images/index.html";
-                    return new ToolOutcome("Generated free image via " + imgRes[1] + " -> " + imgRes[0], "", previewHtml);
+                    return new ToolOutcome("Generated free image via " + imgRes[1] + " -> " + imgRes[0], "", imgRes[0]);
                 }
                 case "workspace_switch": {
                     String n = optStr(args, "name", AuraAiWorkspace.DEFAULT_WORKSPACE);
@@ -1415,7 +1423,7 @@ public final class AuraAiAgent {
                     String cmd = optStr(args, "cmd", "");
                     boolean remote = args.optBoolean("remote", false);
                     if (!remote) {
-                        return new ToolOutcome(AuraVpsManager.execLocalShell(ctx, cmd, 45), "", "__AURA_TERMINAL__");
+                        return new ToolOutcome(AuraVpsManager.execLocalShell(ctx, cmd, 45, cancelled), "", "__AURA_TERMINAL__");
                     }
                     return new ToolOutcome(AuraAiWorkspace.execShell(ctx, cmd, true, cancelled), "", "__AURA_TERMINAL__");
                 }
@@ -1445,7 +1453,11 @@ public final class AuraAiAgent {
                     boolean wasDir = f.isDirectory();
                     if (wasDir) f = new File(f, "index.html");
                     if (!f.exists()) return new ToolOutcome("Preview file not found: " + p, "", "");
-                    String rel = (!wasDir && isPreviewablePath(p)) ? p : (p.replaceAll("/+$", "") + "/index.html");
+                    if (!wasDir && !isPreviewablePath(p)) {
+                        return new ToolOutcome("ERROR: File is not previewable (use .html, .htm, .svg, or image): " + p, "", "");
+                    }
+                    String cleanP = p.replace('\\', '/').replaceAll("^/+|/+$", "");
+                    String rel = !wasDir ? cleanP : (cleanP.isEmpty() ? "index.html" : (cleanP + "/index.html"));
                     return new ToolOutcome("Live Preview ready for " + rel + ". User can tap Open Live Preview.", "", rel);
                 }
                 case "web_search":
@@ -1514,7 +1526,7 @@ public final class AuraAiAgent {
                     return new ToolOutcome("Created automation " + t.id + " (every " + t.intervalMinutes + " min, workspace=" + t.workspace + ").", "", "");
                 }
                 case "loop_run":
-                    return new ToolOutcome(toolRunLoopNow(ctx, optStr(args, "id", "")), "", "");
+                    return new ToolOutcome(toolRunLoopNow(ctx, optStr(args, "id", ""), cancelled), "", "");
                 case "loop_delete": {
                     String id = optStr(args, "id", "").trim();
                     boolean removed = AuraAiWorkspace.deleteLoop(ctx, id);
@@ -1674,7 +1686,7 @@ public final class AuraAiAgent {
                             args.optJSONArray("values"),
                             optStr(args, "datasetLabel", ""));
                     if (cRes[0].startsWith("ERROR:")) return new ToolOutcome(cRes[0], "", "");
-                    return new ToolOutcome("Generated PNG chart -> " + cRes[0], "", cRes[1]);
+                    return new ToolOutcome("Generated PNG chart -> " + cRes[0], "", cRes[0]);
                 }
                 case "qr_generate": {
                     if (!AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_QR)) {
@@ -1686,7 +1698,7 @@ public final class AuraAiAgent {
                             optStr(args, "filename", ""),
                             args.optInt("size", 512));
                     if (qRes[0].startsWith("ERROR:")) return new ToolOutcome(qRes[0], "", "");
-                    return new ToolOutcome("Generated offline QR PNG -> " + qRes[0], "", qRes[1]);
+                    return new ToolOutcome("Generated offline QR PNG -> " + qRes[0], "", qRes[0]);
                 }
                 case "mcp_list_resources":
                     return new ToolOutcome(AuraMcpClient.listResourcesSync(ctx, optStr(args, "server", "")), "", "");
@@ -3189,9 +3201,10 @@ public final class AuraAiAgent {
                         break;
                     }
                     case "browser": {
-                        String u = path != null ? path.trim() : "";
+                        String rawU = path != null ? path.trim() : "";
+                        String u = TextUtils.isEmpty(rawU) ? "" : AuraCloudBrowserEngine.normalizeUrl(rawU);
                         if (!TextUtils.isEmpty(u) && !AuraCloudBrowserEngine.isSafePublicUrl(u)) {
-                            resRef.set("ERROR: Blocked unsafe or private browser URL: " + u);
+                            resRef.set("ERROR: Blocked unsafe or private browser URL: " + rawU);
                             break;
                         }
                         act.presentFragment(new AuraBrowserActivity(u, true));
@@ -3199,7 +3212,12 @@ public final class AuraAiAgent {
                         break;
                     }
                     case "cloud_browser": {
-                        String u = path != null ? path : "";
+                        String rawU = path != null ? path.trim() : "";
+                        String u = TextUtils.isEmpty(rawU) ? "" : AuraCloudBrowserEngine.normalizeUrl(rawU);
+                        if (!TextUtils.isEmpty(u) && !AuraCloudBrowserEngine.isSafePublicUrl(u)) {
+                            resRef.set("ERROR: Blocked unsafe or private browser URL: " + rawU);
+                            break;
+                        }
                         AuraCloudBrowserEngine.openOrReuseBrowserOnMain(ctx, act, u, true);
                         resRef.set("Opened Cloud Browser" + (TextUtils.isEmpty(u) ? "." : " at " + u + "."));
                         break;
@@ -3460,7 +3478,10 @@ public final class AuraAiAgent {
                     String sig = toolName + "::" + toolArgs.toString();
                     int seen = (sigCounts.containsKey(sig) ? sigCounts.get(sig) : 0) + 1;
                     sigCounts.put(sig, seen);
-                    if (seen >= 2) {
+                    boolean repeatableNav = "phone_swipe".equals(toolName) || "phone_key".equals(toolName)
+                            || ("cloud_browser_action".equals(toolName) && ("scroll".equalsIgnoreCase(optStr(toolArgs, "action", "")) || "back".equalsIgnoreCase(optStr(toolArgs, "action", ""))));
+                    int maxRepeat = repeatableNav ? 4 : 2;
+                    if (seen >= maxRepeat) {
                         batchResults.append("[LOOP GUARD] Repeated tool skipped: ").append(toolName).append("\n\n");
                         continue;
                     }
@@ -3573,7 +3594,12 @@ public final class AuraAiAgent {
     }
 
     public static String runSpecificLoopSync(Context ctx, String loopId) {
+        return runSpecificLoopSync(ctx, loopId, null);
+    }
+
+    public static String runSpecificLoopSync(Context ctx, String loopId, AtomicBoolean cancelled) {
         if (ctx == null) return "ERROR: Missing context.";
+        if (cancelled != null && cancelled.get()) return "Cancelled.";
         if (Boolean.TRUE.equals(IN_LOOP_EXEC.get())) {
             return "ERROR: Nested loop_run blocked to prevent infinite recursion.";
         }
@@ -3602,8 +3628,11 @@ public final class AuraAiAgent {
             if (target == null) return "ERROR: Loop not found: " + loopId;
             IN_LOOP_EXEC.set(Boolean.TRUE);
             try {
-                String res = runHeadlessAutomationSync(app, target.prompt, target.workspace, null);
-                boolean isErr = res.startsWith("ERROR");
+                String res = runHeadlessAutomationSync(app, target.prompt, target.workspace, cancelled);
+                if (cancelled != null && cancelled.get()) {
+                    return "Cancelled.";
+                }
+                boolean isErr = res.startsWith("ERROR") || res.startsWith("Cancelled");
                 target.lastRunMs = System.currentTimeMillis();
                 target.runCount++;
                 target.lastRunStatus = isErr ? "ERROR" : "OK";
@@ -3712,8 +3741,8 @@ public final class AuraAiAgent {
         }
     }
 
-    private static String toolRunLoopNow(Context ctx, String id) {
-        return runSpecificLoopSync(ctx, id);
+    private static String toolRunLoopNow(Context ctx, String id, AtomicBoolean cancelled) {
+        return runSpecificLoopSync(ctx, id, cancelled);
     }
 
     private static String toolOpenWebApp(Context ctx, String target) {
@@ -4340,7 +4369,7 @@ public final class AuraAiAgent {
                 return "Scheduled " + t.id + " every " + t.intervalMinutes + " min (" + t.workspace + "): " + t.prompt;
             }
             if (restLower.startsWith("run ")) {
-                return runSpecificLoopSync(ctx, rest.substring(4).trim());
+                return runSpecificLoopSync(ctx, rest.substring(4).trim(), cancelled);
             }
             if (restLower.startsWith("del ") || restLower.startsWith("rm ") || restLower.startsWith("delete ")) {
                 String target = rest.substring(rest.indexOf(' ') + 1).trim();

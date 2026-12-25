@@ -284,8 +284,8 @@ public class AuraPreviewActivity extends BaseFragment {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                if (request != null && !isAllowedFileUri(request.getUrl())) {
-                    AuraUiHelper.showErrorBulletin(AuraPreviewActivity.this, "Blocked file access outside preview folder");
+                if (request != null && !isAllowedPreviewUri(request.getUrl(), true)) {
+                    AuraUiHelper.showErrorBulletin(AuraPreviewActivity.this, "Blocked unsafe URL in preview");
                     return true;
                 }
                 return super.shouldOverrideUrlLoading(view, request);
@@ -294,8 +294,8 @@ public class AuraPreviewActivity extends BaseFragment {
             @SuppressWarnings("deprecation")
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                if (!TextUtils.isEmpty(url) && !isAllowedFileUri(Uri.parse(url))) {
-                    AuraUiHelper.showErrorBulletin(AuraPreviewActivity.this, "Blocked file access outside preview folder");
+                if (!TextUtils.isEmpty(url) && !isAllowedPreviewUri(Uri.parse(url), true)) {
+                    AuraUiHelper.showErrorBulletin(AuraPreviewActivity.this, "Blocked unsafe URL in preview");
                     return true;
                 }
                 return super.shouldOverrideUrlLoading(view, url);
@@ -303,7 +303,7 @@ public class AuraPreviewActivity extends BaseFragment {
 
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                if (request != null && !isAllowedFileUri(request.getUrl())) {
+                if (request != null && !isAllowedPreviewUri(request.getUrl(), false)) {
                     return new WebResourceResponse(
                             "text/plain", "UTF-8", 403, "Forbidden",
                             Collections.emptyMap(),
@@ -628,18 +628,31 @@ public class AuraPreviewActivity extends BaseFragment {
         }
     }
 
-    private boolean isAllowedFileUri(Uri uri) {
-        if (uri == null || !"file".equalsIgnoreCase(uri.getScheme())) return true;
-        File dir = previewProjectDir;
-        String path = uri.getPath();
-        if (dir == null || TextUtils.isEmpty(path)) return false;
-        try {
-            String cand = new File(path).getCanonicalPath();
-            String base = dir.getCanonicalPath();
-            return cand.equals(base) || cand.startsWith(base.endsWith(File.separator) ? base : (base + File.separator));
-        } catch (Throwable e) {
-            return false;
+    private boolean isAllowedPreviewUri(Uri uri, boolean isNavigation) {
+        if (uri == null) return false;
+        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
+        if ("about".equals(scheme)) {
+            return "about:blank".equalsIgnoreCase(uri.toString());
         }
+        if ("data".equals(scheme) || "blob".equals(scheme)) {
+            return !isNavigation;
+        }
+        if ("file".equals(scheme)) {
+            File dir = previewProjectDir;
+            String path = uri.getPath();
+            if (dir == null || TextUtils.isEmpty(path)) return false;
+            try {
+                String cand = new File(path).getCanonicalPath();
+                String base = dir.getCanonicalPath();
+                return cand.equals(base) || cand.startsWith(base.endsWith(File.separator) ? base : (base + File.separator));
+            } catch (Throwable e) {
+                return false;
+            }
+        }
+        if ("http".equals(scheme) || "https".equals(scheme)) {
+            return uri.getPort() != 8765 && AuraCloudBrowserEngine.isSafePublicUrl(uri.toString());
+        }
+        return false;
     }
 
     private File resolvePreviewFile(Context ctx) throws Exception {

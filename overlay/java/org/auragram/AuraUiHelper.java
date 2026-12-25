@@ -529,7 +529,7 @@ public final class AuraUiHelper {
         // v32: throttled background sync so Settings / Quick Switcher never spawn unbounded threads or stall UI.
         scheduleThrottledVaultSync(act);
         List<AuraVaultManager.AccountRecord> all = AuraVaultManager.loadAccounts(act);
-        AuraVaultMonitor.VaultSummary mon = AuraVaultMonitor.scanLightSync(act);
+        AuraVaultMonitor.VaultSummary mon = AuraVaultMonitor.scanLightSync(act, all);
         int warnDays = AuraVaultMonitor.getIdleWarnDays(act);
         int attentionCount = mon.attentionCount();
 

@@ -41,6 +41,29 @@ public class AuraSwapActivity extends Activity {
     public static final String EXTRA_MAIN_PID = "aura_main_pid";
     public static final String EXTRA_STATUS_TEXT = "aura_status_text";
     private static final AtomicBoolean SWAP_STARTED = new AtomicBoolean(false);
+    private Object backInvokedCallback;
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (SWAP_STARTED.get()) {
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33 && backInvokedCallback != null) {
+            try {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
+                        (android.window.OnBackInvokedCallback) backInvokedCallback);
+            } catch (Throwable ignore) {
+            }
+            backInvokedCallback = null;
+        }
+        super.onDestroy();
+    }
 
     private boolean isDarkThemeSafe() {
         try {
@@ -174,6 +197,15 @@ public class AuraSwapActivity extends Activity {
 
         if (!SWAP_STARTED.compareAndSet(false, true)) {
             return;
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                android.window.OnBackInvokedCallback cb = () -> { /* Ignore Back during atomic swap */ };
+                backInvokedCallback = cb;
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                        android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
+            } catch (Throwable ignore) {
+            }
         }
 
         final int mainPid = getIntent() != null ? getIntent().getIntExtra(EXTRA_MAIN_PID, -1) : -1;

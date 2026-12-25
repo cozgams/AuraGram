@@ -5,6 +5,7 @@ import android.app.job.JobService;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Zero-idle-RAM scheduled Android JobService that runs AuraVaultMonitor audits
@@ -14,15 +15,19 @@ import java.util.concurrent.Executors;
 public class AuraVaultMonitorJobService extends JobService {
 
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
+    private volatile AtomicBoolean currentCancel;
 
     @Override
     public boolean onStartJob(JobParameters params) {
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        currentCancel = cancelled;
         EXEC.execute(() -> {
             try {
                 AuraVaultManager.ensureUserConfigsLoaded();
-                AuraVaultMonitor.runScheduledAuditSync(getApplicationContext());
+                AuraVaultMonitor.runScheduledAuditSync(getApplicationContext(), cancelled);
             } catch (Throwable ignore) {
             } finally {
+                if (currentCancel == cancelled) currentCancel = null;
                 try {
                     jobFinished(params, false);
                 } catch (Throwable ignore) {
@@ -34,6 +39,8 @@ public class AuraVaultMonitorJobService extends JobService {
 
     @Override
     public boolean onStopJob(JobParameters params) {
+        AtomicBoolean c = currentCancel;
+        if (c != null) c.set(true);
         return true;
     }
 }

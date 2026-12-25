@@ -47,6 +47,8 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
 
     private volatile boolean trimming = false;
     private volatile boolean probing = false;
+    private final java.util.concurrent.atomic.AtomicLong probeGen = new java.util.concurrent.atomic.AtomicLong(0);
+    private volatile AuraVaultMonitor.VaultSummary cachedMonitorSummary = new AuraVaultMonitor.VaultSummary();
 
     private volatile long managedCacheBytes = 0L;
     private volatile long workspaceBytes = 0L;
@@ -89,9 +91,11 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         }
         EXEC.execute(() -> {
             AuraVaultManager.syncActiveSlotsFromLive(app);
+            AuraVaultMonitor.VaultSummary monSnap = AuraVaultMonitor.scanLightSync(app);
             long managed = AuraCacheManager.getTotalManagedCacheBytes(app);
             long ws = AuraAiWorkspace.computeWorkspaceSize(app);
             AndroidUtilities.runOnUIThread(() -> {
+                cachedMonitorSummary = monSnap;
                 managedCacheBytes = managed;
                 workspaceBytes = ws;
                 if (!isFinished && listView != null && listView.adapter != null && getParentActivity() != null) {
@@ -125,7 +129,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         long heapUsedMb = Math.max(0L, (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L));
         long heapMaxMb = Math.max(1L, rt.maxMemory() / (1024L * 1024L));
 
-        AuraVaultMonitor.VaultSummary mon = AuraVaultMonitor.scanLightSync(ctx);
+        AuraVaultMonitor.VaultSummary mon = cachedMonitorSummary;
         int attention = mon.attentionCount();
 
         String heroTitle = lowMem ? "Low Device RAM" : (attention > 0 ? "Vault Attention" : "System Healthy");
@@ -251,6 +255,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
     private void runLiveProbes(Context ctx) {
         if (probing) return;
         probing = true;
+        final long gen = probeGen.incrementAndGet();
         aiGatewayStatus = "Checking...";
         cloudHubStatus = "Checking...";
         cfStatus = "Checking...";
@@ -263,20 +268,24 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
 
         final Context app = ctx.getApplicationContext();
         final Runnable postRefresh = () -> AndroidUtilities.runOnUIThread(() -> {
-            if (!isFinished && listView != null && listView.adapter != null && getParentActivity() != null) {
+            if (probeGen.get() == gen && !isFinished && listView != null && listView.adapter != null && getParentActivity() != null) {
                 listView.adapter.update(false);
             }
         });
         Thread coord = new Thread(() -> {
             try {
                 AuraVaultManager.syncActiveSlotsFromLive(app);
+                AuraVaultMonitor.VaultSummary monSnap = AuraVaultMonitor.scanLightSync(app);
+                if (probeGen.get() == gen) cachedMonitorSummary = monSnap;
                 CountDownLatch latch = new CountDownLatch(6);
 
                 EXEC.execute(() -> {
                     try {
                         String[] res = probeWorkerHealth(AuraAiKeyRouter.getAiGatewayUrl(app) + "/health");
-                        aiGatewayStatus = res[0];
-                        aiGatewayVersion = res[1];
+                        if (probeGen.get() == gen) {
+                            aiGatewayStatus = res[0];
+                            aiGatewayVersion = res[1];
+                        }
                     } finally {
                         latch.countDown();
                         postRefresh.run();
@@ -285,8 +294,10 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 EXEC.execute(() -> {
                     try {
                         String[] res = probeWorkerHealth(AuraAiKeyRouter.getHubGatewayUrl(app) + "/health");
-                        cloudHubStatus = res[0];
-                        cloudHubVersion = res[1];
+                        if (probeGen.get() == gen) {
+                            cloudHubStatus = res[0];
+                            cloudHubVersion = res[1];
+                        }
                     } finally {
                         latch.countDown();
                         postRefresh.run();
@@ -295,8 +306,10 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 EXEC.execute(() -> {
                     try {
                         String[] res = probeWorkerHealth(AuraRemoteControl.getCloudflareUrl(app) + "/health");
-                        cfStatus = res[0];
-                        cfWorkerVersion = res[1];
+                        if (probeGen.get() == gen) {
+                            cfStatus = res[0];
+                            cfWorkerVersion = res[1];
+                        }
                     } finally {
                         latch.countDown();
                         postRefresh.run();
@@ -304,7 +317,8 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 });
                 EXEC.execute(() -> {
                     try {
-                        registryStatus = probeHttpGet("https://registry.modelcontextprotocol.io/v0.1/servers?limit=1", false);
+                        String r = probeHttpGet("https://registry.modelcontextprotocol.io/v0.1/servers?limit=1", false);
+                        if (probeGen.get() == gen) registryStatus = r;
                     } finally {
                         latch.countDown();
                         postRefresh.run();
@@ -312,7 +326,8 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 });
                 EXEC.execute(() -> {
                     try {
-                        translateStatus = probeHttpGet("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=hi", false);
+                        String r = probeHttpGet("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=hi", false);
+                        if (probeGen.get() == gen) translateStatus = r;
                     } finally {
                         latch.countDown();
                         postRefresh.run();
@@ -321,9 +336,11 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 EXEC.execute(() -> {
                     try {
                         String fbRes = probeHttpGet("https://firestore.googleapis.com/$discovery/rest?version=v1", false);
-                        firebaseProbeStatus = fbRes;
-                        String fbShort = fbRes.startsWith("Online · ") ? fbRes.substring("Online · ".length()) : fbRes;
-                        cloudStatus = (signedIn ? "Active · " : "Off · ") + fbShort;
+                        if (probeGen.get() == gen) {
+                            firebaseProbeStatus = fbRes;
+                            String fbShort = fbRes.startsWith("Online · ") ? fbRes.substring("Online · ".length()) : fbRes;
+                            cloudStatus = (signedIn ? "Active · " : "Off · ") + fbShort;
+                        }
                     } finally {
                         latch.countDown();
                         postRefresh.run();
@@ -335,7 +352,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                     allFinished = latch.await(16, TimeUnit.SECONDS);
                 } catch (InterruptedException ignore) {
                 }
-                if (!allFinished) {
+                if (!allFinished && probeGen.get() == gen) {
                     if ("Checking...".equals(aiGatewayStatus)) aiGatewayStatus = "Timeout";
                     if ("Checking...".equals(cloudHubStatus)) cloudHubStatus = "Timeout";
                     if ("Checking...".equals(cfStatus)) cfStatus = "Timeout";
@@ -349,8 +366,9 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
 
                 long managed = AuraCacheManager.getTotalManagedCacheBytes(app);
                 long ws = AuraAiWorkspace.computeWorkspaceSize(app);
-                probing = false;
+                if (probeGen.get() == gen) probing = false;
                 AndroidUtilities.runOnUIThread(() -> {
+                    if (probeGen.get() != gen) return;
                     managedCacheBytes = managed;
                     workspaceBytes = ws;
                     android.app.Activity act = getParentActivity();
@@ -450,7 +468,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         Runtime rt = Runtime.getRuntime();
         long heapUsedMb = Math.max(0L, (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L));
         long heapMaxMb = Math.max(1L, rt.maxMemory() / (1024L * 1024L));
-        AuraVaultMonitor.VaultSummary mon = AuraVaultMonitor.scanLightSync(ctx);
+        AuraVaultMonitor.VaultSummary mon = cachedMonitorSummary;
 
         StringBuilder sb = new StringBuilder();
         sb.append("AuraGram Diagnostics (Redacted)\n");

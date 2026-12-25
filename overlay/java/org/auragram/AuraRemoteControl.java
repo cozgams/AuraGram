@@ -49,7 +49,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v42.1.0):
+ * AuraGram Remote AI Control Engine (v42.2.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -70,7 +70,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "42.1.0";
+    public static final String SERVER_VERSION = "42.2.0";
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
 
     private static volatile boolean running = false;
@@ -410,7 +410,8 @@ public final class AuraRemoteControl {
         setRelayStatus("Running · Keep-Alive ON");
         activeCfBaseUrl = cfOn ? getCloudflareUrl(app) : "";
         activeCfToken = cfOn ? tok : "";
-        activeSessionId = cfOn ? java.util.UUID.randomUUID().toString() : "";
+        final String mySessionId = cfOn ? java.util.UUID.randomUUID().toString().replace("-", "") : "";
+        activeSessionId = mySessionId;
         final long localGen = LOCAL_GEN.incrementAndGet();
         final long pollGen = POLLER_GEN.incrementAndGet();
         AuraBackgroundService.setRemoteControlActive(app, true);
@@ -421,7 +422,7 @@ public final class AuraRemoteControl {
             localServerThread.start();
         }
         if (cfOn) {
-            cfPollerThread = new Thread(() -> runCloudflarePoller(app, pollGen), "AuraCloudflareMcp");
+            cfPollerThread = new Thread(() -> runCloudflarePoller(app, pollGen, mySessionId), "AuraCloudflareMcp");
             cfPollerThread.start();
         }
         syncQuickSettingsTile(app);
@@ -469,7 +470,7 @@ public final class AuraRemoteControl {
                             || !isCloudflareEnabled(app)
                             || !offlineTok.equals(getOrCreateToken(app))
                             || !offlineBase.equals(getCloudflareUrl(app));
-                    if (!running && POLLER_GEN.get() == stopPollGen || credsOrToggleChanged) {
+                    if (!TextUtils.isEmpty(offlineSessionId) || (!running && POLLER_GEN.get() == stopPollGen) || credsOrToggleChanged) {
                         postCloudflareOffline(offlineBase, offlineTok, stopAtMs, offlineSessionId);
                     }
                 }
@@ -647,6 +648,7 @@ public final class AuraRemoteControl {
                 || out.startsWith("Remote bridge ")
                 || out.startsWith("APPROVAL_REQUIRED_OR_DENIED:")
                 || out.startsWith("PAUSED_USER_IN_CONTROL:")
+                || out.startsWith("USER_IN_CONTROL:")
                 || out.startsWith("CANCELLED:")
                 || out.endsWith(" cancelled]");
     }
@@ -1154,7 +1156,7 @@ public final class AuraRemoteControl {
     }
 
     // ---- Mode 2: Cloudflare Instant WebSocket DO Relay (+ HTTP Long-Poll Fallback) ----
-    private static void runCloudflarePoller(Context ctx, final long myGen) {
+    private static void runCloudflarePoller(Context ctx, final long myGen, final String mySessionId) {
         final String deviceId = getOrCreateDeviceId(ctx);
         addLog("Cloudflare", "Connecting to " + getCloudflareUrl(ctx));
         long lastActivityMs = System.currentTimeMillis();
@@ -1167,7 +1169,7 @@ public final class AuraRemoteControl {
 
                 // Prefer Instant Hibernatable WebSocket (<50ms) when available
                 if (System.currentTimeMillis() >= wsCooldownUntilMs) {
-                    long connectedAt = runCloudflareWebSocketSession(ctx, deviceId, myGen);
+                    long connectedAt = runCloudflareWebSocketSession(ctx, deviceId, myGen, mySessionId);
                     if (!running || myGen != POLLER_GEN.get()) break;
                     if (connectedAt > 0L) {
                         long livedMs = System.currentTimeMillis() - connectedAt;
@@ -1200,7 +1202,7 @@ public final class AuraRemoteControl {
                 boolean needHb = (now - lastHeartbeatWriteMs) > 60000L;
                 String pollUrl = baseUrl + "/phone/poll?device=" + URLEncoder.encode(device, "UTF-8")
                         + "&deviceId=" + URLEncoder.encode(deviceId, "UTF-8")
-                        + (!TextUtils.isEmpty(activeSessionId) ? ("&sessionId=" + URLEncoder.encode(activeSessionId, "UTF-8")) : "")
+                        + (!TextUtils.isEmpty(mySessionId) ? ("&sessionId=" + URLEncoder.encode(mySessionId, "UTF-8")) : "")
                         + "&wait=18"
                         + (needHb ? "&hb=1" : "&hb=0");
 
@@ -1275,7 +1277,7 @@ public final class AuraRemoteControl {
         }
     }
 
-    private static long runCloudflareWebSocketSession(Context ctx, String deviceId, long myGen) {
+    private static long runCloudflareWebSocketSession(Context ctx, String deviceId, long myGen, String mySessionId) {
         long connectedAt = 0L;
         Socket sock = null;
         Thread pingThread = null;
@@ -1293,7 +1295,7 @@ public final class AuraRemoteControl {
             final String basePath = u.getPath() != null ? u.getPath().replaceAll("/+$", "") : "";
             final String wsPath = basePath + "/phone/ws?device=" + URLEncoder.encode(device, "UTF-8")
                     + "&deviceId=" + URLEncoder.encode(deviceId, "UTF-8")
-                    + (!TextUtils.isEmpty(activeSessionId) ? ("&sessionId=" + URLEncoder.encode(activeSessionId, "UTF-8")) : "");
+                    + (!TextUtils.isEmpty(mySessionId) ? ("&sessionId=" + URLEncoder.encode(mySessionId, "UTF-8")) : "");
 
             Socket plain = new Socket();
             sock = plain;

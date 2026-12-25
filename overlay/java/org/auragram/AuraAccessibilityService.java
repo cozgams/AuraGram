@@ -229,11 +229,14 @@ public class AuraAccessibilityService extends AccessibilityService {
      * Renders a floating Approve / Deny pill directly over ANY foreground Android app
      * using official WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY (API 22+, zero extra permissions).
      */
+    private static final Object APPROVAL_LOCK = new Object();
+
     private static boolean requestUserApprovalSync(AuraAccessibilityService svc, String actionDesc) {
         if (svc == null || Build.VERSION.SDK_INT < 22) return false;
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return false;
         final WindowManager wm = (WindowManager) svc.getSystemService(WINDOW_SERVICE);
         if (wm == null) return false;
+        synchronized (APPROVAL_LOCK) {
 
         final AtomicBoolean approved = new AtomicBoolean(false);
         final CountDownLatch latch = new CountDownLatch(1);
@@ -334,6 +337,7 @@ public class AuraAccessibilityService extends AccessibilityService {
             AndroidUtilities.runOnUIThread(removeBanner);
         }
         return approved.get();
+        }
     }
 
     // ---- Official Accessibility Tools (Zero Node Leaks) ----
@@ -401,6 +405,14 @@ public class AuraAccessibilityService extends AccessibilityService {
         AuraAccessibilityService svc = INSTANCE;
         if (svc == null) return "ERROR: Service unavailable.";
 
+        if (TextUtils.isEmpty(text)) {
+            if (x < 0 || y < 0) {
+                return "ERROR: Coordinates must be non-negative (x >= 0, y >= 0).";
+            }
+            if (x == 0 && y == 0) {
+                return "ERROR: Provide either text or (x, y) coordinates for phone_tap.";
+            }
+        }
         AccessibilityNodeInfo root = svc.getRootInActiveWindow();
         try {
             String pkg = (root != null && root.getPackageName() != null) ? root.getPackageName().toString() : LAST_PACKAGE;
@@ -408,8 +420,12 @@ public class AuraAccessibilityService extends AccessibilityService {
             String desc = !TextUtils.isEmpty(text) ? ("Tap \"" + text + "\" in " + pkg) : ("Tap (" + x + ", " + y + ") in " + pkg);
             boolean needsConfirm = (safety == SAFETY_ASK_EVERY_TAP);
             if (!needsConfirm && safety == SAFETY_CONFIRM_SENSITIVE) {
-                String sample = sampleScreenTextQuiet(root);
-                needsConfirm = isSensitiveContext(pkg, text, sample);
+                if (root == null || TextUtils.isEmpty(pkg)) {
+                    needsConfirm = true;
+                } else {
+                    String sample = sampleScreenTextQuiet(root);
+                    needsConfirm = isSensitiveContext(pkg, text, sample);
+                }
             }
             if (needsConfirm) {
                 if (!requestUserApprovalSync(svc, desc)) {
@@ -538,7 +554,7 @@ public class AuraAccessibilityService extends AccessibilityService {
             String pkg = (root != null && root.getPackageName() != null) ? root.getPackageName().toString() : LAST_PACKAGE;
             String sample = sampleScreenTextQuiet(root);
             safeRecycle(root);
-            if (safety == SAFETY_ASK_EVERY_TAP || isSensitiveContext(pkg, "swipe " + direction, sample)) {
+            if (safety == SAFETY_ASK_EVERY_TAP || root == null || TextUtils.isEmpty(pkg) || isSensitiveContext(pkg, "swipe " + direction, sample)) {
                 String desc = "Swipe (" + (direction != null ? direction : "custom") + ") in " + pkg;
                 if (!requestUserApprovalSync(svc, desc)) {
                     logAction("DENIED: " + desc);
@@ -580,7 +596,7 @@ public class AuraAccessibilityService extends AccessibilityService {
             String pkg = (root != null && root.getPackageName() != null) ? root.getPackageName().toString() : LAST_PACKAGE;
             String sample = sampleScreenTextQuiet(root);
             safeRecycle(root);
-            if (safety == SAFETY_ASK_EVERY_TAP || isSensitiveContext(pkg, "key " + k, sample)) {
+            if (safety == SAFETY_ASK_EVERY_TAP || root == null || TextUtils.isEmpty(pkg) || isSensitiveContext(pkg, "key " + k, sample)) {
                 String desc = "Press system key '" + k + "' in " + pkg;
                 if (!requestUserApprovalSync(svc, desc)) {
                     logAction("DENIED: " + desc);

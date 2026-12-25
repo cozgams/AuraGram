@@ -24,6 +24,7 @@ import android.webkit.URLUtil;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -43,6 +44,7 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.Components.LayoutHelper;
 
+import java.io.ByteArrayInputStream;
 import java.lang.ref.WeakReference;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -252,6 +254,27 @@ public class AuraBrowserActivity extends BaseFragment {
             }
 
             @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                if (request != null && request.getUrl() != null) {
+                    Uri u = request.getUrl();
+                    String s = u.getScheme() != null ? u.getScheme().toLowerCase(Locale.US) : "";
+                    boolean allowed = "data".equals(s) || "blob".equals(s) || "about".equals(s)
+                            || (("http".equals(s) || "https".equals(s)) && u.getPort() != 8765 && AuraCloudBrowserEngine.isSafePublicUrl(u.toString()));
+                    if (!allowed) {
+                        return new WebResourceResponse(
+                                "text/plain",
+                                "UTF-8",
+                                403,
+                                "Forbidden",
+                                null,
+                                new ByteArrayInputStream("Blocked unsafe request".getBytes(StandardCharsets.UTF_8))
+                        );
+                    }
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+
+            @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 if (loadProgress != null) loadProgress.setVisibility(View.VISIBLE);
@@ -349,12 +372,16 @@ public class AuraBrowserActivity extends BaseFragment {
                     answered[0] = true;
                     try { request.deny(); } catch (Throwable ignore) {}
                 });
-                pb.setOnDismissListener(d -> {
+                android.app.Dialog shown = showDialog(pb.create(), false, d -> {
                     if (!answered[0]) {
+                        answered[0] = true;
                         try { request.deny(); } catch (Throwable ignore) {}
                     }
                 });
-                showDialog(pb.create());
+                if (shown == null && !answered[0]) {
+                    answered[0] = true;
+                    try { request.deny(); } catch (Throwable ignore) {}
+                }
             }
 
             @Override
@@ -384,10 +411,16 @@ public class AuraBrowserActivity extends BaseFragment {
                     answered[0] = true;
                     callback.invoke(origin, false, false);
                 });
-                gb.setOnDismissListener(d -> {
-                    if (!answered[0]) callback.invoke(origin, false, false);
+                android.app.Dialog shown = showDialog(gb.create(), false, d -> {
+                    if (!answered[0]) {
+                        answered[0] = true;
+                        callback.invoke(origin, false, false);
+                    }
                 });
-                showDialog(gb.create());
+                if (shown == null && !answered[0]) {
+                    answered[0] = true;
+                    callback.invoke(origin, false, false);
+                }
             }
 
             @Override
@@ -419,22 +452,25 @@ public class AuraBrowserActivity extends BaseFragment {
             public void onDownloadStart(String url, String userAgent, String contentDisposition,
                                         String mimeType, long contentLength) {
                 if (TextUtils.isEmpty(url)) return;
-                String lowUrl = url.trim().toLowerCase(Locale.US);
+                String cleanUrl = url.trim();
+                String lowUrl = cleanUrl.toLowerCase(Locale.US);
                 if ((!lowUrl.startsWith("http://") && !lowUrl.startsWith("https://"))
-                        || !AuraCloudBrowserEngine.isSafePublicUrl(url)) {
+                        || !AuraCloudBrowserEngine.isSafePublicUrl(cleanUrl)) {
                     AuraUiHelper.showErrorBulletin(AuraBrowserActivity.this, "Blocked unsafe download URL");
                     return;
                 }
                 try {
-                    DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+                    DownloadManager.Request req = new DownloadManager.Request(Uri.parse(cleanUrl));
                     req.setMimeType(mimeType);
-                    String fileName = URLUtil.guessFileName(url, contentDisposition, mimeType);
+                    String fileName = URLUtil.guessFileName(cleanUrl, contentDisposition, mimeType);
+                    fileName = fileName != null ? fileName.replaceAll("[\\\\/]+", "_").replace("..", "_").trim() : "";
+                    if (TextUtils.isEmpty(fileName)) fileName = "download";
                     req.setTitle(fileName);
                     req.setDescription("Downloaded from AuraGram Browser");
                     req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                     req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
                     if (!TextUtils.isEmpty(userAgent)) req.addRequestHeader("User-Agent", userAgent);
-                    String cookies = CookieManager.getInstance().getCookie(url);
+                    String cookies = CookieManager.getInstance().getCookie(cleanUrl);
                     if (!TextUtils.isEmpty(cookies)) req.addRequestHeader("Cookie", cookies);
                     DownloadManager dm = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
                     if (dm != null) {
@@ -773,8 +809,15 @@ public class AuraBrowserActivity extends BaseFragment {
     private void openCurrentExternal() {
         String url = currentUrl();
         if (TextUtils.isEmpty(url)) return;
+        String clean = url.trim();
+        String low = clean.toLowerCase(Locale.US);
+        if ((!low.startsWith("http://") && !low.startsWith("https://"))
+                || !AuraCloudBrowserEngine.isSafePublicUrl(clean)) {
+            AuraUiHelper.showErrorBulletin(this, "Blocked unsafe external URL");
+            return;
+        }
         try {
-            launchExternal(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            launchExternal(new Intent(Intent.ACTION_VIEW, Uri.parse(clean)));
         } catch (Throwable ignore) {
             AuraUiHelper.showErrorBulletin(this, "No browser available");
         }

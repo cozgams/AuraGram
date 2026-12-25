@@ -1723,7 +1723,7 @@ public final class AuraVaultManager {
                 File[] children = ctx.getFilesDir().listFiles();
                 if (children != null) {
                     for (File f : children) {
-                        if (f.isFile() && isSlot0AccountFile(f.getName())) {
+                        if (f.isFile() && isSlot0AccountFile(f.getName()) && !isSkippableBackupDbFile(f.getName())) {
                             addFileToZip(zos, f, basePrefix + "/files/" + f.getName());
                         }
                     }
@@ -1731,7 +1731,7 @@ public final class AuraVaultManager {
             } else {
                 File slotDir = new File(ctx.getFilesDir(), "account" + rec.activeSlot);
                 if (slotDir.exists()) {
-                    addDirToZip(zos, slotDir, basePrefix + "/files");
+                    addDirToZip(zos, slotDir, basePrefix + "/files", true);
                 }
             }
             File prefsDir = new File(ctx.getFilesDir().getParentFile(), "shared_prefs");
@@ -1745,8 +1745,8 @@ public final class AuraVaultManager {
             File p = getProfileDir(ctx, rec.id);
             File pFiles = new File(p, "files");
             File pPrefs = new File(p, "prefs");
-            if (pFiles.exists()) addDirToZip(zos, pFiles, basePrefix + "/files");
-            if (pPrefs.exists()) addDirToZip(zos, pPrefs, basePrefix + "/prefs");
+            if (pFiles.exists()) addDirToZip(zos, pFiles, basePrefix + "/files", true);
+            if (pPrefs.exists()) addDirToZip(zos, pPrefs, basePrefix + "/prefs", false);
         }
     }
 
@@ -2055,13 +2055,22 @@ public final class AuraVaultManager {
         }
     }
 
-    private static void addDirToZip(ZipOutputStream zos, File dir, String prefix) throws Exception {
+    private static boolean isSkippableBackupDbFile(String name) {
+        if (name == null) return false;
+        String l = name.toLowerCase(Locale.US);
+        return l.startsWith("cache4.db") || l.startsWith("file_paths.db")
+                || l.startsWith("stories") || l.startsWith("localstorage.db");
+    }
+
+    private static void addDirToZip(ZipOutputStream zos, File dir, String prefix, boolean skipCacheDbs) throws Exception {
         File[] children = dir.listFiles();
         if (children == null) return;
         for (File c : children) {
             if (c.isDirectory()) {
-                addDirToZip(zos, c, prefix + "/" + c.getName());
+                if (skipCacheDbs && "stories".equalsIgnoreCase(c.getName())) continue;
+                addDirToZip(zos, c, prefix + "/" + c.getName(), skipCacheDbs);
             } else {
+                if (skipCacheDbs && isSkippableBackupDbFile(c.getName())) continue;
                 addFileToZip(zos, c, prefix + "/" + c.getName());
             }
         }

@@ -920,6 +920,10 @@ new_bwc_load = """            mUrl = auraFinalUrl;
             checkCreateWebView();
             if (webView != null) {
                 org.auragram.AuraWebAppHelper.setActiveWebView(webView);
+                if (bot && org.auragram.AuraConfig.miniAppBackgroundKeepAlive) {
+                    org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), webView, true);
+                    org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), this, false);
+                }
                 org.auragram.AuraWebAppHelper.recordWebAppUrl(webView, botUser != null ? botUser.first_name : "Mini App", auraFinalUrl);
                 webView.onResume();
                 webView.loadUrl(auraFinalUrl);"""
@@ -966,7 +970,12 @@ new_bwc_vis = """        if (bot) {
             if (!org.auragram.AuraConfig.miniAppBackgroundKeepAlive) {
                 notifyEvent("visibility_changed", obj("is_visible", false));
             } else {
-                org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), webView != null ? webView : this, true);
+                if (webView != null) {
+                    org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), webView, true);
+                    org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), this, false);
+                } else {
+                    org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), this, true);
+                }
             }
             documentGeneration++;
         }"""
@@ -1447,22 +1456,20 @@ if "org.auragram.AuraMcpOAuthActivity" not in s:
     assert old_act_end in s, "AndroidManifest </application> hook not found"
     s = s.replace(old_act_end, new_act_end, 1)
 
-if "android.intent.category.LAUNCHER" not in s or "<queries>" not in s:
-    if "<queries>" in s:
-        s = s.replace("<queries>", """<queries>
-        <intent>
+import re as _aura_re
+_q_match = _aura_re.search(r"<queries>[\s\S]*?</queries>", s)
+_launcher_q = """        <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
-        </intent>""", 1)
-    elif "<application" in s:
-        s = s.replace("<application", """    <queries>
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
-    </queries>
-
-    <application""", 1)
+        </intent>"""
+if _q_match:
+    if "android.intent.category.LAUNCHER" not in _q_match.group(0):
+        _q_new = _q_match.group(0).replace("<queries>", "<queries>\n" + _launcher_q, 1)
+        s = s[:_q_match.start()] + _q_new + s[_q_match.end():]
+elif "<application" in s:
+    s = s.replace("<application", "    <queries>\n" + _launcher_q + "\n    </queries>\n\n    <application", 1)
+_q_verify = _aura_re.search(r"<queries>[\s\S]*?</queries>", s)
+assert _q_verify and "android.intent.category.LAUNCHER" in _q_verify.group(0), "AndroidManifest <queries> LAUNCHER hook failed"
 
 with open(mf, "w", encoding="utf-8") as f:
     f.write(s)
@@ -1745,15 +1752,17 @@ old_pka_1 = """                    if ("EMPTY".equalsIgnoreCase(error)) {
                         return;
                     }"""
 new_pka_1 = """                    if ("AURA_PASSKEY_RESTRICTED".equalsIgnoreCase(error)) {
-                        new AlertDialog.Builder(getContext())
+                        android.content.Context auraCtx = getContext();
+                        if (auraCtx == null) return;
+                        new AlertDialog.Builder(auraCtx)
                             .setTitle("Passkey Blocked by Provider")
                             .setMessage("Google Password Manager restricts passkeys to official Telegram. Use a third-party passkey manager (Bitwarden, KeePassDX, Proton Pass, 1Password) to create passkeys here — you can view and delete existing passkeys directly.")
                             .setPositiveButton(getString(R.string.OK), null)
                             .setNeutralButton("Passkey Settings", (di, wi) -> {
                                 try {
-                                    getContext().startActivity(new android.content.Intent("android.settings.CREDENTIAL_PROVIDER"));
+                                    auraCtx.startActivity(new android.content.Intent(android.provider.Settings.ACTION_SYNC_SETTINGS));
                                 } catch (Throwable ex) {
-                                    try { getContext().startActivity(new android.content.Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)); } catch (Throwable ignore) {}
+                                    try { auraCtx.startActivity(new android.content.Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)); } catch (Throwable ignore) {}
                                 }
                             })
                             .show();
@@ -1786,13 +1795,13 @@ new_pka_2 = """                if ("AURA_PASSKEY_RESTRICTED".equalsIgnoreCase(er
                         .setTitle("Passkey Blocked by Provider")
                         .setMessage("Google Password Manager restricts passkeys to official Telegram. Use a third-party passkey manager (Bitwarden, KeePassDX, Proton Pass, 1Password) to create passkeys here — you can view and delete existing passkeys directly.")
                         .setPositiveButton(getString(R.string.OK), null)
-                        .setNeutralButton("Passkey Settings", (di, wi) -> {
-                            try {
-                                context.startActivity(new android.content.Intent("android.settings.CREDENTIAL_PROVIDER"));
-                            } catch (Throwable ex) {
-                                try { context.startActivity(new android.content.Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)); } catch (Throwable ignore) {}
-                            }
-                        })
+                            .setNeutralButton("Passkey Settings", (di, wi) -> {
+                                try {
+                                    context.startActivity(new android.content.Intent(android.provider.Settings.ACTION_SYNC_SETTINGS));
+                                } catch (Throwable ex) {
+                                    try { context.startActivity(new android.content.Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)); } catch (Throwable ignore) {}
+                                }
+                            })
                         .setOnDismissListener((di) -> sheet.dismiss())
                         .show();
                     return;
@@ -1827,9 +1836,9 @@ new_la_pk = """                } else if (err != null) {
                             .setMessage("Google Password Manager restricts passkeys to official Telegram. Use a third-party passkey manager or sign in with QR Login.")
                             .setPositiveButton(getString(R.string.OK), null)
                             .setNeutralButton("QR Login", (di, wi) -> {
-                                android.view.View anchor = auraLoginMenuBtn != null ? auraLoginMenuBtn : fragmentView;
-                                if (anchor != null) {
-                                    org.auragram.AuraLoginTools.showLoginOptionsMenu(LoginActivity.this, anchor, currentAccount, res -> onAuthSuccess(res));
+                                android.app.Activity auraAct = getParentActivity();
+                                if (auraAct != null) {
+                                    org.auragram.AuraLoginTools.showQrLoginDialog(LoginActivity.this, auraAct, currentAccount, res -> onAuthSuccess(res));
                                 }
                             })
                             .show();
@@ -1885,14 +1894,13 @@ new_na_back = """        if (auraStandalone) {
 assert old_na_back in na_s, "NewsActivity back button hook not found"
 na_s = na_s.replace(old_na_back, new_na_back, 1)
 
-old_na_bul = "                return navigationBarHeight + dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS + (isInterestsButtonVisible() ? 60 : 0));"
-new_na_bul = "                return navigationBarHeight + dp((auraStandalone ? 0 : DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS) + (isInterestsButtonVisible() ? 60 : 0));"
-assert old_na_bul in na_s, "NewsActivity bulletin offset hook not found"
-na_s = na_s.replace(old_na_bul, new_na_bul, 1)
+_na_cnt = na_s.count("DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS")
+assert _na_cnt == 5, f"Expected 5 MAIN_TABS_HEIGHT_WITH_MARGINS in NewsActivity, got {_na_cnt}"
+na_s = na_s.replace("DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS", "(auraStandalone ? 0 : DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS)")
 with open(na_p, "w", encoding="utf-8") as f:
     f.write(na_s)
 
-print("Applied AuraGram v42.1 (Full-Stack Audit Fixes, Official 13.4.6 Unlocks, Passkey Dialog, Standalone News & 126-Tool Parity) cleanly!")
+print("Applied AuraGram v42.2 (Deep Audit Hardening, Android 11-16 Queries, Image Studio, Smooth Streaming & 126-Tool Parity) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

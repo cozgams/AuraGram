@@ -53,6 +53,7 @@ public final class AuraUpdateChecker {
     private static final String LATEST_RELEASE_API = "https://api.github.com/repos/cozgams/AuraGram/releases/latest";
     private static final ExecutorService EXEC = Executors.newFixedThreadPool(2);
     private static final AtomicBoolean CHECKING = new AtomicBoolean(false);
+    private static final AtomicBoolean DOWNLOADING = new AtomicBoolean(false);
     private static final Pattern CI_NUM_RE = Pattern.compile("-ci-(\\d+)");
 
     private AuraUpdateChecker() {
@@ -210,6 +211,10 @@ public final class AuraUpdateChecker {
                 || TextUtils.isEmpty(apkUrl)) {
             return;
         }
+        if (!DOWNLOADING.compareAndSet(false, true)) {
+            showToast(activity, "An update download is already in progress");
+            return;
+        }
         final Context app = activity.getApplicationContext();
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         final AtomicReference<HttpURLConnection> activeConn = new AtomicReference<>();
@@ -253,7 +258,12 @@ public final class AuraUpdateChecker {
         AlertDialog progDlg = pb.create();
         progDlg.setCanceledOnTouchOutside(false);
         progDlg.setOnCancelListener(d -> cancelAction.run());
-        progDlg.show();
+        try {
+            progDlg.show();
+        } catch (Throwable t) {
+            DOWNLOADING.set(false);
+            return;
+        }
 
         EXEC.execute(() -> {
             File partFile = null;
@@ -395,6 +405,7 @@ public final class AuraUpdateChecker {
                     }
                 });
             } finally {
+                DOWNLOADING.set(false);
                 activeConn.set(null);
                 if (conn != null) conn.disconnect();
             }
@@ -426,10 +437,16 @@ public final class AuraUpdateChecker {
             return;
         }
         try {
-            Uri uri = FileProvider.getUriForFile(activity, ApplicationLoader.getApplicationId() + ".provider", apkFile);
+            Uri uri;
             Intent install = new Intent(Intent.ACTION_VIEW);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                uri = FileProvider.getUriForFile(activity, ApplicationLoader.getApplicationId() + ".provider", apkFile);
+                install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            } else {
+                uri = Uri.fromFile(apkFile);
+                install.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            }
             install.setDataAndType(uri, "application/vnd.android.package-archive");
-            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             activity.startActivity(install);
         } catch (Throwable e) {
             FileLog.e(e);

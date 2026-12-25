@@ -2209,7 +2209,7 @@ public class AuraAiStoreActivity extends BaseFragment {
                 lpDlg.dismiss();
                 int mins = 60;
                 try { mins = Math.max(5, Integer.parseInt(minEt.getText().toString().trim())); } catch (Throwable ignore) {}
-                AuraAiWorkspace.addLoop(ctx, pr, mins, AuraAiWorkspace.getActiveWorkspace(ctx), false);
+                AuraAiWorkspace.addLoop(ctx, pr, mins, AuraAiWorkspace.getActiveWorkspace(ctx), true);
                 rebuildRows(ctx);
                 AuraUiHelper.showSuccessBulletin(this, "Scheduled /loop every " + mins + " min");
             });

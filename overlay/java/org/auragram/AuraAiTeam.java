@@ -108,10 +108,8 @@ public final class AuraAiTeam {
         if (aiMode == AuraAiAgent.MODE_CHAT || aiMode == AuraAiAgent.MODE_PLAN || aiMode == AuraAiAgent.MODE_TELEGRAM) {
             return false;
         }
-        if (tm == TEAM_ALWAYS) return true;
-
         String lower = userText.toLowerCase(Locale.US).trim();
-        if (lower.startsWith("/") || lower.length() < 18) return false;
+        if (lower.startsWith("/")) return false;
         // Never hijack Telegram, App Control, MCP, Vault, Loop, or Workspace tool workflows into tool-less Team mode!
         String[] toolKeywords = new String[]{
                 "telegram", "chat", "message", "unread", "vault", "account", "slot", "switch ", "setting",
@@ -128,6 +126,8 @@ public final class AuraAiTeam {
         for (String tk : toolKeywords) {
             if (lower.contains(tk)) return false;
         }
+        if (tm == TEAM_ALWAYS) return true;
+        if (lower.length() < 18) return false;
         String[] complexTriggers = new String[]{
                 "build a ", "build an ", "create a ", "create an ", "make a ", "make an ",
                 "mini app", "miniapp", "website", "web app", "landing page", "dashboard",

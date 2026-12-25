@@ -41,6 +41,7 @@ import java.util.List;
 public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudBrowserEngine.StateListener {
 
     private final String initialUrl;
+    private final boolean skipInitialLoad;
     private FrameLayout rootView;
     private FrameLayout webViewSlot;
     private WebView webView;
@@ -59,11 +60,16 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
     private LinearLayout userToolsPill;
 
     public AuraCloudBrowserActivity() {
-        this(null);
+        this(null, false);
     }
 
     public AuraCloudBrowserActivity(String url) {
+        this(url, false);
+    }
+
+    AuraCloudBrowserActivity(String url, boolean skipInitialLoad) {
         this.initialUrl = url;
+        this.skipInitialLoad = skipInitialLoad;
     }
 
     public boolean isUiFinishing() {
@@ -306,9 +312,8 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
 
         // Load initial URL only if WebView doesn't already have it loaded (preserves session when re-opening from chat!)
         AuraCloudBrowserEngine.SessionState st = AuraCloudBrowserEngine.getState();
-        String pendingLoad = AuraCloudBrowserEngine.consumePendingLoadUrl();
         String existingUrl = webView != null ? webView.getUrl() : "";
-        if (!TextUtils.isEmpty(pendingLoad)) {
+        if (skipInitialLoad) {
             // Already triggered by openOrReuseBrowserOnMain(); skip duplicate loadUrl() and spurious takeOver()
         } else if (!TextUtils.isEmpty(st.remoteLiveUrl)) {
             if (!st.remoteLiveUrl.equals(existingUrl)) AuraCloudBrowserEngine.loadUrlSafeOnMain(webView, st.remoteLiveUrl);

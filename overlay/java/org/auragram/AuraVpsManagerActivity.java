@@ -276,7 +276,9 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         rotateBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(11), AndroidUtilities.dp(12), AndroidUtilities.dp(11));
         rotateBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softRedBg(), 0, 12));
         rotateBtn.setOnClickListener(v -> {
-            AlertDialog.Builder cb = new AlertDialog.Builder(ctx);
+            android.app.Activity act = getParentActivity();
+            if (act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
+            AlertDialog.Builder cb = new AlertDialog.Builder(act);
             cb.setTitle("Rotate Compute Node Token?");
             cb.setMessage("This immediately disconnects all currently linked Colab, Cloud Shell, and VPS nodes until you paste the new command.");
             cb.setPositiveButton("Rotate", (d, w) -> {
@@ -289,7 +291,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                 AuraUiHelper.showSuccessBulletin(this, "Node token rotated · old links revoked");
             });
             cb.setNegativeButton("Cancel", null);
-            showDialog(cb.create());
+            cb.show();
         });
         footerRow.addView(rotateBtn, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 6, 0));
 

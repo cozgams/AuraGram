@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v42.1.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v42.2.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -352,6 +352,7 @@ function isToolErrorText(out) {
     || out.startsWith("Failed to ")
     || out.startsWith("Workspace backup failed:")
     || out.startsWith("INVALID_SELECTOR:")
+    || out.startsWith("USER_IN_CONTROL:")
     || out.startsWith("Plugin error:")
     || out.startsWith("Custom plugin not found:")
     || out.startsWith("Shell error:")
@@ -763,7 +764,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "42.1.0",
+        version: "42.2.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -1177,7 +1178,7 @@ export default {
           transport: online ? "http-poll" : "offline",
           wsClients: 0,
           lastSeenSecAgo: hb ? Math.round(ageMs / 1000) : null,
-          device: hb ? hb.device_info : null,
+          device: hb && hb.device_info ? String(hb.device_info).replace(/\s*\{sid:[^}]*\}$/, "") : null,
           toolsCount: TOOLS.length,
           workersAiReady: Boolean(env.AI),
           d1Ready: true,
@@ -1269,7 +1270,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "42.1.0" }
+        serverInfo: { name: "auragram-mcp", version: "42.2.0" }
       }
     };
   }

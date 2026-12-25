@@ -329,7 +329,12 @@ public final class AuraVaultMonitor {
     }
 
     public static VaultSummary runScheduledAuditSync(Context ctx) {
+        return runScheduledAuditSync(ctx, null);
+    }
+
+    public static VaultSummary runScheduledAuditSync(Context ctx, java.util.concurrent.atomic.AtomicBoolean cancelled) {
         if (ctx == null) return new VaultSummary();
+        if (cancelled != null && cancelled.get()) return new VaultSummary();
         Context app = ctx.getApplicationContext();
         long now = System.currentTimeMillis();
         VaultSummary s = scanAllSync(app);
@@ -338,6 +343,7 @@ public final class AuraVaultMonitor {
         if (isAutoCleanSleepingCacheEnabled(app) && s.bloatedCount > 0) {
             List<AuraVaultManager.AccountRecord> accounts = AuraVaultManager.loadAccounts(app);
             for (AuraVaultManager.AccountRecord rec : accounts) {
+                if (cancelled != null && cancelled.get()) return s;
                 if (rec.activeSlot >= 0) continue;
                 AccountHealth h = s.byId.get(rec.id);
                 if (h != null && h.cacheBytes > (80L * 1024L * 1024L)) {
@@ -392,9 +398,9 @@ public final class AuraVaultMonitor {
                     chargingOk = false;
                 }
             }
-            if (unmetered && chargingOk) {
+            if (unmetered && chargingOk && (cancelled == null || !cancelled.get())) {
                 try {
-                    String backupRes = AuraFirebaseCloud.syncAllToCloudSync(app);
+                    String backupRes = AuraFirebaseCloud.syncAllToCloudSync(app, cancelled);
                     appendLog(app, "Auto-Backup: " + backupRes);
                 } catch (Throwable e) {
                     appendLog(app, "Auto-Backup error: " + e.getMessage());

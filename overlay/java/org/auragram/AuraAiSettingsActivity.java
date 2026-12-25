@@ -539,7 +539,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 } catch (Throwable ignore) {
                 }
                 lpDlg.dismiss();
-                AuraAiWorkspace.addLoop(ctx, p, mins, AuraAiWorkspace.getActiveWorkspace(ctx), false);
+                AuraAiWorkspace.addLoop(ctx, p, mins, AuraAiWorkspace.getActiveWorkspace(ctx), true);
                 Toast.makeText(ctx, "Scheduled every " + mins + "m (background JobScheduler active)", Toast.LENGTH_LONG).show();
                 if (listView != null && listView.adapter != null) listView.adapter.update(true);
             });

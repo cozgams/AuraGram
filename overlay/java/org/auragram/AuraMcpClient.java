@@ -332,13 +332,17 @@ public final class AuraMcpClient {
     }
 
     public static synchronized void saveServers(Context ctx, List<McpServer> list) {
+        saveServers(ctx, list, true);
+    }
+
+    private static synchronized void saveServers(Context ctx, List<McpServer> list, boolean clearSessionCache) {
         SharedPreferences p = prefs(ctx);
         if (p == null) return;
         try {
             JSONArray arr = new JSONArray();
             for (McpServer s : list) arr.put(s.toJson());
             p.edit().putString(KEY_LIST, arr.toString()).apply();
-            SESSION_CACHE.clear();
+            if (clearSessionCache) SESSION_CACHE.clear();
         } catch (Throwable ignore) {
         }
     }
@@ -372,7 +376,7 @@ public final class AuraMcpClient {
             }
         }
         if (!replaced) list.add(server);
-        saveServers(ctx, list);
+        saveServers(ctx, list, false);
     }
 
     /** Updates an existing server entry only if it has not been deleted while an async test was in flight. */
@@ -382,7 +386,7 @@ public final class AuraMcpClient {
         for (int i = 0; i < list.size(); i++) {
             if (server.id.equals(list.get(i).id)) {
                 list.set(i, server);
-                saveServers(ctx, list);
+                saveServers(ctx, list, false);
                 return;
             }
         }
@@ -397,7 +401,7 @@ public final class AuraMcpClient {
                 list.remove(i);
             }
         }
-        saveServers(ctx, list);
+        saveServers(ctx, list, false);
     }
 
     public static McpServer findByUrl(Context ctx, String url) {

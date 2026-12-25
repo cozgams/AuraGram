@@ -50,6 +50,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
     private List<AuraWebAppHelper.WebAppEntry> recents = new ArrayList<>();
     private List<AuraWebAppHelper.RoutineBot> routineBots = new ArrayList<>();
     private volatile long webViewBytes = 0L;
+    private volatile boolean clearing = false;
 
     @Override
     protected CharSequence getTitle() {
@@ -78,7 +79,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
             long sz = AuraCacheManager.getWebViewCacheBytes(app);
             AndroidUtilities.runOnUIThread(() -> {
                 webViewBytes = sz;
-                if (listView != null && listView.adapter != null && getParentActivity() != null) {
+                if (!isFinished && listView != null && listView.adapter != null && getParentActivity() != null) {
                     listView.adapter.update(false);
                 }
             });
@@ -221,15 +222,23 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                 break;
             }
             case ID_CLEAR_WEBVIEW: {
+                if (clearing) return;
+                clearing = true;
                 AuraUiHelper.showInfoBulletin(this, "Clearing WebView cache & cookies...");
                 final Context appCtx = ctx.getApplicationContext();
                 IO_EXEC.execute(() -> {
-                    long freed = AuraWebAppHelper.clearWebViewCacheAndCookies(appCtx, true);
-                    if (freed > 0) AuraConfig.recordCleanup(appCtx, freed);
+                    long freed = 0L;
+                    try {
+                        freed = AuraWebAppHelper.clearWebViewCacheAndCookies(appCtx, true);
+                        if (freed > 0) AuraConfig.recordCleanup(appCtx, freed);
+                    } finally {
+                        clearing = false;
+                    }
+                    final long fFreed = freed;
                     AndroidUtilities.runOnUIThread(() -> {
                         Context act = getParentActivity();
-                        if (act != null) {
-                            AuraUiHelper.showSuccessBulletin(this, "Cleared WebView cache (" + AuraCacheManager.formatBytes(freed) + ")");
+                        if (!isFinished && act != null) {
+                            AuraUiHelper.showSuccessBulletin(this, "Cleared WebView cache (" + AuraCacheManager.formatBytes(fFreed) + ")");
                             refreshWebViewSize(act);
                         }
                     });

@@ -522,22 +522,25 @@ public final class AuraAiKeyRouter {
             return "https://openrouter.ai/api/v1/models";
         }
         if (TextUtils.isEmpty(baseUrl)) return "";
-        String u = baseUrl.trim().replaceAll("/+$", "");
+        String trimmed = baseUrl.trim();
+        int qIdx = trimmed.indexOf('?');
+        String queryPart = qIdx >= 0 ? trimmed.substring(qIdx) : "";
+        String u = (qIdx >= 0 ? trimmed.substring(0, qIdx) : trimmed).replaceAll("/+$", "");
         if (u.endsWith("/chat/completions")) {
-            return u.substring(0, u.length() - "/chat/completions".length()) + "/models";
+            return u.substring(0, u.length() - "/chat/completions".length()) + "/models" + queryPart;
         }
         if (u.endsWith("/completions")) {
-            return u.substring(0, u.length() - "/completions".length()) + "/models";
+            return u.substring(0, u.length() - "/completions".length()) + "/models" + queryPart;
         }
-        if (u.endsWith("/models")) return u;
+        if (u.endsWith("/models")) return u + queryPart;
         try {
             String path = new URL(u).getPath();
             if (TextUtils.isEmpty(path) || "/".equals(path)) {
-                return u + "/v1/models";
+                return u + "/v1/models" + queryPart;
             }
         } catch (Throwable ignore) {
         }
-        return u + "/models";
+        return u + "/models" + queryPart;
     }
 
     private static boolean isNonChatModel(String id) {
@@ -917,7 +920,8 @@ public final class AuraAiKeyRouter {
 
     private static boolean isVisionCapable(KeyEntry e) {
         if (e == null) return false;
-        if (e.isGemini || "gemini".equals(e.providerId) || "cloudflare".equals(e.providerId)) return true;
+        if (e.isGemini || "gemini".equals(e.providerId)) return true;
+        if ("cloudflare".equals(e.providerId) && e.id != null && e.id.startsWith("builtin_cloudflare_")) return true;
         if ("opencode".equals(e.providerId)) return false;
         String m = e.model != null ? e.model.toLowerCase(Locale.US) : "";
         return m.matches(".*(gemma-4|gemma-3|qwen3\\.8|qwen.*vl|vision|gpt-4o|gpt-4\\.1|claude-3|claude-4|pixtral|mistral-small-3\\.1|llama-4|omni).*");
@@ -1174,7 +1178,7 @@ public final class AuraAiKeyRouter {
                 os.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }
             int code = conn.getResponseCode();
-            String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 3_500_000);
+            String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 8_000_000);
             if (code < 200 || code >= 300) {
                 return "ERROR: " + extractShortError(code, raw);
             }
@@ -1185,7 +1189,14 @@ public final class AuraAiKeyRouter {
                 return "ERROR: Empty image returned by Cloudflare Flux.";
             }
             byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
-            return saveImageBytesToWorkspace(ctx, bytes, ".jpg", prompt);
+            String imgExt = ".jpg";
+            if (bytes.length >= 4 && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') {
+                imgExt = ".png";
+            } else if (bytes.length >= 12 && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+                    && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P') {
+                imgExt = ".webp";
+            }
+            return saveImageBytesToWorkspace(ctx, bytes, imgExt, prompt);
         } catch (Throwable e) {
             return "ERROR: " + e.getMessage();
         } finally {
@@ -1827,7 +1838,7 @@ public final class AuraAiKeyRouter {
                                             StreamListener streamListener, AtomicBoolean cancelled) {
         try {
             String requested = key.model != null ? key.model.trim() : "";
-            boolean auto = TextUtils.isEmpty(requested);
+            boolean auto = TextUtils.isEmpty(requested) || "auto".equalsIgnoreCase(requested);
             List<String> candidates = new ArrayList<>();
             if (!auto) {
                 candidates.add(requested);
@@ -2083,15 +2094,36 @@ public final class AuraAiKeyRouter {
         JSONArray msgs = new JSONArray();
         for (ChatMsg m : messages) {
             String role = m.role != null ? m.role : "user";
-            if (!"system".equals(role) && TextUtils.isEmpty(m.imageBase64) && msgs.length() > 0) {
+            if (!"system".equals(role) && msgs.length() > 0) {
                 JSONObject prev = msgs.optJSONObject(msgs.length() - 1);
                 if (prev != null && role.equals(prev.optString("role", ""))) {
                     Object prevContent = prev.opt("content");
-                    if (prevContent instanceof String) {
-                        prev.put("content", ((String) prevContent) + "\n\n" + (m.text != null ? m.text : ""));
-                        continue;
-                    } else if (prevContent instanceof JSONArray && !TextUtils.isEmpty(m.text)) {
-                        ((JSONArray) prevContent).put(new JSONObject().put("type", "text").put("text", m.text));
+                    if (TextUtils.isEmpty(m.imageBase64)) {
+                        if (prevContent instanceof String) {
+                            prev.put("content", ((String) prevContent) + "\n\n" + (m.text != null ? m.text : ""));
+                            continue;
+                        } else if (prevContent instanceof JSONArray && !TextUtils.isEmpty(m.text)) {
+                            ((JSONArray) prevContent).put(new JSONObject().put("type", "text").put("text", m.text));
+                            continue;
+                        }
+                    } else {
+                        JSONArray mergedArr;
+                        if (prevContent instanceof JSONArray) {
+                            mergedArr = (JSONArray) prevContent;
+                        } else {
+                            mergedArr = new JSONArray();
+                            String pText = prevContent instanceof String ? (String) prevContent : "";
+                            if (!TextUtils.isEmpty(pText)) {
+                                mergedArr.put(new JSONObject().put("type", "text").put("text", pText));
+                            }
+                            prev.put("content", mergedArr);
+                        }
+                        if (!TextUtils.isEmpty(m.text)) {
+                            mergedArr.put(new JSONObject().put("type", "text").put("text", m.text));
+                        }
+                        String mime = !TextUtils.isEmpty(m.imageMime) ? m.imageMime : "image/jpeg";
+                        mergedArr.put(new JSONObject().put("type", "image_url")
+                                .put("image_url", new JSONObject().put("url", "data:" + mime + ";base64," + m.imageBase64)));
                         continue;
                     }
                 }

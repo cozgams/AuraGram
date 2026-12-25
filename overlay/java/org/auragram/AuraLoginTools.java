@@ -161,7 +161,7 @@ public final class AuraLoginTools {
     }
 
     // ---- 2. QR Code Login ----
-    private static void showQrLoginDialog(final BaseFragment fragment, final Activity act, final int currentAccount, final AuthCallback authCallback) {
+    public static void showQrLoginDialog(final BaseFragment fragment, final Activity act, final int currentAccount, final AuthCallback authCallback) {
         LinearLayout box = new LinearLayout(act);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL);

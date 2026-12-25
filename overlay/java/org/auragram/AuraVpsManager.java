@@ -26,6 +26,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -690,7 +691,14 @@ public final class AuraVpsManager {
     }
 
     public static String execLocalShell(Context ctx, String command, int timeoutSec) {
+        return execLocalShell(ctx, command, timeoutSec, null);
+    }
+
+    public static String execLocalShell(Context ctx, String command, int timeoutSec, AtomicBoolean cancelled) {
         synchronized (EXEC_LOCK) {
+            if (cancelled != null && cancelled.get()) {
+                return "[Command stopped]";
+            }
             ACTIVE_TARGET_ID = TARGET_LOCAL;
             ACTIVE_TARGET_LABEL = "Phone · sh";
             TERM_RUNNING = true;
@@ -700,6 +708,10 @@ public final class AuraVpsManager {
 
             StringBuilder out = new StringBuilder();
             Process proc = null;
+            Thread killer = null;
+            final AtomicBoolean done = new AtomicBoolean(false);
+            final AtomicBoolean timedOut = new AtomicBoolean(false);
+            final AtomicBoolean stopped = new AtomicBoolean(false);
             try {
                 File wsDir = AuraAiWorkspace.getRoot(ctx);
                 ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-c", command);
@@ -710,15 +722,26 @@ public final class AuraVpsManager {
                 ACTIVE_LOCAL_PROC.set(proc);
 
                 final Process runningProc = proc;
-                final int limitMs = Math.max(5, Math.min(120, timeoutSec)) * 1000;
-                Thread killer = new Thread(() -> {
+                final long deadlineMs = System.currentTimeMillis() + Math.max(5, Math.min(120, timeoutSec)) * 1000L;
+                killer = new Thread(() -> {
                     try {
-                        Thread.sleep(limitMs);
-                        if (ACTIVE_LOCAL_PROC.get() == runningProc) {
+                        while (!done.get() && ACTIVE_LOCAL_PROC.get() == runningProc) {
+                            if (cancelled != null && cancelled.get()) {
+                                stopped.set(true);
+                                break;
+                            }
+                            if (System.currentTimeMillis() >= deadlineMs) {
+                                timedOut.set(true);
+                                break;
+                            }
+                            Thread.sleep(120L);
+                        }
+                        if ((stopped.get() || timedOut.get()) && ACTIVE_LOCAL_PROC.get() == runningProc) {
                             try { runningProc.getInputStream().close(); } catch (Throwable ignore) {}
                             try { runningProc.getErrorStream().close(); } catch (Throwable ignore) {}
                             killProcess(runningProc);
                         }
+                    } catch (InterruptedException ignore) {
                     } catch (Throwable ignore) {
                     }
                 }, "AuraTermKill");
@@ -733,9 +756,28 @@ public final class AuraVpsManager {
                             out.append(line).append('\n');
                         }
                     }
+                } catch (IOException readIo) {
+                    // Preserve already captured stdout if killer/stop closed the stream
                 }
-                int code = proc.waitFor();
-                killer.interrupt();
+                int code = -1;
+                try {
+                    code = proc.waitFor();
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    stopped.set(true);
+                }
+                done.set(true);
+                if (killer != null) killer.interrupt();
+                if (stopped.get() || (cancelled != null && cancelled.get())) {
+                    appendTerminalLine("[Command stopped]", 2);
+                    String txt = out.toString().trim();
+                    return (TextUtils.isEmpty(txt) ? "" : (txt + "\n")) + "[Command stopped]";
+                }
+                if (timedOut.get()) {
+                    appendTerminalLine("[Timed out]", 2);
+                    String txt = out.toString().trim();
+                    return (TextUtils.isEmpty(txt) ? "" : (txt + "\n")) + "[Timed out]";
+                }
                 if (code != 0) {
                     appendTerminalLine("[exit " + code + "]", 2);
                 }
@@ -743,8 +785,14 @@ public final class AuraVpsManager {
                 return (TextUtils.isEmpty(txt) ? "(no output)" : txt) + "\n[exit=" + code + "]";
             } catch (Throwable t) {
                 appendTerminalLine("ERROR: " + t.getMessage(), 2);
-                return "ERROR: " + t.getMessage();
+                String txt = out.toString().trim();
+                return (TextUtils.isEmpty(txt) ? "" : (txt + "\n")) + "ERROR: " + t.getMessage();
             } finally {
+                done.set(true);
+                if (killer != null) killer.interrupt();
+                if (proc != null) {
+                    try { killProcess(proc); } catch (Throwable ignore) {}
+                }
                 ACTIVE_LOCAL_PROC.compareAndSet(proc, null);
                 TERM_RUNNING = false;
                 ACTIVE_COMMAND = "";

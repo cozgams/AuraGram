@@ -149,7 +149,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                         cacheSizeMap.put(rec.id, remaining);
                         AndroidUtilities.runOnUIThread(() -> {
                             Context act = getParentActivity();
-                            if (act == null) return;
+                            if (isFinished || act == null) return;
                             AuraUiHelper.showSuccessBulletin(this, "Cleaned " + AuraCacheManager.formatBytes(freed));
                             if (listView != null && listView.adapter != null) listView.adapter.update(true);
                         });
@@ -174,7 +174,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                             if (freed > 0) AuraConfig.recordCleanup(app, freed);
                             AndroidUtilities.runOnUIThread(() -> {
                                 Context act = getParentActivity();
-                                if (act != null) {
+                                if (!isFinished && act != null) {
                                     Toast.makeText(act, "Cleaned WebView: " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
                                     refreshSizesAsync(act);
                                 }
@@ -194,7 +194,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                             if (freed > 0) AuraConfig.recordCleanup(app, freed);
                             AndroidUtilities.runOnUIThread(() -> {
                                 Context act = getParentActivity();
-                                if (act != null) {
+                                if (!isFinished && act != null) {
                                     Toast.makeText(act, "Trimmed DBs: " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
                                     refreshSizesAsync(act);
                                 }
@@ -217,7 +217,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                         long freed = AuraCacheManager.cleanAllSleepingCaches(app);
                         AndroidUtilities.runOnUIThread(() -> {
                             Context act = getParentActivity();
-                            if (act == null) return;
+                            if (isFinished || act == null) return;
                             AuraUiHelper.showSuccessBulletin(this, "Cleaned " + AuraCacheManager.formatBytes(freed) + " from sleeping accounts");
                             refreshSizesAsync(act);
                         });
@@ -237,7 +237,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                         long freed = AuraCacheManager.runAutoCleanupSync(app, true);
                         AndroidUtilities.runOnUIThread(() -> {
                             Context act = getParentActivity();
-                            if (act == null) return;
+                            if (isFinished || act == null) return;
                             AuraUiHelper.showSuccessBulletin(this, "Auto-Clean freed " + AuraCacheManager.formatBytes(freed));
                             refreshSizesAsync(act);
                         });

@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v41.0.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v42.1.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -10,7 +10,7 @@ import { DurableObject } from "cloudflare:workers";
  *   POST /phone/result         HTTP fallback tool result delivery
  *   POST /phone/offline        Immediate phone disconnect (closes WS sockets + clears D1 heartbeat)
  *   GET  /phone/status         Live phone status (checks WebSocket DO first, falls back to D1 heartbeat)
- *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (104 real tools)
+ *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (126 real tools)
  *   POST /v1/chat/completions  OpenAI-compatible Free Cloudflare AI Gateway
  *   POST /v1/images/generations Free Cloudflare Flux Image Generator
  *   GET  /health               Public liveness & capability check
@@ -25,6 +25,7 @@ const TOOLS = [
   { name: "tg_read_messages", description: "Read recent messages and bot buttons by dialogId or username (SQLite + MTProto fallback)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, username: { type: "string" }, limit: { type: "integer" } } } },
   { name: "tg_search_messages", description: "Search local chats/messages and Telegram remote history by keyword", inputSchema: { type: "object", properties: { query: { type: "string" }, dialogId: { type: "integer" }, username: { type: "string" }, limit: { type: "integer" }, remote: { type: "boolean" } }, required: ["query"] } },
   { name: "tg_send_message", description: "Send a Telegram text message (or reply) to dialogId or username (requires Full Control)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, username: { type: "string" }, text: { type: "string" }, replyToMsgId: { type: "integer" } }, required: ["text"] } },
+  { name: "tg_send_file", description: "Send a file or image from aura_workspace/ to a non-protected Telegram chat (requires Full Control)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, username: { type: "string" }, path: { type: "string" }, caption: { type: "string" }, asPhoto: { type: "boolean" } }, required: ["path"] } },
   { name: "tg_click_button", description: "Click an inline callback/URL/WebView button or reply keyboard button on a message", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, username: { type: "string" }, msgId: { type: "integer" }, buttonText: { type: "string" }, row: { type: "integer" }, col: { type: "integer" }, open: { type: "boolean" } } } },
   { name: "tg_edit_message", description: "Edit an existing Telegram message in dialogId or username (returns real Telegram RPC result)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, username: { type: "string" }, messageId: { type: "integer" }, text: { type: "string" } }, required: ["messageId", "text"] } },
   { name: "tg_delete_message", description: "Delete a message by messageId in dialogId or username (returns real Telegram RPC result)", inputSchema: { type: "object", properties: { dialogId: { type: "integer" }, username: { type: "string" }, messageId: { type: "integer" }, forEveryone: { type: "boolean" } }, required: ["messageId"] } },
@@ -207,7 +208,7 @@ function pruneAiBuckets(now, force = false) {
     for (const [k, arr] of aiRateBuckets.entries()) {
       const fresh = arr.filter(t => t > cutoff);
       if (fresh.length === 0) aiRateBuckets.delete(k);
-      else touchAiBucket(k, fresh);
+      else if (fresh.length !== arr.length) aiRateBuckets.set(k, fresh);
     }
   }
   if (aiRateBuckets.size > 4000 && !force) pruneAiBuckets(now, true);
@@ -448,7 +449,9 @@ async function handlePhonePoll(request, env, url, tokenHash) {
   }
   const rawDevice = url.searchParams.get("device") || "AuraGram Android";
   const deviceId = (url.searchParams.get("deviceId") || "").trim().slice(0, 24);
-  const deviceLabel = deviceId ? (rawDevice.slice(0, 48) + " [" + deviceId + "]") : rawDevice.slice(0, 64);
+  const sessionId = (url.searchParams.get("sessionId") || "").trim().replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32);
+  let deviceLabel = deviceId ? (rawDevice.slice(0, 48) + " [" + deviceId + "]") : rawDevice.slice(0, 64);
+  if (sessionId) deviceLabel += " {sid:" + sessionId + "}";
   const writeHb = url.searchParams.get("hb") !== "0";
   const waitSec = Math.min(20, Math.max(0, Number(url.searchParams.get("wait")) || 0));
   const now = Date.now();
@@ -512,6 +515,7 @@ export class McpRelayDO extends DurableObject {
       }
       const rawDevice = url.searchParams.get("device") || "AuraGram Android";
       const deviceId = (url.searchParams.get("deviceId") || "").trim().slice(0, 24);
+      const sessionId = (url.searchParams.get("sessionId") || "").trim().replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32);
       const tag = deviceId || "default";
       const deviceLabel = deviceId ? (rawDevice.slice(0, 48) + " [" + deviceId + "]") : rawDevice.slice(0, 64);
 
@@ -531,7 +535,7 @@ export class McpRelayDO extends DurableObject {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       this.ctx.acceptWebSocket(server, [tag]);
-      server.serializeAttachment({ device: deviceLabel, deviceId, connectedAt: Date.now() });
+      server.serializeAttachment({ device: deviceLabel, deviceId, sessionId, connectedAt: Date.now() });
       return new Response(null, { status: 101, webSocket: client });
     }
 
@@ -554,13 +558,14 @@ export class McpRelayDO extends DurableObject {
     if (path === "/offline") {
       const body = await request.json().catch(() => ({}));
       const connectedBeforeMs = Number(body && body.connectedBeforeMs) || 0;
+      const sessionId = String((body && body.sessionId) || "").trim().replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32);
       for (const ws of this.ctx.getWebSockets()) {
-        if (connectedBeforeMs > 0) {
-          let att = null;
-          try { att = ws.deserializeAttachment(); } catch (_) {}
-          if (att && att.connectedAt && att.connectedAt > connectedBeforeMs) {
-            continue;
-          }
+        let att = null;
+        try { att = ws.deserializeAttachment(); } catch (_) {}
+        if (sessionId) {
+          if (att && att.sessionId && att.sessionId !== sessionId) continue;
+        } else if (connectedBeforeMs > 0) {
+          if (att && att.connectedAt && att.connectedAt > connectedBeforeMs) continue;
         }
         try { ws.close(1000, "Phone went offline"); } catch (_) {}
         this.rejectPendingForSocket(ws, "AuraGram phone went offline.");
@@ -610,6 +615,7 @@ export class McpRelayDO extends DurableObject {
           chosenWs = cand;
           break;
         } catch (_) {
+          try { cand.close(1011, "Send failed"); } catch (__) {}
           this.rejectPendingForSocket(cand, "WebSocket send failed");
         }
       }
@@ -757,7 +763,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "41.2.0",
+        version: "42.1.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -773,7 +779,8 @@ export default {
           "@cf/mistralai/mistral-small-3.1-24b-instruct",
           "@cf/google/gemma-3-12b-it",
           "@cf/meta/llama-3.1-8b-instruct-fast",
-          "@cf/black-forest-labs/flux-1-schnell"
+          "@cf/black-forest-labs/flux-1-schnell",
+          "@cf/black-forest-labs/flux-2-klein-4b"
         ]
       });
     }
@@ -1047,6 +1054,9 @@ export default {
 
     // ---- Phone Relay: HTTP Long-Poll Fallback ----
     if (path === "/phone/poll" && request.method === "GET") {
+      const ipHash = await getIpHash(request);
+      const rl = checkAiRateLimit("poll", tokenHash, ipHash, 60);
+      if (!rl.allowed) return jsonResp({ error: "Rate limit exceeded" }, 429, { "Retry-After": String(rl.retryAfterSec) });
       try {
         await ensureD1(env);
         return await handlePhonePoll(request, env, url, tokenHash);
@@ -1057,6 +1067,9 @@ export default {
 
     // ---- Phone Relay: Deliver tool execution result (DO WS fallback first -> D1) ----
     if (path === "/phone/result" && request.method === "POST") {
+      const ipHash = await getIpHash(request);
+      const rl = checkAiRateLimit("result", tokenHash, ipHash, 90);
+      if (!rl.allowed) return jsonResp({ error: "Rate limit exceeded" }, 429, { "Retry-After": String(rl.retryAfterSec) });
       const parsed = await readBoundedJson(request, 262_144);
       if (!parsed.ok) return jsonResp({ error: parsed.error }, parsed.status);
       const body = parsed.data;
@@ -1092,23 +1105,31 @@ export default {
 
     // ---- Phone Explicit Offline Notification ----
     if (path === "/phone/offline" && request.method === "POST") {
+      const ipHash = await getIpHash(request);
+      const rl = checkAiRateLimit("offline", tokenHash, ipHash, 30);
+      if (!rl.allowed) return jsonResp({ error: "Rate limit exceeded" }, 429, { "Retry-After": String(rl.retryAfterSec) });
       const body = await request.json().catch(() => null);
       const connectedBeforeMs = (body && typeof body === "object" && !Array.isArray(body))
         ? (Number(body.connectedBeforeMs) || 0) : 0;
+      const sessionId = (body && typeof body === "object" && !Array.isArray(body))
+        ? String(body.sessionId || "").trim().replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32) : "";
       if (env.MCP_RELAY) {
         try {
           const stub = env.MCP_RELAY.get(env.MCP_RELAY.idFromName(tokenHash));
           await stub.fetch("https://do/offline", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ connectedBeforeMs })
+            body: JSON.stringify({ connectedBeforeMs, sessionId })
           });
         } catch (_) {}
       }
       if (env.DB) {
         try {
           await ensureSchemaOnce(env.DB);
-          if (connectedBeforeMs > 0) {
+          if (sessionId) {
+            await env.DB.prepare(`DELETE FROM heartbeats WHERE token_hash = ? AND (device_info LIKE ? OR device_info NOT LIKE '%{sid:%')`)
+              .bind(tokenHash, `%{sid:${sessionId}}%`).run();
+          } else if (connectedBeforeMs > 0) {
             await env.DB.prepare(`DELETE FROM heartbeats WHERE token_hash = ? AND last_seen_ms <= ?`)
               .bind(tokenHash, connectedBeforeMs).run();
           } else {
@@ -1121,6 +1142,9 @@ export default {
 
     // ---- Phone Status Check (Instant WS DO first -> D1 Poll fallback) ----
     if (path === "/phone/status" && request.method === "GET") {
+      const ipHash = await getIpHash(request);
+      const rl = checkAiRateLimit("status", tokenHash, ipHash, 60);
+      if (!rl.allowed) return jsonResp({ error: "Rate limit exceeded" }, 429, { "Retry-After": String(rl.retryAfterSec) });
       if (env.MCP_RELAY) {
         try {
           const stub = env.MCP_RELAY.get(env.MCP_RELAY.idFromName(tokenHash));
@@ -1172,6 +1196,11 @@ export default {
       });
     }
     if (path === "/mcp" && request.method === "POST") {
+      const ipHash = await getIpHash(request);
+      const rl = checkAiRateLimit("mcp", tokenHash, ipHash, 90);
+      if (!rl.allowed) {
+        return jsonResp({ jsonrpc: "2.0", id: null, error: { code: -32000, message: `Rate limit exceeded. Retry in ${rl.retryAfterSec}s.` } }, 429, { "Retry-After": String(rl.retryAfterSec) });
+      }
       const bounded = await readBoundedJson(request, 1_048_576, true);
       if (!bounded.ok) {
         if (bounded.status === 413) {
@@ -1240,7 +1269,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "41.2.0" }
+        serverInfo: { name: "auragram-mcp", version: "42.1.0" }
       }
     };
   }

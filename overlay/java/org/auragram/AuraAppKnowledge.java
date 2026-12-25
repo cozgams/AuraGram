@@ -21,7 +21,7 @@ import java.util.Set;
  * Full AuraGram Self-Awareness & Personal Knowledge Base Engine (v38):
  * - Gives Aura AI and Remote Antigravity a live snapshot of AuraGram's exact build,
  *   active account, 100+ Vault, phone RAM/storage, Daily Bot Routine, AI modes,
- *   24 providers + OpenCode Free + Pollinations Free + 15 Cloudflare models, scheduled /loop & 24/7 Cloud crons, and 125 tools.
+ *   24 providers + OpenCode Free + Pollinations Free + 15 Cloudflare models, scheduled /loop & 24/7 Cloud crons, and 126 tools. (v42.1)
  * - Recursively searches personal notes/docs/chat exports inside aura_workspace/knowledge/.
  */
 public final class AuraAppKnowledge {
@@ -106,7 +106,7 @@ public final class AuraAppKnowledge {
                 .append(mcpTools).append(" MCP tools, ").append(storePlugins).append(" enabled plugins | ")
                 .append(AuraAiKeyRouter.getEnabledCount(ctx)).append(" external key(s) across ")
                 .append(AuraAiKeyRouter.PRESETS.length).append(" live providers (+ OpenCode Free, Pollinations Free & 15 Cloudflare models: Gemma 4 Vision, Qwen 3.8, Flux 1/2, Deepgram Aura-2 TTS, toMarkdown, BGE-M3, Whisper)\n");
-        sb.append("Knowledge: You control 125 native/Telegram/MiniApp/Vault/Browser/VPS/ComputeNode/Phone tools. Full official Telegram 13.4.6 parity unlocked: Telegram Wallet (@wallet + native GramWallet when server-enabled), Passkeys (Privacy & Security MTProto management + 3rd-party credential managers), Telegram Stars, Send a Gift / Collectible Gifts, Telegram Business, AI Compose, News Feed (for eligible/Premium accounts), Attach Camera, Trending Stickers, and Stories. AuraGram features include: 100+ Account Vault, :swap, Auto Monitor, Keep-Alive Queue, Auto-Clean Firewall protecting aura_workspace/, Firebase + Saved Messages AES-256 Sync/Backup, Cloud Browser (Built-In persistent Agent Browser with Take over / Hand back + Zero-Key Cloudflare screenshot/pdf/scrape/links/json/markdown + optional Kernel/Steel.dev/Hyperbrowser Cloud Chrome), Live Terminal (Local Phone sh + Cloud Compute Nodes for Google Colab GPU/Cloud Shell/Kaggle/Codespaces + Encrypted VPS/Instabox SSH2 & SFTP), Opt-In Android Phone Control (official AccessibilityService with floating Approve/Deny banner on sensitive screens), Brave/Tavily/DuckDuckGo web_search, Jina Reader web_fetch, Flux 1/2 images, Groq/Cloudflare Whisper audio transcription, Deepgram Aura-2 TTS, Cloudflare toMarkdown document reader, Live HTTPS Site Publisher & 24/7 Cloud Crons (auragram-hub), ntfy.sh push alerts, Modal/E2B/OnlineCompiler cloud sandboxes, Currency/Wikipedia/QuickChart/Offline QR zero-key plugins, MCP Resources/Prompts, Nagram Chat Tools, Ghost Read, Anti-Delete, Mini App DOM Inspect/Interact, Live Preview Studio (Image Studio + HTML Preview/Source), Daily Bot Routine, Instant WebSocket MCP, Hybrid Lexical + BGE-M3 Semantic Knowledge Search, and Background /loop Automations.\n");
+        sb.append("Knowledge: You control 126 native/Telegram/MiniApp/Vault/Browser/VPS/ComputeNode/Phone tools (including tg_send_file). Full official Telegram 13.4.6 parity unlocked: Telegram Wallet (@wallet + native GramWallet when server-enabled), Passkeys (Privacy & Security MTProto management + 3rd-party credential managers), Telegram Stars, Send a Gift / Collectible Gifts, Telegram Business, AI Compose, News Feed (for eligible/Premium accounts), Attach Camera, Trending Stickers, and Stories. AuraGram features include: 100+ Account Vault, :swap, Auto Monitor, Keep-Alive Queue, Auto-Clean Firewall protecting aura_workspace/, Firebase + Saved Messages AES-256 Sync/Backup, Cloud Browser (Built-In persistent Agent Browser with Take over / Hand back + Zero-Key Cloudflare screenshot/pdf/scrape/links/json/markdown + optional Kernel/Steel.dev/Hyperbrowser Cloud Chrome), Live Terminal (Local Phone sh + Cloud Compute Nodes for Google Colab GPU/Cloud Shell/Kaggle/Codespaces + Encrypted VPS/Instabox SSH2 & SFTP), Opt-In Android Phone Control (official AccessibilityService with floating Approve/Deny banner on sensitive screens), Brave/Tavily/DuckDuckGo web_search, Jina Reader web_fetch, Flux 1/2 images, Groq/Cloudflare Whisper audio transcription, Deepgram Aura-2 TTS, Cloudflare toMarkdown document reader, Live HTTPS Site Publisher & 24/7 Cloud Crons (auragram-hub), ntfy.sh push alerts, Modal/E2B/OnlineCompiler cloud sandboxes, Currency/Wikipedia/QuickChart/Offline QR zero-key plugins, MCP Resources/Prompts, Nagram Chat Tools, Ghost Read, Anti-Delete, Mini App DOM Inspect/Interact, Live Preview Studio (Image Studio + HTML Preview/Source), Daily Bot Routine, Instant WebSocket MCP, Hybrid Lexical + BGE-M3 Semantic Knowledge Search, and Background /loop Automations.\n");
         AuraCloudBrowserEngine.SessionState bst = AuraCloudBrowserEngine.getState();
         List<AuraVpsManager.VpsProfile> vpsList = AuraVpsManager.loadProfiles(ctx);
         sb.append("Workstation State: CloudBrowser=").append(bst.active ? ("Active (" + bst.statusText + " · " + bst.currentUrl + ")") : "Idle")
@@ -194,12 +194,13 @@ public final class AuraAppKnowledge {
         String rootPrefix = root.getAbsolutePath() + "/";
 
         List<String> candRel = new ArrayList<>();
-        List<String> candTxt = new ArrayList<>();
+        List<String> candSnippet = new ArrayList<>();
         List<String> candEmbDocs = new ArrayList<>();
         List<Integer> candLexScore = new ArrayList<>();
-        List<Integer> candFirstHit = new ArrayList<>();
 
-        for (File f : files) {
+        int maxScanFiles = Math.min(80, files.size());
+        for (int fi = 0; fi < maxScanFiles; fi++) {
+            File f = files.get(fi);
             if (f.length() > 512_000L) continue;
             String txt = AuraAiWorkspace.readTextRaw(f, 49_152);
             if (txt.indexOf('\0') >= 0) continue;
@@ -221,11 +222,13 @@ public final class AuraAppKnowledge {
                     if (firstHit < 0 && p >= 0) firstHit = p;
                 }
             }
+            int sStart = firstHit >= 0 ? Math.max(0, firstHit - 100) : 0;
+            int sEnd = firstHit >= 0 ? Math.min(txt.length(), firstHit + 240) : Math.min(220, txt.length());
+            String boundedSnippet = txt.substring(sStart, sEnd).replace('\n', ' ').trim();
             candRel.add(rel);
-            candTxt.add(txt);
+            candSnippet.add(boundedSnippet);
             candEmbDocs.add(rel + "\n" + (txt.length() > 1600 ? txt.substring(0, 1600) : txt));
             candLexScore.add(matchedTokens > 0 ? score : 0);
-            candFirstHit.add(firstHit);
         }
 
         if (candRel.isEmpty()) {
@@ -263,11 +266,7 @@ public final class AuraAppKnowledge {
             if (lex <= 0 && !semMatch) continue;
             int semPts = semMatch ? Math.round((cos - 0.30f) * 30f) : 0;
             int totalScore = lex + semPts;
-            String txt = candTxt.get(i);
-            int firstHit = candFirstHit.get(i);
-            int start = firstHit >= 0 ? Math.max(0, firstHit - 100) : 0;
-            int end = firstHit >= 0 ? Math.min(txt.length(), firstHit + 240) : Math.min(220, txt.length());
-            String snippet = txt.substring(start, end).replace('\n', ' ').trim();
+            String snippet = candSnippet.get(i);
             String tag = semMatch ? String.format(Locale.US, " [semantic %.2f]", cos) : "";
             matchIdxScore.add(new int[]{matchLines.size(), totalScore});
             matchLines.add("- " + candRel.get(i) + tag + ": " + snippet);

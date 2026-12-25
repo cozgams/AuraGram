@@ -527,7 +527,7 @@ public class AuraPreviewActivity extends BaseFragment {
         consoleText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
         consoleText.setTextColor(0xFF94A3B8);
         consoleText.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12),
-                AndroidUtilities.dp(12) + AndroidUtilities.navigationBarHeight);
+                AndroidUtilities.dp(12));
         consoleText.setText("Console ready. No errors.");
         scroll.addView(consoleText);
         consolePanel.addView(scroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 175));
@@ -1040,66 +1040,72 @@ public class AuraPreviewActivity extends BaseFragment {
         b.setTitle("Publish Live (Free HTTPS)");
         b.setMessage("Hosts this Mini App / website on a public HTTPS URL via AuraGram Cloud Hub.");
         b.setView(AuraUiHelper.wrapDialogField(ctx, titleEt, slugEt));
-        b.setPositiveButton("Publish Now", (d, w) -> {
-            if (publishing) return;
-            final String title = titleEt.getText() != null ? titleEt.getText().toString().trim() : "";
-            final String slug = slugEt.getText() != null ? slugEt.getText().toString().trim().toLowerCase(java.util.Locale.US) : "";
-            if (!slug.matches("^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$")) {
-                AuraUiHelper.showErrorBulletin(this, "Enter a valid slug (3-48 chars: a-z, 0-9, hyphens; cannot start/end with '-')");
-                return;
-            }
-            publishing = true;
-            final Context app = ctx.getApplicationContext();
-            AuraUiHelper.showInfoBulletin(this, "Publishing to Cloudflare Hub...");
-            new Thread(() -> {
-                String res;
-                try {
-                    res = AuraAiKeyRouter.publishSiteSync(app, html, title, slug);
-                } catch (Throwable err) {
-                    res = "ERROR: " + err.getMessage();
-                }
-                final String finalRes = res;
-                AndroidUtilities.runOnUIThread(() -> {
-                    publishing = false;
-                    android.app.Activity act = getParentActivity();
-                    if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
-                    if (finalRes.startsWith("ERROR:")) {
-                        AuraUiHelper.showErrorBulletin(AuraPreviewActivity.this, finalRes);
-                        return;
-                    }
-                    String liveUrl = "";
-                    for (String line : finalRes.split("\\n")) {
-                        if (line.startsWith("Published live site: ")) {
-                            liveUrl = line.substring("Published live site: ".length()).trim();
-                            break;
-                        }
-                    }
-                    final String fUrl = liveUrl;
-                    AlertDialog.Builder okDlg = new AlertDialog.Builder(act);
-                    okDlg.setTitle("Site Live on HTTPS!");
-                    okDlg.setMessage(finalRes);
-                    if (!TextUtils.isEmpty(fUrl)) {
-                        okDlg.setPositiveButton("Open in Browser", (d2, w2) -> {
-                            try {
-                                act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(fUrl)));
-                            } catch (Throwable ignore) {
-                                AuraUiHelper.showErrorBulletin(AuraPreviewActivity.this, "No browser available to open URL");
-                            }
-                        });
-                        okDlg.setNeutralButton("Copy URL", (d2, w2) -> {
-                            AuraWebAppHelper.copyToClipboard(act, "Published Site URL", fUrl);
-                            AuraUiHelper.showCopyBulletin(AuraPreviewActivity.this, "Copied: " + fUrl);
-                        });
-                    } else {
-                        okDlg.setPositiveButton("OK", null);
-                    }
-                    okDlg.setNegativeButton("Close", null);
-                    showDialog(okDlg.create());
-                });
-            }, "AuraSitePublish").start();
-        });
+        b.setPositiveButton("Publish Now", null);
         b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+        final AlertDialog pubDlg = b.create();
+        showDialog(pubDlg);
+        android.view.View pubPos = pubDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (pubPos != null) {
+            pubPos.setOnClickListener(v -> {
+                if (publishing) return;
+                final String title = titleEt.getText() != null ? titleEt.getText().toString().trim() : "";
+                final String slug = slugEt.getText() != null ? slugEt.getText().toString().trim().toLowerCase(java.util.Locale.US) : "";
+                if (!slug.matches("^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$")) {
+                    AuraUiHelper.showErrorBulletin(this, "Enter a valid slug (3-48 chars: a-z, 0-9, hyphens; cannot start/end with '-')");
+                    return;
+                }
+                pubDlg.dismiss();
+                publishing = true;
+                final Context app = ctx.getApplicationContext();
+                AuraUiHelper.showInfoBulletin(this, "Publishing to Cloudflare Hub...");
+                new Thread(() -> {
+                    String res;
+                    try {
+                        res = AuraAiKeyRouter.publishSiteSync(app, html, title, slug);
+                    } catch (Throwable err) {
+                        res = "ERROR: " + err.getMessage();
+                    }
+                    final String finalRes = res;
+                    AndroidUtilities.runOnUIThread(() -> {
+                        publishing = false;
+                        android.app.Activity act = getParentActivity();
+                        if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
+                        if (finalRes.startsWith("ERROR:")) {
+                            AuraUiHelper.showErrorBulletin(AuraPreviewActivity.this, finalRes);
+                            return;
+                        }
+                        String liveUrl = "";
+                        for (String line : finalRes.split("\\n")) {
+                            if (line.startsWith("Published live site: ")) {
+                                liveUrl = line.substring("Published live site: ".length()).trim();
+                                break;
+                            }
+                        }
+                        final String fUrl = liveUrl;
+                        AlertDialog.Builder okDlg = new AlertDialog.Builder(act);
+                        okDlg.setTitle("Site Live on HTTPS!");
+                        okDlg.setMessage(finalRes);
+                        if (!TextUtils.isEmpty(fUrl)) {
+                            okDlg.setPositiveButton("Open in Browser", (d2, w2) -> {
+                                try {
+                                    act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(fUrl)));
+                                } catch (Throwable ignore) {
+                                    AuraUiHelper.showErrorBulletin(AuraPreviewActivity.this, "No browser available to open URL");
+                                }
+                            });
+                            okDlg.setNeutralButton("Copy URL", (d2, w2) -> {
+                                AuraWebAppHelper.copyToClipboard(act, "Published Site URL", fUrl);
+                                AuraUiHelper.showCopyBulletin(AuraPreviewActivity.this, "Copied: " + fUrl);
+                            });
+                        } else {
+                            okDlg.setPositiveButton("OK", null);
+                        }
+                        okDlg.setNegativeButton("Close", null);
+                        showDialog(okDlg.create());
+                    });
+                }, "AuraSitePublish").start();
+            });
+        }
     }
 
     @Override

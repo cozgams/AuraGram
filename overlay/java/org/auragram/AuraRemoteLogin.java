@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -41,7 +42,7 @@ public final class AuraRemoteLogin {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile int pending2faSlot = -1;
     private static volatile int pendingLoginSlot = -1;
-    private static final int[] pendingDcBySlot = new int[]{0, 0};
+    private static final AtomicIntegerArray pendingDcBySlot = new AtomicIntegerArray(2);
 
     private AuraRemoteLogin() {
     }
@@ -145,7 +146,7 @@ public final class AuraRemoteLogin {
     }
 
     private static RpcResult sendAuthRpcWithMigrate(int slot, TLObject req, int timeoutSec) {
-        int startDc = (slot >= 0 && slot < pendingDcBySlot.length) ? pendingDcBySlot[slot] : 0;
+        int startDc = (slot >= 0 && slot < pendingDcBySlot.length()) ? pendingDcBySlot.get(slot) : 0;
         RpcResult res = sendAuthRpc(slot, req, timeoutSec, startDc);
         for (int hop = 0; hop < 2; hop++) {
             if (res.error != null && !TextUtils.isEmpty(res.error.text)
@@ -155,7 +156,7 @@ public final class AuraRemoteLogin {
                 try {
                     int dc = Integer.parseInt(res.error.text.replaceAll("[^0-9]", ""));
                     if (dc >= 1 && dc <= 5) {
-                        if (slot >= 0 && slot < pendingDcBySlot.length) pendingDcBySlot[slot] = dc;
+                        if (slot >= 0 && slot < pendingDcBySlot.length()) pendingDcBySlot.set(slot, dc);
                         ConnectionsManager.getInstance(slot).setDefaultDatacenterId(dc);
                         res = sendAuthRpc(slot, req, timeoutSec, dc);
                         continue;
@@ -188,7 +189,7 @@ public final class AuraRemoteLogin {
             return "ERROR: Invalid phone number (include country code, e.g. +15551234567).";
         }
         pendingLoginSlot = slot;
-        if (slot >= 0 && slot < pendingDcBySlot.length) pendingDcBySlot[slot] = 0;
+        if (slot >= 0 && slot < pendingDcBySlot.length()) pendingDcBySlot.set(slot, 0);
 
         TLRPC.TL_auth_sendCode req = new TLRPC.TL_auth_sendCode();
         req.phone_number = phone;
@@ -267,6 +268,8 @@ public final class AuraRemoteLogin {
         }
         if (res.response instanceof TLRPC.TL_auth_authorization) {
             pending2faSlot = -1;
+            pendingLoginSlot = -1;
+            if (slot >= 0 && slot < pendingDcBySlot.length()) pendingDcBySlot.set(slot, 0);
             return finalizeAuthorization(ctx, slot, (TLRPC.TL_auth_authorization) res.response);
         }
         if (res.response instanceof TLRPC.TL_auth_authorizationSignUpRequired) {
@@ -350,6 +353,8 @@ public final class AuraRemoteLogin {
         TLRPC.TL_auth_authorization auth = check2faPasswordSync(slot, password, errRef);
         if (auth != null) {
             pending2faSlot = -1;
+            pendingLoginSlot = -1;
+            if (slot >= 0 && slot < pendingDcBySlot.length()) pendingDcBySlot.set(slot, 0);
             return finalizeAuthorization(ctx, slot, auth);
         }
         String err = errRef.get();
@@ -379,7 +384,8 @@ public final class AuraRemoteLogin {
                 MessagesController.getInstance(slot).putUser(user, false);
                 MessagesController.getInstance(slot).loadAppConfig();
                 int prevSelected = UserConfig.selectedAccount;
-                if (LaunchActivity.instance != null && !LaunchActivity.instance.isFinishing()) {
+                if (LaunchActivity.instance != null && !LaunchActivity.instance.isFinishing()
+                        && (android.os.Build.VERSION.SDK_INT < 17 || !LaunchActivity.instance.isDestroyed())) {
                     if (prevSelected != slot) {
                         LaunchActivity.instance.switchToAccount(slot, true);
                     } else {
@@ -437,10 +443,10 @@ public final class AuraRemoteLogin {
         }
         int maxSlots = Math.min(2, Math.max(1, AuraConfig.maxActiveSlots));
         int targetSlot = (requestedSlot >= 0 && requestedSlot < maxSlots) ? requestedSlot : AuraVaultManager.pickTargetSlot(ctx);
-        AuraRemoteControl.markResumeAfterSwapIfRunning(ctx);
         MAIN.postDelayed(() -> {
             LaunchActivity act = LaunchActivity.instance;
             if (act != null && !act.isFinishing() && (android.os.Build.VERSION.SDK_INT < 17 || !act.isDestroyed())) {
+                AuraRemoteControl.markResumeAfterSwapIfRunning(ctx);
                 AuraVaultManager.requestAddNewAccount(act, targetSlot, label, group);
             }
         }, 1200L);

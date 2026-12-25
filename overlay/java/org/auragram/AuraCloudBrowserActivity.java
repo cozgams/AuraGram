@@ -72,6 +72,12 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
 
     @Override
     public boolean onBackPressed(boolean invoked) {
+        if (AuraCloudBrowserEngine.getState().aiDriving) {
+            if (invoked) {
+                AuraCloudBrowserEngine.takeOver();
+            }
+            return false;
+        }
         if (webView != null && webView.canGoBack()) {
             if (invoked) webView.goBack();
             return false;
@@ -300,8 +306,11 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
 
         // Load initial URL only if WebView doesn't already have it loaded (preserves session when re-opening from chat!)
         AuraCloudBrowserEngine.SessionState st = AuraCloudBrowserEngine.getState();
+        String pendingLoad = AuraCloudBrowserEngine.consumePendingLoadUrl();
         String existingUrl = webView != null ? webView.getUrl() : "";
-        if (!TextUtils.isEmpty(st.remoteLiveUrl)) {
+        if (!TextUtils.isEmpty(pendingLoad)) {
+            // Already triggered by openOrReuseBrowserOnMain(); skip duplicate loadUrl() and spurious takeOver()
+        } else if (!TextUtils.isEmpty(st.remoteLiveUrl)) {
             if (!st.remoteLiveUrl.equals(existingUrl)) AuraCloudBrowserEngine.loadUrlSafeOnMain(webView, st.remoteLiveUrl);
         } else if (!TextUtils.isEmpty(initialUrl)) {
             String target = AuraCloudBrowserEngine.normalizeUrl(initialUrl);

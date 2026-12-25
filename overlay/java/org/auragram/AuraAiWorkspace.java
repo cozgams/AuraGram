@@ -609,7 +609,7 @@ public final class AuraAiWorkspace {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 conn.setRequestProperty("Authorization", apiKey.trim());
-                conn.setRequestProperty("User-Agent", "AuraGram/38.0");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.1");
 
                 JSONObject body = new JSONObject()
                         .put("compiler", compiler)
@@ -1317,7 +1317,7 @@ public final class AuraAiWorkspace {
             conn.setReadTimeout(12000);
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("X-Subscription-Token", apiKey.trim());
-            conn.setRequestProperty("User-Agent", "AuraGram/38.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.1");
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) return "";
             JSONObject root = new JSONObject(readStream(conn.getInputStream(), 65_536));
@@ -1346,6 +1346,7 @@ public final class AuraAiWorkspace {
 
     private static boolean isPublicHttpUrl(String rawUrl) {
         if (TextUtils.isEmpty(rawUrl)) return false;
+        if (!AuraCloudBrowserEngine.isSafePublicUrl(rawUrl)) return false;
         try {
             URL u = new URL(rawUrl.trim());
             String sch = u.getProtocol() != null ? u.getProtocol().toLowerCase(Locale.US) : "";
@@ -1353,26 +1354,51 @@ public final class AuraAiWorkspace {
             if (!TextUtils.isEmpty(u.getUserInfo())) return false;
             String host = u.getHost();
             if (TextUtils.isEmpty(host)) return false;
+            while (host.endsWith(".")) host = host.substring(0, host.length() - 1);
+            if (TextUtils.isEmpty(host)) return false;
             String lh = host.toLowerCase(Locale.US);
-            if ("localhost".equals(lh) || lh.endsWith(".localhost") || lh.endsWith(".local")) return false;
+            if ("localhost".equals(lh) || lh.endsWith(".localhost") || lh.endsWith(".local") || lh.endsWith(".internal")) return false;
             InetAddress[] addrs = InetAddress.getAllByName(host);
             if (addrs == null || addrs.length == 0) return false;
             for (InetAddress a : addrs) {
-                if (a.isAnyLocalAddress() || a.isLoopbackAddress() || a.isLinkLocalAddress()
-                        || a.isSiteLocalAddress() || a.isMulticastAddress()) {
-                    return false;
-                }
-                if (a instanceof Inet6Address) {
-                    byte[] b = a.getAddress();
-                    if (b.length >= 2 && (b[0] & 0xfe) == 0xfc) {
-                        return false;
-                    }
-                }
+                if (!isPublicAddress(a)) return false;
             }
             return true;
         } catch (Throwable e) {
             return false;
         }
+    }
+
+    static boolean isPublicAddress(InetAddress a) {
+        if (a == null) return false;
+        if (a.isAnyLocalAddress() || a.isLoopbackAddress() || a.isLinkLocalAddress()
+                || a.isSiteLocalAddress() || a.isMulticastAddress()) {
+            return false;
+        }
+        byte[] b = a.getAddress();
+        if (b == null) return false;
+        if (b.length == 4) {
+            int b0 = b[0] & 0xff, b1 = b[1] & 0xff;
+            if (b0 == 0 || b0 == 127) return false;
+            if (b0 == 100 && b1 >= 64 && b1 <= 127) return false; // CGNAT 100.64.0.0/10
+            if (b0 == 198 && (b1 == 18 || b1 == 19)) return false; // Benchmark 198.18.0.0/15
+        } else if (b.length == 16) {
+            if ((b[0] & 0xfe) == 0xfc) return false; // ULA fc00::/7
+            // IPv4-mapped (::ffff:a.b.c.d) or IPv4-compatible (::a.b.c.d)
+            boolean zeroPrefix = true;
+            for (int i = 0; i < 10; i++) if (b[i] != 0) { zeroPrefix = false; break; }
+            boolean isMapped = zeroPrefix && (b[10] & 0xff) == 0xff && (b[11] & 0xff) == 0xff;
+            boolean isCompat = zeroPrefix && b[10] == 0 && b[11] == 0;
+            boolean isNat64 = (b[0] & 0xff) == 0x00 && (b[1] & 0xff) == 0x64 && (b[2] & 0xff) == 0xff && (b[3] & 0xff) == 0x9b;
+            if (isMapped || isCompat || isNat64) {
+                try {
+                    return isPublicAddress(InetAddress.getByAddress(new byte[]{b[12], b[13], b[14], b[15]}));
+                } catch (Throwable ig) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     public static String webFetch(String urlStr) {
@@ -1592,7 +1618,15 @@ public final class AuraAiWorkspace {
                 try {
                     String q = args != null ? args.optString("query", args.optString("input", "")) : "";
                     String u = cp.url.replace("{{query}}", URLEncoder.encode(q, "UTF-8"));
+                    String lowerU = u.trim().toLowerCase(Locale.US);
+                    if (!lowerU.startsWith("http://") && !lowerU.startsWith("https://")) {
+                        return "Blocked: Custom plugin URL must start with http:// or https://.";
+                    }
+                    if (!isPublicHttpUrl(u)) {
+                        return "Blocked: Custom plugin URL targets a private or local address.";
+                    }
                     conn = (HttpURLConnection) new URL(u).openConnection();
+                    conn.setInstanceFollowRedirects(false);
                     conn.setConnectTimeout(10000);
                     conn.setReadTimeout(20000);
                     boolean hasContentType = false;
@@ -2020,11 +2054,14 @@ public final class AuraAiWorkspace {
         if (app == null || in == null) return 0;
         getRoot(app); // ensure base folders exist
         int imported = 0;
+        int entryCount = 0;
+        final int MAX_WORKSPACE_ZIP_ENTRIES = 500;
         long totalBytes = 0L;
         byte[] buf = new byte[8192];
         try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(in))) {
             ZipEntry entry;
             while ((entry = zis.getNextEntry()) != null) {
+                if (++entryCount > MAX_WORKSPACE_ZIP_ENTRIES) break;
                 try {
                     if (entry.isDirectory()) continue;
                     String rel = (entry.getName() != null ? entry.getName() : "").replace('\\', '/').trim();

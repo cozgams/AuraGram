@@ -51,7 +51,7 @@ const NODE_BUSY_STALE_MS = 90_000;
 
 const AURA_NODE_SCRIPT = `#!/usr/bin/env python3
 """
-AuraGram Cloud Compute Node Agent (v41.0.0)
+AuraGram Cloud Compute Node Agent (v42.1.0)
 Zero-dependency Python 3 reverse-connect bridge for:
   - Google Colab (free T4 GPU / 12 GB RAM)
   - Google Cloud Shell (free 5 GB persistent $HOME)
@@ -348,7 +348,19 @@ def main():
                     out = run_job(job, workdir)
                     out["jobId"] = jid
                     out["nodeId"] = node_id
-                    http_json(args.hub, token, "POST", "/nodes/result", out, timeout=20)
+                    # Retry result upload up to 2 times on transient network/5xx errors (never retry 401)
+                    for attempt in range(3):
+                        try:
+                            http_json(args.hub, token, "POST", "/nodes/result", out, timeout=20)
+                            break
+                        except urllib.error.HTTPError as re_err:
+                            if re_err.code == 401 or attempt == 2:
+                                raise
+                            time.sleep(1.5)
+                        except Exception:
+                            if attempt == 2:
+                                raise
+                            time.sleep(1.5)
                     print(f"[AuraNode] Done {jid} (ok={out.get('ok')} exit={out.get('exitCode', '-')}, {out.get('durationMs', 0)}ms)", flush=True)
             except urllib.error.HTTPError as e:
                 if e.code == 401:
@@ -511,8 +523,12 @@ export class ComputeNodeDO extends DurableObject {
       this.pruneStaleNodes(now);
       const nid = String(body.nodeId).slice(0, 64);
       if (!this.nodes.has(nid) && this.nodes.size >= MAX_NODES_PER_OWNER) {
-        // Evict oldest inactive node cleanly
-        const oldest = [...this.nodes.values()].sort((a, b) => (a.lastSeenMs || 0) - (b.lastSeenMs || 0))[0];
+        // Evict oldest IDLE node first before considering busy nodes
+        const oldest = [...this.nodes.values()].sort((a, b) => {
+          const ab = a.busy ? 1 : 0, bb = b.busy ? 1 : 0;
+          if (ab !== bb) return ab - bb;
+          return (a.lastSeenMs || 0) - (b.lastSeenMs || 0);
+        })[0];
         if (oldest) {
           this.evictNode(oldest.nodeId, "Evicted due to max node limit");
         }
@@ -621,17 +637,15 @@ export class ComputeNodeDO extends DurableObject {
       if (waiter) {
         clearTimeout(waiter.timer);
         this.jobWaiters.delete(jid);
-        const safeOut = {
-          ok: Boolean(body.ok),
-          exitCode: typeof body.exitCode === "number" ? body.exitCode : undefined,
-          stdout: typeof body.stdout === "string" ? body.stdout : undefined,
-          stderr: typeof body.stderr === "string" ? body.stderr : undefined,
-          error: typeof body.error === "string" ? body.error : undefined,
-          path: typeof body.path === "string" ? body.path : undefined,
-          sizeBytes: typeof body.sizeBytes === "number" ? body.sizeBytes : undefined,
-          base64: typeof body.base64 === "string" ? body.base64 : undefined,
-          durationMs: typeof body.durationMs === "number" ? body.durationMs : undefined
-        };
+        const safeOut = { ok: Boolean(body.ok) };
+        if (typeof body.exitCode === "number") safeOut.exitCode = body.exitCode;
+        if (typeof body.stdout === "string") safeOut.stdout = body.stdout;
+        if (typeof body.stderr === "string") safeOut.stderr = body.stderr;
+        if (typeof body.error === "string") safeOut.error = body.error;
+        if (typeof body.path === "string") safeOut.path = body.path;
+        if (typeof body.sizeBytes === "number") safeOut.sizeBytes = body.sizeBytes;
+        if (typeof body.base64 === "string") safeOut.base64 = body.base64;
+        if (typeof body.durationMs === "number") safeOut.durationMs = body.durationMs;
         waiter.resolve(safeOut);
         return jsonResp({ ok: true, delivered: true });
       }
@@ -764,7 +778,7 @@ export class ComputeNodeDO extends DurableObject {
         nodeName: node.name,
         nodeKind: node.kind,
         nodeGpu: node.gpu || ""
-      }, result && result.ok === false && !("exitCode" in result) ? 502 : 200);
+      }, result && result.ok === false && typeof result.exitCode !== "number" ? 502 : 200);
     }
 
     return jsonResp({ ok: false, error: "Not found" }, 404);
@@ -830,7 +844,7 @@ function pruneRates(now, force = false) {
     for (const [k, arr] of rateBuckets.entries()) {
       const fresh = arr.filter(t => t > cutoff);
       if (fresh.length === 0) rateBuckets.delete(k);
-      else touchRate(k, fresh);
+      else if (fresh.length !== arr.length) rateBuckets.set(k, fresh);
     }
   }
   if (rateBuckets.size > 4000 && !force) pruneRates(now, true);
@@ -1007,7 +1021,7 @@ async function safeFetchText(rawUrl, maxBytes = 128_000, timeoutMs = 10_000) {
     const res = await fetch(current, {
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { "User-Agent": "AuraGram-Hub/37.0.0" }
+      headers: { "User-Agent": "AuraGram-Hub/42.1.0" }
     });
     if (res.status >= 300 && res.status < 400) {
       try { await res.body?.cancel(); } catch (_) {}
@@ -1089,7 +1103,7 @@ async function sendNtfy(topic, title, message, priority = 3) {
       signal: AbortSignal.timeout(8000),
       headers: {
         "Content-Type": "application/json; charset=utf-8",
-        "User-Agent": "AuraGram-Hub/37.0.0"
+        "User-Agent": "AuraGram-Hub/42.1.0"
       },
       body: JSON.stringify({
         topic: topic.trim(),
@@ -1124,7 +1138,7 @@ async function executeCronJob(env, job) {
       const cgUrl = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=usd&include_24hr_change=true`;
       const res = await fetch(cgUrl, {
         signal: AbortSignal.timeout(10000),
-        headers: { "User-Agent": "AuraGram-Hub/37.0.0" }
+        headers: { "User-Agent": "AuraGram-Hub/42.1.0" }
       });
       if (!res.ok) throw new Error("CoinGecko HTTP " + res.status);
       const data = await res.json();
@@ -1147,14 +1161,20 @@ async function executeCronJob(env, job) {
         const rawVal = lowerCond.slice(6).trim();
         const thresh = rawVal ? Number(rawVal) : NaN;
         if (!Number.isFinite(thresh)) throw new Error("Invalid price threshold");
-        triggered = price > thresh;
-        statusText = triggered ? `Triggered > ${thresh} ($${price})` : `Holding $${price} (target > ${thresh})`;
+        const hit = price > thresh;
+        const armedKey = "triggered:above:" + thresh;
+        triggered = hit && prevState !== armedKey;
+        newState = hit ? armedKey : "armed";
+        statusText = hit ? (triggered ? `Triggered > ${thresh} ($${price})` : `Above ${thresh} ($${price}, alerted)`) : `Holding $${price} (target > ${thresh})`;
       } else if (lowerCond.startsWith("below:")) {
         const rawVal = lowerCond.slice(6).trim();
         const thresh = rawVal ? Number(rawVal) : NaN;
         if (!Number.isFinite(thresh)) throw new Error("Invalid price threshold");
-        triggered = price < thresh;
-        statusText = triggered ? `Triggered < ${thresh} ($${price})` : `Holding $${price} (target < ${thresh})`;
+        const hit = price < thresh;
+        const armedKey = "triggered:below:" + thresh;
+        triggered = hit && prevState !== armedKey;
+        newState = hit ? armedKey : "armed";
+        statusText = hit ? (triggered ? `Triggered < ${thresh} ($${price})` : `Below ${thresh} ($${price}, alerted)`) : `Holding $${price} (target < ${thresh})`;
       } else {
         triggered = true;
         statusText = `Price check: $${price}`;
@@ -1196,7 +1216,7 @@ async function executeCronJob(env, job) {
         ],
         max_tokens: 350
       });
-      const summary = String((aiRes && aiRes.response) || "").trim();
+      const summary = String((aiRes && (aiRes.response || (aiRes.choices && aiRes.choices[0] && aiRes.choices[0].message && aiRes.choices[0].message.content))) || "").trim();
       triggered = Boolean(summary);
       statusText = summary ? (job.ntfy_topic ? "AI digest sent" : "AI digest ready (no ntfy topic)") : "Empty AI summary";
       alertBody = `${target}\n\n${summary}`;
@@ -1234,7 +1254,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-hub",
-        version: "41.2.1",
+        version: "42.1.0",
         d1Ready: Boolean(env.DB),
         aiReady: Boolean(env.AI),
         browserRenderingReady: Boolean(env.CF_BR_TOKEN && env.CF_ACCOUNT_ID),
@@ -1274,6 +1294,9 @@ export default {
     // ---- Public Live Site Serving (GET /s/<slug>) ----
     if (path.startsWith("/s/") && request.method === "GET") {
       if (!env.DB) return new Response("Database unavailable", { status: 503 });
+      const pubIpHash = await getIpHash(request);
+      const waitSec = checkRate("site_get", pubIpHash, 120, pubIpHash);
+      if (waitSec > 0) return new Response("Rate limit exceeded", { status: 429, headers: { "Retry-After": String(waitSec) } });
       await ensureSchemaOnce(env.DB);
       const slug = sanitizeSlug(path.slice(3));
       if (!slug || RESERVED_SLUGS.has(slug)) {
@@ -1471,8 +1494,8 @@ export default {
       };
       const bytesToB64 = (u8) => {
         let bin = "";
-        for (let i = 0; i < u8.length; i += 0x8000) {
-          bin += String.fromCharCode(...u8.subarray(i, i + 0x8000));
+        for (let i = 0; i < u8.length; i += 8192) {
+          bin += String.fromCharCode(...u8.subarray(i, i + 8192));
         }
         return btoa(bin);
       };
@@ -1512,6 +1535,8 @@ export default {
             const errTxt = await cfResp.text().catch(() => "");
             return jsonResp({ ok: false, error: "Cloud screenshot failed (HTTP " + cfResp.status + "): " + errTxt.slice(0, 180) }, 503);
           }
+          const cl = Number(cfResp.headers.get("Content-Length") || 0);
+          if (cl > 8_000_000) return jsonResp({ ok: false, error: "Screenshot exceeds 8 MB cap" }, 502);
           const buf = new Uint8Array(await cfResp.arrayBuffer());
           if (buf.byteLength === 0 || buf.byteLength > 4_500_000) {
             return jsonResp({ ok: false, error: "Screenshot empty or exceeds 4.5 MB cap" }, 502);
@@ -1520,9 +1545,10 @@ export default {
         }
 
         if (sub === "pdf") {
-          const payload = rawHtml
-            ? { html: rawHtml, pdfOptions: { printBackground: true, landscape: Boolean(body.landscape) } }
-            : { url: targetUrl, pdfOptions: { printBackground: true, landscape: Boolean(body.landscape) }, gotoOptions: { waitUntil: "networkidle2", timeout: 18000 } };
+          const safePdfHtml = rawHtml ? rawHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "") : "";
+          const payload = safePdfHtml
+            ? { html: safePdfHtml, pdfOptions: { printBackground: true, landscape: Boolean(body.landscape) } }
+            : { url: targetUrl, pdfOptions: { printBackground: true, landscape: Boolean(body.landscape) }, gotoOptions: { waitUntil: "networkidle2", timeout: 14000 } };
           const cfResp = await fetch(`${cfBase}/pdf`, {
             method: "POST",
             signal: AbortSignal.timeout(25000),
@@ -1533,6 +1559,8 @@ export default {
             const errTxt = await cfResp.text().catch(() => "");
             return jsonResp({ ok: false, error: "Cloud PDF failed (HTTP " + cfResp.status + "): " + errTxt.slice(0, 180) }, 503);
           }
+          const cl = Number(cfResp.headers.get("Content-Length") || 0);
+          if (cl > 8_000_000) return jsonResp({ ok: false, error: "PDF exceeds 8 MB cap" }, 502);
           const buf = new Uint8Array(await cfResp.arrayBuffer());
           if (buf.byteLength === 0 || buf.byteLength > 5_000_000) {
             return jsonResp({ ok: false, error: "PDF empty or exceeds 5 MB cap" }, 502);
@@ -1573,7 +1601,8 @@ export default {
           if (!cfResp.ok || !raw || !raw.success) {
             return jsonResp({ ok: false, error: "Cloud scrape failed" }, 503);
           }
-          return jsonResp({ ok: true, result: raw.result });
+          const scrapeStr = JSON.stringify(raw.result ?? null);
+          return jsonResp({ ok: true, result: scrapeStr.length > 262_144 ? (scrapeStr.slice(0, 262_144) + "...[truncated]") : raw.result });
         }
 
         if (sub === "json") {
@@ -1588,7 +1617,8 @@ export default {
           if (!cfResp.ok || !raw || !raw.success) {
             return jsonResp({ ok: false, error: "Cloud JSON extraction failed" }, 503);
           }
-          return jsonResp({ ok: true, result: raw.result });
+          const jsonStr = JSON.stringify(raw.result ?? null);
+          return jsonResp({ ok: true, result: jsonStr.length > 262_144 ? (jsonStr.slice(0, 262_144) + "...[truncated]") : raw.result });
         }
 
         if (sub === "content") {
@@ -1671,6 +1701,8 @@ export default {
     }
 
     if (path === "/sites/list" && request.method === "GET") {
+      const waitSec = checkRate("site_list", ownerHash, 30, ipHash);
+      if (waitSec > 0) return jsonResp({ ok: false, error: `Rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
       const rows = await env.DB.prepare(
         `SELECT slug, title, size_bytes, created_ms, updated_ms FROM sites WHERE owner_hash = ? ORDER BY updated_ms DESC LIMIT 50`
       ).bind(ownerHash).all();
@@ -1685,6 +1717,8 @@ export default {
     }
 
     if (path.startsWith("/sites/") && request.method === "DELETE") {
+      const waitSec = checkRate("site_del", ownerHash, 30, ipHash);
+      if (waitSec > 0) return jsonResp({ ok: false, error: `Rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
       const slug = sanitizeSlug(path.slice(7));
       if (!slug) return jsonResp({ ok: false, error: "Invalid slug" }, 400);
       const res = await env.DB.prepare(`DELETE FROM sites WHERE slug = ? AND owner_hash = ?`).bind(slug, ownerHash).run();
@@ -1754,6 +1788,8 @@ export default {
     }
 
     if (path === "/cron/list" && request.method === "GET") {
+      const waitSec = checkRate("cron_list", ownerHash, 30, ipHash);
+      if (waitSec > 0) return jsonResp({ ok: false, error: `Rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
       const rows = await env.DB.prepare(
         `SELECT id, name, job_type, target, condition_expr, ntfy_topic, interval_minutes, enabled, last_status, last_run_ms, next_run_ms
          FROM crons WHERE owner_hash = ? ORDER BY created_ms DESC LIMIT 30`
@@ -1778,6 +1814,8 @@ export default {
     }
 
     if (path.startsWith("/cron/") && request.method === "DELETE") {
+      const waitSec = checkRate("cron_del", ownerHash, 30, ipHash);
+      if (waitSec > 0) return jsonResp({ ok: false, error: `Rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
       const id = path.slice(6).trim();
       if (!id) return jsonResp({ ok: false, error: "Invalid cron id" }, 400);
       const res = await env.DB.prepare(`DELETE FROM crons WHERE id = ? AND owner_hash = ?`).bind(id, ownerHash).run();

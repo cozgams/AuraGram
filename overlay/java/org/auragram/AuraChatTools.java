@@ -67,15 +67,10 @@ public final class AuraChatTools {
         String k = msgKey(msg);
         if (INLINE_HIDDEN_KEYS.contains(k)) return false;
         if (INLINE_TRANSLATED_KEYS.contains(k)) return true;
-        try {
-            MessagesController mc = MessagesController.getInstance(msg.currentAccount);
-            org.telegram.messenger.TranslateController tc = mc != null ? mc.getTranslateController() : null;
-            if (tc != null && tc.isTranslateDialogHidden(msg.getDialogId())) {
-                return false;
-            }
-        } catch (Throwable ignore) {
-        }
-        return AuraConfig.freeTranslation && msg.messageOwner != null && msg.messageOwner.translatedText != null;
+        return msg.messageOwner != null
+                && msg.messageOwner.translatedText != null
+                && msg.messageOwner.translatedToLanguage != null
+                && msg.messageOwner.translatedToLanguage.startsWith("aura:");
     }
 
     /**
@@ -215,7 +210,7 @@ public final class AuraChatTools {
                 tw.text = translated;
             }
             msg.messageOwner.translatedText = tw;
-            msg.messageOwner.translatedToLanguage = resolvedTo;
+            msg.messageOwner.translatedToLanguage = "aura:" + resolvedTo;
             INLINE_HIDDEN_KEYS.remove(key);
             synchronized (INLINE_TRANSLATED_KEYS) {
                 if (INLINE_TRANSLATED_KEYS.size() >= MAX_INLINE_KEYS) {

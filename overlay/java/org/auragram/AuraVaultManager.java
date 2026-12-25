@@ -1478,6 +1478,7 @@ public final class AuraVaultManager {
                 ed.remove("2dialogsLoadOffsetAccess" + suffix);
                 ed.remove("2pinnedDialogsLoaded" + suffix);
             }
+            ed.remove("2pinnedDialogsLoaded0");
             ed.remove("filtersLoaded");
             ed.remove("unreadDialogsLoaded");
             ed.remove("draftsLoaded");
@@ -1487,6 +1488,7 @@ public final class AuraVaultManager {
 
             UserConfig uc = UserConfig.getInstance(slot);
             if (uc != null) {
+                uc.clearPinnedDialogsLoaded();
                 uc.filtersLoaded = false;
                 uc.unreadDialogsLoaded = false;
                 uc.draftsLoaded = false;

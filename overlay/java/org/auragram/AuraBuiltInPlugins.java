@@ -767,7 +767,7 @@ public final class AuraBuiltInPlugins {
             conn.setReadTimeout(20000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/38.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.1");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(req.toString().getBytes(StandardCharsets.UTF_8));
             }
@@ -832,7 +832,7 @@ public final class AuraBuiltInPlugins {
             byte[] png = bos.toByteArray();
 
             String baseName = !TextUtils.isEmpty(filename)
-                    ? filename.trim().replaceAll("[^A-Za-z0-9._-]", "_").replaceFirst("(?i)\\.png$", "")
+                    ? filename.trim().replaceAll("[^A-Za-z0-9._-]", "_").replaceFirst("(?i)\\.png$", "").replaceAll("^\\.+", "")
                     : ("qr_" + System.currentTimeMillis());
             if (baseName.isEmpty()) baseName = "qr_" + System.currentTimeMillis();
             String pngRel = "projects/qr/" + baseName + ".png";
@@ -918,7 +918,11 @@ public final class AuraBuiltInPlugins {
                     if (TextUtils.isEmpty(loc)) {
                         throw new Exception("Redirect without Location header");
                     }
-                    curUrl = new URL(targetUrl, loc).toString();
+                    String nextUrl = new URL(targetUrl, loc).toString();
+                    if (!AuraCloudBrowserEngine.isSafePublicUrl(nextUrl)) {
+                        throw new Exception("Blocked unsafe redirect target");
+                    }
+                    curUrl = nextUrl;
                     continue;
                 }
                 break;

@@ -537,6 +537,18 @@ public final class AuraVpsManager {
         }, 90);
     }
 
+    private static void killProcess(Process p) {
+        if (p == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                p.destroyForcibly();
+            } else {
+                p.destroy();
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
     public static void killActiveCommand() {
         AuraComputeNodeManager.cancelActiveCommand();
         final Process p = ACTIVE_LOCAL_PROC.getAndSet(null);
@@ -547,7 +559,7 @@ public final class AuraVpsManager {
                 if (p != null) {
                     try { p.getInputStream().close(); } catch (Throwable ignore) {}
                     try { p.getErrorStream().close(); } catch (Throwable ignore) {}
-                    try { p.destroyForcibly(); } catch (Throwable ignore) {}
+                    killProcess(p);
                 }
                 if (ch != null) {
                     try { ch.disconnect(); } catch (Throwable ignore) {}
@@ -694,6 +706,7 @@ public final class AuraVpsManager {
                 pb.directory(wsDir);
                 pb.redirectErrorStream(true);
                 proc = pb.start();
+                try { proc.getOutputStream().close(); } catch (Throwable ignore) {}
                 ACTIVE_LOCAL_PROC.set(proc);
 
                 final Process runningProc = proc;
@@ -704,9 +717,9 @@ public final class AuraVpsManager {
                         if (ACTIVE_LOCAL_PROC.get() == runningProc) {
                             try { runningProc.getInputStream().close(); } catch (Throwable ignore) {}
                             try { runningProc.getErrorStream().close(); } catch (Throwable ignore) {}
-                            runningProc.destroyForcibly();
+                            killProcess(runningProc);
                         }
-                    } catch (InterruptedException ignore) {
+                    } catch (Throwable ignore) {
                     }
                 }, "AuraTermKill");
                 killer.setDaemon(true);
@@ -797,7 +810,10 @@ public final class AuraVpsManager {
                 ACTIVE_SSH_CHAN.set(ch);
                 String fullCmd = command;
                 if (!TextUtils.isEmpty(p.defaultDir)) {
-                    fullCmd = "cd " + shellQuote(p.defaultDir) + " 2>/dev/null || true; " + command;
+                    String dir = p.defaultDir.trim();
+                    String cdArg = dir.startsWith("~/") ? ("\"$HOME/\"" + shellQuote(dir.substring(2)))
+                            : ("~".equals(dir) ? "\"$HOME\"" : shellQuote(dir));
+                    fullCmd = "cd " + cdArg + " 2>/dev/null || true; " + command;
                 }
                 ch.setCommand(fullCmd);
                 InputStream stdout = ch.getInputStream();

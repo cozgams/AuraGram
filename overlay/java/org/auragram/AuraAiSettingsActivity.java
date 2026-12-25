@@ -120,7 +120,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             loadingWorkspaceSize = false;
             AndroidUtilities.runOnUIThread(() -> {
                 cachedWorkspaceSize = finalSz;
-                if (getParentActivity() != null && listView != null && listView.adapter != null) {
+                if (activeParent(this) != null && listView != null && listView.adapter != null) {
                     listView.adapter.update(false);
                 }
             });
@@ -481,7 +481,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 new Thread(() -> {
                     String runRes = AuraAiAgent.runSpecificLoopSync(ctx.getApplicationContext(), task.id);
                     AndroidUtilities.runOnUIThread(() -> {
-                        Context act = getParentActivity();
+                        Context act = activeParent(AuraAiSettingsActivity.this);
                         if (act != null) {
                             AlertDialog.Builder rb = new AlertDialog.Builder(act);
                             rb.setTitle("Automation Result · " + task.id);
@@ -489,7 +489,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                             rb.setPositiveButton("OK", null);
                             showDialog(rb.create());
                         }
-                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                        if (!isFinished && listView != null && listView.adapter != null) listView.adapter.update(true);
                     });
                 }).start();
             } else if (which == 2) {
@@ -521,23 +521,29 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("New Scheduled Automation (/loop)");
         b.setView(AuraUiHelper.wrapDialogField(ctx, promptEt, intervalEt));
-        b.setPositiveButton("Create", (d, w) -> {
-            String p = promptEt.getText().toString().trim();
-            if (TextUtils.isEmpty(p)) {
-                Toast.makeText(ctx, "Enter an automation prompt", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            int mins = 60;
-            try {
-                mins = Math.max(5, Integer.parseInt(intervalEt.getText().toString().trim()));
-            } catch (Throwable ignore) {
-            }
-            AuraAiWorkspace.addLoop(ctx, p, mins, AuraAiWorkspace.getActiveWorkspace(ctx), false);
-            Toast.makeText(ctx, "Scheduled every " + mins + "m (background JobScheduler active)", Toast.LENGTH_LONG).show();
-            if (listView != null && listView.adapter != null) listView.adapter.update(true);
-        });
+        b.setPositiveButton("Create", null);
         b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+        AlertDialog lpDlg = b.create();
+        showDialog(lpDlg);
+        android.view.View lpPos = lpDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (lpPos != null) {
+            lpPos.setOnClickListener(v -> {
+                String p = promptEt.getText().toString().trim();
+                if (TextUtils.isEmpty(p)) {
+                    Toast.makeText(ctx, "Enter an automation prompt", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                int mins = 60;
+                try {
+                    mins = Math.max(5, Integer.parseInt(intervalEt.getText().toString().trim()));
+                } catch (Throwable ignore) {
+                }
+                lpDlg.dismiss();
+                AuraAiWorkspace.addLoop(ctx, p, mins, AuraAiWorkspace.getActiveWorkspace(ctx), false);
+                Toast.makeText(ctx, "Scheduled every " + mins + "m (background JobScheduler active)", Toast.LENGTH_LONG).show();
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            });
+        }
     }
 
     private void exportWorkspaceZipAsync(Context ctx) {
@@ -547,7 +553,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             try {
                 File zip = AuraAiWorkspace.exportWorkspaceZip(app);
                 AndroidUtilities.runOnUIThread(() -> {
-                    Context act = getParentActivity();
+                    Context act = activeParent(AuraAiSettingsActivity.this);
                     if (act == null) return;
                     try {
                         Uri uri = FileProvider.getUriForFile(act, ApplicationLoader.getApplicationId() + ".provider", zip);
@@ -563,7 +569,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 });
             } catch (Throwable e) {
                 AndroidUtilities.runOnUIThread(() -> {
-                    Context act = getParentActivity();
+                    Context act = activeParent(AuraAiSettingsActivity.this);
                     if (act != null) Toast.makeText(act, "Export failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
                 });
             }
@@ -582,16 +588,16 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 try (InputStream in = app.getContentResolver().openInputStream(uri)) {
                     int count = AuraAiWorkspace.importWorkspaceZip(app, in);
                     AndroidUtilities.runOnUIThread(() -> {
-                        Context act = getParentActivity();
+                        Context act = activeParent(AuraAiSettingsActivity.this);
                         if (act != null) {
                             Toast.makeText(act, count > 0 ? ("Imported " + count + " workspace file(s)") : "No valid workspace files found in ZIP", Toast.LENGTH_LONG).show();
                         }
-                        if (count > 0) refreshWorkspaceSizeAsync();
-                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                        if (count > 0 && !isFinished) refreshWorkspaceSizeAsync();
+                        if (!isFinished && listView != null && listView.adapter != null) listView.adapter.update(true);
                     });
                 } catch (Throwable e) {
                     AndroidUtilities.runOnUIThread(() -> {
-                        Context act = getParentActivity();
+                        Context act = activeParent(AuraAiSettingsActivity.this);
                         if (act != null) Toast.makeText(act, "Import failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
                     });
                 }
@@ -633,48 +639,61 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Push Alerts (ntfy.sh)");
         b.setView(AuraUiHelper.wrapDialogField(ctx, srvEt, topEt));
-        b.setPositiveButton("Save", (d, w) -> {
-            String srv = srvEt.getText() != null ? srvEt.getText().toString().trim() : "";
-            String top = topEt.getText() != null ? topEt.getText().toString().trim() : "";
-            if (!srv.isEmpty() && !AuraBuiltInPlugins.isValidNtfyServerUrl(srv)) {
-                Toast.makeText(ctx, "Invalid server URL (use http:// or https:// without query/auth)", Toast.LENGTH_LONG).show();
-                return;
-            }
-            if (!top.isEmpty() && !AuraBuiltInPlugins.isValidNtfyTopic(top)) {
-                Toast.makeText(ctx, "Topic must be 2-64 letters/numbers/._- (no '..')", Toast.LENGTH_LONG).show();
-                return;
-            }
-            AuraBuiltInPlugins.setNtfyConfig(ctx, srv.isEmpty() ? AuraBuiltInPlugins.DEFAULT_NTFY_SERVER : srv, top);
-            Toast.makeText(ctx, top.isEmpty() ? "Push alerts turned off" : ("Saved ntfy topic: " + top), Toast.LENGTH_SHORT).show();
-            if (onUpdated != null) onUpdated.run();
-        });
-        b.setNeutralButton("Test Push", (d, w) -> {
-            String srv = srvEt.getText() != null ? srvEt.getText().toString().trim() : "";
-            String top = topEt.getText() != null ? topEt.getText().toString().trim() : "";
-            if (!srv.isEmpty() && !AuraBuiltInPlugins.isValidNtfyServerUrl(srv)) {
-                Toast.makeText(ctx, "Invalid server URL (use http:// or https://)", Toast.LENGTH_LONG).show();
-                return;
-            }
-            if (!AuraBuiltInPlugins.isValidNtfyTopic(top)) {
-                Toast.makeText(ctx, "Enter a valid ntfy topic (2-64 chars) before testing", Toast.LENGTH_LONG).show();
-                return;
-            }
-            AuraBuiltInPlugins.setNtfyConfig(ctx, srv.isEmpty() ? AuraBuiltInPlugins.DEFAULT_NTFY_SERVER : srv, top);
-            if (onUpdated != null) onUpdated.run();
-            Toast.makeText(ctx, "Sending test push...", Toast.LENGTH_SHORT).show();
-            final Context app = ctx.getApplicationContext();
-            new Thread(() -> {
-                String res = AuraBuiltInPlugins.sendNtfyPush(app, top, "AuraGram AI Test", "Cross-device ntfy push alerts active!", "default");
-                AndroidUtilities.runOnUIThread(() -> {
-                    Activity act = frag != null ? frag.getParentActivity() : null;
-                    if (act != null && !act.isFinishing() && (Build.VERSION.SDK_INT < 17 || !act.isDestroyed())) {
-                        Toast.makeText(act, res, Toast.LENGTH_LONG).show();
-                    }
-                });
-            }, "AuraNtfyTest").start();
-        });
+        b.setPositiveButton("Save", null);
+        b.setNeutralButton("Test Push", null);
         b.setNegativeButton("Cancel", null);
-        if (frag != null) frag.showDialog(b.create());
+        if (frag != null) {
+            AlertDialog nDlg = b.create();
+            frag.showDialog(nDlg);
+            android.view.View nPos = nDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+            if (nPos != null) {
+                nPos.setOnClickListener(v -> {
+                    String srv = srvEt.getText() != null ? srvEt.getText().toString().trim() : "";
+                    String top = topEt.getText() != null ? topEt.getText().toString().trim() : "";
+                    if (!srv.isEmpty() && !AuraBuiltInPlugins.isValidNtfyServerUrl(srv)) {
+                        Toast.makeText(ctx, "Invalid server URL (use http:// or https:// without query/auth)", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    if (!top.isEmpty() && !AuraBuiltInPlugins.isValidNtfyTopic(top)) {
+                        Toast.makeText(ctx, "Topic must be 2-64 letters/numbers/._- (no '..')", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    nDlg.dismiss();
+                    AuraBuiltInPlugins.setNtfyConfig(ctx, srv.isEmpty() ? AuraBuiltInPlugins.DEFAULT_NTFY_SERVER : srv, top);
+                    Toast.makeText(ctx, top.isEmpty() ? "Push alerts turned off" : ("Saved ntfy topic: " + top), Toast.LENGTH_SHORT).show();
+                    if (onUpdated != null) onUpdated.run();
+                });
+            }
+            android.view.View nNeu = nDlg.getButton(android.content.DialogInterface.BUTTON_NEUTRAL);
+            if (nNeu != null) {
+                nNeu.setOnClickListener(v -> {
+                    String srv = srvEt.getText() != null ? srvEt.getText().toString().trim() : "";
+                    String top = topEt.getText() != null ? topEt.getText().toString().trim() : "";
+                    if (!srv.isEmpty() && !AuraBuiltInPlugins.isValidNtfyServerUrl(srv)) {
+                        Toast.makeText(ctx, "Invalid server URL (use http:// or https://)", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    if (!AuraBuiltInPlugins.isValidNtfyTopic(top)) {
+                        Toast.makeText(ctx, "Enter a valid ntfy topic (2-64 chars) before testing", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    nDlg.dismiss();
+                    AuraBuiltInPlugins.setNtfyConfig(ctx, srv.isEmpty() ? AuraBuiltInPlugins.DEFAULT_NTFY_SERVER : srv, top);
+                    if (onUpdated != null) onUpdated.run();
+                    Toast.makeText(ctx, "Sending test push...", Toast.LENGTH_SHORT).show();
+                    final Context app = ctx.getApplicationContext();
+                    new Thread(() -> {
+                        String res = AuraBuiltInPlugins.sendNtfyPush(app, top, "AuraGram AI Test", "Cross-device ntfy push alerts active!", "default");
+                        AndroidUtilities.runOnUIThread(() -> {
+                            Activity act = activeParent(frag);
+                            if (act != null) {
+                                Toast.makeText(act, res, Toast.LENGTH_LONG).show();
+                            }
+                        });
+                    }, "AuraNtfyTest").start();
+                });
+            }
+        }
     }
 
     private void showCloudSandboxDialog(Context ctx) {
@@ -699,27 +718,35 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Cloud Sandboxes (Modal / E2B / OC)");
         b.setView(scroll);
-        b.setPositiveButton("Save", (d, w) -> {
-            String mUrl = modalUrlEt.getText() != null ? modalUrlEt.getText().toString().trim() : "";
-            String mTok = modalTokEt.getText() != null ? modalTokEt.getText().toString().trim() : "";
-            String eKey = e2bKeyEt.getText() != null ? e2bKeyEt.getText().toString().trim() : "";
-            String ocKey = ocKeyEt.getText() != null ? ocKeyEt.getText().toString().trim() : "";
-            if (!mUrl.isEmpty() && !mUrl.startsWith("http://") && !mUrl.startsWith("https://")) {
-                Toast.makeText(ctx, "Modal URL must start with http:// or https://", Toast.LENGTH_LONG).show();
-                return;
-            }
-            AuraAiWorkspace.setModalSandbox(ctx, mUrl, mTok);
-            AuraAiWorkspace.setE2bApiKey(ctx, eKey);
-            AuraBuiltInPlugins.setOnlineCompilerApiKey(ctx, ocKey);
-            Toast.makeText(ctx, (mUrl.isEmpty() && eKey.isEmpty() && ocKey.isEmpty()) ? "Cleared cloud sandbox credentials" : "Saved cloud sandbox settings", Toast.LENGTH_SHORT).show();
-            if (onUpdated != null) onUpdated.run();
-        });
+        b.setPositiveButton("Save", null);
         b.setNeutralButton("Copy Modal Script", (d, w) -> {
             AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Modal Sandbox", AuraAiWorkspace.getModalBridgeScript());
             Toast.makeText(ctx, "Copied aura_modal_bridge.py ($30/mo free) to clipboard", Toast.LENGTH_LONG).show();
         });
         b.setNegativeButton("Cancel", null);
-        if (frag != null) frag.showDialog(b.create());
+        if (frag != null) {
+            AlertDialog sbDlg = b.create();
+            frag.showDialog(sbDlg);
+            android.view.View sbPos = sbDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+            if (sbPos != null) {
+                sbPos.setOnClickListener(v -> {
+                    String mUrl = modalUrlEt.getText() != null ? modalUrlEt.getText().toString().trim() : "";
+                    String mTok = modalTokEt.getText() != null ? modalTokEt.getText().toString().trim() : "";
+                    String eKey = e2bKeyEt.getText() != null ? e2bKeyEt.getText().toString().trim() : "";
+                    String ocKey = ocKeyEt.getText() != null ? ocKeyEt.getText().toString().trim() : "";
+                    if (!mUrl.isEmpty() && !mUrl.startsWith("http://") && !mUrl.startsWith("https://")) {
+                        Toast.makeText(ctx, "Modal URL must start with http:// or https://", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    sbDlg.dismiss();
+                    AuraAiWorkspace.setModalSandbox(ctx, mUrl, mTok);
+                    AuraAiWorkspace.setE2bApiKey(ctx, eKey);
+                    AuraBuiltInPlugins.setOnlineCompilerApiKey(ctx, ocKey);
+                    Toast.makeText(ctx, (mUrl.isEmpty() && eKey.isEmpty() && ocKey.isEmpty()) ? "Cleared cloud sandbox credentials" : "Saved cloud sandbox settings", Toast.LENGTH_SHORT).show();
+                    if (onUpdated != null) onUpdated.run();
+                });
+            }
+        }
     }
 
     public static void showCloudCronsManagerDialog(final BaseFragment frag, final Context ctx) {
@@ -851,66 +878,71 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("New 24/7 Cloud Automation");
         b.setView(sv);
-        b.setPositiveButton("Create", (d, w) -> {
-            String n = nameEt.getText() != null ? nameEt.getText().toString().trim() : "";
-            String tg = targetEt.getText() != null ? targetEt.getText().toString().trim() : "";
-            String cd = condEt.getText() != null ? condEt.getText().toString().trim() : "";
-            String tp = topicEt.getText() != null ? topicEt.getText().toString().trim() : "";
-            String jType = types[typeIdx[0]];
-
-            if (n.isEmpty()) {
-                Toast.makeText(ctx, "Enter a trigger name", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            if (tg.isEmpty()) {
-                Toast.makeText(ctx, "Enter a target (coin ID, URL, or digest topic)", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            if ("url_watch".equals(jType) && !tg.startsWith("http://") && !tg.startsWith("https://")) {
-                Toast.makeText(ctx, "url_watch target must start with http:// or https://", Toast.LENGTH_LONG).show();
-                return;
-            }
-            if ("crypto_alert".equals(jType) && !cd.isEmpty()) {
-                String lowerCd = cd.toLowerCase(java.util.Locale.US);
-                if (!lowerCd.startsWith("above:") && !lowerCd.startsWith("below:")) {
-                    Toast.makeText(ctx, "Condition must be empty or 'above:<price>' / 'below:<price>'", Toast.LENGTH_LONG).show();
-                    return;
-                }
-                String numPart = lowerCd.substring(6).trim();
-                try {
-                    double v = Double.parseDouble(numPart);
-                    if (Double.isNaN(v) || Double.isInfinite(v) || v <= 0d) throw new NumberFormatException();
-                } catch (Throwable ex) {
-                    Toast.makeText(ctx, "Enter a valid positive number after above:/below:", Toast.LENGTH_LONG).show();
-                    return;
-                }
-            }
-            if (!tp.isEmpty() && !AuraBuiltInPlugins.isValidNtfyTopic(tp)) {
-                Toast.makeText(ctx, "ntfy topic must be 2-64 letters/numbers/._- (no '..')", Toast.LENGTH_LONG).show();
-                return;
-            }
-
-            int mins = 60;
-            try {
-                mins = Math.min(1440, Math.max(15, Integer.parseInt(minEt.getText().toString().trim())));
-            } catch (Throwable ignore) {
-            }
-            final Context app = ctx.getApplicationContext();
-            final int fMins = mins;
-            new Thread(() -> {
-                String res = AuraAiKeyRouter.createCloudCronSync(app, n, jType, tg, cd, tp, fMins);
-                AndroidUtilities.runOnUIThread(() -> {
-                    Activity act = activeParent(frag);
-                    if (act == null) return;
-                    Toast.makeText(act, res, Toast.LENGTH_LONG).show();
-                    if (!res.startsWith("ERROR:")) {
-                        showCloudCronsManagerDialog(frag, act);
-                    }
-                });
-            }, "AuraCloudCronCreate").start();
-        });
+        b.setPositiveButton("Create", null);
         b.setNegativeButton("Cancel", null);
-        frag.showDialog(b.create());
+        AlertDialog crDlg = b.create();
+        frag.showDialog(crDlg);
+        android.view.View crPos = crDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (crPos != null) {
+            crPos.setOnClickListener(v -> {
+                String n = nameEt.getText() != null ? nameEt.getText().toString().trim() : "";
+                String tg = targetEt.getText() != null ? targetEt.getText().toString().trim() : "";
+                String cd = condEt.getText() != null ? condEt.getText().toString().trim() : "";
+                String tp = topicEt.getText() != null ? topicEt.getText().toString().trim() : "";
+                String jType = types[typeIdx[0]];
+
+                if (n.isEmpty()) {
+                    Toast.makeText(ctx, "Enter a trigger name", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (tg.isEmpty()) {
+                    Toast.makeText(ctx, "Enter a target (coin ID, URL, or digest topic)", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if ("url_watch".equals(jType) && !tg.startsWith("http://") && !tg.startsWith("https://")) {
+                    Toast.makeText(ctx, "url_watch target must start with http:// or https://", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if ("crypto_alert".equals(jType) && !cd.isEmpty()) {
+                    String lowerCd = cd.toLowerCase(java.util.Locale.US);
+                    if (!lowerCd.startsWith("above:") && !lowerCd.startsWith("below:")) {
+                        Toast.makeText(ctx, "Condition must be empty or 'above:<price>' / 'below:<price>'", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    String numPart = lowerCd.substring(6).trim();
+                    try {
+                        double vNum = Double.parseDouble(numPart);
+                        if (Double.isNaN(vNum) || Double.isInfinite(vNum) || vNum <= 0d) throw new NumberFormatException();
+                    } catch (Throwable ex) {
+                        Toast.makeText(ctx, "Enter a valid positive number after above:/below:", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                }
+                if (!tp.isEmpty() && !AuraBuiltInPlugins.isValidNtfyTopic(tp)) {
+                    Toast.makeText(ctx, "ntfy topic must be 2-64 letters/numbers/._- (no '..')", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                crDlg.dismiss();
+                int mins = 60;
+                try {
+                    mins = Math.min(1440, Math.max(15, Integer.parseInt(minEt.getText().toString().trim())));
+                } catch (Throwable ignore) {
+                }
+                final Context app = ctx.getApplicationContext();
+                final int fMins = mins;
+                new Thread(() -> {
+                    String res = AuraAiKeyRouter.createCloudCronSync(app, n, jType, tg, cd, tp, fMins);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        Activity act = activeParent(frag);
+                        if (act == null) return;
+                        Toast.makeText(act, res, Toast.LENGTH_LONG).show();
+                        if (!res.startsWith("ERROR:")) {
+                            showCloudCronsManagerDialog(frag, act);
+                        }
+                    });
+                }, "AuraCloudCronCreate").start();
+            });
+        }
     }
 
     public static void showPublishedSitesManagerDialog(final BaseFragment frag, final Context ctx) {

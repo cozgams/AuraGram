@@ -1114,29 +1114,7 @@ public class AuraAiStoreActivity extends BaseFragment {
                 }
             });
         }
-        b.setPositiveButton("Connect & Test", (d, w) -> {
-            String tok = tokEt.getText().toString().trim();
-            if (tok.isEmpty()) {
-                AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this,
-                        "oauth".equals(ci.authMode) ? "Paste a key or use Browser OAuth first" : "Paste an API key / token first");
-                return;
-            }
-            s.authType = TextUtils.isEmpty(ci.headerName) || "Authorization".equalsIgnoreCase(ci.headerName) ? "bearer" : "header";
-            s.authToken = tok;
-            s.enabled = true;
-            AuraMcpClient.upsertServer(ctx, s);
-            rebuildRows(ctx);
-            AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
-                Activity act = activeParentActivity();
-                if (act == null) return;
-                if (ok) {
-                    AuraUiHelper.showSuccessBulletin(AuraAiStoreActivity.this, ci.title + ": " + summary);
-                } else {
-                    AuraUiHelper.showErrorBulletin(AuraAiStoreActivity.this, ci.title + ": " + summary);
-                }
-                rebuildRows(act);
-            });
-        });
+        b.setPositiveButton("Connect & Test", null);
         b.setNegativeButton("Cancel", null);
         final AlertDialog dlg = b.create();
         if (oauthBtn != null) {
@@ -1165,6 +1143,33 @@ public class AuraAiStoreActivity extends BaseFragment {
             });
         }
         showDialog(dlg);
+        View connPos = dlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (connPos != null) {
+            connPos.setOnClickListener(v -> {
+                String tok = tokEt.getText().toString().trim();
+                if (tok.isEmpty()) {
+                    AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this,
+                            "oauth".equals(ci.authMode) ? "Paste a key or use Browser OAuth first" : "Paste an API key / token first");
+                    return;
+                }
+                dlg.dismiss();
+                s.authType = TextUtils.isEmpty(ci.headerName) || "Authorization".equalsIgnoreCase(ci.headerName) ? "bearer" : "header";
+                s.authToken = tok;
+                s.enabled = true;
+                AuraMcpClient.upsertServer(ctx, s);
+                rebuildRows(ctx);
+                AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
+                    Activity act = activeParentActivity();
+                    if (act == null) return;
+                    if (ok) {
+                        AuraUiHelper.showSuccessBulletin(AuraAiStoreActivity.this, ci.title + ": " + summary);
+                    } else {
+                        AuraUiHelper.showErrorBulletin(AuraAiStoreActivity.this, ci.title + ": " + summary);
+                    }
+                    rebuildRows(act);
+                });
+            });
+        }
     }
 
     private View buildSheetStatTile(Context ctx, int count, String label, Runnable onClick) {
@@ -1936,39 +1941,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(isNew ? "Add Custom MCP Server" : "Edit " + s.name);
         b.setView(scroll);
-        b.setPositiveButton("Save & Connect", (d, w) -> {
-            String u = urlEt.getText().toString().trim();
-            if (!u.startsWith("http://") && !u.startsWith("https://")) {
-                AuraUiHelper.showErrorBulletin(this, "Enter a valid http:// or https:// MCP URL");
-                return;
-            }
-            s.name = TextUtils.isEmpty(nameEt.getText().toString().trim()) ? "MCP Server" : nameEt.getText().toString().trim();
-            s.url = u;
-            String nextTok = tokEt.getText().toString().trim();
-            s.authToken = nextTok;
-            s.customHeaderName = hdrEt.getText().toString().trim();
-            if ("oauth".equalsIgnoreCase(origAuthType)
-                    && TextUtils.equals(nextTok, origToken)
-                    && TextUtils.isEmpty(s.customHeaderName)
-                    && !TextUtils.isEmpty(nextTok)) {
-                s.authType = "oauth";
-            } else {
-                s.authType = TextUtils.isEmpty(s.authToken) ? "none" : (TextUtils.isEmpty(s.customHeaderName) ? "bearer" : "header");
-            }
-            s.enabled = true;
-            AuraMcpClient.upsertServer(ctx, s);
-            rebuildRows(ctx);
-            AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
-                Activity act = activeParentActivity();
-                if (act == null) return;
-                if (ok) {
-                    AuraUiHelper.showSuccessBulletin(AuraAiStoreActivity.this, s.name + ": " + summary);
-                } else {
-                    AuraUiHelper.showErrorBulletin(AuraAiStoreActivity.this, s.name + ": " + summary);
-                }
-                rebuildRows(act);
-            });
-        });
+        b.setPositiveButton("Save & Connect", null);
         b.setNegativeButton("Cancel", null);
         final AlertDialog dlg = b.create();
         oauthBtn.setOnClickListener(v -> {
@@ -2002,6 +1975,43 @@ public class AuraAiStoreActivity extends BaseFragment {
             });
         });
         showDialog(dlg);
+        View mcpPos = dlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (mcpPos != null) {
+            mcpPos.setOnClickListener(v -> {
+                String u = urlEt.getText().toString().trim();
+                if (!u.startsWith("http://") && !u.startsWith("https://")) {
+                    AuraUiHelper.showErrorBulletin(this, "Enter a valid http:// or https:// MCP URL");
+                    return;
+                }
+                dlg.dismiss();
+                s.name = TextUtils.isEmpty(nameEt.getText().toString().trim()) ? "MCP Server" : nameEt.getText().toString().trim();
+                s.url = u;
+                String nextTok = tokEt.getText().toString().trim();
+                s.authToken = nextTok;
+                s.customHeaderName = hdrEt.getText().toString().trim();
+                if ("oauth".equalsIgnoreCase(origAuthType)
+                        && TextUtils.equals(nextTok, origToken)
+                        && TextUtils.isEmpty(s.customHeaderName)
+                        && !TextUtils.isEmpty(nextTok)) {
+                    s.authType = "oauth";
+                } else {
+                    s.authType = TextUtils.isEmpty(s.authToken) ? "none" : (TextUtils.isEmpty(s.customHeaderName) ? "bearer" : "header");
+                }
+                s.enabled = true;
+                AuraMcpClient.upsertServer(ctx, s);
+                rebuildRows(ctx);
+                AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
+                    Activity act = activeParentActivity();
+                    if (act == null) return;
+                    if (ok) {
+                        AuraUiHelper.showSuccessBulletin(AuraAiStoreActivity.this, s.name + ": " + summary);
+                    } else {
+                        AuraUiHelper.showErrorBulletin(AuraAiStoreActivity.this, s.name + ": " + summary);
+                    }
+                    rebuildRows(act);
+                });
+            });
+        }
     }
 
     private void showSingleMcpToolDialog(final Context ctx, final AuraMcpClient.McpServer s, final AuraMcpClient.McpTool t) {
@@ -2084,43 +2094,49 @@ public class AuraAiStoreActivity extends BaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(existing == null ? "Add HTTP Webhook Plugin" : "Edit " + existing.name);
         b.setView(scroll);
-        b.setPositiveButton(existing == null ? "Add" : "Save", (d, w) -> {
-            String n = nameEt.getText().toString().trim();
-            String u = urlEt.getText().toString().trim();
-            if (n.isEmpty()) {
-                AuraUiHelper.showErrorBulletin(this, "Enter a plugin name");
-                return;
-            }
-            if (!u.startsWith("http://") && !u.startsWith("https://")) {
-                AuraUiHelper.showErrorBulletin(this, "URL must start with http:// or https://");
-                return;
-            }
-            List<AuraAiWorkspace.CustomPlugin> all = AuraAiWorkspace.loadCustomPlugins(ctx);
-            AuraAiWorkspace.CustomPlugin target = null;
-            if (existing != null) {
-                for (AuraAiWorkspace.CustomPlugin p : all) {
-                    if (existing.id.equals(p.id)) {
-                        target = p;
-                        break;
+        b.setPositiveButton(existing == null ? "Add" : "Save", null);
+        b.setNegativeButton("Cancel", null);
+        AlertDialog plDlg = b.create();
+        showDialog(plDlg);
+        View plPos = plDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (plPos != null) {
+            plPos.setOnClickListener(v -> {
+                String n = nameEt.getText().toString().trim();
+                String u = urlEt.getText().toString().trim();
+                if (n.isEmpty()) {
+                    AuraUiHelper.showErrorBulletin(this, "Enter a plugin name");
+                    return;
+                }
+                if (!u.startsWith("http://") && !u.startsWith("https://")) {
+                    AuraUiHelper.showErrorBulletin(this, "URL must start with http:// or https://");
+                    return;
+                }
+                plDlg.dismiss();
+                List<AuraAiWorkspace.CustomPlugin> all = AuraAiWorkspace.loadCustomPlugins(ctx);
+                AuraAiWorkspace.CustomPlugin target = null;
+                if (existing != null) {
+                    for (AuraAiWorkspace.CustomPlugin p : all) {
+                        if (existing.id.equals(p.id)) {
+                            target = p;
+                            break;
+                        }
                     }
                 }
-            }
-            if (target == null) {
-                target = new AuraAiWorkspace.CustomPlugin();
-                target.id = UUID.randomUUID().toString();
-                all.add(target);
-            }
-            target.name = n;
-            target.description = descEt.getText().toString().trim();
-            target.url = u;
-            target.headersJson = hdrEt.getText().toString().trim();
-            target.bodyTemplate = bodyEt.getText().toString().trim();
-            target.method = method[0];
-            AuraAiWorkspace.saveCustomPlugins(ctx, all);
-            rebuildRows(ctx);
-        });
-        b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+                if (target == null) {
+                    target = new AuraAiWorkspace.CustomPlugin();
+                    target.id = UUID.randomUUID().toString();
+                    all.add(target);
+                }
+                target.name = n;
+                target.description = descEt.getText().toString().trim();
+                target.url = u;
+                target.headersJson = hdrEt.getText().toString().trim();
+                target.bodyTemplate = bodyEt.getText().toString().trim();
+                target.method = method[0];
+                AuraAiWorkspace.saveCustomPlugins(ctx, all);
+                rebuildRows(ctx);
+            });
+        }
     }
 
     private void showImportCurlDialog(final Context ctx) {
@@ -2146,23 +2162,29 @@ public class AuraAiStoreActivity extends BaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(TextUtils.isEmpty(existingName) ? "New AI Skill (.md)" : "Edit " + existingName);
         b.setView(AuraUiHelper.wrapDialogField(ctx, nameEt, bodyEt));
-        b.setPositiveButton("Save", (d, w) -> {
-            String n = nameEt.getText().toString().trim().replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("^\\.+", "");
-            if (n.isEmpty()) {
-                AuraUiHelper.showErrorBulletin(this, "Enter a skill filename");
-                return;
-            }
-            if (!n.endsWith(".md")) n += ".md";
-            AuraAiWorkspace.writeFileInternal(ctx, "skills/" + n, bodyEt.getText().toString(), false);
-            if (!TextUtils.isEmpty(existingName) && !existingName.equals(n)) {
-                AuraAiWorkspace.deleteFile(ctx, "skills/" + existingName);
-            }
-            AuraAiWorkspace.setSkillEnabled(ctx, n, true);
-            rebuildRows(ctx);
-            AuraUiHelper.showSuccessBulletin(this, "Saved skill " + n);
-        });
+        b.setPositiveButton("Save", null);
         b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+        AlertDialog skDlg = b.create();
+        showDialog(skDlg);
+        View skPos = skDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (skPos != null) {
+            skPos.setOnClickListener(v -> {
+                String n = nameEt.getText().toString().trim().replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("^\\.+", "");
+                if (n.isEmpty()) {
+                    AuraUiHelper.showErrorBulletin(this, "Enter a skill filename");
+                    return;
+                }
+                skDlg.dismiss();
+                if (!n.endsWith(".md")) n += ".md";
+                AuraAiWorkspace.writeFileInternal(ctx, "skills/" + n, bodyEt.getText().toString(), false);
+                if (!TextUtils.isEmpty(existingName) && !existingName.equals(n)) {
+                    AuraAiWorkspace.deleteFile(ctx, "skills/" + existingName);
+                }
+                AuraAiWorkspace.setSkillEnabled(ctx, n, true);
+                rebuildRows(ctx);
+                AuraUiHelper.showSuccessBulletin(this, "Saved skill " + n);
+            });
+        }
     }
 
     private void showAddLoopDialog(final Context ctx) {
@@ -2172,19 +2194,25 @@ public class AuraAiStoreActivity extends BaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Add /loop Automation");
         b.setView(AuraUiHelper.wrapDialogField(ctx, promptEt, minEt));
-        b.setPositiveButton("Save", (d, w) -> {
-            String pr = promptEt.getText().toString().trim();
-            if (pr.isEmpty()) {
-                AuraUiHelper.showErrorBulletin(this, "Enter an automation prompt");
-                return;
-            }
-            int mins = 60;
-            try { mins = Math.max(5, Integer.parseInt(minEt.getText().toString().trim())); } catch (Throwable ignore) {}
-            AuraAiWorkspace.addLoop(ctx, pr, mins, AuraAiWorkspace.getActiveWorkspace(ctx), false);
-            rebuildRows(ctx);
-            AuraUiHelper.showSuccessBulletin(this, "Scheduled /loop every " + mins + " min");
-        });
+        b.setPositiveButton("Save", null);
         b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+        AlertDialog lpDlg = b.create();
+        showDialog(lpDlg);
+        View lpPos = lpDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (lpPos != null) {
+            lpPos.setOnClickListener(v -> {
+                String pr = promptEt.getText().toString().trim();
+                if (pr.isEmpty()) {
+                    AuraUiHelper.showErrorBulletin(this, "Enter an automation prompt");
+                    return;
+                }
+                lpDlg.dismiss();
+                int mins = 60;
+                try { mins = Math.max(5, Integer.parseInt(minEt.getText().toString().trim())); } catch (Throwable ignore) {}
+                AuraAiWorkspace.addLoop(ctx, pr, mins, AuraAiWorkspace.getActiveWorkspace(ctx), false);
+                rebuildRows(ctx);
+                AuraUiHelper.showSuccessBulletin(this, "Scheduled /loop every " + mins + " min");
+            });
+        }
     }
 }

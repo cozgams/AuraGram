@@ -249,8 +249,11 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
             AuraComputeNodeManager.fetchNodesSync(appCtx);
             String curTarget = AuraVpsManager.getTerminalSnapshot().targetId;
             if (AuraComputeNodeManager.isNodeTarget(curTarget)) {
+                final String expectedTarget = curTarget;
                 AndroidUtilities.runOnUIThread(() -> {
-                    if (!isFinished) AuraVpsManager.setActiveTarget(appCtx, curTarget);
+                    if (!isFinished && expectedTarget.equals(AuraVpsManager.getTerminalSnapshot().targetId)) {
+                        AuraVpsManager.setActiveTarget(appCtx, expectedTarget);
+                    }
                 });
             }
         }, "AuraTermNodes").start();

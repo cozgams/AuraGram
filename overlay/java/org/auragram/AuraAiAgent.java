@@ -18,6 +18,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.SQLite.SQLiteCursor;
 import org.telegram.SQLite.SQLiteDatabase;
+import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
@@ -67,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 104 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Pro MCP & Plugin tools
+ * - 126 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Pro MCP & Plugin tools (v42.1)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -174,7 +175,7 @@ public final class AuraAiAgent {
     private static final Pattern TOOL_PATTERN = Pattern.compile("<tool_call>\\s*(?:```(?:json)?\\s*)?(\\{.*?\\})(?:\\s*```)?\\s*</tool_call>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
     private static final Pattern FILE_MENTION_PATTERN = Pattern.compile("@([a-zA-Z0-9_./-]+\\.[a-zA-Z0-9]{1,8})");
     public static final int AUTO_COMPRESS_TOKEN_THRESHOLD = 9000;
-    private static final Object LOOP_LOCK = new Object();
+    private static final java.util.concurrent.locks.ReentrantLock LOOP_LOCK = new java.util.concurrent.locks.ReentrantLock();
     private static final ThreadLocal<Boolean> IN_LOOP_EXEC = new ThreadLocal<>();
     private static final String LOOP_CHANNEL_ID = "auragram_ai_loops";
     private static final int LOOP_NOTIFY_ID = 9431;
@@ -674,10 +675,9 @@ public final class AuraAiAgent {
                             if (toolArgs == null) toolArgs = callObj.optJSONObject("arguments");
                             if (toolArgs == null) toolArgs = new JSONObject();
 
-                            // Plan Mode strict read-only guardrail (allow read-only cloud_browser_action inspect)
-                            boolean isBrowserInspect = "cloud_browser_action".equals(toolName)
-                                    && "inspect".equalsIgnoreCase(optStr(toolArgs, "action", ""));
-                            if (mode == MODE_PLAN && isMutatingTool(toolName) && !isBrowserInspect) {
+                            // Plan Mode strict read-only guardrail (allow read-only inspect/status/providers/dry-run cache scan)
+                            boolean isReadOnlyCall = !isMutatingToolCall(toolName, toolArgs);
+                            if (mode == MODE_PLAN && !isReadOnlyCall) {
                                 batchResults.append("[PLAN MODE] Tool '").append(toolName).append("' is write/send blocked in Plan Mode. Summarize your plan for the user to approve instead.\n\n");
                                 traceBuf.append("Step ").append(step).append(" [blocked in Plan Mode]: ").append(toolName).append("\n");
                                 continue;
@@ -685,7 +685,7 @@ public final class AuraAiAgent {
 
                             // Duplicate & A->B->A->B oscillation loop guard
                             // Allow repeated inspect/scroll/back steps across multi-step browser & phone automation
-                            if (isMutatingTool(toolName) && !isBrowserInspect) {
+                            if (!isReadOnlyCall) {
                                 java.util.Iterator<java.util.Map.Entry<String, Integer>> it = sigCounts.entrySet().iterator();
                                 while (it.hasNext()) {
                                     String k = it.next().getKey();
@@ -710,7 +710,7 @@ public final class AuraAiAgent {
                             }
 
                             // Ask-before-sending / deleting guardrail when Full Access is OFF
-                            if (!isFullAccess(ctx) && isApprovalRequiredTool(toolName) && !isBrowserInspect) {
+                            if (!isFullAccess(ctx) && isApprovalRequiredTool(toolName) && !isReadOnlyCall) {
                                 String summary = describePendingAction(toolName, toolArgs);
                                 reply.text = stripToolTags(raw);
                                 if (reply.text.isEmpty()) {
@@ -904,12 +904,13 @@ public final class AuraAiAgent {
                 sb.append("AUTO MODE: For simple requests answer or run tools directly. For complex multi-file builds or major actions, plan briefly and execute cleanly step-by-step.\n");
             }
 
-            sb.append("\nAvailable Native Tools (125):\n");
+            sb.append("\nAvailable Native Tools (126):\n");
             sb.append("- tg_list_chats {limit?:number, unreadOnly?:boolean}\n");
             sb.append("- tg_resolve_username {username:string}\n");
             sb.append("- tg_read_messages {dialogId?:number, username?:string, limit?:number}\n");
             sb.append("- tg_search_messages {query:string, dialogId?:number, username?:string, limit?:number, remote?:boolean}\n");
             sb.append("- tg_send_message {dialogId?:number, username?:string, text:string, replyToMsgId?:number}\n");
+            sb.append("- tg_send_file {dialogId?:number, username?:string, path:string, caption?:string, asPhoto?:boolean} (send a workspace file or image via Telegram)\n");
             sb.append("- tg_click_button {dialogId?:number, username?:string, msgId?:number, buttonText?:string, row?:number, col?:number, open?:boolean}\n");
             sb.append("- tg_edit_message {dialogId?:number, username?:string, messageId:number, text:string}\n");
             sb.append("- tg_delete_message {dialogId?:number, username?:string, messageId:number, forEveryone?:boolean}\n");
@@ -927,7 +928,7 @@ public final class AuraAiAgent {
             sb.append("- tg_webapp_interact {action:\"click\"|\"fill\"|\"scroll\"|\"select\"|\"wait\", selector?:string, text?:string, value?:string, waitMs?:number} (works in Mini Apps and the Browser)\n");
             sb.append("- tg_webapp_eval_js {script:string} (runs JS/Promises inside the active Browser/Mini App WebView)\n");
             sb.append("- aura_app_context {}, aura_ui_state {} (inspect active account, fragment stack, visible tab, open Mini Apps)\n");
-            sb.append("- aura_navigate {screen:\"chats\"|\"ai\"|\"settings\"|\"profile\"|\"chat\"|\"vault\"|\"aura_settings\"|\"ai_settings\"|\"ai_keys\"|\"ai_store\"|\"mini_apps\"|\"cloud\"|\"cache\"|\"privacy\"|\"general\"|\"remote_control\"|\"diagnostics\"|\"workspace\"|\"preview\"|\"browser\"|\"cloud_browser\"|\"terminal\"|\"vps\"|\"phone_control\"|\"back\", dialogId?:number, username?:string, path?:string}\n");
+            sb.append("- aura_navigate {screen:\"chats\"|\"ai\"|\"settings\"|\"profile\"|\"chat\"|\"vault\"|\"aura_settings\"|\"ai_settings\"|\"ai_keys\"|\"ai_store\"|\"mini_apps\"|\"cloud\"|\"cache\"|\"privacy\"|\"general\"|\"remote_control\"|\"diagnostics\"|\"workspace\"|\"preview\"|\"browser\"|\"cloud_browser\"|\"terminal\"|\"vps\"|\"nodes\"|\"compute_nodes\"|\"phone_control\"|\"wallet\"|\"passkeys\"|\"stars\"|\"back\", dialogId?:number, username?:string, path?:string}\n");
             sb.append("- aura_team_run {task:string} (run Architect + Builder + Reviewer multi-model AI Team)\n");
             sb.append("- aura_get_settings {}, aura_set_setting {key:string, value:boolean|number|string}\n");
             sb.append("- aura_vault_list {group?:string}, aura_vault_switch {accountId:string, targetSlot?:number}, aura_vault_next {group?:string}, aura_vault_prepare_new_slot {label?:string, group?:string, targetSlot?:number}\n");
@@ -948,7 +949,7 @@ public final class AuraAiAgent {
             sb.append("- memory_read {}, memory_save {note:string, file?:\"MEMORY.md\"|\"USER.md\"}, memory_forget {keyword:string}\n");
             sb.append("- skill_list {}, skill_read {name:string}, skill_save {name:string, content:string}, skill_delete {name:string}\n");
             sb.append("- loop_list {}, loop_create {prompt:string, intervalMinutes:number, workspace?:string, notifyOnComplete?:boolean}, loop_run {id?:string}, loop_delete {id:string}\n");
-            sb.append("- mcp_call {server:string, tool:string, args?:object}, mcp_list_resources {server:string}, mcp_read_resource {server:string, uri:string}, mcp_list_prompts {server:string}, mcp_get_prompt {server:string, name:string, args?:object}, plugin_call {name:string, args?:object}\n");
+            sb.append("- mcp_call {server:string, tool:string, args?:object}, mcp_list_resources {server:string}, mcp_read_resource {server:string, uri:string}, mcp_list_prompts {server:string}, mcp_get_prompt {server:string, name:string, args?:object}, plugin_call {name:string, args?:object, input?:string}\n");
             sb.append("- aura_transcribe_audio {path:string, language?:string}, aura_text_to_speech {text:string, voice?:string, lang?:string}, doc_to_markdown {path:string}\n");
             sb.append("- site_publish {path?:string, html?:string, title?:string, slug?:string}, site_list {}, site_delete {slug:string}\n");
             sb.append("- cloud_cron_create {name:string, type:\"url_watch\"|\"crypto_alert\"|\"ai_digest\", target:string, condition?:string, ntfyTopic?:string, intervalMinutes?:number}, cloud_cron_list {}, cloud_cron_delete {id:string}, cloud_cron_run {id:string}\n");
@@ -957,7 +958,7 @@ public final class AuraAiAgent {
             sb.append("- chart_generate {chartJson?:object, type?:string, title?:string, labels?:string[], values?:number[], datasetLabel?:string}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_CHARTS) ? "" : " (disabled in Store)").append("\n");
             sb.append("- qr_generate {content:string, filename?:string, size?:number}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_QR) ? "" : " (disabled in Store)").append("\n");
             sb.append("- aura_notify_push {message:string, title?:string, topic?:string, priority?:string}, cloud_sandbox_run {code:string, language?:string, provider?:string}, aura_saved_backup {action:\"backup\"|\"restore\", passphrase?:string}\n");
-            sb.append("- cloud_browser_open {url:string, engine?:string, status?:string, openUi?:boolean}, cloud_browser_action {action:\"inspect\"|\"click\"|\"type\"|\"scroll\"|\"back\"|\"reload\"|\"eval_js\"|\"wait_for_human\"|\"close\", selector?:string, text?:string, direction?:string, script?:string, prompt?:string, submit?:boolean}\n");
+            sb.append("- cloud_browser_open {url:string, engine?:string, status?:string, openUi?:boolean}, cloud_browser_action {action:\"inspect\"|\"click\"|\"type\"|\"scroll\"|\"back\"|\"reload\"|\"eval_js\"|\"wait_for_human\"|\"close\", selector?:string, text?:string, direction?:string, script?:string, prompt?:string, submit?:boolean, timeoutSeconds?:number}\n");
             sb.append("- cloud_browser_screenshot {url?:string, fullPage?:boolean, width?:number, height?:number}, cloud_browser_pdf {url?:string, html?:string, landscape?:boolean}, cloud_browser_extract {url:string, mode?:\"markdown\"|\"scrape\"|\"links\"|\"json\"|\"content\", selectors?:string[], prompt?:string}, cloud_browser_session {action:\"start\"|\"status\"|\"stop\"|\"providers\", provider?:string}\n");
             sb.append("- vps_list {}, vps_exec {command:string, server?:string, timeoutSeconds?:number}, vps_upload {localPath:string, remotePath:string, server?:string}, vps_download {remotePath:string, localPath:string, server?:string}\n");
             sb.append("- node_list {}, node_exec {command:string, node?:string, timeoutSeconds?:number}, node_python {code:string, node?:string, timeoutSeconds?:number}, node_upload {localPath:string, remotePath:string, node?:string}, node_download {remotePath:string, localPath:string, node?:string}\n");
@@ -1009,7 +1010,7 @@ public final class AuraAiAgent {
      */
     public static String executeRemoteTool(Context ctx, String name, JSONObject args, boolean fullControl) {
         if (TextUtils.isEmpty(name)) return "ERROR: Missing tool name.";
-        if (!fullControl && isMutatingTool(name)) {
+        if (!fullControl && isMutatingToolCall(name, args)) {
             return "Blocked: Remote AI Control is set to Read-Only mode. Switch to Full Control in Aura AI Settings -> Remote AI Control.";
         }
         AuraVaultManager.ensureUserConfigsLoaded();
@@ -1026,8 +1027,23 @@ public final class AuraAiAgent {
         return txt;
     }
 
+    private static boolean isMutatingToolCall(String name, JSONObject args) {
+        if ("cloud_browser_action".equals(name)
+                && "inspect".equalsIgnoreCase(optStr(args, "action", ""))) {
+            return false;
+        }
+        if ("cloud_browser_session".equals(name)) {
+            String act = optStr(args, "action", "status").trim().toLowerCase(Locale.US);
+            if ("status".equals(act) || "providers".equals(act)) return false;
+        }
+        if ("aura_clean_cache".equals(name) && (args == null || !args.optBoolean("cleanNow", false))) {
+            return false;
+        }
+        return isMutatingTool(name);
+    }
+
     private static boolean isMutatingTool(String name) {
-        return "tg_send_message".equals(name) || "tg_edit_message".equals(name)
+        return "tg_send_message".equals(name) || "tg_send_file".equals(name) || "tg_edit_message".equals(name)
                 || "tg_delete_message".equals(name) || "tg_forward_message".equals(name)
                 || "tg_pin_message".equals(name) || "tg_react_message".equals(name)
                 || "tg_mark_all_read".equals(name) || "tg_mark_chat_read".equals(name)
@@ -1073,6 +1089,7 @@ public final class AuraAiAgent {
 
     private static boolean isApprovalRequiredTool(String name) {
         return "tg_send_message".equals(name)
+                || "tg_send_file".equals(name)
                 || "tg_edit_message".equals(name)
                 || "tg_delete_message".equals(name)
                 || "tg_forward_message".equals(name)
@@ -1154,6 +1171,12 @@ public final class AuraAiAgent {
         String target = !TextUtils.isEmpty(optStr(args, "username", "")) ? ("@" + optStr(args, "username", "")) : ("ID " + args.optLong("dialogId"));
         if ("tg_send_message".equals(name)) {
             return "Send Telegram message to " + target + ":\n\"" + optStr(args, "text", "") + "\"";
+        }
+        if ("tg_send_file".equals(name)) {
+            return "Send workspace file '" + optStr(args, "path", "") + "' to " + target;
+        }
+        if ("aura_set_setting".equals(name)) {
+            return "Change AuraGram setting '" + optStr(args, "key", "") + "' to " + String.valueOf(args != null ? args.opt("value") : "");
         }
         if ("tg_edit_message".equals(name)) {
             return "Edit Telegram message #" + args.optInt("messageId", args.optInt("msgId")) + " in " + target;
@@ -1276,6 +1299,8 @@ public final class AuraAiAgent {
                     return new ToolOutcome(toolSearchMessages(ctx, account, optStr(args, "query", ""), args.optLong("dialogId", 0), optStr(args, "username", ""), args.optInt("limit", 15), args.optBoolean("remote", false)), "", "");
                 case "tg_send_message":
                     return new ToolOutcome(toolSendMessage(ctx, account, args.optLong("dialogId", 0), optStr(args, "username", ""), optStr(args, "text", ""), args.optInt("replyToMsgId", args.optInt("reply_to_msg_id", 0))), "", "");
+                case "tg_send_file":
+                    return new ToolOutcome(toolSendFile(ctx, account, args.optLong("dialogId", 0), optStr(args, "username", ""), optStr(args, "path", ""), optStr(args, "caption", ""), args.optBoolean("asPhoto", false)), "", "");
                 case "tg_click_button":
                     return new ToolOutcome(toolClickButton(ctx, account, args.optLong("dialogId", 0), optStr(args, "username", ""), args.optInt("msgId", args.optInt("messageId", 0)), optStr(args, "buttonText", ""), args.optInt("row", -1), args.optInt("col", -1), args.optBoolean("open", false)), "", "");
                 case "tg_edit_message":
@@ -1417,9 +1442,10 @@ public final class AuraAiAgent {
                 case "preview_open": {
                     String p = optStr(args, "path", "");
                     File f = AuraAiWorkspace.resolveSafe(ctx, p);
-                    if (f.isDirectory()) f = new File(f, "index.html");
+                    boolean wasDir = f.isDirectory();
+                    if (wasDir) f = new File(f, "index.html");
                     if (!f.exists()) return new ToolOutcome("Preview file not found: " + p, "", "");
-                    String rel = isPreviewablePath(p) ? p : (p.replaceAll("/+$", "") + "/index.html");
+                    String rel = (!wasDir && isPreviewablePath(p)) ? p : (p.replaceAll("/+$", "") + "/index.html");
                     return new ToolOutcome("Live Preview ready for " + rel + ". User can tap Open Live Preview.", "", rel);
                 }
                 case "web_search":
@@ -1885,7 +1911,9 @@ public final class AuraAiAgent {
     private static boolean isPreviewablePath(String p) {
         if (p == null) return false;
         String l = p.toLowerCase(Locale.US);
-        return l.endsWith(".html") || l.endsWith(".htm") || l.endsWith(".svg");
+        return l.endsWith(".html") || l.endsWith(".htm") || l.endsWith(".svg")
+                || l.endsWith(".png") || l.endsWith(".jpg") || l.endsWith(".jpeg")
+                || l.endsWith(".webp") || l.endsWith(".gif");
     }
 
     private static boolean isProtectedDialog(Context ctx, long did) {
@@ -2170,13 +2198,16 @@ public final class AuraAiAgent {
             if (count >= cap) break;
         }
         if (count == 0) {
-            // Cold-start SQLite fallback
+            // Cold-start SQLite fallback (thread-safe AtomicReference avoids StringBuilder race on timeout)
             CountDownLatch latch = new CountDownLatch(1);
+            AtomicReference<String> dbTextRef = new AtomicReference<>("");
             try {
                 MessagesStorage ms = MessagesStorage.getInstance(account);
-                int[] dbCount = new int[]{0};
+                AtomicReference<Integer> dbCountRef = new AtomicReference<>(0);
                 ms.getStorageQueue().postRunnable(() -> {
                     SQLiteCursor cursor = null;
+                    StringBuilder dbSb = new StringBuilder();
+                    int found = 0;
                     try {
                         SQLiteDatabase db = ms.getDatabase();
                         if (db != null) {
@@ -2189,22 +2220,26 @@ public final class AuraAiAgent {
                                 int unread = cursor.intValue(1);
                                 int fld = cursor.intValue(2);
                                 if (isProtectedDialog(ctx, did)) continue;
-                                dbCount[0]++;
-                                sb.append(dbCount[0]).append(". ")
+                                found++;
+                                dbSb.append(found).append(". ")
                                         .append(fld == 1 ? "[ARCHIVED] " : "")
                                         .append("Dialog [id=").append(did).append("]")
                                         .append(unread > 0 ? (" · " + unread + " unread") : "")
                                         .append("\n");
                             }
                         }
+                        dbTextRef.set(dbSb.toString());
+                        dbCountRef.set(found);
                     } catch (Throwable ignore) {
                     } finally {
                         if (cursor != null) cursor.dispose();
                         latch.countDown();
                     }
                 });
-                latch.await(3, TimeUnit.SECONDS);
-                count = dbCount[0];
+                if (latch.await(3, TimeUnit.SECONDS)) {
+                    sb.append(dbTextRef.get());
+                    count = dbCountRef.get();
+                }
             } catch (Throwable ignore) {
             }
         }
@@ -2526,6 +2561,80 @@ public final class AuraAiAgent {
             return "ERROR sending message: " + errRef.get();
         }
         return "Sent message to dialog " + dialogId + ".";
+    }
+
+    private static String guessMimeTypeForFile(String name) {
+        String l = name != null ? name.toLowerCase(Locale.US) : "";
+        if (l.endsWith(".png")) return "image/png";
+        if (l.endsWith(".jpg") || l.endsWith(".jpeg")) return "image/jpeg";
+        if (l.endsWith(".webp")) return "image/webp";
+        if (l.endsWith(".gif")) return "image/gif";
+        if (l.endsWith(".pdf")) return "application/pdf";
+        if (l.endsWith(".zip")) return "application/zip";
+        if (l.endsWith(".json")) return "application/json";
+        if (l.endsWith(".csv")) return "text/csv";
+        if (l.endsWith(".txt") || l.endsWith(".md") || l.endsWith(".log")) return "text/plain";
+        if (l.endsWith(".html") || l.endsWith(".htm")) return "text/html";
+        if (l.endsWith(".mp3")) return "audio/mpeg";
+        if (l.endsWith(".ogg") || l.endsWith(".opus")) return "audio/ogg";
+        if (l.endsWith(".mp4")) return "video/mp4";
+        return "application/octet-stream";
+    }
+
+    private static String toolSendFile(Context ctx, int account, long rawDialogId, String username, String path, String caption, boolean asPhoto) {
+        if (TextUtils.isEmpty(path)) return "ERROR: Provide workspace file path.";
+        File file;
+        try {
+            String cleanPath = path.trim();
+            if (cleanPath.startsWith("/") || cleanPath.contains("..")) {
+                return "ERROR: File path must be relative inside aura_workspace (no leading '/' or '..').";
+            }
+            file = AuraAiWorkspace.resolveSafe(ctx, cleanPath);
+            String canon = file.getCanonicalPath();
+            if (!isInsideDirCanon(canon, AuraAiWorkspace.getRoot(ctx))) {
+                return "ERROR: Path escapes aura_workspace jail.";
+            }
+            file = new File(canon);
+        } catch (Throwable e) {
+            return "ERROR: Invalid workspace path: " + e.getMessage();
+        }
+        if (!file.isFile()) return "ERROR: Workspace file not found: " + path;
+        if (file.length() <= 0L) return "ERROR: File is empty: " + path;
+        if (file.length() > 52_428_800L) return "ERROR: File exceeds 50 MB Telegram tool limit.";
+
+        String[] err = new String[1];
+        long dialogId = resolveDialogOrUsername(account, rawDialogId, username, err);
+        if (dialogId == 0) return !TextUtils.isEmpty(err[0]) ? err[0] : "ERROR: Provide dialogId or username.";
+        if (isProtectedDialog(ctx, dialogId)) return "Blocked by Secret/Login-Code protection in AI Settings.";
+        UserConfig uc = UserConfig.getInstance(account);
+        if (uc == null || !uc.isClientActivated()) {
+            return "ERROR: Active account slot " + account + " is not logged in.";
+        }
+        TLRPC.InputPeer peer = resolveInputPeerSync(account, dialogId);
+        if (peer == null) return "ERROR: Could not resolve peer for dialog " + dialogId;
+
+        final String absPath = file.getAbsolutePath();
+        final String mime = guessMimeTypeForFile(file.getName());
+        final boolean sendAsPhoto = asPhoto && (mime.startsWith("image/jpeg") || mime.startsWith("image/png") || mime.startsWith("image/webp"));
+        final String capText = !TextUtils.isEmpty(caption) ? caption : null;
+        final File fRef = file;
+
+        AtomicReference<String> errRef = new AtomicReference<>("");
+        boolean completed = runOnMainSync(() -> {
+            try {
+                AccountInstance ai = AccountInstance.getInstance(account);
+                if (sendAsPhoto) {
+                    SendMessagesHelper.prepareSendingPhoto(ai, absPath, null, dialogId, null, null, null, capText, null, null, null, 0, null, true, 0, 0, null);
+                } else {
+                    SendMessagesHelper.prepareSendingDocument(ai, absPath, absPath, null, capText, mime, dialogId, null, null, null, null, null, true, 0, null, null, false);
+                }
+            } catch (Throwable e) {
+                errRef.set(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+            }
+        }, 6L);
+        if (!completed) return "Timed out queueing file upload.";
+        if (!TextUtils.isEmpty(errRef.get())) return "ERROR sending file: " + errRef.get();
+        return "Queued " + (sendAsPhoto ? "photo" : "document") + " '" + fRef.getName() + "' (" + fRef.length() + " bytes) to dialog " + dialogId + ".";
     }
 
     private static String toolClickButton(Context ctx, int account, long rawDialogId, String username, int msgId, String buttonText, int row, int col, boolean openUrl) {
@@ -3080,7 +3189,11 @@ public final class AuraAiAgent {
                         break;
                     }
                     case "browser": {
-                        String u = path != null ? path : "";
+                        String u = path != null ? path.trim() : "";
+                        if (!TextUtils.isEmpty(u) && !AuraCloudBrowserEngine.isSafePublicUrl(u)) {
+                            resRef.set("ERROR: Blocked unsafe or private browser URL: " + u);
+                            break;
+                        }
                         act.presentFragment(new AuraBrowserActivity(u, true));
                         resRef.set("Opened Browser" + (TextUtils.isEmpty(u) ? "." : " at " + u + "."));
                         break;
@@ -3107,8 +3220,42 @@ public final class AuraAiAgent {
                         act.presentFragment(new AuraPhoneControlActivity());
                         resRef.set("Opened Android Phone Control.");
                         break;
+                    case "wallet":
+                        Browser.openUrl(act, "https://t.me/wallet?startapp");
+                        resRef.set("Opened Telegram Wallet (@wallet).");
+                        break;
+                    case "stars":
+                        if (!UserConfig.getInstance(account).isClientActivated()) {
+                            resRef.set("ERROR: Sign in to Telegram first.");
+                            break;
+                        }
+                        act.presentFragment(new org.telegram.ui.Stars.StarsIntroActivity());
+                        resRef.set("Opened Telegram Stars.");
+                        break;
+                    case "passkeys":
+                        if (!UserConfig.getInstance(account).isClientActivated()) {
+                            resRef.set("ERROR: Sign in to Telegram first.");
+                            break;
+                        }
+                        if (Build.VERSION.SDK_INT < 28) {
+                            resRef.set("ERROR: Passkeys require Android 9+ (API 28).");
+                            break;
+                        }
+                        ConnectionsManager.getInstance(account).sendRequestTyped(
+                                new TL_account.getPasskeys(),
+                                org.telegram.messenger.AndroidUtilities::runOnUIThread,
+                                (res, err) -> {
+                                    if (LaunchActivity.instance == null || LaunchActivity.instance.isFinishing()) return;
+                                    if (res != null && res.passkeys != null && !res.passkeys.isEmpty()) {
+                                        LaunchActivity.instance.presentFragment(new org.telegram.ui.PasskeysActivity(res.passkeys));
+                                    } else {
+                                        org.telegram.ui.PasskeysActivity.showLearnSheet(LaunchActivity.instance, account, null, true);
+                                    }
+                                });
+                        resRef.set("Opened Passkeys.");
+                        break;
                     default:
-                        resRef.set("ERROR: Unknown screen '" + target + "'. Use chats, ai, settings, profile, chat, vault, aura_settings, ai_settings, ai_keys, ai_store, mini_apps, cloud, cache, privacy, general, remote_control, diagnostics, workspace, preview, browser, cloud_browser, terminal, vps, phone_control, or back.");
+                        resRef.set("ERROR: Unknown screen '" + target + "'. Use chats, ai, settings, profile, chat, vault, aura_settings, ai_settings, ai_keys, ai_store, mini_apps, cloud, cache, privacy, general, remote_control, diagnostics, workspace, preview, browser, cloud_browser, terminal, vps, nodes, compute_nodes, phone_control, wallet, passkeys, stars, or back.");
                         break;
                 }
             } catch (Throwable e) {
@@ -3298,6 +3445,18 @@ public final class AuraAiAgent {
                     JSONObject toolArgs = callObj.optJSONObject("args");
                     if (toolArgs == null) toolArgs = callObj.optJSONObject("arguments");
                     if (toolArgs == null) toolArgs = new JSONObject();
+                    if (isMutatingToolCall(toolName, toolArgs)) {
+                        java.util.Iterator<java.util.Map.Entry<String, Integer>> it = sigCounts.entrySet().iterator();
+                        while (it.hasNext()) {
+                            String k = it.next().getKey();
+                            if (k.startsWith("phone_ui_tree::")
+                                    || k.startsWith("cloud_browser_action::")
+                                    || k.startsWith("tg_webapp_inspect::")
+                                    || k.startsWith("aura_ui_state::")) {
+                                it.remove();
+                            }
+                        }
+                    }
                     String sig = toolName + "::" + toolArgs.toString();
                     int seen = (sigCounts.containsKey(sig) ? sigCounts.get(sig) : 0) + 1;
                     sigCounts.put(sig, seen);
@@ -3373,7 +3532,8 @@ public final class AuraAiAgent {
     public static int runDueLoopsSync(Context ctx, AtomicBoolean cancelled) {
         if (ctx == null) return 0;
         Context app = ctx.getApplicationContext();
-        synchronized (LOOP_LOCK) {
+        if (!LOOP_LOCK.tryLock()) return 0;
+        try {
             AuraVaultManager.ensureUserConfigsLoaded();
             AuraConfig.ensureLoaded();
             List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(app);
@@ -3407,6 +3567,8 @@ public final class AuraAiAgent {
                 IN_LOOP_EXEC.remove();
             }
             return ran;
+        } finally {
+            LOOP_LOCK.unlock();
         }
     }
 
@@ -3416,7 +3578,17 @@ public final class AuraAiAgent {
             return "ERROR: Nested loop_run blocked to prevent infinite recursion.";
         }
         Context app = ctx.getApplicationContext();
-        synchronized (LOOP_LOCK) {
+        boolean acquired = false;
+        try {
+            acquired = LOOP_LOCK.tryLock(2, TimeUnit.SECONDS);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return "ERROR: Interrupted waiting for loop executor.";
+        }
+        if (!acquired) {
+            return "ERROR: Another /loop automation is currently running. Try again shortly.";
+        }
+        try {
             List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(app);
             if (loops.isEmpty()) return "No /loop automations configured.";
             AuraAiWorkspace.LoopTask target = null;
@@ -3445,6 +3617,8 @@ public final class AuraAiAgent {
             } finally {
                 IN_LOOP_EXEC.remove();
             }
+        } finally {
+            LOOP_LOCK.unlock();
         }
     }
 
@@ -3602,7 +3776,11 @@ public final class AuraAiAgent {
         }
         int slot = targetSlot < 0 ? AuraVaultManager.pickTargetSlot(ctx) : Math.max(0, Math.min(1, targetSlot));
         AuraRemoteControl.markResumeAfterSwapIfRunning(ctx);
-        MAIN.postDelayed(() -> AuraVaultManager.requestActivateAccount(LaunchActivity.instance, cleanId, slot), 1200L);
+        MAIN.postDelayed(() -> {
+            if (LaunchActivity.instance != null && !LaunchActivity.instance.isFinishing()) {
+                AuraVaultManager.requestActivateAccount(LaunchActivity.instance, cleanId, slot);
+            }
+        }, 1200L);
         return "Triggered atomic Vault switch to account " + found.getEffectiveTitle() + " (" + cleanId + ") on slot " + slot + ".";
     }
 
@@ -3705,6 +3883,8 @@ public final class AuraAiAgent {
                 + ", confirmBeforeCalls=" + AuraConfig.confirmBeforeCalls
                 + ", hidePhoneNumber=" + AuraConfig.hidePhoneNumber
                 + ", showIdAndDc=" + AuraConfig.showIdAndDc
+                + ", chatIdDisplayMode=" + AuraConfig.chatIdDisplayMode
+                + ", chatSpamKeywords=" + AuraConfig.chatSpamKeywords
                 + ", hideStoriesBar=" + AuraConfig.hideStoriesBar
                 + ", disableAttachCamera=" + AuraConfig.disableAttachCamera
                 + ", disableNextChannelSwipe=" + AuraConfig.disableNextChannelSwipe

@@ -77,10 +77,10 @@ public class AuraBrowserActivity extends BaseFragment {
         Page(String title, String url) { this.title = title; this.url = url; }
     }
 
-    private static WeakReference<AuraBrowserActivity> CURRENT = new WeakReference<>(null);
+    private static volatile WeakReference<AuraBrowserActivity> CURRENT = new WeakReference<>(null);
 
     private final String initialUrl;
-    private boolean userInControl;
+    private volatile boolean userInControl;
     private Context hostContext;
     private WebView webView;
     private EditText urlInput;
@@ -310,31 +310,84 @@ public class AuraBrowserActivity extends BaseFragment {
             @Override
             public void onPermissionRequest(PermissionRequest request) {
                 if (request == null) return;
-                try {
-                    List<String> grant = new ArrayList<>();
-                    for (String resource : request.getResources()) {
-                        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)
-                                && hostContext != null
-                                && hostContext.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                            grant.add(resource);
-                        } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)
-                                && hostContext != null
-                                && hostContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                            grant.add(resource);
-                        }
-                    }
-                    if (!grant.isEmpty()) request.grant(grant.toArray(new String[0]));
-                    else request.deny();
-                } catch (Throwable ignore) {
-                    try { request.deny(); } catch (Throwable ignored) {}
+                Activity act = getParentActivity();
+                Uri originUri = request.getOrigin();
+                String scheme = originUri != null && originUri.getScheme() != null
+                        ? originUri.getScheme().toLowerCase(Locale.US) : "";
+                if (!"https".equals(scheme) || act == null || act.isFinishing()
+                        || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+                    try { request.deny(); } catch (Throwable ignore) {}
+                    return;
                 }
+                final List<String> allowed = new ArrayList<>();
+                final List<String> labels = new ArrayList<>();
+                for (String resource : request.getResources()) {
+                    if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)
+                            && act.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        allowed.add(resource);
+                        labels.add("Camera");
+                    } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)
+                            && act.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        allowed.add(resource);
+                        labels.add("Microphone");
+                    }
+                }
+                if (allowed.isEmpty()) {
+                    try { request.deny(); } catch (Throwable ignore) {}
+                    return;
+                }
+                final boolean[] answered = new boolean[]{false};
+                String hostLabel = originUri.getHost() != null ? originUri.getHost() : originUri.toString();
+                AlertDialog.Builder pb = new AlertDialog.Builder(act);
+                pb.setTitle("Allow Site Access?");
+                pb.setMessage(hostLabel + " wants to use: " + TextUtils.join(", ", labels));
+                pb.setPositiveButton("Allow", (d, w) -> {
+                    answered[0] = true;
+                    try { request.grant(allowed.toArray(new String[0])); } catch (Throwable ignore) {}
+                });
+                pb.setNegativeButton("Deny", (d, w) -> {
+                    answered[0] = true;
+                    try { request.deny(); } catch (Throwable ignore) {}
+                });
+                pb.setOnDismissListener(d -> {
+                    if (!answered[0]) {
+                        try { request.deny(); } catch (Throwable ignore) {}
+                    }
+                });
+                showDialog(pb.create());
             }
 
             @Override
             public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
-                boolean allow = hostContext != null
-                        && hostContext.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
-                if (callback != null) callback.invoke(origin, allow, false);
+                if (callback == null) return;
+                Activity act = getParentActivity();
+                Uri originUri = !TextUtils.isEmpty(origin) ? Uri.parse(origin) : null;
+                String scheme = originUri != null && originUri.getScheme() != null
+                        ? originUri.getScheme().toLowerCase(Locale.US) : "";
+                boolean hasPerm = act != null && !act.isFinishing()
+                        && (android.os.Build.VERSION.SDK_INT < 17 || !act.isDestroyed())
+                        && act.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                if (!"https".equals(scheme) || !hasPerm) {
+                    callback.invoke(origin, false, false);
+                    return;
+                }
+                final boolean[] answered = new boolean[]{false};
+                String hostLabel = originUri.getHost() != null ? originUri.getHost() : origin;
+                AlertDialog.Builder gb = new AlertDialog.Builder(act);
+                gb.setTitle("Share Location?");
+                gb.setMessage(hostLabel + " is requesting your location.");
+                gb.setPositiveButton("Allow", (d, w) -> {
+                    answered[0] = true;
+                    callback.invoke(origin, true, false);
+                });
+                gb.setNegativeButton("Deny", (d, w) -> {
+                    answered[0] = true;
+                    callback.invoke(origin, false, false);
+                });
+                gb.setOnDismissListener(d -> {
+                    if (!answered[0]) callback.invoke(origin, false, false);
+                });
+                showDialog(gb.create());
             }
 
             @Override
@@ -365,6 +418,13 @@ public class AuraBrowserActivity extends BaseFragment {
             @Override
             public void onDownloadStart(String url, String userAgent, String contentDisposition,
                                         String mimeType, long contentLength) {
+                if (TextUtils.isEmpty(url)) return;
+                String lowUrl = url.trim().toLowerCase(Locale.US);
+                if ((!lowUrl.startsWith("http://") && !lowUrl.startsWith("https://"))
+                        || !AuraCloudBrowserEngine.isSafePublicUrl(url)) {
+                    AuraUiHelper.showErrorBulletin(AuraBrowserActivity.this, "Blocked unsafe download URL");
+                    return;
+                }
                 try {
                     DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
                     req.setMimeType(mimeType);
@@ -472,7 +532,8 @@ public class AuraBrowserActivity extends BaseFragment {
         updateControlUi();
         AuraWebAppHelper.setActiveWebView(webView);
         loadUrl(TextUtils.isEmpty(initialUrl) ? HOME_URL : initialUrl);
-        return root;
+        fragmentView = root;
+        return fragmentView;
     }
 
     private void toggleControl() {
@@ -609,16 +670,27 @@ public class AuraBrowserActivity extends BaseFragment {
     }
 
     private boolean handleUrl(WebView view, Uri uri) {
-        if (uri == null) return false;
+        if (uri == null) return true;
         String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
-        if ("http".equals(scheme) || "https".equals(scheme) || "about".equals(scheme)) {
+        if ("about".equals(scheme)) {
             return false;
         }
-        try {
-            launchExternal(new Intent(Intent.ACTION_VIEW, uri));
-        } catch (Throwable ignore) {
-            AuraUiHelper.showErrorBulletin(this, "No app can open this link");
+        if ("http".equals(scheme) || "https".equals(scheme)) {
+            if (!AuraCloudBrowserEngine.isSafePublicUrl(uri.toString())) {
+                AuraUiHelper.showErrorBulletin(this, "Blocked private or unsafe URL");
+                return true;
+            }
+            return false;
         }
+        if ("tg".equals(scheme) || "mailto".equals(scheme) || "tel".equals(scheme)) {
+            try {
+                launchExternal(new Intent(Intent.ACTION_VIEW, uri));
+            } catch (Throwable ignore) {
+                AuraUiHelper.showErrorBulletin(this, "No app can open this link");
+            }
+            return true;
+        }
+        AuraUiHelper.showErrorBulletin(this, "Blocked unsupported link scheme: " + scheme);
         return true;
     }
 
@@ -631,6 +703,10 @@ public class AuraBrowserActivity extends BaseFragment {
     private void loadUrl(String url) {
         if (webView == null) return;
         String target = normalizeUrl(url);
+        if (!target.startsWith("about:") && !AuraCloudBrowserEngine.isSafePublicUrl(target)) {
+            AuraUiHelper.showErrorBulletin(this, "Blocked private or unsafe URL");
+            return;
+        }
         if (urlInput != null) urlInput.setText(target);
         webView.loadUrl(target);
     }

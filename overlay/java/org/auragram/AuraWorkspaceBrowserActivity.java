@@ -163,6 +163,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
             try {
                 File zip = AuraAiWorkspace.exportWorkspaceZip(ctx);
                 AndroidUtilities.runOnUIThread(() -> {
+                    if (isFinished) return;
                     Context act = getParentActivity();
                     if (act == null) return;
                     try {
@@ -179,7 +180,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                 });
             } catch (Throwable e) {
                 AndroidUtilities.runOnUIThread(() -> {
-                    if (getParentActivity() != null) {
+                    if (!isFinished && getParentActivity() != null) {
                         AuraUiHelper.showErrorBulletin(AuraWorkspaceBrowserActivity.this, "Export failed: " + e.getMessage());
                     }
                 });
@@ -411,8 +412,11 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         b.setView(AuraUiHelper.wrapDialogField(ctx, nameEt));
         b.setPositiveButton("Create", (d, w) -> {
             String rawName = nameEt.getText().toString().trim().replace('\\', '/').replace("..", "");
-            while (rawName.startsWith("/")) rawName = rawName.substring(1);
-            if (rawName.isEmpty()) return;
+            while (rawName.startsWith("/") || rawName.startsWith(".")) rawName = rawName.substring(1);
+            if (rawName.isEmpty() || rawName.contains("/.")) {
+                AuraUiHelper.showErrorBulletin(this, "Folder name cannot be empty or start with '.'");
+                return;
+            }
             try {
                 String rel = TextUtils.isEmpty(currentRelDir) ? rawName : (currentRelDir + "/" + rawName);
                 File dir = AuraAiWorkspace.resolveSafe(ctx, rel);
@@ -437,6 +441,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         b.setView(AuraUiHelper.wrapDialogField(ctx, nameEt));
         b.setPositiveButton("Rename", (d, w) -> {
             String nextName = nameEt.getText().toString().trim().replace('/', '_').replace('\\', '_');
+            while (nextName.startsWith(".")) nextName = nextName.substring(1);
             if (TextUtils.isEmpty(nextName) || nextName.equals(oldName)) return;
             try {
                 String nextRel = TextUtils.isEmpty(currentRelDir) ? nextName : (currentRelDir + "/" + nextName);
@@ -561,7 +566,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
 
         AuraUiHelper.SheetRootLayout container = AuraUiHelper.createBottomSheetRoot(ctx,
                 targetFile.getName(),
-                relPath + " \u00B7 " + lines + " lines \u00B7 " + AuraCacheManager.formatBytes(content.length()));
+                relPath + " \u00B7 " + lines + " lines \u00B7 " + AuraCacheManager.formatBytes(targetFile.length()));
 
         final EditText et = new EditText(ctx);
         et.setText(content);

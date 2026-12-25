@@ -118,7 +118,12 @@ public final class AuraAiTeam {
                 "/loop", "automation", "schedule", "routine", "cloud", "backup", "cache", "login",
                 "bot", "button", "click", "open ", "send ", "forward", "pin ", "react", "mcp",
                 "plugin", "skill", "shell", "termux", "inspect", "navigate", "mute", "archive",
-                "join ", "leave ", "resolve ", "read ", "edit ", "delete ", "translate", "mark all"
+                "join ", "leave ", "resolve ", "read ", "edit ", "delete ", "translate", "mark all",
+                "vps", "ssh", "node", "colab", "browser", "screenshot", "pdf", "phone", "tap ",
+                "qr ", "qr code", "chart", "graph", "image", "picture", "draw ", "imagine",
+                "transcribe", "voice", "tts", "speak", "publish", "cron", "terminal", "sandbox",
+                "currency", "convert ", "wikipedia", "weather", "crypto", "bitcoin", "youtube", "paper",
+                "wallet", "passkey", "stars"
         };
         for (String tk : toolKeywords) {
             if (lower.contains(tk)) return false;
@@ -552,11 +557,13 @@ public final class AuraAiTeam {
     private static boolean isAppBuildRequest(String text) {
         if (TextUtils.isEmpty(text)) return false;
         String l = text.toLowerCase(Locale.US);
-        return l.contains("mini app") || l.contains("miniapp") || l.contains("website")
+        if (l.contains("mini app") || l.contains("miniapp") || l.contains("website")
                 || l.contains("web app") || l.contains("landing page") || l.contains("dashboard")
-                || l.contains("html") || l.contains("build a ") || l.contains("build an ")
-                || l.contains("create a ") || l.contains("create an ") || l.contains("make a ")
-                || l.contains("calculator") || l.contains("tracker") || l.contains("game");
+                || l.contains("html") || l.contains("calculator") || l.contains("tracker")
+                || l.contains("game")) {
+            return true;
+        }
+        return l.matches(".*\\b(build|create|make)\\s+(a|an)\\s+(simple\\s+|new\\s+|modern\\s+|clean\\s+)?(app|site|page|ui|widget|tool|portfolio|converter|timer)\\b.*");
     }
 
     private static String fmtSec(long ms) {

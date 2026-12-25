@@ -11,6 +11,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Looper;
 import android.provider.Settings;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
 import android.text.TextUtils;
 import android.util.Base64;
 import android.view.View;
@@ -18,6 +20,7 @@ import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebStorage;
 import android.webkit.WebView;
@@ -31,6 +34,7 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.LaunchActivity;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -41,6 +45,7 @@ import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -54,6 +59,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -151,6 +158,14 @@ public final class AuraCloudBrowserEngine {
     private static volatile MutableContextWrapper WEBVIEW_CTX = null;
     private static volatile WeakReference<AuraCloudBrowserActivity> ACTIVE_FRAGMENT = new WeakReference<>(null);
     private static volatile CountDownLatch HAND_BACK_LATCH = null;
+    private static volatile String PENDING_LOAD_URL = "";
+    private static final String KEYSTORE_ALIAS = "auragram_cb_aes_v2";
+
+    public static String consumePendingLoadUrl() {
+        String p = PENDING_LOAD_URL;
+        PENDING_LOAD_URL = "";
+        return p != null ? p : "";
+    }
     private static final List<TabInfo> TABS = new ArrayList<>();
     private static volatile int ACTIVE_TAB_INDEX = 0;
 
@@ -180,8 +195,47 @@ public final class AuraCloudBrowserEngine {
         }
     }
 
+    private static SecretKey getOrCreateKeystoreKey() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null;
+        try {
+            KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+            ks.load(null);
+            if (ks.containsAlias(KEYSTORE_ALIAS)) {
+                KeyStore.Entry e = ks.getEntry(KEYSTORE_ALIAS, null);
+                if (e instanceof KeyStore.SecretKeyEntry) {
+                    return ((KeyStore.SecretKeyEntry) e).getSecretKey();
+                }
+            }
+            KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+            kg.init(new KeyGenParameterSpec.Builder(KEYSTORE_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build());
+            return kg.generateKey();
+        } catch (Throwable ignore) {
+            return null;
+        }
+    }
+
     private static String encryptSecret(Context ctx, String plain) {
         if (TextUtils.isEmpty(plain)) return "";
+        try {
+            SecretKey ksKey = getOrCreateKeystoreKey();
+            if (ksKey != null) {
+                Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+                c.init(Cipher.ENCRYPT_MODE, ksKey);
+                byte[] iv = c.getIV();
+                byte[] ct = c.doFinal(plain.getBytes(StandardCharsets.UTF_8));
+                byte[] out = new byte[1 + iv.length + ct.length];
+                out[0] = (byte) iv.length;
+                System.arraycopy(iv, 0, out, 1, iv.length);
+                System.arraycopy(ct, 0, out, 1 + iv.length, ct.length);
+                return "v2:" + Base64.encodeToString(out, Base64.NO_WRAP);
+            }
+        } catch (Throwable ignore) {
+        }
         try {
             byte[] iv = new byte[12];
             new SecureRandom().nextBytes(iv);
@@ -198,7 +252,27 @@ public final class AuraCloudBrowserEngine {
     }
 
     private static String decryptSecret(Context ctx, String enc) {
-        if (TextUtils.isEmpty(enc) || !enc.startsWith("v1:")) return "";
+        if (TextUtils.isEmpty(enc)) return "";
+        if (enc.startsWith("v2:")) {
+            try {
+                SecretKey ksKey = getOrCreateKeystoreKey();
+                if (ksKey == null) return "";
+                byte[] raw = Base64.decode(enc.substring(3), Base64.NO_WRAP);
+                if (raw.length < 14) return "";
+                int ivLen = raw[0] & 0xFF;
+                if (ivLen < 8 || ivLen > 32 || raw.length <= 1 + ivLen) return "";
+                byte[] iv = new byte[ivLen];
+                byte[] ct = new byte[raw.length - 1 - ivLen];
+                System.arraycopy(raw, 1, iv, 0, ivLen);
+                System.arraycopy(raw, 1 + ivLen, ct, 0, ct.length);
+                Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+                c.init(Cipher.DECRYPT_MODE, ksKey, new GCMParameterSpec(128, iv));
+                return new String(c.doFinal(ct), StandardCharsets.UTF_8);
+            } catch (Throwable t) {
+                return "";
+            }
+        }
+        if (!enc.startsWith("v1:")) return "";
         try {
             byte[] raw = Base64.decode(enc.substring(3), Base64.NO_WRAP);
             if (raw.length < 13) return "";
@@ -274,6 +348,9 @@ public final class AuraCloudBrowserEngine {
     public static void setSelfHostedSteelUrl(Context ctx, String url) {
         String u = url != null ? url.trim() : "";
         while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+        if (!u.isEmpty() && !u.startsWith("http://") && !u.startsWith("https://")) {
+            return;
+        }
         prefs(ctx).edit().putString(KEY_SELF_STEEL_URL, u).apply();
     }
 
@@ -321,6 +398,11 @@ public final class AuraCloudBrowserEngine {
         ws.setDisplayZoomControls(false);
         ws.setSupportMultipleWindows(false);
         ws.setMediaPlaybackRequiresUserGesture(false);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+        ws.setAllowFileAccessFromFileURLs(false);
+        ws.setAllowUniversalAccessFromFileURLs(false);
+        ws.setGeolocationEnabled(false);
         if (isDesktopMode(app)) {
             ws.setUserAgentString(DESKTOP_UA);
         }
@@ -343,6 +425,33 @@ public final class AuraCloudBrowserEngine {
                     return true;
                 }
                 return false;
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                if (TextUtils.isEmpty(url)) return true;
+                Uri u = Uri.parse(url);
+                String scheme = u.getScheme();
+                if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                    return true;
+                }
+                return isBlockedLocalTarget(u);
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri u = request != null ? request.getUrl() : null;
+                if (u != null) {
+                    String scheme = u.getScheme() != null ? u.getScheme().toLowerCase(Locale.US) : "";
+                    if (!"data".equals(scheme) && !"blob".equals(scheme) && !"about".equals(scheme)) {
+                        if ((!"http".equals(scheme) && !"https".equals(scheme)) || isBlockedLocalTarget(u)) {
+                            return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", null,
+                                    new ByteArrayInputStream(new byte[0]));
+                        }
+                    }
+                }
+                return super.shouldInterceptRequest(view, request);
             }
 
             @Override
@@ -495,6 +604,7 @@ public final class AuraCloudBrowserEngine {
             SessionState st = getState();
             String loadTarget = !TextUtils.isEmpty(st.remoteLiveUrl) ? st.remoteLiveUrl : cleanUrl;
             if (loadUrlSafeOnMain(wv, loadTarget)) {
+                PENDING_LOAD_URL = loadTarget;
                 updatePageMeta(cleanUrl, "Loading...");
             }
         }
@@ -607,14 +717,18 @@ public final class AuraCloudBrowserEngine {
         if (!TextUtils.isEmpty(nextUrl)) {
             final String u = nextUrl;
             AndroidUtilities.runOnUIThread(() -> {
-                if (PERSISTENT_WEBVIEW != null) PERSISTENT_WEBVIEW.loadUrl(u);
+                if (PERSISTENT_WEBVIEW != null && !loadUrlSafeOnMain(PERSISTENT_WEBVIEW, u)) {
+                    PERSISTENT_WEBVIEW.loadUrl("about:blank");
+                }
             });
         }
         notifyListeners();
     }
 
     public static void updatePageMeta(String url, String title) {
+        if (TextUtils.isEmpty(url) && TextUtils.isEmpty(title)) return;
         synchronized (STATE_LOCK) {
+            if (!STATE.active && PERSISTENT_WEBVIEW == null) return;
             if (!TextUtils.isEmpty(url)) STATE.currentUrl = url;
             if (!TextUtils.isEmpty(title)) STATE.pageTitle = title;
             STATE.active = true;
@@ -727,6 +841,9 @@ public final class AuraCloudBrowserEngine {
                 }
             }
             SessionState cur = getState();
+            if (HAND_BACK_LATCH != latch) {
+                return "CANCELLED: Wait was superseded by a newer browser hand-back request.";
+            }
             if (!cur.active) return "CANCELLED: Browser session was closed.";
             if (done) {
                 return "USER_HANDED_BACK: User handed control back. Current URL: "
@@ -890,6 +1007,7 @@ public final class AuraCloudBrowserEngine {
     }
 
     private static String saveThumbBitmapAtomic(Context ctx, Bitmap bmp, String relPath) {
+        if (ctx == null || bmp == null || bmp.isRecycled()) return "";
         try {
             File target = AuraAiWorkspace.resolveSafe(ctx, relPath);
             if (target == null) {
@@ -1082,7 +1200,7 @@ public final class AuraCloudBrowserEngine {
                         + "el.dispatchEvent(new Event('input',{bubbles:true}));"
                         + "el.dispatchEvent(new Event('change',{bubbles:true}));"
                         + "if(doSub){"
-                        + "  if(el.form){ el.form.submit(); } else {"
+                        + "  if(el.form){ if(el.form.requestSubmit){ el.form.requestSubmit(); } else { el.form.submit(); } } else {"
                         + "    el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));"
                         + "    el.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));"
                         + "  }"
@@ -1147,26 +1265,29 @@ public final class AuraCloudBrowserEngine {
         String token = AuraAiKeyRouter.getOrCreateAiGatewayToken(ctx);
         URL u = new URL(hubBase + "/browser/" + subEndpoint);
         HttpURLConnection conn = (HttpURLConnection) u.openConnection();
-        conn.setConnectTimeout(12000);
-        conn.setReadTimeout(timeoutMs);
-        conn.setRequestMethod("POST");
-        conn.setDoOutput(true);
-        conn.setRequestProperty("Authorization", "Bearer " + token);
-        conn.setRequestProperty("Content-Type", "application/json");
-        conn.setRequestProperty("User-Agent", "AuraGram/40.1");
-        byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(body);
+        try {
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(timeoutMs);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Authorization", "Bearer " + token);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.1");
+            byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body);
+            }
+            int code = conn.getResponseCode();
+            InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+            String respText = readStream(is, 7_500_000);
+            JSONObject obj = new JSONObject(TextUtils.isEmpty(respText) ? "{}" : respText);
+            if (code < 200 || code >= 300 || !obj.optBoolean("ok", false)) {
+                throw new Exception(obj.optString("error", "Cloud Browser HTTP " + code));
+            }
+            return obj;
+        } finally {
+            try { conn.disconnect(); } catch (Throwable ignore) {}
         }
-        int code = conn.getResponseCode();
-        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
-        String respText = readStream(is, 7_500_000);
-        conn.disconnect();
-        JSONObject obj = new JSONObject(TextUtils.isEmpty(respText) ? "{}" : respText);
-        if (code < 200 || code >= 300 || !obj.optBoolean("ok", false)) {
-            throw new Exception(obj.optString("error", "Cloud Browser HTTP " + code));
-        }
-        return obj;
     }
 
     public static String cloudScreenshot(Context ctx, String url, boolean fullPage, int width, int height) {
@@ -1332,19 +1453,24 @@ public final class AuraCloudBrowserEngine {
 
             setAiWorking("Starting " + provLabel + " Chrome...", null);
             HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(20000);
-            conn.setRequestMethod("POST");
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/40.1");
-            if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            int code;
+            String resp;
+            try {
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(20000);
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.1");
+                if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                code = conn.getResponseCode();
+                resp = readStream((code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream(), 256_000);
+            } finally {
+                try { conn.disconnect(); } catch (Throwable ignore) {}
             }
-            int code = conn.getResponseCode();
-            String resp = readStream((code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream(), 256_000);
-            conn.disconnect();
             if (code < 200 || code >= 300) {
                 setAiIdle("Cloud session error");
                 return "ERROR: " + provLabel + " start failed (HTTP " + code + "): " + (resp.length() > 200 ? resp.substring(0, 200) : resp);
@@ -1406,20 +1532,21 @@ public final class AuraCloudBrowserEngine {
     private static String releaseRemoteSessionHttp(Context ctx, String prov, String sid) {
         HttpURLConnection c = null;
         try {
+            String encSid = Uri.encode(sid);
             if ("Steel.dev".equals(prov) || "Self-Hosted Steel".equals(prov)) {
                 String base = "Self-Hosted Steel".equals(prov) ? getSelfHostedSteelUrl(ctx) : "https://api.steel.dev";
                 String key = getProviderKey(ctx, ENGINE_STEEL);
-                c = (HttpURLConnection) new URL(base + "/v1/sessions/" + sid + "/release").openConnection();
+                c = (HttpURLConnection) new URL(base + "/v1/sessions/" + encSid + "/release").openConnection();
                 c.setRequestMethod("POST");
                 c.setDoOutput(true);
                 c.setFixedLengthStreamingMode(0);
                 if (!TextUtils.isEmpty(key)) c.setRequestProperty("Steel-Api-Key", key);
             } else if ("Kernel".equals(prov)) {
-                c = (HttpURLConnection) new URL("https://api.onkernel.com/browsers/" + sid).openConnection();
+                c = (HttpURLConnection) new URL("https://api.onkernel.com/browsers/" + encSid).openConnection();
                 c.setRequestMethod("DELETE");
                 c.setRequestProperty("Authorization", "Bearer " + getProviderKey(ctx, ENGINE_KERNEL));
             } else if ("Hyperbrowser".equals(prov)) {
-                c = (HttpURLConnection) new URL("https://api.hyperbrowser.ai/api/session/" + sid + "/stop").openConnection();
+                c = (HttpURLConnection) new URL("https://api.hyperbrowser.ai/api/session/" + encSid + "/stop").openConnection();
                 c.setRequestMethod("PUT");
                 c.setDoOutput(true);
                 c.setFixedLengthStreamingMode(0);

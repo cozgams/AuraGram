@@ -54,6 +54,7 @@ public final class AuraMcpClient {
 
     private static boolean isSafeOAuthUrl(String rawUrl) {
         if (TextUtils.isEmpty(rawUrl)) return false;
+        if (!AuraCloudBrowserEngine.isSafePublicUrl(rawUrl)) return false;
         try {
             URL u = new URL(rawUrl.trim());
             String sch = u.getProtocol() != null ? u.getProtocol().toLowerCase(java.util.Locale.US) : "";
@@ -61,19 +62,14 @@ public final class AuraMcpClient {
             if (!TextUtils.isEmpty(u.getUserInfo())) return false;
             String host = u.getHost();
             if (TextUtils.isEmpty(host)) return false;
+            while (host.endsWith(".")) host = host.substring(0, host.length() - 1);
+            if (TextUtils.isEmpty(host)) return false;
             String lh = host.toLowerCase(java.util.Locale.US);
-            if ("localhost".equals(lh) || lh.endsWith(".localhost") || lh.endsWith(".local")) return false;
+            if ("localhost".equals(lh) || lh.endsWith(".localhost") || lh.endsWith(".local") || lh.endsWith(".internal")) return false;
             InetAddress[] addrs = InetAddress.getAllByName(host);
             if (addrs == null || addrs.length == 0) return false;
             for (InetAddress a : addrs) {
-                if (a.isAnyLocalAddress() || a.isLoopbackAddress() || a.isLinkLocalAddress()
-                        || a.isSiteLocalAddress() || a.isMulticastAddress()) {
-                    return false;
-                }
-                if (a instanceof Inet6Address) {
-                    byte[] b = a.getAddress();
-                    if (b.length >= 2 && (b[0] & 0xfe) == 0xfc) return false;
-                }
+                if (!AuraAiWorkspace.isPublicAddress(a)) return false;
             }
             return true;
         } catch (Throwable e) {
@@ -685,11 +681,13 @@ public final class AuraMcpClient {
                 }
             }
             McpServer latest = findEnabledServer(ctx, serverNameOrId);
-            if (latest == null) latest = target;
-            latest.resources = list;
-            upsertServer(ctx, latest);
-            if (list.isEmpty()) return "Server '" + latest.name + "' exposes 0 resources.";
-            StringBuilder sb = new StringBuilder("Resources on " + latest.name + " (" + list.size() + "):\n");
+            if (latest != null) {
+                latest.resources = list;
+                updateServerIfExists(ctx, latest);
+            }
+            String displayName = latest != null ? latest.name : target.name;
+            if (list.isEmpty()) return "Server '" + displayName + "' exposes 0 resources.";
+            StringBuilder sb = new StringBuilder("Resources on " + displayName + " (" + list.size() + "):\n");
             for (McpResource r : list) {
                 sb.append("- ").append(r.uri);
                 if (!TextUtils.isEmpty(r.name) && !r.name.equals(r.uri)) sb.append(" (").append(r.name).append(")");
@@ -751,11 +749,13 @@ public final class AuraMcpClient {
                 }
             }
             McpServer latest = findEnabledServer(ctx, serverNameOrId);
-            if (latest == null) latest = target;
-            latest.prompts = list;
-            upsertServer(ctx, latest);
-            if (list.isEmpty()) return "Server '" + latest.name + "' exposes 0 prompts.";
-            StringBuilder sb = new StringBuilder("Prompts on " + latest.name + " (" + list.size() + "):\n");
+            if (latest != null) {
+                latest.prompts = list;
+                updateServerIfExists(ctx, latest);
+            }
+            String displayName = latest != null ? latest.name : target.name;
+            if (list.isEmpty()) return "Server '" + displayName + "' exposes 0 prompts.";
+            StringBuilder sb = new StringBuilder("Prompts on " + displayName + " (" + list.size() + "):\n");
             for (McpPrompt p : list) {
                 sb.append("- ").append(p.name);
                 if (!TextUtils.isEmpty(p.argsSummary)) sb.append("(").append(p.argsSummary).append(")");
@@ -1564,7 +1564,12 @@ public final class AuraMcpClient {
                     String loc = conn.getHeaderField("Location");
                     conn.disconnect();
                     if (!TextUtils.isEmpty(loc)) {
-                        targetUrl = new URL(nextUrl, loc).toString();
+                        String candidate = new URL(nextUrl, loc).toString();
+                        URL candUrl = new URL(candidate);
+                        if (!isSameOrigin(initialUrl, candUrl) && !AuraCloudBrowserEngine.isSafePublicUrl(candidate)) {
+                            throw new Exception("Blocked unsafe cross-origin redirect");
+                        }
+                        targetUrl = candidate;
                         continue;
                     }
                     throw new Exception("Redirect without Location header");
@@ -1586,7 +1591,7 @@ public final class AuraMcpClient {
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
         conn.setRequestProperty("Accept", "application/json, text/event-stream");
-        conn.setRequestProperty("User-Agent", "AuraGram/38.0");
+        conn.setRequestProperty("User-Agent", "AuraGram/42.1");
         if (sendAuth && !TextUtils.isEmpty(server.authToken)) {
             String tok = server.authToken.trim();
             if ("header".equalsIgnoreCase(server.authType) && !TextUtils.isEmpty(server.customHeaderName)) {

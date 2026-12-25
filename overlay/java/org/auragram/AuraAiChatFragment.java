@@ -839,6 +839,13 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     messages.add(reply);
                 }
                 AuraAiAgent.saveMessages(ctx, turnWorkspace, saveTargetSid, messages);
+                String activeWsNow = AuraAiWorkspace.getActiveWorkspace(ctx);
+                if (!TextUtils.isEmpty(activeWsNow) && !activeWsNow.equals(turnWorkspace)) {
+                    String nextSid = AuraAiAgent.getActiveSessionId(ctx);
+                    sessionId = nextSid;
+                    messages.clear();
+                    messages.addAll(AuraAiAgent.loadMessages(ctx, activeWsNow, nextSid));
+                }
                 if (getParentActivity() == null) {
                     return;
                 }
@@ -1196,7 +1203,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             AndroidUtilities.runOnUIThread(() -> {
                 Activity act = getParentActivity();
                 if (act == null || isFinished) return;
-                if (TextUtils.isEmpty(out) || out.startsWith("ERROR:")) {
+                if (TextUtils.isEmpty(out) || out.startsWith("ERROR:") || out.startsWith("[Audio transcription cancelled]")) {
                     AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this,
                             TextUtils.isEmpty(out) ? "Could not transcribe audio" : out);
                     return;

@@ -49,11 +49,11 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v38.0.0):
+ * AuraGram Remote AI Control Engine (v42.1.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
- *   1. Local MCP Server (HTTP JSON-RPC 2.0 on port 8765 over Wi-Fi / ADB / Tailscale, 125 tools)
+ *   1. Local MCP Server (HTTP JSON-RPC 2.0 on port 8765 over Wi-Fi / ADB / Tailscale, 126 tools)
  *   2. Cloudflare Worker Instant WebSocket Durable Object Relay (with automatic HTTP long-poll fallback)
  */
 public final class AuraRemoteControl {
@@ -70,7 +70,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "42.0.0";
+    public static final String SERVER_VERSION = "42.1.0";
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
 
     private static volatile boolean running = false;
@@ -88,8 +88,9 @@ public final class AuraRemoteControl {
     private static Thread cfPollerThread;
     private static final AtomicLong LOCAL_GEN = new AtomicLong(0);
     private static final AtomicLong POLLER_GEN = new AtomicLong(0);
-    private static final ExecutorService LOCAL_CLIENT_POOL = Executors.newFixedThreadPool(4);
-    private static final ExecutorService CF_CMD_POOL = Executors.newFixedThreadPool(2);
+    private static final ExecutorService LOCAL_CLIENT_POOL = Executors.newFixedThreadPool(8);
+    private static final ExecutorService CF_CMD_POOL = Executors.newFixedThreadPool(4);
+    private static volatile String activeSessionId = "";
     private static final List<String> ACTIVITY_LOG = new ArrayList<>();
 
     private AuraRemoteControl() {
@@ -197,7 +198,7 @@ public final class AuraRemoteControl {
                         + "Phone Relay: " + (online ? ("Online (" + transport + ")") : "Turn Master ON to connect") + "\n"
                         + "Instant WebSocket: " + (wsReady ? "Ready" : "Off") + "\n"
                         + "MCP Tools: " + tools + " ready\n"
-                        + "Built-in Free AI: " + (ai ? "Ready (Gemma 4 + Aura-2 + Flux)" : "Off");
+                        + "Built-in Free AI: " + (ai ? "Ready (Gemma 4 + Aura-2 + Flux 2)" : "Off");
             }
             readStream(conn.getErrorStream());
             return "Cloudflare HTTP " + code + " (" + ms + " ms)";
@@ -409,6 +410,7 @@ public final class AuraRemoteControl {
         setRelayStatus("Running · Keep-Alive ON");
         activeCfBaseUrl = cfOn ? getCloudflareUrl(app) : "";
         activeCfToken = cfOn ? tok : "";
+        activeSessionId = cfOn ? java.util.UUID.randomUUID().toString() : "";
         final long localGen = LOCAL_GEN.incrementAndGet();
         final long pollGen = POLLER_GEN.incrementAndGet();
         AuraBackgroundService.setRemoteControlActive(app, true);
@@ -446,8 +448,10 @@ public final class AuraRemoteControl {
         final String offlineTok = !TextUtils.isEmpty(activeCfToken)
                 ? activeCfToken
                 : (app != null && isCloudflareEnabled(app) ? getOrCreateToken(app) : "");
+        final String offlineSessionId = activeSessionId;
         activeCfBaseUrl = "";
         activeCfToken = "";
+        activeSessionId = "";
         final boolean sendCfOffline = !TextUtils.isEmpty(offlineBase) && !TextUtils.isEmpty(offlineTok);
         if (pollConn != null || wsSock != null || ss != null || sendCfOffline) {
             new Thread(() -> {
@@ -466,7 +470,7 @@ public final class AuraRemoteControl {
                             || !offlineTok.equals(getOrCreateToken(app))
                             || !offlineBase.equals(getCloudflareUrl(app));
                     if (!running && POLLER_GEN.get() == stopPollGen || credsOrToggleChanged) {
-                        postCloudflareOffline(offlineBase, offlineTok, stopAtMs);
+                        postCloudflareOffline(offlineBase, offlineTok, stopAtMs, offlineSessionId);
                     }
                 }
             }, "AuraRemoteStop").start();
@@ -945,6 +949,7 @@ public final class AuraRemoteControl {
             {"tg_read_messages", "Read recent messages and bot buttons by dialogId or username (SQLite + MTProto)", "dialogId:integer,username:string,limit:integer", ""},
             {"tg_search_messages", "Search local chats/messages and Telegram remote history by keyword", "query:string,dialogId:integer,username:string,limit:integer,remote:boolean", "query"},
             {"tg_send_message", "Send a Telegram text message (or reply) to dialogId or username", "dialogId:integer,username:string,text:string,replyToMsgId:integer", "text"},
+            {"tg_send_file", "Send a file or photo from aura_workspace to a Telegram chat", "dialogId:integer,username:string,path:string,caption:string,asPhoto:boolean", "path"},
             {"tg_click_button", "Click an inline callback/URL/WebView button or reply keyboard button on a message", "dialogId:integer,username:string,msgId:integer,buttonText:string,row:integer,col:integer,open:boolean", ""},
             {"tg_edit_message", "Edit an existing Telegram message", "dialogId:integer,username:string,messageId:integer,text:string", "messageId,text"},
             {"tg_delete_message", "Delete a Telegram message", "dialogId:integer,username:string,messageId:integer,forEveryone:boolean", "messageId"},
@@ -1195,6 +1200,7 @@ public final class AuraRemoteControl {
                 boolean needHb = (now - lastHeartbeatWriteMs) > 60000L;
                 String pollUrl = baseUrl + "/phone/poll?device=" + URLEncoder.encode(device, "UTF-8")
                         + "&deviceId=" + URLEncoder.encode(deviceId, "UTF-8")
+                        + (!TextUtils.isEmpty(activeSessionId) ? ("&sessionId=" + URLEncoder.encode(activeSessionId, "UTF-8")) : "")
                         + "&wait=18"
                         + (needHb ? "&hb=1" : "&hb=0");
 
@@ -1286,7 +1292,8 @@ public final class AuraRemoteControl {
             final int port = u.getPort() > 0 ? u.getPort() : defPort;
             final String basePath = u.getPath() != null ? u.getPath().replaceAll("/+$", "") : "";
             final String wsPath = basePath + "/phone/ws?device=" + URLEncoder.encode(device, "UTF-8")
-                    + "&deviceId=" + URLEncoder.encode(deviceId, "UTF-8");
+                    + "&deviceId=" + URLEncoder.encode(deviceId, "UTF-8")
+                    + (!TextUtils.isEmpty(activeSessionId) ? ("&sessionId=" + URLEncoder.encode(activeSessionId, "UTF-8")) : "");
 
             Socket plain = new Socket();
             sock = plain;
@@ -1330,7 +1337,7 @@ public final class AuraRemoteControl {
                     + "Sec-WebSocket-Key: " + secKey + "\r\n"
                     + "Sec-WebSocket-Version: 13\r\n"
                     + "Authorization: Bearer " + tok + "\r\n"
-                    + "User-Agent: AuraGram/38.0\r\n\r\n";
+                    + "User-Agent: AuraGram/" + SERVER_VERSION + "\r\n\r\n";
             out.write(req.getBytes(StandardCharsets.US_ASCII));
             out.flush();
 
@@ -1366,7 +1373,7 @@ public final class AuraRemoteControl {
             }
 
             if (!running || myGen != POLLER_GEN.get()) return 0L;
-            sock.setSoTimeout(35_000);
+            sock.setSoTimeout(20_000);
             connectedAt = System.currentTimeMillis();
             final AtomicLong lastRxMs = new AtomicLong(connectedAt);
             setRelayStatus("Online · Instant WebSocket");
@@ -1618,7 +1625,7 @@ public final class AuraRemoteControl {
         }
     }
 
-    private static void postCloudflareOffline(String baseUrl, String tok, long connectedBeforeMs) {
+    private static void postCloudflareOffline(String baseUrl, String tok, long connectedBeforeMs, String sessionId) {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(baseUrl + "/phone/offline").openConnection();
@@ -1628,7 +1635,10 @@ public final class AuraRemoteControl {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + tok);
-            String payload = "{\"connectedBeforeMs\":" + connectedBeforeMs + "}";
+            JSONObject body = new JSONObject();
+            body.put("connectedBeforeMs", connectedBeforeMs);
+            if (!TextUtils.isEmpty(sessionId)) body.put("sessionId", sessionId);
+            String payload = body.toString();
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(payload.getBytes(StandardCharsets.UTF_8));
             }

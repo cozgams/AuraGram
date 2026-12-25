@@ -534,13 +534,15 @@ public final class AuraFirebaseCloud {
                 }
             }
             if (!syncedIds.isEmpty()) {
-                List<AuraVaultManager.AccountRecord> fresh = AuraVaultManager.loadAccounts(app);
-                for (AuraVaultManager.AccountRecord rec : fresh) {
-                    if (syncedIds.contains(rec.id)) {
-                        rec.cloudSyncedMs = nowMs;
+                synchronized (AuraVaultManager.class) {
+                    List<AuraVaultManager.AccountRecord> fresh = AuraVaultManager.loadAccounts(app);
+                    for (AuraVaultManager.AccountRecord rec : fresh) {
+                        if (syncedIds.contains(rec.id)) {
+                            rec.cloudSyncedMs = nowMs;
+                        }
                     }
+                    AuraVaultManager.saveAccounts(app, fresh);
                 }
-                AuraVaultManager.saveAccounts(app, fresh);
             }
 
             syncSettingsInternal(app, token, uid, projectId);
@@ -1586,6 +1588,7 @@ public final class AuraFirebaseCloud {
     private static JSONObject buildAuraConfigJson() throws Exception {
         AuraConfig.ensureLoaded();
         JSONObject payload = new JSONObject();
+        payload.put("configSchema", 42);
         payload.put("maxActiveSlots", AuraConfig.maxActiveSlots);
         payload.put("autoCleanOnSwitch", AuraConfig.autoCleanOnSwitch);
         payload.put("perAccountCacheLimitMb", AuraConfig.perAccountCacheLimitMb);
@@ -1653,15 +1656,24 @@ public final class AuraFirebaseCloud {
             AuraConfig.setInt(AuraConfig.KEY_GLOBAL_CACHE_MB, p.optInt("globalCacheLimitMb", 500));
             AuraConfig.setInt(AuraConfig.KEY_AUTO_CLEAN_MAX_AGE_DAYS, p.optInt("autoCleanMaxAgeDays", 3));
             AuraConfig.setBoolean(AuraConfig.KEY_LOW_RAM_MODE, p.optBoolean("lowRamMode", true));
+            boolean isV42 = p.optInt("configSchema", 0) >= 42;
             AuraConfig.setBoolean(AuraConfig.KEY_BLOCK_SPONSORED_ADS, p.optBoolean("blockSponsoredAds", true));
-            if (p.has("hidePremiumUpsells")) AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PREMIUM_UPSELLS, p.optBoolean("hidePremiumUpsells", false));
+            if (isV42 && p.has("hidePremiumUpsells")) {
+                AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PREMIUM_UPSELLS, p.optBoolean("hidePremiumUpsells", false));
+            } else if (!isV42) {
+                AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PREMIUM_UPSELLS, false);
+            }
             AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_PROVIDER, p.optInt("translatorProvider", 0));
             AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_WITH_ORIGINAL, p.optBoolean("translatorWithOriginal", true));
             AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_TARGET_LANG, p.optString("translatorTargetLang", "app"));
             AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_AUTO, p.optBoolean("translatorAutoTranslate", true));
             AuraConfig.setInt(AuraConfig.KEY_CHAT_ID_MODE, p.optInt("chatIdDisplayMode", 1));
             AuraConfig.setBoolean(AuraConfig.KEY_HIDE_STORIES_BAR, p.optBoolean("hideStoriesBar", false));
-            if (p.has("disableAttachCamera")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_ATTACH_CAMERA, p.optBoolean("disableAttachCamera", false));
+            if (isV42 && p.has("disableAttachCamera")) {
+                AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_ATTACH_CAMERA, p.optBoolean("disableAttachCamera", false));
+            } else if (!isV42) {
+                AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_ATTACH_CAMERA, false);
+            }
             AuraConfig.setBoolean(AuraConfig.KEY_KEEP_DELETED_MESSAGES, p.optBoolean("keepDeletedMessages", true));
             AuraConfig.setBoolean(AuraConfig.KEY_KEEP_EDIT_HISTORY, p.optBoolean("keepEditHistory", true));
             AuraConfig.setBoolean(AuraConfig.KEY_FORWARD_NO_QUOTE, p.optBoolean("forwardNoQuote", false));
@@ -1685,11 +1697,15 @@ public final class AuraFirebaseCloud {
             if (p.has("anonymousStories")) AuraConfig.setBoolean(AuraConfig.KEY_ANONYMOUS_STORIES, p.optBoolean("anonymousStories", false));
             if (p.has("downloadSpeedBoost")) AuraConfig.setBoolean(AuraConfig.KEY_DOWNLOAD_SPEED_BOOST, p.optBoolean("downloadSpeedBoost", true));
             if (p.has("confirmBeforeCalls")) AuraConfig.setBoolean(AuraConfig.KEY_CONFIRM_BEFORE_CALLS, p.optBoolean("confirmBeforeCalls", true));
-            if (p.has("showIdAndDc")) AuraConfig.setBoolean(AuraConfig.KEY_SHOW_ID_AND_DC, p.optBoolean("showIdAndDc", true));
+            if (!p.has("chatIdDisplayMode") && p.has("showIdAndDc")) AuraConfig.setBoolean(AuraConfig.KEY_SHOW_ID_AND_DC, p.optBoolean("showIdAndDc", true));
             if (p.has("hidePhoneNumber")) AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PHONE_NUMBER, p.optBoolean("hidePhoneNumber", false));
             if (p.has("disableNextChannelSwipe")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_NEXT_CHANNEL, p.optBoolean("disableNextChannelSwipe", true));
             if (p.has("exactTimestampsSeconds")) AuraConfig.setBoolean(AuraConfig.KEY_EXACT_TIMESTAMPS, p.optBoolean("exactTimestampsSeconds", false));
-            if (p.has("disableTrendingStickers")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_TRENDING_STICKERS, p.optBoolean("disableTrendingStickers", false));
+            if (isV42 && p.has("disableTrendingStickers")) {
+                AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_TRENDING_STICKERS, p.optBoolean("disableTrendingStickers", false));
+            } else if (!isV42) {
+                AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_TRENDING_STICKERS, false);
+            }
             if (p.has("skipUndoDelay")) AuraConfig.setBoolean(AuraConfig.KEY_SKIP_UNDO_DELAY, p.optBoolean("skipUndoDelay", false));
             if (p.has("translatorType")) AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_TYPE, p.optInt("translatorType", 0));
             if (p.has("translatorDoNotTranslate")) AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_DO_NOT_TRANSLATE, p.optString("translatorDoNotTranslate", "en"));

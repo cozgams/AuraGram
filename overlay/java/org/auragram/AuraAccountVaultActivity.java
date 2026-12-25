@@ -170,6 +170,8 @@ public class AuraAccountVaultActivity extends BaseFragment {
         actionBar.setTitleColor(AuraUiHelper.textPrimary());
         actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
         actionBar.setItemsColor(AuraUiHelper.textPrimary(), false);
+        actionBar.setSearchTextColor(AuraUiHelper.textPrimary(), false);
+        actionBar.setSearchTextColor(AuraUiHelper.textSecondary(), true);
         actionBar.setTitle("Account Vault");
         actionBar.setSubtitle("Scanning accounts...");
 
@@ -940,6 +942,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 tSub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
                 tSub.setTextColor(AuraUiHelper.softGreenText());
                 tSub.setSingleLine(true);
+                tSub.setEllipsize(TextUtils.TruncateAt.END);
                 tc.addView(tSub);
 
                 LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -1467,11 +1470,6 @@ public class AuraAccountVaultActivity extends BaseFragment {
             }
             if (alertText != null) {
                 addMetaPill(ctx, pillsRow, alertText, alertBg, alertTxt);
-                if (rec.activeSlot >= 0) {
-                    addMetaPill(ctx, pillsRow, "S" + (rec.activeSlot + 1), AuraUiHelper.softGreenBg(), AuraUiHelper.softGreenText());
-                } else {
-                    addMetaPill(ctx, pillsRow, "Sleep", AuraUiHelper.softGrayBg(), AuraUiHelper.softGrayText());
-                }
             } else {
                 if (rec.activeSlot >= 0) {
                     addMetaPill(ctx, pillsRow, "S" + (rec.activeSlot + 1), AuraUiHelper.softGreenBg(), AuraUiHelper.softGreenText());

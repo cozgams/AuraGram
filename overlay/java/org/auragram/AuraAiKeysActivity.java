@@ -327,27 +327,32 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             Toast.makeText(ctx, "Reset AI Gateway & regenerated per-device token", Toast.LENGTH_SHORT).show();
             if (listView != null && listView.adapter != null) listView.adapter.update(true);
         });
-        b.setPositiveButton("Save", (d, w) -> {
-            String rawUrl = urlEt.getText() != null ? urlEt.getText().toString().trim() : "";
-            if (!rawUrl.isEmpty() && !rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
-                Toast.makeText(ctx, "AI Gateway URL must start with http:// or https://", Toast.LENGTH_LONG).show();
-                return;
-            }
-            AuraAiKeyRouter.setAiGatewayUrl(ctx, rawUrl);
-            String customTok = tokEt.getText() != null ? tokEt.getText().toString().trim() : "";
-            if (!customTok.isEmpty() && customTok.length() < 12) {
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
-                Toast.makeText(ctx, "Saved URL (custom token needs 12+ chars; kept existing)", Toast.LENGTH_LONG).show();
-                return;
-            }
-            if (!customTok.isEmpty()) {
-                AuraAiKeyRouter.setAiGatewayToken(ctx, customTok);
-            }
-            if (listView != null && listView.adapter != null) listView.adapter.update(true);
-            Toast.makeText(ctx, "Saved AI Gateway", Toast.LENGTH_SHORT).show();
-        });
+        b.setPositiveButton("Save", null);
         b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+        AlertDialog gwDlg = b.create();
+        showDialog(gwDlg);
+        View gwPos = gwDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (gwPos != null) {
+            gwPos.setOnClickListener(v -> {
+                String rawUrl = urlEt.getText() != null ? urlEt.getText().toString().trim() : "";
+                if (!rawUrl.isEmpty() && !rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
+                    Toast.makeText(ctx, "AI Gateway URL must start with http:// or https://", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                String customTok = tokEt.getText() != null ? tokEt.getText().toString().trim() : "";
+                if (!customTok.isEmpty() && customTok.length() < 12) {
+                    Toast.makeText(ctx, "Custom token needs 12+ characters (or leave blank)", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                AuraAiKeyRouter.setAiGatewayUrl(ctx, rawUrl);
+                if (!customTok.isEmpty()) {
+                    AuraAiKeyRouter.setAiGatewayToken(ctx, customTok);
+                }
+                gwDlg.dismiss();
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                Toast.makeText(ctx, "Saved AI Gateway", Toast.LENGTH_SHORT).show();
+            });
+        }
     }
 
     private int countProviderKeys(String providerId) {
@@ -656,7 +661,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                     Toast.makeText(ctx, "API Key is required (unless using localhost / OpenCode / Pollinations)", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                if (TextUtils.isEmpty(nextModel)) {
+                if (TextUtils.isEmpty(nextModel) && !isOpenCode) {
                     posBtn.setEnabled(false);
                     Toast.makeText(ctx, "Fetching latest live model from provider...", Toast.LENGTH_SHORT).show();
                     AuraAiKeyRouter.fetchModelsAsync(ctx, entry.providerId, nextBaseUrl, nextApiKey, entry.isGemini, (ok, models, msg) -> {
@@ -681,7 +686,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 }
                 entry.label = nextLabel;
                 entry.apiKey = nextApiKey;
-                entry.model = nextModel;
+                entry.model = TextUtils.isEmpty(nextModel) && isOpenCode ? "auto" : nextModel;
                 entry.baseUrl = nextBaseUrl;
                 entry.tier = nextTier;
                 dlg.dismiss();

@@ -741,6 +741,12 @@ public final class AuraAiKeyRouter {
         SharedPreferences p = prefs(ctx);
         if (p == null) return;
         String clean = url != null ? url.trim().replaceAll("/+$", "") : "";
+        if (!TextUtils.isEmpty(clean)) {
+            String low = clean.toLowerCase(Locale.US);
+            if (!low.startsWith("https://") && !low.startsWith("http://")) {
+                return;
+            }
+        }
         p.edit().putString(KEY_HUB_GATEWAY_URL, TextUtils.isEmpty(clean) ? DEFAULT_HUB_GATEWAY_URL : clean).apply();
     }
 
@@ -1100,7 +1106,11 @@ public final class AuraAiKeyRouter {
                     conn.disconnect();
                     conn = null;
                     if (TextUtils.isEmpty(loc)) return "ERROR: Pollinations empty redirect";
-                    curUrl = new URL(new URL(curUrl), loc).toString();
+                    String nextUrl = new URL(new URL(curUrl), loc).toString();
+                    if (!AuraCloudBrowserEngine.isSafePublicUrl(nextUrl)) {
+                        return "ERROR: Pollinations Flux blocked unsafe redirect";
+                    }
+                    curUrl = nextUrl;
                     continue;
                 }
                 break;
@@ -1152,7 +1162,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/38.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.1");
 
             JSONObject body = new JSONObject();
             body.put("prompt", prompt.trim());
@@ -1310,13 +1320,13 @@ public final class AuraAiKeyRouter {
             if (cancelled != null && cancelled.get()) return "[Audio transcription cancelled]";
             String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 262_144);
             if (code < 200 || code >= 300) {
-                return "Transcription failed: " + extractShortError(code, raw);
+                return "ERROR: Transcription failed: " + extractShortError(code, raw);
             }
             String txt = new JSONObject(raw).optString("text", "").trim();
             return "[Cloudflare Whisper]\n" + (txt.isEmpty() ? "(No speech detected)" : txt);
         } catch (Throwable e) {
             if (cancelled != null && cancelled.get()) return "[Audio transcription cancelled]";
-            return "Transcription failed: " + e.getMessage();
+            return "ERROR: Transcription failed: " + e.getMessage();
         } finally {
             if (cw2 != null) cw2.cancel(false);
             if (conn != null) conn.disconnect();
@@ -1336,7 +1346,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/38.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.1");
 
             String clean = text.trim();
             if (clean.length() > 1500) clean = clean.substring(0, 1500);
@@ -1391,7 +1401,7 @@ public final class AuraAiKeyRouter {
             conn.setChunkedStreamingMode(16384);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/38.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.1");
 
             String safeFn = !TextUtils.isEmpty(filename) ? filename : "document.pdf";
             StringBuilder prefix = new StringBuilder();
@@ -1432,7 +1442,7 @@ public final class AuraAiKeyRouter {
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(30000);
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/38.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.1");
             if (payload != null) {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -1625,7 +1635,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/38.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.1");
 
             JSONObject body = new JSONObject().put("input", inputs);
             try (OutputStream os = conn.getOutputStream()) {

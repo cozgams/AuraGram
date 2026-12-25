@@ -309,10 +309,10 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, !AuraConfig.miniAppBackgroundKeepAlive);
                 if (AuraConfig.miniAppBackgroundKeepAlive) {
                     AuraBackgroundService.syncOpenWebViewsKeepAlive(getParentActivity());
-                    AuraWebAppHelper.applyAntiPauseToActiveWebViews();
                 } else {
                     AuraBackgroundService.syncServiceState(getParentActivity());
                 }
+                AuraWebAppHelper.applyAntiPauseToActiveWebViews();
                 listView.adapter.update(true);
                 break;
             case ID_MINIAPP_MUTE_AUDIO:
@@ -336,8 +336,23 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 presentFragment(new AuraMiniAppsActivity());
                 break;
             case ID_MARK_ALL_READ: {
-                String res = AuraAiAgent.markAllDialogsRead(org.telegram.messenger.UserConfig.selectedAccount);
-                AuraUiHelper.showSuccessBulletin(this, res);
+                Context ctx = getParentActivity();
+                if (AuraConfig.ghostReadMode && ctx != null) {
+                    AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+                    b.setTitle("Mark All Chats Read?");
+                    b.setMessage("Ghost Read Mode is ON. Mark all unread chats as read anyway?");
+                    b.setPositiveButton("Mark Read", (d, w) -> {
+                        String res = AuraAiAgent.markAllDialogsRead(org.telegram.messenger.UserConfig.selectedAccount, true);
+                        if (res != null && res.startsWith("Blocked")) AuraUiHelper.showErrorBulletin(this, res);
+                        else AuraUiHelper.showSuccessBulletin(this, res);
+                    });
+                    b.setNegativeButton("Cancel", null);
+                    showDialog(b.create());
+                } else {
+                    String res = AuraAiAgent.markAllDialogsRead(org.telegram.messenger.UserConfig.selectedAccount, true);
+                    if (res != null && res.startsWith("Blocked")) AuraUiHelper.showErrorBulletin(this, res);
+                    else AuraUiHelper.showSuccessBulletin(this, res);
+                }
                 break;
             }
         }

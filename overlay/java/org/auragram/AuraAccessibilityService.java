@@ -192,8 +192,18 @@ public class AuraAccessibilityService extends AccessibilityService {
 
         if (p.contains("packageinstaller") || p.contains("permissioncontroller")
                 || p.contains("com.android.settings") || p.contains("com.google.android.gms")
+                || p.contains("com.android.vending") || p.contains("com.android.systemui")
+                || p.contains("samsung.android.settings") || p.contains("miui.securitycenter")
+                || p.contains("auragram")
                 || p.contains("wallet") || p.contains("bank") || p.contains("pay")) {
             return true;
+        }
+        try {
+            AuraAccessibilityService inst = INSTANCE;
+            if (inst != null && !p.isEmpty() && p.equals(inst.getPackageName().toLowerCase(Locale.US))) {
+                return true;
+            }
+        } catch (Throwable ignore) {
         }
         String combined = t + " " + s;
         String[] triggers = new String[]{
@@ -211,7 +221,7 @@ public class AuraAccessibilityService extends AccessibilityService {
         if (root == null) return "";
         StringBuilder sb = new StringBuilder();
         int[] count = new int[]{0};
-        walkNode(root, sb, count, 20);
+        walkNode(root, sb, count, 80);
         return sb.toString();
     }
 
@@ -221,6 +231,7 @@ public class AuraAccessibilityService extends AccessibilityService {
      */
     private static boolean requestUserApprovalSync(AuraAccessibilityService svc, String actionDesc) {
         if (svc == null || Build.VERSION.SDK_INT < 22) return false;
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return false;
         final WindowManager wm = (WindowManager) svc.getSystemService(WINDOW_SERVICE);
         if (wm == null) return false;
 
@@ -405,6 +416,7 @@ public class AuraAccessibilityService extends AccessibilityService {
                     logAction("DENIED: " + desc);
                     return "APPROVAL_REQUIRED_OR_DENIED: Sensitive screen action (" + desc + ") was not approved.";
                 }
+                try { Thread.sleep(120L); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
                 // Re-fetch fresh node tree after approval overlay dismisses
                 safeRecycle(root);
                 root = svc.getRootInActiveWindow();
@@ -474,6 +486,7 @@ public class AuraAccessibilityService extends AccessibilityService {
                         logAction("DENIED: " + desc);
                         return "APPROVAL_REQUIRED_OR_DENIED: Sensitive screen typing was not approved.";
                     }
+                    try { Thread.sleep(120L); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
                     // Recycle pre-overlay nodes and re-resolve fresh focus/target after approval overlay closes
                     if (target != root) safeRecycle(target);
                     target = null;
@@ -519,6 +532,21 @@ public class AuraAccessibilityService extends AccessibilityService {
         if (x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0) {
             return "ERROR: Swipe coordinates must be non-negative.";
         }
+        int safety = getSafetyMode(ctx);
+        if (safety != SAFETY_TRUSTED_AUTO) {
+            AccessibilityNodeInfo root = svc.getRootInActiveWindow();
+            String pkg = (root != null && root.getPackageName() != null) ? root.getPackageName().toString() : LAST_PACKAGE;
+            String sample = sampleScreenTextQuiet(root);
+            safeRecycle(root);
+            if (safety == SAFETY_ASK_EVERY_TAP || isSensitiveContext(pkg, "swipe " + direction, sample)) {
+                String desc = "Swipe (" + (direction != null ? direction : "custom") + ") in " + pkg;
+                if (!requestUserApprovalSync(svc, desc)) {
+                    logAction("DENIED: " + desc);
+                    return "APPROVAL_REQUIRED_OR_DENIED: Swipe on sensitive screen was not approved.";
+                }
+                try { Thread.sleep(120L); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+            }
+        }
         Path path = new Path();
         path.moveTo(x1, y1);
         path.lineTo(x2, y2);
@@ -545,6 +573,21 @@ public class AuraAccessibilityService extends AccessibilityService {
             case "quick_settings": action = GLOBAL_ACTION_QUICK_SETTINGS; break;
             default:
                 return "ERROR: Unsupported key '" + key + "'. Use: back, home, recents, notifications, quick_settings.";
+        }
+        int safety = getSafetyMode(ctx);
+        if (safety != SAFETY_TRUSTED_AUTO && !"back".equals(k) && !"home".equals(k)) {
+            AccessibilityNodeInfo root = svc.getRootInActiveWindow();
+            String pkg = (root != null && root.getPackageName() != null) ? root.getPackageName().toString() : LAST_PACKAGE;
+            String sample = sampleScreenTextQuiet(root);
+            safeRecycle(root);
+            if (safety == SAFETY_ASK_EVERY_TAP || isSensitiveContext(pkg, "key " + k, sample)) {
+                String desc = "Press system key '" + k + "' in " + pkg;
+                if (!requestUserApprovalSync(svc, desc)) {
+                    logAction("DENIED: " + desc);
+                    return "APPROVAL_REQUIRED_OR_DENIED: System key was not approved.";
+                }
+                try { Thread.sleep(120L); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+            }
         }
         boolean ok = svc.performGlobalAction(action);
         logAction("Key: " + k);

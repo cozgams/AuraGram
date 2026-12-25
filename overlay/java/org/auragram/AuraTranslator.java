@@ -123,7 +123,7 @@ public final class AuraTranslator {
             return;
         }
         AuraConfig.ensureLoaded();
-        final String targetLang = resolveTargetLanguage(toLng);
+        final String targetLang = (!TextUtils.isEmpty(toLng) && !"app".equals(toLng)) ? toLng : resolveTargetLanguage(null);
         // Respect "Do Not Translate" language setting (comma/whitespace-separated codes allowed)
         if (!TextUtils.isEmpty(fromLng)
                 && !"auto".equalsIgnoreCase(fromLng)

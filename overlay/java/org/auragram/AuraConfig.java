@@ -358,6 +358,7 @@ public final class AuraConfig {
             case KEY_CHAT_ID_MODE:
                 chatIdDisplayMode = clamped;
                 showIdAndDc = clamped > 0;
+                if (p != null) p.edit().putBoolean(KEY_SHOW_ID_AND_DC, showIdAndDc).apply();
                 break;
             case KEY_DOUBLE_TAP_ACTION:
                 doubleTapAction = clamped;

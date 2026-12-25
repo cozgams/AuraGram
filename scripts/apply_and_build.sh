@@ -9,7 +9,7 @@ OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist}"
 mkdir -p "$WORK_DIR" "$OUT_DIR"
 
 echo "==> 1. Downloading official Telegram Android APK for native engine libraries..."
-curl -fsSL -o "$WORK_DIR/official-telegram.apk" "https://telegram.org/dl/android/apk"
+curl -fsSL -o "$WORK_DIR/official-telegram.apk" "${OFFICIAL_TELEGRAM_APK_URL:-https://telegram.org/dl/android/apk}"
 
 echo "==> 2. Checking out pinned official Telegram 13.4.6 source code..."
 if [ ! -d "$SRC_DIR/.git" ]; then
@@ -23,6 +23,13 @@ echo "==> 3. Extracting official native libraries (arm64-v8a & armeabi-v7a)..."
 mkdir -p "$SRC_DIR/TMessagesProj/src/main/jniLibs/arm64-v8a" "$SRC_DIR/TMessagesProj/src/main/jniLibs/armeabi-v7a"
 unzip -j -o "$WORK_DIR/official-telegram.apk" "lib/arm64-v8a/libtmessages.49.so" "lib/arm64-v8a/libtwidget.so" -d "$SRC_DIR/TMessagesProj/src/main/jniLibs/arm64-v8a/"
 unzip -j -o "$WORK_DIR/official-telegram.apk" "lib/armeabi-v7a/libtmessages.49.so" "lib/armeabi-v7a/libtwidget.so" -d "$SRC_DIR/TMessagesProj/src/main/jniLibs/armeabi-v7a/"
+for so_path in \
+  "$SRC_DIR/TMessagesProj/src/main/jniLibs/arm64-v8a/libtmessages.49.so" \
+  "$SRC_DIR/TMessagesProj/src/main/jniLibs/arm64-v8a/libtwidget.so" \
+  "$SRC_DIR/TMessagesProj/src/main/jniLibs/armeabi-v7a/libtmessages.49.so" \
+  "$SRC_DIR/TMessagesProj/src/main/jniLibs/armeabi-v7a/libtwidget.so"; do
+  test -s "$so_path" || { echo "ERROR: Missing or empty native library: $so_path" >&2; exit 1; }
+done
 
 echo "==> 4. Applying AuraGram official-source patch and overlay..."
 (cd "$SRC_DIR" && git apply --whitespace=nowarn "$ROOT_DIR/patches/telegram-13.4.6-auragram.patch")
@@ -226,6 +233,12 @@ new_top_block = '''        if (getParentActivity() != null) {
 assert old_top_block in s, "SettingsActivity old top AuraGram block not found"
 s = s.replace(old_top_block, new_top_block, 1)
 
+# Hide duplicate upstream Accounts card when AuraGram Quick Accounts card is shown
+old_sa_accts = "        if (accountNumbers.size() > 0) {"
+new_sa_accts = "        if (getParentActivity() == null && accountNumbers.size() > 0) {"
+assert old_sa_accts in s, "SettingsActivity upstream accountNumbers block not found"
+s = s.replace(old_sa_accts, new_sa_accts, 1)
+
 # Insert clean standalone AuraGram Settings + Account Vault card right below Language (exact Neko Settings position!)
 anchor_lang = '''        items.add(SettingCell.Factory.of(10, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_language, getString(R.string.SettingsLanguage), LocaleController.getCurrentLanguageName()));
 
@@ -294,9 +307,12 @@ new_sa_click = '''            case 903:
             case 915:
                 Browser.openUrl(getContext(), "https://t.me/wallet?startapp");
                 break;
-            case 916:
-                presentSettingFragment(new NewsActivity());
-                break;'''
+            case 916: {
+                NewsActivity na = new NewsActivity();
+                na.auraStandalone = true;
+                presentSettingFragment(na);
+                break;
+            }'''
 assert old_sa_click in s, "SettingsActivity click hook not found"
 s = s.replace(old_sa_click, new_sa_click, 1)
 with open(sa, "w", encoding="utf-8") as f:
@@ -703,18 +719,23 @@ new_mta = '''o.add(R.drawable.aura_ic_vault, "Account Vault", () -> presentFragm
 assert old_mta in s, "MainTabsActivity vault switcher hook not found"
 s = s.replace(old_mta, new_mta, 1)
 
+old_mta_field = "    private boolean newsTabShown, callsTabShown;"
+new_mta_field = "    private boolean newsTabShown, callsTabShown;\n    private final boolean auraAiTabEnabled = org.auragram.AuraConfig.showAiBottomTab;"
+assert old_mta_field in s, "MainTabsActivity newsTabShown field hook not found"
+s = s.replace(old_mta_field, new_mta_field, 1)
+
 old_news_init = "        newsTabShown = getMessagesController().newsFeedAllowed();"
-new_news_init = "        newsTabShown = !org.auragram.AuraConfig.showAiBottomTab && getMessagesController().newsFeedAllowed();"
+new_news_init = "        newsTabShown = !auraAiTabEnabled && getMessagesController().newsFeedAllowed();"
 assert old_news_init in s, "MainTabsActivity newsTabShown init hook not found"
 s = s.replace(old_news_init, new_news_init, 1)
 
 old_news_check = "        final boolean news = getMessagesController().newsFeedAllowed();"
-new_news_check = "        final boolean news = !org.auragram.AuraConfig.showAiBottomTab && getMessagesController().newsFeedAllowed();"
+new_news_check = "        final boolean news = !auraAiTabEnabled && getMessagesController().newsFeedAllowed();"
 assert old_news_check in s, "MainTabsActivity checkOptionalTabs news hook not found"
 s = s.replace(old_news_check, new_news_check, 1)
 
 old_contacts_tab = "        tabs[INDEX_CONTACTS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CONTACTS, R.string.MainTabsContacts);"
-new_contacts_tab = """        tabs[INDEX_CONTACTS] = org.auragram.AuraConfig.showAiBottomTab
+new_contacts_tab = """        tabs[INDEX_CONTACTS] = auraAiTabEnabled
             ? GlassTabView.createCustomMainTab(context, resourceProvider, R.drawable.aura_ic_ai, "Aura AI")
             : GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CONTACTS, R.string.MainTabsContacts);"""
 assert old_contacts_tab in s, "MainTabsActivity contacts tab hook not found"
@@ -724,7 +745,7 @@ old_contacts_badge = """        if (newsTabShown) {
             tabs[INDEX_CONTACTS].setCounter(null, true, false);
             return;
         }"""
-new_contacts_badge = """        if (newsTabShown || org.auragram.AuraConfig.showAiBottomTab) {
+new_contacts_badge = """        if (newsTabShown || auraAiTabEnabled) {
             tabs[INDEX_CONTACTS].setCounter(null, true, false);
             return;
         }"""
@@ -736,7 +757,7 @@ old_contacts_frag = """            Bundle args = new Bundle();
             args.putBoolean("needFinishFragment", false);
             args.putBoolean("hasMainTabs", true);
             return new ContactsActivity(args);"""
-new_contacts_frag = """            if (org.auragram.AuraConfig.showAiBottomTab) {
+new_contacts_frag = """            if (auraAiTabEnabled) {
                 Bundle args = new Bundle();
                 args.putBoolean("hasMainTabs", true);
                 org.auragram.AuraAiChatFragment aiFrag = new org.auragram.AuraAiChatFragment(args);
@@ -759,6 +780,15 @@ new_mta_end = """    @Override
         BaseFragment cur = getCurrentVisibleFragment();
         if (cur != null && cur != this) {
             cur.onActivityResultFragment(requestCode, resultCode, data);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResultFragment(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResultFragment(requestCode, permissions, grantResults);
+        BaseFragment cur = getCurrentVisibleFragment();
+        if (cur != null && cur != this) {
+            cur.onRequestPermissionsResultFragment(requestCode, permissions, grantResults);
         }
     }
 
@@ -905,7 +935,7 @@ new_bwc_att = """    @Override
         super.onAttachedToWindow();
         d("attached");
         if (bot && org.auragram.AuraConfig.miniAppBackgroundKeepAlive) {
-            org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), this, true);
+            org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), webView != null ? webView : this, true);
         }"""
 assert old_bwc_att in s, "BotWebViewContainer onAttachedToWindow hook not found"
 s = s.replace(old_bwc_att, new_bwc_att, 1)
@@ -920,6 +950,9 @@ new_bwc_det = """    @Override
         d("detached");
         if (bot && !preserving) {
             org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), this, false);
+            if (webView != null) {
+                org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), webView, false);
+            }
         }"""
 assert old_bwc_det in s, "BotWebViewContainer onDetachedFromWindow hook not found"
 s = s.replace(old_bwc_det, new_bwc_det, 1)
@@ -932,6 +965,8 @@ old_bwc_vis = """        if (bot) {
 new_bwc_vis = """        if (bot) {
             if (!org.auragram.AuraConfig.miniAppBackgroundKeepAlive) {
                 notifyEvent("visibility_changed", obj("is_visible", false));
+            } else {
+                org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), webView != null ? webView : this, true);
             }
             documentGeneration++;
         }"""
@@ -947,6 +982,7 @@ new_bwc_dest = """            if (!preserving) {
                 org.auragram.AuraWebAppHelper.clearActiveWebView(webView);
                 if (bot) {
                     org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), this, false);
+                    org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), webView, false);
                 }
                 webView.destroy();
                 onWebViewDestroyed(webView);
@@ -1079,6 +1115,24 @@ new_bwc_pause = """        @Override
 assert old_bwc_pause in s, "BotWebViewContainer MyWebView pause hook not found"
 s = s.replace(old_bwc_pause, new_bwc_pause, 1)
 
+old_bwc_wv_destroy = """        @Override
+        public void destroy() {
+            d("destroy");
+            super.destroy();
+        }"""
+new_bwc_wv_destroy = """        @Override
+        public void destroy() {
+            d("destroy");
+            org.auragram.AuraWebAppHelper.clearActiveWebView(this);
+            if (botWebViewContainer != null) {
+                org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), botWebViewContainer, false);
+            }
+            org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), this, false);
+            super.destroy();
+        }"""
+assert old_bwc_wv_destroy in s, "BotWebViewContainer MyWebView destroy hook not found"
+s = s.replace(old_bwc_wv_destroy, new_bwc_wv_destroy, 1)
+
 with open(bwc, "w", encoding="utf-8") as f:
     f.write(s)
 
@@ -1092,7 +1146,13 @@ new_bws_menu = """                webViewContainer.reload();
             .add(R.drawable.aura_ic_keepalive, org.auragram.AuraConfig.miniAppBackgroundKeepAlive ? "Background Keep-Alive: ON" : "Background Keep-Alive: OFF", () -> {
                 boolean next = !org.auragram.AuraConfig.miniAppBackgroundKeepAlive;
                 org.auragram.AuraConfig.setBoolean(org.auragram.AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, next);
-                org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), webViewContainer, next);
+                org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), webViewContainer != null && webViewContainer.getWebView() != null ? webViewContainer.getWebView() : webViewContainer, next);
+                if (!next && webViewContainer != null) {
+                    org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), webViewContainer, false);
+                    if (webViewContainer.getWebView() != null) {
+                        org.auragram.AuraBackgroundService.setMiniAppActive(getContext(), webViewContainer.getWebView(), false);
+                    }
+                }
                 if (webViewContainer != null && webViewContainer.getWebView() != null) {
                     org.auragram.AuraWebAppHelper.syncDocumentStartScripts(webViewContainer.getWebView());
                     if (next) {
@@ -1355,7 +1415,7 @@ pp_xml = os.path.join(src, "TMessagesProj/src/main/res/xml/provider_paths.xml")
 with open(pp_xml, "r", encoding="utf-8") as f:
     pp_s = f.read()
 old_pp = '    <files-path name="cache" path="/cache/"/>'
-new_pp = '    <files-path name="cache" path="/cache/"/>\n    <cache-path name="app_cache" path="."/>'
+new_pp = '    <files-path name="cache" path="/cache/"/>\n    <cache-path name="app_cache" path="."/>\n    <external-files-path name="ext_files" path="."/>'
 assert old_pp in pp_s, "provider_paths.xml cache-path hook not found"
 with open(pp_xml, "w", encoding="utf-8") as f:
     f.write(pp_s.replace(old_pp, new_pp, 1))
@@ -1645,11 +1705,10 @@ old_pc_create = """                        } else if (err2 != null) {
 new_pc_create = """                        } else if (err2 != null) {
                             FileLog.e(err2);
                             final String rawMsg = err2.getMessage();
-                            final String low = rawMsg != null ? rawMsg.toLowerCase(java.util.Locale.US) : "";
-                            final boolean assetErr = low.contains("origin") || low.contains("asset") || low.contains("not allowed") || low.contains("privileged") || low.contains("28436") || low.contains("calling app") || low.contains("relying party") || low.contains("sha");
-                            final String friendly = assetErr
-                                ? "Google Password Manager restricts passkeys to official Telegram. Use a third-party passkey manager (Bitwarden, KeePassDX, Proton Pass, 1Password) to create passkeys here - you can view and delete existing passkeys directly."
-                                : rawMsg;
+                            final String rawType = err2.getType();
+                            final String low = ((rawType != null ? rawType : "") + " " + (rawMsg != null ? rawMsg : "")).toLowerCase(java.util.Locale.US);
+                            final boolean assetErr = low.contains("origin") || low.contains("asset") || low.contains("not allowed") || low.contains("not_allowed") || low.contains("privileged") || low.contains("28436") || low.contains("calling app") || low.contains("relying party") || low.contains("sha");
+                            final String friendly = assetErr ? "AURA_PASSKEY_RESTRICTED" : rawMsg;
                             AndroidUtilities.runOnUIThread(() -> {
                                 done.run(null, friendly);
                             });
@@ -1663,17 +1722,96 @@ old_pc_login = """                        } else if (err2 != null) {
                         }"""
 new_pc_login = """                        } else if (err2 != null) {
                             final String rawMsg = err2.getMessage();
-                            final String low = rawMsg != null ? rawMsg.toLowerCase(java.util.Locale.US) : "";
-                            final boolean assetErr = low.contains("origin") || low.contains("asset") || low.contains("not allowed") || low.contains("privileged") || low.contains("28436") || low.contains("calling app") || low.contains("relying party") || low.contains("sha");
-                            final String friendly = assetErr
-                                ? "Google Password Manager restricts passkeys to official Telegram. Use a third-party passkey manager or tap Login options -> QR Login."
-                                : rawMsg;
+                            final String rawType = err2.getType();
+                            final String low = ((rawType != null ? rawType : "") + " " + (rawMsg != null ? rawMsg : "")).toLowerCase(java.util.Locale.US);
+                            final boolean assetErr = low.contains("origin") || low.contains("asset") || low.contains("not allowed") || low.contains("not_allowed") || low.contains("privileged") || low.contains("28436") || low.contains("calling app") || low.contains("relying party") || low.contains("sha");
+                            final String friendly = assetErr ? "AURA_PASSKEY_RESTRICTED" : rawMsg;
                             done.run(0L, null, friendly);
                         }"""
 assert old_pc_login in pc_s, "PasskeysController login error hook not found"
 pc_s = pc_s.replace(old_pc_login, new_pc_login, 1)
 with open(pc_p, "w", encoding="utf-8") as f:
     f.write(pc_s)
+
+pka_p = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/PasskeysActivity.java")
+with open(pka_p, "r", encoding="utf-8") as f:
+    pka_s = f.read()
+old_pka_1 = """                    if ("EMPTY".equalsIgnoreCase(error)) {
+                        new AlertDialog.Builder(getContext())
+                            .setTitle(getString(R.string.PasskeyNoOptionsTitle))
+                            .setMessage(getString(R.string.PasskeyNoOptionsText))
+                            .setPositiveButton(getString(R.string.OK), null)
+                            .show();
+                        return;
+                    }"""
+new_pka_1 = """                    if ("AURA_PASSKEY_RESTRICTED".equalsIgnoreCase(error)) {
+                        new AlertDialog.Builder(getContext())
+                            .setTitle("Passkey Blocked by Provider")
+                            .setMessage("Google Password Manager restricts passkeys to official Telegram. Use a third-party passkey manager (Bitwarden, KeePassDX, Proton Pass, 1Password) to create passkeys here — you can view and delete existing passkeys directly.")
+                            .setPositiveButton(getString(R.string.OK), null)
+                            .setNeutralButton("Passkey Settings", (di, wi) -> {
+                                try {
+                                    getContext().startActivity(new android.content.Intent("android.settings.CREDENTIAL_PROVIDER"));
+                                } catch (Throwable ex) {
+                                    try { getContext().startActivity(new android.content.Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)); } catch (Throwable ignore) {}
+                                }
+                            })
+                            .show();
+                        return;
+                    }
+                    if ("EMPTY".equalsIgnoreCase(error)) {
+                        new AlertDialog.Builder(getContext())
+                            .setTitle(getString(R.string.PasskeyNoOptionsTitle))
+                            .setMessage(getString(R.string.PasskeyNoOptionsText))
+                            .setPositiveButton(getString(R.string.OK), null)
+                            .show();
+                        return;
+                    }"""
+assert old_pka_1 in pka_s, "PasskeysActivity EMPTY #1 hook not found"
+pka_s = pka_s.replace(old_pka_1, new_pka_1, 1)
+
+old_pka_2 = """                if ("EMPTY".equalsIgnoreCase(error)) {
+                    new AlertDialog.Builder(context)
+                        .setTitle(getString(R.string.PasskeyNoOptionsTitle))
+                        .setMessage(getString(R.string.PasskeyNoOptionsText))
+                        .setPositiveButton(getString(R.string.OK), null)
+                        .setOnDismissListener((di) -> {
+                            sheet.dismiss();
+                        })
+                        .show();
+                    return;
+                }"""
+new_pka_2 = """                if ("AURA_PASSKEY_RESTRICTED".equalsIgnoreCase(error)) {
+                    new AlertDialog.Builder(context)
+                        .setTitle("Passkey Blocked by Provider")
+                        .setMessage("Google Password Manager restricts passkeys to official Telegram. Use a third-party passkey manager (Bitwarden, KeePassDX, Proton Pass, 1Password) to create passkeys here — you can view and delete existing passkeys directly.")
+                        .setPositiveButton(getString(R.string.OK), null)
+                        .setNeutralButton("Passkey Settings", (di, wi) -> {
+                            try {
+                                context.startActivity(new android.content.Intent("android.settings.CREDENTIAL_PROVIDER"));
+                            } catch (Throwable ex) {
+                                try { context.startActivity(new android.content.Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)); } catch (Throwable ignore) {}
+                            }
+                        })
+                        .setOnDismissListener((di) -> sheet.dismiss())
+                        .show();
+                    return;
+                }
+                if ("EMPTY".equalsIgnoreCase(error)) {
+                    new AlertDialog.Builder(context)
+                        .setTitle(getString(R.string.PasskeyNoOptionsTitle))
+                        .setMessage(getString(R.string.PasskeyNoOptionsText))
+                        .setPositiveButton(getString(R.string.OK), null)
+                        .setOnDismissListener((di) -> {
+                            sheet.dismiss();
+                        })
+                        .show();
+                    return;
+                }"""
+assert old_pka_2 in pka_s, "PasskeysActivity EMPTY #2 hook not found"
+pka_s = pka_s.replace(old_pka_2, new_pka_2, 1)
+with open(pka_p, "w", encoding="utf-8") as f:
+    f.write(pka_s)
 
 with open(la_p, "r", encoding="utf-8") as f:
     la_s = f.read()
@@ -1683,6 +1821,20 @@ old_la_pk = """                } else if (err != null) {
                     return;
                 }"""
 new_la_pk = """                } else if (err != null) {
+                    if (clickedButton && "AURA_PASSKEY_RESTRICTED".equals(err) && getParentActivity() != null) {
+                        new AlertDialog.Builder(getParentActivity())
+                            .setTitle("Passkey Unavailable Here")
+                            .setMessage("Google Password Manager restricts passkeys to official Telegram. Use a third-party passkey manager or sign in with QR Login.")
+                            .setPositiveButton(getString(R.string.OK), null)
+                            .setNeutralButton("QR Login", (di, wi) -> {
+                                android.view.View anchor = auraLoginMenuBtn != null ? auraLoginMenuBtn : fragmentView;
+                                if (anchor != null) {
+                                    org.auragram.AuraLoginTools.showLoginOptionsMenu(LoginActivity.this, anchor, currentAccount, res -> onAuthSuccess(res));
+                                }
+                            })
+                            .show();
+                        return;
+                    }
                     if (clickedButton || BuildVars.DEBUG_VERSION)
                         BulletinFactory.of(LoginActivity.this).showForError(err);
                     return;
@@ -1691,7 +1843,56 @@ assert old_la_pk in la_s, "LoginActivity passkey error hook not found"
 with open(la_p, "w", encoding="utf-8") as f:
     f.write(la_s.replace(old_la_pk, new_la_pk, 1))
 
-print("Applied AuraGram v42 (Full Official Telegram 13.4.6 Unlocks: Wallet, Passkeys, Stars, Gifts, Business, News Feed + 125-Tool Parity) cleanly!")
+na_p = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/NewsActivity.java")
+with open(na_p, "r", encoding="utf-8") as f:
+    na_s = f.read()
+old_na_field = "    private boolean savingCategories, destroyed, categoriesLoading, categoriesError, categoriesSaved;"
+new_na_field = "    public boolean auraStandalone;\n    private boolean savingCategories, destroyed, categoriesLoading, categoriesError, categoriesSaved;"
+assert old_na_field in na_s, "NewsActivity field hook not found"
+na_s = na_s.replace(old_na_field, new_na_field, 1)
+
+old_na_click = """                if (id == MODE_TOGGLE) setExpandedMode(!expandedMode);
+                else if (id == -1 && NewsAds.CONSTRUCTOR) showAdsMenu(); // [NEWS-ADS] the trial ads' constructor in the left corner
+                else if (id == -1) openNewsSettings(); // [NEWS-SETTINGS] the gear"""
+new_na_click = """                if (id == MODE_TOGGLE) setExpandedMode(!expandedMode);
+                else if (id == 9901) openNewsSettings();
+                else if (id == -1 && auraStandalone) finishFragment();
+                else if (id == -1 && NewsAds.CONSTRUCTOR) showAdsMenu(); // [NEWS-ADS] the trial ads' constructor in the left corner
+                else if (id == -1) openNewsSettings(); // [NEWS-SETTINGS] the gear"""
+assert old_na_click in na_s, "NewsActivity click hook not found"
+na_s = na_s.replace(old_na_click, new_na_click, 1)
+
+old_na_back = """        if (NewsAds.CONSTRUCTOR) {
+            simpleActionBar.setBackButtonImage(R.drawable.msg_palette);
+            simpleActionBar.setBackButtonContentDescription("Ad designs");
+        } else {
+            // [NEWS-SETTINGS] the left corner island opens News Settings
+            simpleActionBar.setBackButtonImage(R.drawable.news_customize);
+            simpleActionBar.setBackButtonContentDescription(getString(R.string.NewsSettings));
+        }"""
+new_na_back = """        if (auraStandalone) {
+            menu.addItem(9901, R.drawable.news_customize);
+            simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
+            simpleActionBar.setBackButtonContentDescription("Back");
+        } else if (NewsAds.CONSTRUCTOR) {
+            simpleActionBar.setBackButtonImage(R.drawable.msg_palette);
+            simpleActionBar.setBackButtonContentDescription("Ad designs");
+        } else {
+            // [NEWS-SETTINGS] the left corner island opens News Settings
+            simpleActionBar.setBackButtonImage(R.drawable.news_customize);
+            simpleActionBar.setBackButtonContentDescription(getString(R.string.NewsSettings));
+        }"""
+assert old_na_back in na_s, "NewsActivity back button hook not found"
+na_s = na_s.replace(old_na_back, new_na_back, 1)
+
+old_na_bul = "                return navigationBarHeight + dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS + (isInterestsButtonVisible() ? 60 : 0));"
+new_na_bul = "                return navigationBarHeight + dp((auraStandalone ? 0 : DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS) + (isInterestsButtonVisible() ? 60 : 0));"
+assert old_na_bul in na_s, "NewsActivity bulletin offset hook not found"
+na_s = na_s.replace(old_na_bul, new_na_bul, 1)
+with open(na_p, "w", encoding="utf-8") as f:
+    f.write(na_s)
+
+print("Applied AuraGram v42.1 (Full-Stack Audit Fixes, Official 13.4.6 Unlocks, Passkey Dialog, Standalone News & 126-Tool Parity) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

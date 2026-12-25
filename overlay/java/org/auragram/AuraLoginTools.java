@@ -357,7 +357,10 @@ public final class AuraLoginTools {
                 if (err != null && !"CANCELLED".equals(err)) {
                     AlertDialog.Builder b = new AlertDialog.Builder(act);
                     b.setTitle("Passkey Sign-In");
-                    b.setMessage("Passkey returned: " + err + "\n\nNote: Passkeys require Google Play Services & an API ID paired with telegram.org, or you can sign in via QR Login right now.");
+                    String msg = "AURA_PASSKEY_RESTRICTED".equalsIgnoreCase(err)
+                            ? "Google Password Manager restricts passkeys to official Telegram. Use a third-party passkey manager (Bitwarden, KeePassDX, Proton Pass, or 1Password), or sign in via QR Login right now."
+                            : ("Passkey returned: " + err + "\n\nYou can sign in via QR Login right now.");
+                    b.setMessage(msg);
                     b.setPositiveButton("Use QR Login", (d, w) -> showQrLoginDialog(fragment, act, currentAccount, authCallback));
                     b.setNegativeButton("Close", null);
                     fragment.showDialog(b.create());

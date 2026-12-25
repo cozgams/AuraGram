@@ -1,5 +1,5 @@
 /**
- * AuraGram Dedicated Free AI Gateway Worker (v37.0.0)
+ * AuraGram Dedicated Free AI Gateway Worker (v42.1.0)
  *
  * Strictly isolated from Telegram / Remote MCP relay (zero D1 binding, zero MCP tools):
  *   - Built-in Free Cloudflare Workers AI:
@@ -297,7 +297,7 @@ export default {
         ok: true,
         service: "auragram-ai",
         role: "ai-gateway",
-        version: "37.1.0",
+        version: "42.1.0",
         workersAiReady: Boolean(env.AI),
         capabilities: {
           chat: true,
@@ -523,7 +523,7 @@ export default {
       if (!parsed.ok) return parsed.resp;
       const body = parsed.body;
       const rawIn = body.input;
-      const texts = Array.isArray(rawIn) ? rawIn.map(x => String(x || "")) : (rawIn != null ? [String(rawIn)] : []);
+      const texts = Array.isArray(rawIn) ? rawIn.map(x => String(x || "").slice(0, 8192)) : (rawIn != null ? [String(rawIn).slice(0, 8192)] : []);
       if (texts.length === 0 || texts.every(t => !t.trim())) {
         return jsonResp({ error: { message: "Missing input text(s)" } }, 400);
       }

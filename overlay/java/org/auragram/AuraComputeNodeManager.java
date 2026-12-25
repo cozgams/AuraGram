@@ -319,10 +319,9 @@ public final class AuraComputeNodeManager {
 
     private static JSONObject httpJson(Context ctx, String method, String path, JSONObject payload, int readTimeoutMs,
                                        boolean trackActive, AtomicBoolean externalCancel) throws Exception {
-        final AtomicBoolean callCancel = trackActive ? new AtomicBoolean(false) : null;
-        if (trackActive) ACTIVE_NODE_CANCEL.set(callCancel);
+        if (trackActive) ACTIVE_NODE_CANCEL.set(externalCancel);
         if (externalCancel != null && externalCancel.get()) {
-            if (trackActive) ACTIVE_NODE_CANCEL.compareAndSet(callCancel, null);
+            if (trackActive) ACTIVE_NODE_CANCEL.compareAndSet(externalCancel, null);
             throw new Exception("CANCELLED: Compute node request cancelled");
         }
         String urlStr = AuraAiKeyRouter.getHubGatewayUrl(ctx) + path;
@@ -330,12 +329,11 @@ public final class AuraComputeNodeManager {
         if (trackActive) ACTIVE_NODE_CONN.set(conn);
         final AtomicBoolean callDone = new AtomicBoolean(false);
         Thread cancelWatcher = null;
-        if (externalCancel != null || callCancel != null) {
+        if (externalCancel != null) {
             final HttpURLConnection watched = conn;
             cancelWatcher = new Thread(() -> {
                 while (!callDone.get()) {
-                    if ((externalCancel != null && externalCancel.get())
-                            || (callCancel != null && callCancel.get())) {
+                    if (externalCancel.get()) {
                         try { watched.disconnect(); } catch (Throwable ignore) {}
                         break;
                     }
@@ -389,7 +387,7 @@ public final class AuraComputeNodeManager {
             if (cancelWatcher != null) cancelWatcher.interrupt();
             if (trackActive) {
                 ACTIVE_NODE_CONN.compareAndSet(conn, null);
-                ACTIVE_NODE_CANCEL.compareAndSet(callCancel, null);
+                ACTIVE_NODE_CANCEL.compareAndSet(externalCancel, null);
             }
             try { conn.disconnect(); } catch (Throwable ignore) {}
         }
@@ -459,13 +457,15 @@ public final class AuraComputeNodeManager {
         int sec = Math.max(6, Math.min(50, timeoutSec > 0 ? timeoutSec : 40));
         String label = TextUtils.isEmpty(nodeHint) || "auto".equalsIgnoreCase(nodeHint) ? "CloudNode" : nodeHint;
         AuraVpsManager.appendTerminalLine("[" + label + "] $ " + command, 1);
+        final AtomicBoolean callCancel = externalCancel != null ? externalCancel : new AtomicBoolean(false);
+        ACTIVE_NODE_CANCEL.set(callCancel);
         try {
             JSONObject req = new JSONObject();
             req.put("node", TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim());
             req.put("command", command);
             req.put("timeoutSeconds", sec);
-            JSONObject res = httpJson(ctx, "POST", "/nodes/exec", req, (sec + 10) * 1000, true, externalCancel);
-            if (NODE_CANCELLED.get() || (externalCancel != null && externalCancel.get())) {
+            JSONObject res = httpJson(ctx, "POST", "/nodes/exec", req, (sec + 10) * 1000, true, callCancel);
+            if (callCancel.get() || (externalCancel != null && externalCancel.get())) {
                 return "CANCELLED: Compute node command stopped.";
             }
             if (!res.optBoolean("ok", false)) {
@@ -494,11 +494,13 @@ public final class AuraComputeNodeManager {
             if (TextUtils.isEmpty(stdout) && TextUtils.isEmpty(stderr)) out.append("(no output)");
             return out.toString().trim();
         } catch (Throwable t) {
-            if (NODE_CANCELLED.get() || (externalCancel != null && externalCancel.get())) {
+            if (callCancel.get() || (externalCancel != null && externalCancel.get())) {
                 return "CANCELLED: Compute node command stopped.";
             }
             AuraVpsManager.appendTerminalLine("NODE ERROR: " + t.getMessage(), 2);
             return "ERROR: Compute node exec failed — " + t.getMessage();
+        } finally {
+            ACTIVE_NODE_CANCEL.compareAndSet(callCancel, null);
         }
     }
 
@@ -513,6 +515,8 @@ public final class AuraComputeNodeManager {
         String firstLine = code.trim().split("\n")[0];
         if (firstLine.length() > 64) firstLine = firstLine.substring(0, 64) + "...";
         AuraVpsManager.appendTerminalLine("[" + label + " py] " + firstLine, 1);
+        final AtomicBoolean callCancel = externalCancel != null ? externalCancel : new AtomicBoolean(false);
+        ACTIVE_NODE_CANCEL.set(callCancel);
         try {
             JSONObject req = new JSONObject();
             req.put("node", TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim());
@@ -520,8 +524,8 @@ public final class AuraComputeNodeManager {
             req.put("code", code);
             req.put("preferGpu", true);
             req.put("timeoutSeconds", sec);
-            JSONObject res = httpJson(ctx, "POST", "/nodes/exec", req, (sec + 10) * 1000, true, externalCancel);
-            if (NODE_CANCELLED.get() || (externalCancel != null && externalCancel.get())) {
+            JSONObject res = httpJson(ctx, "POST", "/nodes/exec", req, (sec + 10) * 1000, true, callCancel);
+            if (callCancel.get() || (externalCancel != null && externalCancel.get())) {
                 return "CANCELLED: Compute node Python stopped.";
             }
             if (!res.optBoolean("ok", false)) {
@@ -551,11 +555,13 @@ public final class AuraComputeNodeManager {
             if (TextUtils.isEmpty(stdout) && TextUtils.isEmpty(stderr)) out.append("(no output)");
             return out.toString().trim();
         } catch (Throwable t) {
-            if (NODE_CANCELLED.get() || (externalCancel != null && externalCancel.get())) {
+            if (callCancel.get() || (externalCancel != null && externalCancel.get())) {
                 return "CANCELLED: Compute node Python stopped.";
             }
             AuraVpsManager.appendTerminalLine("NODE ERROR: " + t.getMessage(), 2);
             return "ERROR: Compute node Python failed — " + t.getMessage();
+        } finally {
+            ACTIVE_NODE_CANCEL.compareAndSet(callCancel, null);
         }
     }
 

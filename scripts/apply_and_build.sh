@@ -1705,7 +1705,7 @@ old_pc_create = """                        } else if (err2 != null) {
 new_pc_create = """                        } else if (err2 != null) {
                             FileLog.e(err2);
                             final String rawMsg = err2.getMessage();
-                            final String rawType = err2.getType();
+                            final String rawType = (err2 instanceof androidx.credentials.exceptions.CreateCredentialException) ? ((androidx.credentials.exceptions.CreateCredentialException) err2).getType() : err2.getClass().getSimpleName();
                             final String low = ((rawType != null ? rawType : "") + " " + (rawMsg != null ? rawMsg : "")).toLowerCase(java.util.Locale.US);
                             final boolean assetErr = low.contains("origin") || low.contains("asset") || low.contains("not allowed") || low.contains("not_allowed") || low.contains("privileged") || low.contains("28436") || low.contains("calling app") || low.contains("relying party") || low.contains("sha");
                             final String friendly = assetErr ? "AURA_PASSKEY_RESTRICTED" : rawMsg;

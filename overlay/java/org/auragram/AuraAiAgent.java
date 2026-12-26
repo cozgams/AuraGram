@@ -4138,9 +4138,12 @@ public final class AuraAiAgent {
             case "skipMiniAppCloseConfirm": AuraConfig.setBoolean(AuraConfig.KEY_SKIP_MINIAPP_CLOSE_CONFIRM, b); return "skipMiniAppCloseConfirm set to " + b;
             case "miniAppBackgroundKeepAlive":
                 AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, b);
-                AuraWebAppHelper.applyAntiPauseToActiveWebViews(b);
-                AuraBackgroundService.syncOpenWebViewsKeepAlive(ctx);
-                AuraBackgroundService.syncServiceState(ctx);
+                if (b) {
+                    AuraBackgroundService.syncOpenWebViewsKeepAlive(ctx);
+                } else {
+                    AuraBackgroundService.syncServiceState(ctx);
+                }
+                AuraWebAppHelper.applyAntiPauseToActiveWebViews();
                 return "miniAppBackgroundKeepAlive set to " + b;
             case "miniAppMuteAudio":
                 AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_MUTE_AUDIO, b);

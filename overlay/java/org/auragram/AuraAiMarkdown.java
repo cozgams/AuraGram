@@ -49,12 +49,18 @@ public final class AuraAiMarkdown {
     private static final Pattern NUMBERED_RE = Pattern.compile("^(\\d+\\.)\\s+(.*)$");
     private static final Pattern HR_RE = Pattern.compile("^([-*_])(?:\\s*\\1){2,}\\s*$");
     private static final Pattern TABLE_SEP_RE = Pattern.compile("^\\|?(?:\\s*:?-{2,}:?\\s*\\|)+\\s*:?-{2,}:?\\s*\\|?\\s*$");
-    private static final Pattern CODE_TAG_RE = Pattern.compile("</?[A-Za-z][A-Za-z0-9:-]*");
-    private static final Pattern CODE_STRING_RE = Pattern.compile("\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|`(?:\\\\.|[^`\\\\])*`");
-    private static final Pattern CODE_COMMENT_SLASH_RE = Pattern.compile("(?<![:'\"\\w])//[^\\n]*|/\\*[\\s\\S]*?\\*/");
-    private static final Pattern CODE_COMMENT_HASH_RE = Pattern.compile("(?<![&'\"\\w])#[^\\n]*");
-    private static final Pattern CODE_KW_RE = Pattern.compile("\\b(?:const|let|var|function|return|if|else|for|while|import|export|from|class|public|private|static|void|new|true|false|null|undefined|async|await|def|try|catch|final|int|boolean|String)\\b");
-    private static final Pattern CODE_NUM_RE = Pattern.compile("\\b\\d+(?:\\.\\d+)?\\b");
+    private static final Pattern CODE_TOKEN_SLASH_RE = Pattern.compile(
+            "(?<comment>//[^\\n]*|/\\*[\\s\\S]*?\\*/)"
+                    + "|(?<str>\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`(?:\\\\.|[^`\\\\\\n])*`)"
+                    + "|(?<tag></?[A-Za-z][A-Za-z0-9:-]*)"
+                    + "|(?<kw>\\b(?:const|let|var|function|return|if|else|for|while|import|export|from|class|public|private|static|void|new|true|false|null|undefined|async|await|def|try|catch|final|int|boolean|String)\\b)"
+                    + "|(?<num>\\b\\d+(?:\\.\\d+)?\\b)");
+    private static final Pattern CODE_TOKEN_HASH_RE = Pattern.compile(
+            "(?<comment>#[^\\n]*)"
+                    + "|(?<str>\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`(?:\\\\.|[^`\\\\\\n])*`)"
+                    + "|(?<tag></?[A-Za-z][A-Za-z0-9:-]*)"
+                    + "|(?<kw>\\b(?:const|let|var|function|return|if|else|for|while|import|export|from|class|public|private|static|void|new|true|false|null|undefined|async|await|def|try|catch|final|int|boolean|String|elif|None|True|False|lambda|with|as|pass|yield)\\b)"
+                    + "|(?<num>\\b\\d+(?:\\.\\d+)?\\b)");
 
     public interface CodePreviewCallback {
         void onPreviewCode(String langHeader, String code);
@@ -226,9 +232,11 @@ public final class AuraAiMarkdown {
         table.addView(hdrSep, new TableLayout.LayoutParams(TableLayout.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(1)));
 
         for (int r = 0; r < rows.size(); r++) {
-            View sep = new View(ctx);
-            sep.setBackgroundColor(AuraUiHelper.dividerCol());
-            table.addView(sep, new TableLayout.LayoutParams(TableLayout.LayoutParams.MATCH_PARENT, 1));
+            if (r > 0) {
+                View sep = new View(ctx);
+                sep.setBackgroundColor(AuraUiHelper.dividerCol());
+                table.addView(sep, new TableLayout.LayoutParams(TableLayout.LayoutParams.MATCH_PARENT, 1));
+            }
 
             TableRow tr = new TableRow(ctx);
             tr.setBackgroundColor((r % 2 == 0) ? AuraUiHelper.cardBg() : AuraUiHelper.surfaceAltBg());
@@ -402,32 +410,35 @@ public final class AuraAiMarkdown {
         if (TextUtils.isEmpty(code) || code.length() > 16_000) {
             return code != null ? code : "";
         }
-        String lang = langHeader != null ? langHeader.trim().toLowerCase(Locale.US) : "";
+        String lang = TextUtils.isEmpty(langHeader) ? "" : langHeader.trim().split("\\s+")[0].toLowerCase(Locale.US);
         boolean allowHashComment = lang.equals("sh") || lang.equals("bash") || lang.equals("shell")
                 || lang.equals("zsh") || lang.equals("py") || lang.equals("python")
                 || lang.equals("yml") || lang.equals("yaml") || lang.equals("toml")
                 || lang.equals("rb") || lang.equals("ruby") || lang.equals("makefile") || lang.equals("ini");
         SpannableStringBuilder ssb = new SpannableStringBuilder(code);
         try {
-            applyRegexColor(ssb, CODE_TAG_RE, 0xFFF472B6);
-            applyRegexColor(ssb, CODE_KW_RE, 0xFF93C5FD);
-            applyRegexColor(ssb, CODE_NUM_RE, 0xFFFDBA74);
-            applyRegexColor(ssb, CODE_COMMENT_SLASH_RE, 0xFF64748B);
-            if (allowHashComment) {
-                applyRegexColor(ssb, CODE_COMMENT_HASH_RE, 0xFF64748B);
+            Pattern tokPat = allowHashComment ? CODE_TOKEN_HASH_RE : CODE_TOKEN_SLASH_RE;
+            Matcher m = tokPat.matcher(code);
+            while (m.find()) {
+                int color = 0;
+                if (m.group("comment") != null) {
+                    color = 0xFF64748B;
+                } else if (m.group("str") != null) {
+                    color = 0xFF86EFAC;
+                } else if (m.group("tag") != null) {
+                    color = 0xFFF472B6;
+                } else if (m.group("kw") != null) {
+                    color = 0xFF93C5FD;
+                } else if (m.group("num") != null) {
+                    color = 0xFFFDBA74;
+                }
+                if (color != 0) {
+                    ssb.setSpan(new ForegroundColorSpan(color), m.start(), m.end(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
             }
-            // Apply strings after comments so "https://..." and "#hex" inside quotes stay string-colored
-            applyRegexColor(ssb, CODE_STRING_RE, 0xFF86EFAC);
         } catch (Throwable ignore) {
         }
         return ssb;
-    }
-
-    private static void applyRegexColor(SpannableStringBuilder ssb, Pattern pat, int color) {
-        Matcher m = pat.matcher(ssb);
-        while (m.find()) {
-            ssb.setSpan(new ForegroundColorSpan(color), m.start(), m.end(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        }
     }
 
     private static String formatCodeHeader(String raw) {
@@ -682,16 +693,26 @@ public final class AuraAiMarkdown {
                     continue;
                 }
             }
-            // Italic *text*
+            // Italic *text* (guarded against arithmetic/identifiers like 2*3*4 or foo_bar*baz)
             if (c == '*' && (i + 1 >= n || text.charAt(i + 1) != ' ')) {
-                int close = text.indexOf('*', i + 1);
-                if (close > i + 1 && text.charAt(close - 1) != ' ') {
-                    int s = out.length();
-                    out.append(text, i + 1, close);
-                    int e = out.length();
-                    out.setSpan(new StyleSpan(Typeface.ITALIC), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    i = close + 1;
-                    continue;
+                char prevCh = i > 0 ? text.charAt(i - 1) : ' ';
+                boolean prevBoundary = !(Character.isLetterOrDigit(prevCh) || prevCh == '_');
+                if (prevBoundary) {
+                    int close = text.indexOf('*', i + 1);
+                    if (close > i + 1 && text.charAt(close - 1) != ' ' && text.indexOf('\n', i + 1) == -1 || (close > i + 1 && text.charAt(close - 1) != ' ' && text.indexOf('\n', i + 1) > close)) {
+                        char nextCh = close + 1 < n ? text.charAt(close + 1) : ' ';
+                        boolean nextBoundary = !(Character.isLetterOrDigit(nextCh) || nextCh == '_');
+                        if (nextBoundary) {
+                            int s = out.length();
+                            appendInlineFormatted(out, text.substring(i + 1, close), hasLinks);
+                            int e = out.length();
+                            if (e > s) {
+                                out.setSpan(new StyleSpan(Typeface.ITALIC), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            }
+                            i = close + 1;
+                            continue;
+                        }
+                    }
                 }
             }
             out.append(c);

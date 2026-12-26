@@ -115,14 +115,16 @@ public class AuraAccessibilityService extends AccessibilityService {
     public static String getActivePackageName() {
         AuraAccessibilityService svc = INSTANCE;
         if (svc != null) {
+            AccessibilityNodeInfo r = null;
             try {
-                AccessibilityNodeInfo r = svc.getRootInActiveWindow();
+                r = svc.getRootInActiveWindow();
                 if (r != null) {
                     CharSequence p = r.getPackageName();
-                    r.recycle();
                     if (p != null && p.length() > 0) return p.toString();
                 }
             } catch (Throwable ignore) {
+            } finally {
+                safeRecycle(r);
             }
         }
         return LAST_PACKAGE;
@@ -213,6 +215,26 @@ public class AuraAccessibilityService extends AccessibilityService {
         };
         for (String kw : triggers) {
             if (combined.contains(kw)) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasSensitiveNode(AccessibilityNodeInfo node, int[] budget) {
+        if (node == null || budget[0] <= 0) return false;
+        budget[0]--;
+        if (node.isPassword()) return true;
+        String t = ((node.getText() != null ? node.getText().toString() : "")
+                + " " + (node.getContentDescription() != null ? node.getContentDescription().toString() : "")).toLowerCase(Locale.US);
+        if (!t.trim().isEmpty() && isSensitiveContext("", "", t)) return true;
+        int n = node.getChildCount();
+        for (int i = 0; i < n && budget[0] > 0; i++) {
+            AccessibilityNodeInfo c = node.getChild(i);
+            if (c == null) continue;
+            try {
+                if (hasSensitiveNode(c, budget)) return true;
+            } finally {
+                safeRecycle(c);
+            }
         }
         return false;
     }
@@ -493,7 +515,9 @@ public class AuraAccessibilityService extends AccessibilityService {
                 boolean isPw = target.isPassword();
                 boolean needsConfirm = (safety == SAFETY_ASK_EVERY_TAP)
                         || (isPw && safety != SAFETY_TRUSTED_AUTO)
-                        || (safety == SAFETY_CONFIRM_SENSITIVE && isSensitiveContext(pkg, targetLabel, sampleScreenTextQuiet(root)));
+                        || (safety == SAFETY_CONFIRM_SENSITIVE && (TextUtils.isEmpty(pkg)
+                                || hasSensitiveNode(root, new int[]{400})
+                                || isSensitiveContext(pkg, targetLabel, sampleScreenTextQuiet(root))));
                 if (needsConfirm) {
                     String desc = isPw
                             ? ("Type into password field in " + pkg)
@@ -551,10 +575,17 @@ public class AuraAccessibilityService extends AccessibilityService {
         int safety = getSafetyMode(ctx);
         if (safety != SAFETY_TRUSTED_AUTO) {
             AccessibilityNodeInfo root = svc.getRootInActiveWindow();
-            String pkg = (root != null && root.getPackageName() != null) ? root.getPackageName().toString() : LAST_PACKAGE;
-            String sample = sampleScreenTextQuiet(root);
-            safeRecycle(root);
-            if (safety == SAFETY_ASK_EVERY_TAP || root == null || TextUtils.isEmpty(pkg) || isSensitiveContext(pkg, "swipe " + direction, sample)) {
+            String pkg;
+            String sample;
+            boolean sensNode;
+            try {
+                pkg = (root != null && root.getPackageName() != null) ? root.getPackageName().toString() : LAST_PACKAGE;
+                sample = sampleScreenTextQuiet(root);
+                sensNode = root != null && hasSensitiveNode(root, new int[]{400});
+            } finally {
+                safeRecycle(root);
+            }
+            if (safety == SAFETY_ASK_EVERY_TAP || root == null || TextUtils.isEmpty(pkg) || sensNode || isSensitiveContext(pkg, "swipe " + direction, sample)) {
                 String desc = "Swipe (" + (direction != null ? direction : "custom") + ") in " + pkg;
                 if (!requestUserApprovalSync(svc, desc)) {
                     logAction("DENIED: " + desc);
@@ -593,10 +624,17 @@ public class AuraAccessibilityService extends AccessibilityService {
         int safety = getSafetyMode(ctx);
         if (safety != SAFETY_TRUSTED_AUTO && !"back".equals(k) && !"home".equals(k)) {
             AccessibilityNodeInfo root = svc.getRootInActiveWindow();
-            String pkg = (root != null && root.getPackageName() != null) ? root.getPackageName().toString() : LAST_PACKAGE;
-            String sample = sampleScreenTextQuiet(root);
-            safeRecycle(root);
-            if (safety == SAFETY_ASK_EVERY_TAP || root == null || TextUtils.isEmpty(pkg) || isSensitiveContext(pkg, "key " + k, sample)) {
+            String pkg;
+            String sample;
+            boolean sensNode;
+            try {
+                pkg = (root != null && root.getPackageName() != null) ? root.getPackageName().toString() : LAST_PACKAGE;
+                sample = sampleScreenTextQuiet(root);
+                sensNode = root != null && hasSensitiveNode(root, new int[]{400});
+            } finally {
+                safeRecycle(root);
+            }
+            if (safety == SAFETY_ASK_EVERY_TAP || root == null || TextUtils.isEmpty(pkg) || sensNode || isSensitiveContext(pkg, "key " + k, sample)) {
                 String desc = "Press system key '" + k + "' in " + pkg;
                 if (!requestUserApprovalSync(svc, desc)) {
                     logAction("DENIED: " + desc);
@@ -750,7 +788,7 @@ public class AuraAccessibilityService extends AccessibilityService {
     private static AccessibilityNodeInfo findEditableByHintOrLabel(AccessibilityNodeInfo node, String q) {
         if (node == null) return null;
         if (node.isEditable()) {
-            String t = (node.getText() != null ? node.getText().toString() : "")
+            String t = (node.isPassword() ? "" : (node.getText() != null ? node.getText().toString() : ""))
                     + " " + (node.getContentDescription() != null ? node.getContentDescription().toString() : "");
             if (Build.VERSION.SDK_INT >= 26 && node.getHintText() != null) {
                 t += " " + node.getHintText().toString();

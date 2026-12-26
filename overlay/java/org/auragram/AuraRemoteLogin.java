@@ -40,6 +40,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class AuraRemoteLogin {
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final Object AUTH_LOCK = new Object();
     private static volatile int pending2faSlot = -1;
     private static volatile int pendingLoginSlot = -1;
     private static final AtomicIntegerArray pendingDcBySlot = new AtomicIntegerArray(2);
@@ -180,20 +181,22 @@ public final class AuraRemoteLogin {
     }
 
     public static String sendLoginCode(Context ctx, String phoneRaw, int requestedSlot) {
-        AuraConfig.ensureLoaded();
-        if (TextUtils.isEmpty(phoneRaw)) {
-            return "ERROR: phoneNumber is required (international format, e.g. +15551234567).";
-        }
-        int slot = resolveTargetSlot(requestedSlot, true);
-        if (slot < 0) {
-            return "ERROR: All active slots (" + AuraConfig.maxActiveSlots + ") are currently logged in. Call aura_vault_prepare_new_slot first to move an active account safely to the sleeping Vault (0 MB RAM).";
-        }
-        String phone = normalizePhone(phoneRaw);
-        if (TextUtils.isEmpty(phone)) {
-            return "ERROR: Invalid phone number (include country code, e.g. +15551234567).";
-        }
-        pendingLoginSlot = slot;
-        if (slot >= 0 && slot < pendingDcBySlot.length()) pendingDcBySlot.set(slot, 0);
+        synchronized (AUTH_LOCK) {
+            AuraConfig.ensureLoaded();
+            if (TextUtils.isEmpty(phoneRaw)) {
+                return "ERROR: phoneNumber is required (international format, e.g. +15551234567).";
+            }
+            int slot = resolveTargetSlot(requestedSlot, true);
+            if (slot < 0) {
+                return "ERROR: All active slots (" + AuraConfig.maxActiveSlots + ") are currently logged in. Call aura_vault_prepare_new_slot first to move an active account safely to the sleeping Vault (0 MB RAM).";
+            }
+            String phone = normalizePhone(phoneRaw);
+            if (TextUtils.isEmpty(phone)) {
+                return "ERROR: Invalid phone number (include country code, e.g. +15551234567).";
+            }
+            pendingLoginSlot = slot;
+            if (pending2faSlot == slot) pending2faSlot = -1;
+            if (slot >= 0 && slot < pendingDcBySlot.length()) pendingDcBySlot.set(slot, 0);
 
         TLRPC.TL_auth_sendCode req = new TLRPC.TL_auth_sendCode();
         req.phone_number = phone;
@@ -227,6 +230,7 @@ public final class AuraRemoteLogin {
                     + "Next step: Ask the user for the OTP code and call tg_login_verify_code with phoneNumber, phoneCodeHash, code, and slot=" + slot + ".";
         }
         return "ERROR: Unexpected Telegram response: " + (res.response != null ? res.response.getClass().getSimpleName() : "null");
+        }
     }
 
     public static String verifyLoginCode(Context ctx, String phoneRaw, String phoneCodeHash, String code, int requestedSlot) {
@@ -292,12 +296,15 @@ public final class AuraRemoteLogin {
     }
 
     public static TLRPC.TL_auth_authorization check2faPasswordSync(int slot, String password, AtomicReference<String> errorOut) {
+        return check2faPasswordSync(slot, password, errorOut, false);
+    }
+
+    private static TLRPC.TL_auth_authorization check2faPasswordSync(int slot, String password, AtomicReference<String> errorOut, boolean usePendingDc) {
         if (TextUtils.isEmpty(password)) {
             if (errorOut != null) errorOut.set("ERROR: 2FA cloud password is required.");
             return null;
         }
         int safeSlot = Math.max(0, Math.min(1, slot >= 0 ? slot : 0));
-        boolean usePendingDc = (safeSlot == pending2faSlot);
         RpcResult pwRes = sendAuthRpcWithMigrate(safeSlot, new TL_account.getPassword(), 15, usePendingDc);
         if (pwRes.timedOut) {
             if (errorOut != null) errorOut.set("ERROR: Timed out fetching 2FA SRP parameters.");
@@ -348,22 +355,25 @@ public final class AuraRemoteLogin {
     }
 
     public static String submit2faPassword(Context ctx, String password, int requestedSlot) {
-        AuraConfig.ensureLoaded();
-        int candidate = requestedSlot >= 0 ? requestedSlot : (pending2faSlot >= 0 ? pending2faSlot : -1);
-        int slot = resolveTargetSlot(candidate, true);
-        if (slot < 0) {
-            return "ERROR: Target slot is already logged in or unavailable for 2FA.";
+        synchronized (AUTH_LOCK) {
+            AuraConfig.ensureLoaded();
+            int candidate = requestedSlot >= 0 ? requestedSlot : (pending2faSlot >= 0 ? pending2faSlot : -1);
+            int slot = resolveTargetSlot(candidate, true);
+            if (slot < 0) {
+                return "ERROR: Target slot is already logged in or unavailable for 2FA.";
+            }
+            boolean usePendingDc = (slot == pending2faSlot);
+            AtomicReference<String> errRef = new AtomicReference<>("");
+            TLRPC.TL_auth_authorization auth = check2faPasswordSync(slot, password, errRef, usePendingDc);
+            if (auth != null) {
+                pending2faSlot = -1;
+                pendingLoginSlot = -1;
+                if (slot >= 0 && slot < pendingDcBySlot.length()) pendingDcBySlot.set(slot, 0);
+                return finalizeAuthorization(ctx, slot, auth);
+            }
+            String err = errRef.get();
+            return !TextUtils.isEmpty(err) ? err : "ERROR: 2FA verification failed.";
         }
-        AtomicReference<String> errRef = new AtomicReference<>("");
-        TLRPC.TL_auth_authorization auth = check2faPasswordSync(slot, password, errRef);
-        if (auth != null) {
-            pending2faSlot = -1;
-            pendingLoginSlot = -1;
-            if (slot >= 0 && slot < pendingDcBySlot.length()) pendingDcBySlot.set(slot, 0);
-            return finalizeAuthorization(ctx, slot, auth);
-        }
-        String err = errRef.get();
-        return !TextUtils.isEmpty(err) ? err : "ERROR: 2FA verification failed.";
     }
 
     static String finalizeAuthorization(Context ctx, int slot, TLRPC.TL_auth_authorization auth) {

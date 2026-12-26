@@ -19,6 +19,8 @@ public class AuraAutoBackupJobService extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters params) {
+        final AtomicBoolean prev = this.cancelled;
+        if (prev != null) prev.set(true);
         final AtomicBoolean runCancel = new AtomicBoolean(false);
         this.cancelled = runCancel;
         final Context app = getApplicationContext();
@@ -37,8 +39,10 @@ public class AuraAutoBackupJobService extends JobService {
                 }
             } catch (Throwable e) {
                 AuraVaultMonitor.appendLog(app, "Auto-Backup skipped: " + e.getMessage());
-                needsRetry = !runCancel.get();
+                String em = e.getMessage() != null ? e.getMessage() : "";
+                needsRetry = !runCancel.get() && (e instanceof java.io.IOException || em.contains("Temporary"));
             } finally {
+                if (this.cancelled == runCancel) this.cancelled = null;
                 try {
                     jobFinished(params, needsRetry);
                 } catch (Throwable ignore) {

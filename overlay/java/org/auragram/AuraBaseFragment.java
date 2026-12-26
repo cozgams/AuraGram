@@ -123,6 +123,12 @@ public abstract class AuraBaseFragment extends UniversalFragment {
                 new int[]{solid, solid, mid, transparent}));
     }
 
+    protected void safeUpdateList(boolean animated) {
+        if (!isFinished && listView != null && listView.adapter != null && getParentActivity() != null) {
+            listView.adapter.update(animated);
+        }
+    }
+
     @Override
     public void onResume() {
         super.onResume();

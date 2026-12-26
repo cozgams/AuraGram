@@ -42,6 +42,7 @@ import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicLong;
 
 import javax.net.ssl.HttpsURLConnection;
@@ -70,7 +71,9 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "42.2.0";
+    public static final String SERVER_VERSION = "42.3.0";
+    private static final int MAX_TOOL_RESULT_CHARS = 60_000;
+    private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
 
     private static volatile boolean running = false;
@@ -103,7 +106,7 @@ public final class AuraRemoteControl {
 
     public static synchronized String getOrCreateToken(Context ctx) {
         SharedPreferences p = prefs(ctx);
-        if (p == null) return "auragram_local_token";
+        if (p == null) return "";
         String tok = p.getString(KEY_TOKEN, "").replaceAll("[\\r\\n]+", "").trim();
         if (TextUtils.isEmpty(tok) || tok.length() < 12) {
             tok = generateToken();
@@ -341,12 +344,14 @@ public final class AuraRemoteControl {
         p.edit().putBoolean(KEY_RESUME_AFTER_SWAP, false).commit();
         final Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
         if (app == null || isRunning()) return;
-        LOCAL_CLIENT_POOL.execute(() -> {
+        Thread t = new Thread(() -> {
             try {
                 start(app);
             } catch (Throwable ignore) {
             }
-        });
+        }, "AuraRemoteResume");
+        t.setDaemon(true);
+        t.start();
     }
 
     public static String getLocalIpAddress() {
@@ -566,6 +571,7 @@ public final class AuraRemoteControl {
 
     private static String readChunkedBody(BufferedInputStream bis, int maxBytes) throws Exception {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        int blankLines = 0;
         while (true) {
             ByteArrayOutputStream lineBuf = new ByteArrayOutputStream(32);
             int c = -1;
@@ -582,7 +588,11 @@ public final class AuraRemoteControl {
             String sizeHex = new String(lineBuf.toByteArray(), StandardCharsets.US_ASCII).trim();
             int semi = sizeHex.indexOf(';');
             if (semi >= 0) sizeHex = sizeHex.substring(0, semi).trim();
-            if (sizeHex.isEmpty()) continue;
+            if (sizeHex.isEmpty()) {
+                if (++blankLines > 1) throw new IllegalArgumentException("Too many blank lines in chunked body");
+                continue;
+            }
+            blankLines = 0;
             if (sizeHex.startsWith("-") || sizeHex.startsWith("+")) {
                 throw new IllegalArgumentException("Invalid HTTP chunk size");
             }
@@ -650,12 +660,31 @@ public final class AuraRemoteControl {
                 || out.startsWith("PAUSED_USER_IN_CONTROL:")
                 || out.startsWith("USER_IN_CONTROL:")
                 || out.startsWith("CANCELLED:")
+                || out.startsWith("[Command stopped]")
+                || out.startsWith("[Timed out]")
                 || out.endsWith(" cancelled]");
     }
 
+    private static String truncateToolResult(String out) {
+        if (out == null) return "";
+        if (out.length() <= MAX_TOOL_RESULT_CHARS) return out;
+        return out.substring(0, MAX_TOOL_RESULT_CHARS) + "\n... [truncated at 60,000 chars]";
+    }
+
     private static void handleLocalHttp(Context ctx, Socket sock) {
+        boolean gotUnauthPermit = UNAUTH_HTTP_SLOTS.tryAcquire();
+        if (!gotUnauthPermit) {
+            try {
+                sock.setSoTimeout(1000);
+                writeHttp(sock.getOutputStream(), 429, "{\"error\":\"Too many concurrent requests\"}");
+            } catch (Throwable ignore) {
+            } finally {
+                try { sock.close(); } catch (Throwable ignore) {}
+            }
+            return;
+        }
         try {
-            sock.setSoTimeout(20000);
+            sock.setSoTimeout(3000);
             BufferedInputStream bis = new BufferedInputStream(sock.getInputStream());
             OutputStream out = sock.getOutputStream();
 
@@ -738,13 +767,18 @@ public final class AuraRemoteControl {
             String providedTok = authHeader.length() > 7 && authHeader.substring(0, 7).equalsIgnoreCase("Bearer ")
                     ? authHeader.substring(7).trim()
                     : "";
-            boolean authOk = !providedTok.isEmpty() && MessageDigest.isEqual(
+            boolean authOk = !expectedTok.isEmpty() && !providedTok.isEmpty() && MessageDigest.isEqual(
                     expectedTok.getBytes(StandardCharsets.UTF_8),
                     providedTok.getBytes(StandardCharsets.UTF_8)
             );
             if (!authOk) {
                 writeHttp(out, 401, "{\"error\":\"Unauthorized\"}");
                 return;
+            }
+            sock.setSoTimeout(20000);
+            if (gotUnauthPermit) {
+                gotUnauthPermit = false;
+                UNAUTH_HTTP_SLOTS.release();
             }
 
             if (contentLength > 524_288) {
@@ -826,6 +860,7 @@ public final class AuraRemoteControl {
             writeHttp(out, 404, "{\"error\":\"Not found\"}");
         } catch (Throwable ignore) {
         } finally {
+            if (gotUnauthPermit) UNAUTH_HTTP_SLOTS.release();
             try { sock.shutdownOutput(); } catch (Throwable ignore) {}
             try { sock.close(); } catch (Throwable ignore) {}
         }
@@ -836,11 +871,11 @@ public final class AuraRemoteControl {
             throw new IllegalArgumentException("Empty JSON-RPC request");
         }
         String trimmed = rawBody.trim();
-        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
-            throw new org.json.JSONException("Value is not a JSON object or array");
-        }
         org.json.JSONTokener tok = new org.json.JSONTokener(trimmed);
-        Object parsed = trimmed.startsWith("[") ? new JSONArray(tok) : new JSONObject(tok);
+        Object parsed = tok.nextValue();
+        if (!(parsed instanceof JSONObject) && !(parsed instanceof JSONArray)) {
+            throw new IllegalArgumentException("Invalid JSON-RPC request");
+        }
         if (tok.more() && tok.nextClean() != 0) {
             throw new org.json.JSONException("Trailing characters after JSON document");
         }
@@ -932,7 +967,7 @@ public final class AuraRemoteControl {
             JSONObject args = params.optJSONObject("arguments");
             if (args == null) args = new JSONObject();
             addLog("Local", "tools/call -> " + tool);
-            String out = AuraAiAgent.executeRemoteTool(ctx, tool, args, isFullControl(ctx));
+            String out = truncateToolResult(AuraAiAgent.executeRemoteTool(ctx, tool, args, isFullControl(ctx)));
             JSONArray content = new JSONArray().put(new JSONObject().put("type", "text").put("text", out));
             JSONObject resObj = new JSONObject().put("content", content);
             if (isToolErrorText(out)) {
@@ -1244,7 +1279,7 @@ public final class AuraRemoteControl {
                                     try {
                                         JSONObject args = new JSONObject(argsJsonStr);
                                         addLog("Cloudflare", "tools/call -> " + tool);
-                                        result = AuraAiAgent.executeRemoteTool(ctx, tool, args, isFullControl(ctx));
+                                        result = truncateToolResult(AuraAiAgent.executeRemoteTool(ctx, tool, args, isFullControl(ctx)));
                                     } catch (Throwable cmdErr) {
                                         result = "ERROR: Command error (" + tool + "): " + cmdErr.getMessage();
                                     }
@@ -1536,7 +1571,7 @@ public final class AuraRemoteControl {
                     try {
                         JSONObject args = new JSONObject(argsJsonStr);
                         addLog("Cloudflare", "WS tools/call -> " + tool);
-                        result = AuraAiAgent.executeRemoteTool(ctx, tool, args, isFullControl(ctx));
+                        result = truncateToolResult(AuraAiAgent.executeRemoteTool(ctx, tool, args, isFullControl(ctx)));
                     } catch (Throwable cmdErr) {
                         result = "ERROR: Command error (" + tool + "): " + cmdErr.getMessage();
                     }

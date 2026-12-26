@@ -48,7 +48,7 @@ public final class AuraComputeNodeManager {
     private static final String KEY_NODE_TOKEN = "node_token_v1";
     private static final String KEYSTORE_ALIAS = "auragram_node_aes_v2";
     private static final int MAX_FILE_BYTES = 6 * 1024 * 1024;
-    private static final String USER_AGENT = "AuraGram/42.2";
+    private static final String USER_AGENT = "AuraGram/42.3";
 
     public static final String TARGET_PREFIX = "node:";
 
@@ -124,10 +124,14 @@ public final class AuraComputeNodeManager {
     }
 
     private static final class ActiveCall {
-        final AtomicBoolean cancel;
+        final AtomicBoolean localCancel = new AtomicBoolean(false);
+        final AtomicBoolean externalCancel;
         volatile HttpURLConnection conn;
-        ActiveCall(AtomicBoolean cancel) {
-            this.cancel = cancel;
+        ActiveCall(AtomicBoolean externalCancel) {
+            this.externalCancel = externalCancel;
+        }
+        boolean isCancelled() {
+            return localCancel.get() || (externalCancel != null && externalCancel.get());
         }
     }
 
@@ -138,7 +142,7 @@ public final class AuraComputeNodeManager {
 
     public static void cancelActiveCommand() {
         for (ActiveCall call : ACTIVE_CALLS) {
-            call.cancel.set(true);
+            call.localCancel.set(true);
             final HttpURLConnection conn = call.conn;
             if (conn != null) {
                 new Thread(() -> {
@@ -148,78 +152,14 @@ public final class AuraComputeNodeManager {
         }
     }
 
-    private static synchronized SecretKey getOrCreateKeystoreKey() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null;
-        try {
-            KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
-            ks.load(null);
-            if (ks.containsAlias(KEYSTORE_ALIAS)) {
-                KeyStore.Entry e = ks.getEntry(KEYSTORE_ALIAS, null);
-                if (e instanceof KeyStore.SecretKeyEntry) {
-                    return ((KeyStore.SecretKeyEntry) e).getSecretKey();
-                }
-            }
-            KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-            kg.init(new KeyGenParameterSpec.Builder(KEYSTORE_ALIAS,
-                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .build());
-            return kg.generateKey();
-        } catch (Throwable ignore) {
-            return null;
-        }
-    }
-
     private static String encryptNodeToken(String plain) {
         if (TextUtils.isEmpty(plain)) return "";
-        try {
-            SecretKey ksKey = getOrCreateKeystoreKey();
-            if (ksKey != null) {
-                Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-                c.init(Cipher.ENCRYPT_MODE, ksKey);
-                byte[] iv = c.getIV();
-                byte[] ct = c.doFinal(plain.getBytes(StandardCharsets.UTF_8));
-                byte[] out = new byte[1 + iv.length + ct.length];
-                out[0] = (byte) iv.length;
-                System.arraycopy(iv, 0, out, 1, iv.length);
-                System.arraycopy(ct, 0, out, 1 + iv.length, ct.length);
-                return "v2:" + Base64.encodeToString(out, Base64.NO_WRAP);
-            }
-        } catch (Throwable ignore) {
-        }
-        return plain;
+        String enc = AuraSecretStore.encryptV2(KEYSTORE_ALIAS, plain);
+        return enc != null ? enc : "";
     }
 
-    /**
-     * Returns decrypted token, "" if missing/corrupted permanently, or null on transient KeyStore error
-     * so callers do NOT silently overwrite/rotate a valid encrypted token.
-     */
     private static String decryptNodeToken(String stored) {
-        if (TextUtils.isEmpty(stored)) return "";
-        if (!stored.startsWith("v2:")) return stored;
-        try {
-            SecretKey ksKey = getOrCreateKeystoreKey();
-            if (ksKey == null) {
-                return Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? null : "";
-            }
-            byte[] raw = Base64.decode(stored.substring(3), Base64.NO_WRAP);
-            if (raw.length < 14) return "";
-            int ivLen = raw[0] & 0xFF;
-            if (ivLen < 8 || ivLen > 32 || raw.length <= 1 + ivLen) return "";
-            byte[] iv = new byte[ivLen];
-            byte[] ct = new byte[raw.length - 1 - ivLen];
-            System.arraycopy(raw, 1, iv, 0, ivLen);
-            System.arraycopy(raw, 1 + ivLen, ct, 0, ct.length);
-            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-            c.init(Cipher.DECRYPT_MODE, ksKey, new GCMParameterSpec(128, iv));
-            return new String(c.doFinal(ct), StandardCharsets.UTF_8);
-        } catch (AEADBadTagException | IllegalArgumentException permanent) {
-            return "";
-        } catch (Throwable transientErr) {
-            return null;
-        }
+        return AuraSecretStore.decryptV2(KEYSTORE_ALIAS, stored);
     }
 
     public static boolean wasLastFetchOk() {
@@ -257,7 +197,9 @@ public final class AuraComputeNodeManager {
         StringBuilder sb = new StringBuilder("aura_node_");
         for (byte b : rnd) sb.append(String.format(Locale.US, "%02x", b & 0xFF));
         String tok = sb.toString();
-        prefs(ctx).edit().putString(KEY_NODE_TOKEN, encryptNodeToken(tok)).apply();
+        if (!AuraSecretStore.writePrefSecret(prefs(ctx), KEY_NODE_TOKEN, KEYSTORE_ALIAS, tok)) {
+            return "";
+        }
         CACHED_NODES = Collections.emptyList();
         LAST_FETCH_MS = 0L;
         return tok;
@@ -277,6 +219,7 @@ public final class AuraComputeNodeManager {
 
     public static String buildConnectCommand(Context ctx, String kind) {
         String tok = getOrCreateNodeToken(ctx);
+        if (TextUtils.isEmpty(tok)) return "";
         String hubUrl = AuraAiKeyRouter.getHubGatewayUrl(ctx);
         String scriptUrl = getScriptUrl(ctx);
         String hubFlag = AuraAiKeyRouter.DEFAULT_HUB_GATEWAY_URL.equalsIgnoreCase(hubUrl) ? "" : (" --hub " + shQuote(hubUrl));
@@ -340,8 +283,8 @@ public final class AuraComputeNodeManager {
 
     private static JSONObject httpJson(Context ctx, String method, String path, JSONObject payload, int readTimeoutMs,
                                        boolean trackActive, AtomicBoolean externalCancel) throws Exception {
-        final AtomicBoolean callCancel = externalCancel != null ? externalCancel : new AtomicBoolean(false);
-        if (callCancel.get()) {
+        final ActiveCall activeCall = trackActive ? new ActiveCall(externalCancel) : null;
+        if ((activeCall != null && activeCall.isCancelled()) || (externalCancel != null && externalCancel.get())) {
             throw new Exception("CANCELLED: Compute node request cancelled");
         }
         String token = getOrCreateNodeToken(ctx);
@@ -350,7 +293,6 @@ public final class AuraComputeNodeManager {
         }
         String urlStr = AuraAiKeyRouter.getHubGatewayUrl(ctx) + path;
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        final ActiveCall activeCall = trackActive ? new ActiveCall(callCancel) : null;
         if (activeCall != null) {
             activeCall.conn = conn;
             ACTIVE_CALLS.add(activeCall);
@@ -361,7 +303,7 @@ public final class AuraComputeNodeManager {
             final HttpURLConnection watched = conn;
             cancelWatcher = new Thread(() -> {
                 while (!callDone.get()) {
-                    if (callCancel.get()) {
+                    if ((activeCall != null && activeCall.isCancelled()) || (externalCancel != null && externalCancel.get())) {
                         try { watched.disconnect(); } catch (Throwable ignore) {}
                     }
                     try { Thread.sleep(150); } catch (InterruptedException ie) { break; }
@@ -382,14 +324,14 @@ public final class AuraComputeNodeManager {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 conn.setFixedLengthStreamingMode(body.length);
-                if (callCancel.get()) {
+                if ((activeCall != null && activeCall.isCancelled()) || (externalCancel != null && externalCancel.get())) {
                     throw new Exception("CANCELLED: Compute node request cancelled");
                 }
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body);
                 }
             }
-            if (callCancel.get()) {
+            if ((activeCall != null && activeCall.isCancelled()) || (externalCancel != null && externalCancel.get())) {
                 throw new Exception("CANCELLED: Compute node request cancelled");
             }
             int code = conn.getResponseCode();

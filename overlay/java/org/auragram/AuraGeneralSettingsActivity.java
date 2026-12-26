@@ -140,11 +140,11 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 ItemOptions o = ItemOptions.makeOptions(this, view);
                 o.addChecked(AuraConfig.translatorType == 0, "In message", () -> {
                     AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_TYPE, 0);
-                    listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 o.addChecked(AuraConfig.translatorType == 1, "Popup", () -> {
                     AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_TYPE, 1);
-                    listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 o.setGravity(Gravity.RIGHT).show();
                 break;
@@ -159,7 +159,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                     final int idx = i;
                     o.addChecked(AuraConfig.translatorProvider == idx, AuraTranslator.PROVIDER_NAMES[idx], () -> {
                         AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_PROVIDER, idx);
-                        listView.adapter.update(true);
+                        safeUpdateList(true);
                     });
                 }
                 o.setGravity(Gravity.RIGHT).show();
@@ -168,14 +168,14 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
             case ID_TR_TARGET: {
                 showLanguageSheet("Target language", 0, AuraConfig.translatorTargetLang, code -> {
                     AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_TARGET_LANG, code);
-                    listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 break;
             }
             case ID_TR_DNT: {
                 showLanguageSheet("Do Not Translate", 1, AuraConfig.translatorDoNotTranslate, code -> {
                     AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_DO_NOT_TRANSLATE, code);
-                    listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 break;
             }
@@ -257,7 +257,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                     final int idx = i;
                     o.addChecked(AuraConfig.doubleTapAction == idx, DOUBLE_TAP_LABELS[idx], () -> {
                         AuraConfig.setInt(AuraConfig.KEY_DOUBLE_TAP_ACTION, idx);
-                        listView.adapter.update(true);
+                        safeUpdateList(true);
                     });
                 }
                 o.setGravity(Gravity.RIGHT).show();
@@ -286,11 +286,11 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 b.setView(AuraUiHelper.wrapDialogField(ctx, kwEdit));
                 b.setPositiveButton("Save", (d, w) -> {
                     AuraConfig.setString(AuraConfig.KEY_CHAT_SPAM_KEYWORDS, kwEdit.getText().toString());
-                    listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 b.setNeutralButton("Clear", (d, w) -> {
                     AuraConfig.setString(AuraConfig.KEY_CHAT_SPAM_KEYWORDS, "");
-                    listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 b.setNegativeButton("Cancel", null);
                 showDialog(b.create());
@@ -326,7 +326,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                     final int idx = i;
                     o.addChecked(AuraConfig.miniAppPlatformMode == idx, AuraWebAppHelper.PLATFORM_LABELS[idx], () -> {
                         AuraConfig.setInt(AuraConfig.KEY_MINIAPP_PLATFORM_MODE, idx);
-                        listView.adapter.update(true);
+                        safeUpdateList(true);
                     });
                 }
                 o.setGravity(Gravity.RIGHT).show();
@@ -378,6 +378,28 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 .setCustomView(root)
                 .create();
         AuraUiHelper.configureScrollableSheet(sheet, scroll, true);
+
+        if (startIndex == 1) {
+            boolean noneSel = "none".equalsIgnoreCase(selectedCode) || TextUtils.isEmpty(selectedCode);
+            android.widget.LinearLayout noneRow = new android.widget.LinearLayout(ctx);
+            noneRow.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            noneRow.setGravity(Gravity.CENTER_VERTICAL);
+            noneRow.setPadding(org.telegram.messenger.AndroidUtilities.dp(8), org.telegram.messenger.AndroidUtilities.dp(11),
+                    org.telegram.messenger.AndroidUtilities.dp(8), org.telegram.messenger.AndroidUtilities.dp(11));
+            noneRow.setBackground(org.telegram.ui.ActionBar.Theme.createSelectorDrawable(
+                    org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_listSelector), 2));
+            android.widget.TextView nTv = new android.widget.TextView(ctx);
+            nTv.setText("None (Translate all)");
+            nTv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 15);
+            nTv.setTypeface(noneSel ? org.telegram.messenger.AndroidUtilities.bold() : android.graphics.Typeface.DEFAULT);
+            nTv.setTextColor(noneSel ? AuraUiHelper.accentBlue() : AuraUiHelper.textPrimary());
+            noneRow.addView(nTv, new android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            noneRow.setOnClickListener(v -> {
+                sheet.dismiss();
+                onPick.run("none");
+            });
+            col.addView(noneRow);
+        }
 
         for (int i = startIndex; i < AuraTranslator.LANG_NAMES.length; i++) {
             final String code = AuraTranslator.LANG_CODES[i];

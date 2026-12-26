@@ -443,6 +443,10 @@ public final class AuraAiAgent {
         } catch (Throwable ignore) {
         }
 
+        if (cancelled != null && cancelled.get()) {
+            return "Cancelled.";
+        }
+
         // Offline extractive fallback if network unavailable
         if (TextUtils.isEmpty(compressedSummary)) {
             StringBuilder fb = new StringBuilder("Key earlier turns:\n");
@@ -577,7 +581,7 @@ public final class AuraAiAgent {
                 String effectivePrompt = expandFileMentions(ctx, userText);
 
                 // 2. Automatic Multi-Model AI Team (Lovable / Replit style — zero /swarm commands needed!)
-                if (AuraAiTeam.shouldActivateTeam(ctx, mode, effectivePrompt, !TextUtils.isEmpty(attachedImageBase64))) {
+                if (AuraAiTeam.shouldActivateTeam(ctx, mode, userText, !TextUtils.isEmpty(attachedImageBase64))) {
                     AuraAiTeam.TeamResult teamRes = AuraAiTeam.runTeamTask(ctx, effectivePrompt, st -> postStatus(cb, st), cancelled);
                     reply.text = teamRes.finalAnswer;
                     reply.trace = teamRes.teamTrace;
@@ -680,20 +684,20 @@ public final class AuraAiAgent {
                             }
 
                             // Duplicate & A->B->A->B oscillation loop guard
-                            // Allow repeated inspect/scroll/back steps across multi-step browser & phone automation
+                            // Allow repeated read-only inspect/scroll/back steps across multi-step browser & phone automation
                             if (!isReadOnlyCall) {
                                 java.util.Iterator<java.util.Map.Entry<String, Integer>> it = sigCounts.entrySet().iterator();
                                 while (it.hasNext()) {
                                     String k = it.next().getKey();
-                                    if (k.startsWith("phone_ui_tree::")
-                                            || k.startsWith("cloud_browser_action::")
-                                            || k.startsWith("tg_webapp_inspect::")
-                                            || k.startsWith("aura_ui_state::")) {
+                                    if (k.startsWith(":ro::phone_ui_tree::")
+                                            || k.startsWith(":ro::cloud_browser_action::")
+                                            || k.startsWith(":ro::tg_webapp_inspect::")
+                                            || k.startsWith(":ro::aura_ui_state::")) {
                                         it.remove();
                                     }
                                 }
                             }
-                            String sig = toolName + "::" + toolArgs.toString();
+                            String sig = (isReadOnlyCall ? ":ro::" : ":rw::") + toolName + "::" + toolArgs.toString();
                             int seenCount = (sigCounts.containsKey(sig) ? sigCounts.get(sig) : 0) + 1;
                             sigCounts.put(sig, seenCount);
                             boolean repeatableNav = "phone_swipe".equals(toolName) || "phone_key".equals(toolName)
@@ -1126,6 +1130,10 @@ public final class AuraAiAgent {
                 || "phone_key".equals(name)
                 || "phone_open_app".equals(name)
                 || "cloud_browser_action".equals(name)
+                || "cloud_browser_open".equals(name)
+                || "cloud_browser_session".equals(name)
+                || "tg_open_webapp".equals(name)
+                || "app_open".equals(name)
                 || "aura_set_setting".equals(name)
                 || "loop_create".equals(name)
                 || "loop_run".equals(name)
@@ -1167,6 +1175,18 @@ public final class AuraAiAgent {
         }
         if ("cloud_browser_action".equals(name)) {
             return "Cloud Browser action: " + optStr(args, "action", "") + " " + optStr(args, "selector", optStr(args, "text", ""));
+        }
+        if ("cloud_browser_open".equals(name)) {
+            return "Open Cloud Browser at: " + optStr(args, "url", "(home)");
+        }
+        if ("cloud_browser_session".equals(name)) {
+            return "Manage Cloud Browser session: " + optStr(args, "action", "status");
+        }
+        if ("tg_open_webapp".equals(name)) {
+            return "Open Telegram Mini App: " + optStr(args, "url", "");
+        }
+        if ("app_open".equals(name)) {
+            return "Open external app / link: " + optStr(args, "target", "url") + " " + optStr(args, "queryOrUrl", "");
         }
         String target = !TextUtils.isEmpty(optStr(args, "username", "")) ? ("@" + optStr(args, "username", "")) : ("ID " + args.optLong("dialogId"));
         if ("tg_send_message".equals(name)) {
@@ -1452,7 +1472,7 @@ public final class AuraAiAgent {
                     File f = AuraAiWorkspace.resolveSafe(ctx, p);
                     boolean wasDir = f.isDirectory();
                     if (wasDir) f = new File(f, "index.html");
-                    if (!f.exists()) return new ToolOutcome("Preview file not found: " + p, "", "");
+                    if (!f.exists() || !f.isFile()) return new ToolOutcome("Preview file not found: " + p, "", "");
                     if (!wasDir && !isPreviewablePath(p)) {
                         return new ToolOutcome("ERROR: File is not previewable (use .html, .htm, .svg, or image): " + p, "", "");
                     }
@@ -1489,8 +1509,11 @@ public final class AuraAiAgent {
                     }
                     return new ToolOutcome(sb.length() > 0 ? sb.toString().trim() : "No skills.", "", "");
                 }
-                case "skill_read":
-                    return new ToolOutcome(AuraAiWorkspace.readFile(ctx, "skills/" + optStr(args, "name", "")), "", "");
+                case "skill_read": {
+                    String n = optStr(args, "name", "").replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("^\\.+", "");
+                    if (n.isEmpty()) return new ToolOutcome("Provide valid skill filename.", "", "");
+                    return new ToolOutcome(AuraAiWorkspace.readFile(ctx, "skills/" + n), "", "");
+                }
                 case "skill_save": {
                     String n = optStr(args, "name", "custom.md").replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("^\\.+", "");
                     if (n.isEmpty()) n = "custom.md";
@@ -3196,6 +3219,12 @@ public final class AuraAiAgent {
                         break;
                     case "preview": {
                         String p = !TextUtils.isEmpty(path) ? path : "projects/general/index.html";
+                        File pf = AuraAiWorkspace.resolveSafe(ctx, p);
+                        if (pf.isDirectory()) pf = new File(pf, "index.html");
+                        if (!pf.exists() || !pf.isFile()) {
+                            resRef.set("ERROR: Preview file not found: " + p);
+                            break;
+                        }
                         act.presentFragment(new AuraPreviewActivity(p));
                         resRef.set("Opened Live Preview for " + p + ".");
                         break;
@@ -3463,19 +3492,20 @@ public final class AuraAiAgent {
                     JSONObject toolArgs = callObj.optJSONObject("args");
                     if (toolArgs == null) toolArgs = callObj.optJSONObject("arguments");
                     if (toolArgs == null) toolArgs = new JSONObject();
-                    if (isMutatingToolCall(toolName, toolArgs)) {
+                    boolean isReadOnlyCall = !isMutatingToolCall(toolName, toolArgs);
+                    if (!isReadOnlyCall) {
                         java.util.Iterator<java.util.Map.Entry<String, Integer>> it = sigCounts.entrySet().iterator();
                         while (it.hasNext()) {
                             String k = it.next().getKey();
-                            if (k.startsWith("phone_ui_tree::")
-                                    || k.startsWith("cloud_browser_action::")
-                                    || k.startsWith("tg_webapp_inspect::")
-                                    || k.startsWith("aura_ui_state::")) {
+                            if (k.startsWith(":ro::phone_ui_tree::")
+                                    || k.startsWith(":ro::cloud_browser_action::")
+                                    || k.startsWith(":ro::tg_webapp_inspect::")
+                                    || k.startsWith(":ro::aura_ui_state::")) {
                                 it.remove();
                             }
                         }
                     }
-                    String sig = toolName + "::" + toolArgs.toString();
+                    String sig = (isReadOnlyCall ? ":ro::" : ":rw::") + toolName + "::" + toolArgs.toString();
                     int seen = (sigCounts.containsKey(sig) ? sigCounts.get(sig) : 0) + 1;
                     sigCounts.put(sig, seen);
                     boolean repeatableNav = "phone_swipe".equals(toolName) || "phone_key".equals(toolName)
@@ -3483,6 +3513,11 @@ public final class AuraAiAgent {
                     int maxRepeat = repeatableNav ? 4 : 2;
                     if (seen >= maxRepeat) {
                         batchResults.append("[LOOP GUARD] Repeated tool skipped: ").append(toolName).append("\n\n");
+                        continue;
+                    }
+                    if (!isFullAccess(app) && isApprovalRequiredTool(toolName) && !isReadOnlyCall) {
+                        batchResults.append("[HEADLESS BLOCKED] Tool '").append(toolName)
+                                .append("' requires Full Access or user confirmation. Enable Full Access in AI Settings to run mutating actions in scheduled /loop tasks.\n\n");
                         continue;
                     }
                     ToolOutcome out = executeTool(app, turnAccount, toolName, toolArgs, cancelled);
@@ -4424,7 +4459,7 @@ public final class AuraAiAgent {
             return sb.toString().trim();
         }
         if (lower.startsWith("/shell ")) {
-            return AuraAiWorkspace.execShell(ctx, cmd.substring(7).trim(), false, cancelled);
+            return AuraVpsManager.execLocalShell(ctx, cmd.substring(7).trim(), 45, cancelled);
         }
         return null; // Not a local slash command -> pass to AI model
     }

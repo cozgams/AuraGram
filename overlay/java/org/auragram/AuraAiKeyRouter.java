@@ -51,6 +51,7 @@ public final class AuraAiKeyRouter {
 
     private static final String PREFS_KEYS = "auragram_ai_keys";
     private static final String KEY_ENTRIES_JSON = "entries_json_v1";
+    private static final String AI_KEY_ALIAS = "auragram_ai_aes_v2";
     private static final String KEY_ROUTING_MODE = "routing_mode";
     public static final String DEFAULT_AI_GATEWAY_URL = "https://auragram-ai.aaateam2.workers.dev";
     public static final String DEFAULT_HUB_GATEWAY_URL = "https://auragram-hub.aaateam2.workers.dev";
@@ -394,6 +395,7 @@ public final class AuraAiKeyRouter {
         int code = 0;
         try {
             conn.setRequestMethod("GET");
+            conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(20000);
             conn.setRequestProperty("Accept", "application/json");
@@ -409,12 +411,16 @@ public final class AuraAiKeyRouter {
         } finally {
             conn.disconnect();
         }
-        // Fallback: if proxy baseUrl had a subpath like /api and models actually live at /api/v1/models
-        if (code == 404 && !urlStr.contains("/v1/models") && urlStr.endsWith("/models")) {
-            String altUrl = urlStr.substring(0, urlStr.length() - "/models".length()) + "/v1/models";
+        // Fallback: if proxy baseUrl had a subpath like /api and models actually live at /api/v1/models (preserving query string)
+        int qIdx = urlStr.indexOf('?');
+        String basePart = qIdx >= 0 ? urlStr.substring(0, qIdx) : urlStr;
+        String queryPart = qIdx >= 0 ? urlStr.substring(qIdx) : "";
+        if (code == 404 && !basePart.contains("/v1/models") && basePart.endsWith("/models")) {
+            String altUrl = basePart.substring(0, basePart.length() - "/models".length()) + "/v1/models" + queryPart;
             HttpURLConnection conn2 = (HttpURLConnection) new URL(altUrl).openConnection();
             try {
                 conn2.setRequestMethod("GET");
+                conn2.setInstanceFollowRedirects(false);
                 conn2.setConnectTimeout(12000);
                 conn2.setReadTimeout(20000);
                 conn2.setRequestProperty("Accept", "application/json");
@@ -608,11 +614,13 @@ public final class AuraAiKeyRouter {
         return app != null ? app.getSharedPreferences(PREFS_KEYS, Context.MODE_PRIVATE) : null;
     }
 
-    public static synchronized List<KeyEntry> loadKeys(Context ctx) {
-        List<KeyEntry> list = new ArrayList<>();
+    private static synchronized List<KeyEntry> loadKeysOrNull(Context ctx) {
         SharedPreferences p = prefs(ctx);
-        if (p == null) return list;
-        String raw = p.getString(KEY_ENTRIES_JSON, "[]");
+        if (p == null) return null;
+        String raw = AuraSecretStore.readPrefSecret(p, KEY_ENTRIES_JSON, AI_KEY_ALIAS);
+        if (raw == null) return null;
+        List<KeyEntry> list = new ArrayList<>();
+        if (raw.isEmpty()) return list;
         try {
             JSONArray arr = new JSONArray(raw);
             for (int i = 0; i < arr.length(); i++) {
@@ -623,6 +631,11 @@ public final class AuraAiKeyRouter {
         return list;
     }
 
+    public static synchronized List<KeyEntry> loadKeys(Context ctx) {
+        List<KeyEntry> list = loadKeysOrNull(ctx);
+        return list != null ? list : new ArrayList<>();
+    }
+
     public static synchronized void saveKeys(Context ctx, List<KeyEntry> list) {
         SharedPreferences p = prefs(ctx);
         if (p == null) return;
@@ -631,13 +644,14 @@ public final class AuraAiKeyRouter {
             for (KeyEntry e : list) {
                 arr.put(e.toJson());
             }
-            p.edit().putString(KEY_ENTRIES_JSON, arr.toString()).apply();
+            AuraSecretStore.writePrefSecret(p, KEY_ENTRIES_JSON, AI_KEY_ALIAS, arr.toString());
         } catch (Throwable ignore) {
         }
     }
 
     public static synchronized void upsertKey(Context ctx, KeyEntry entry) {
-        List<KeyEntry> list = loadKeys(ctx);
+        List<KeyEntry> list = loadKeysOrNull(ctx);
+        if (list == null) return;
         if (TextUtils.isEmpty(entry.id)) {
             entry.id = UUID.randomUUID().toString();
         }
@@ -657,7 +671,8 @@ public final class AuraAiKeyRouter {
     }
 
     public static synchronized void deleteKey(Context ctx, String id) {
-        List<KeyEntry> list = loadKeys(ctx);
+        List<KeyEntry> list = loadKeysOrNull(ctx);
+        if (list == null) return;
         for (int i = list.size() - 1; i >= 0; i--) {
             if (id.equals(list.get(i).id)) {
                 list.remove(i);
@@ -671,7 +686,8 @@ public final class AuraAiKeyRouter {
 
     public static synchronized boolean moveKey(Context ctx, String id, int delta) {
         if (TextUtils.isEmpty(id) || delta == 0) return false;
-        List<KeyEntry> list = loadKeys(ctx);
+        List<KeyEntry> list = loadKeysOrNull(ctx);
+        if (list == null) return false;
         int idx = -1;
         for (int i = 0; i < list.size(); i++) {
             if (id.equals(list.get(i).id)) {
@@ -756,7 +772,8 @@ public final class AuraAiKeyRouter {
     public static synchronized String getOrCreateAiGatewayToken(Context ctx) {
         SharedPreferences p = prefs(ctx);
         if (p == null) return "aura_ai_default_token";
-        String tok = p.getString(KEY_AI_GATEWAY_TOKEN, "");
+        String tok = AuraSecretStore.readPrefSecret(p, KEY_AI_GATEWAY_TOKEN, AI_KEY_ALIAS);
+        if (tok == null) return "";
         if (TextUtils.isEmpty(tok) || tok.trim().length() < 12) {
             byte[] buf = new byte[16];
             new SecureRandom().nextBytes(buf);
@@ -765,7 +782,7 @@ public final class AuraAiKeyRouter {
                 sb.append(String.format("%02x", b));
             }
             tok = sb.toString();
-            p.edit().putString(KEY_AI_GATEWAY_TOKEN, tok).apply();
+            AuraSecretStore.writePrefSecret(p, KEY_AI_GATEWAY_TOKEN, AI_KEY_ALIAS, tok);
         }
         return tok.trim();
     }
@@ -777,7 +794,7 @@ public final class AuraAiKeyRouter {
         if (clean.isEmpty()) {
             p.edit().remove(KEY_AI_GATEWAY_TOKEN).apply();
         } else if (clean.length() >= 12) {
-            p.edit().putString(KEY_AI_GATEWAY_TOKEN, clean).apply();
+            AuraSecretStore.writePrefSecret(p, KEY_AI_GATEWAY_TOKEN, AI_KEY_ALIAS, clean);
         }
     }
 
@@ -918,16 +935,24 @@ public final class AuraAiKeyRouter {
         }
     }
 
-    private static boolean isVisionCapable(KeyEntry e) {
+    private static boolean isCloudflareGatewayKey(Context ctx, KeyEntry e) {
+        if (e == null || !"cloudflare".equals(e.providerId)) return false;
+        if (e.id != null && e.id.startsWith("builtin_cloudflare_")) return true;
+        String gw = getAiGatewayUrl(ctx);
+        return !TextUtils.isEmpty(gw) && e.baseUrl != null && e.baseUrl.startsWith(gw);
+    }
+
+    private static boolean isVisionCapable(Context ctx, KeyEntry e) {
         if (e == null) return false;
         if (e.isGemini || "gemini".equals(e.providerId)) return true;
-        if ("cloudflare".equals(e.providerId) && e.id != null && e.id.startsWith("builtin_cloudflare_")) return true;
+        if (isCloudflareGatewayKey(ctx, e)) return true;
         if ("opencode".equals(e.providerId)) return false;
         String m = e.model != null ? e.model.toLowerCase(Locale.US) : "";
-        return m.matches(".*(gemma-4|gemma-3|qwen3\\.8|qwen.*vl|vision|gpt-4o|gpt-4\\.1|claude-3|claude-4|pixtral|mistral-small-3\\.1|llama-4|omni).*");
+        return m.matches(".*(gemini|gemma-4|gemma-3|qwen3\\.8|qwen.*vl|vision|gpt-4o|gpt-4\\.1|gpt-5|o3|o4-|claude-(?:3|4|sonnet-4|opus-4|haiku-4)|glm-4v|internvl|llava|pixtral|mistral-small-3\\.1|llama-4|omni).*");
     }
 
     private static long cooldownForHttpCode(int httpCode) {
+        if (httpCode == 0) return 0L;
         long now = System.currentTimeMillis();
         if (httpCode == 429) return now + 65_000L;
         if (httpCode == 401 || httpCode == 402 || httpCode == 403) return now + 300_000L;
@@ -957,7 +982,7 @@ public final class AuraAiKeyRouter {
             List<KeyEntry> visionFirst = new ArrayList<>();
             List<KeyEntry> textOnly = new ArrayList<>();
             for (KeyEntry k : candidates) {
-                if (isVisionCapable(k)) visionFirst.add(k);
+                if (isVisionCapable(ctx, k)) visionFirst.add(k);
                 else textOnly.add(k);
             }
             visionFirst.addAll(textOnly);
@@ -969,7 +994,7 @@ public final class AuraAiKeyRouter {
             if (cancelled != null && cancelled.get()) {
                 return new CompletionResult(false, "", "Cancelled by user.", key.displayName(), key.model, 0, 0);
             }
-            KeyEntry execKey = (hasImage && key.id != null && key.id.startsWith("builtin_cloudflare_"))
+            KeyEntry execKey = (hasImage && isCloudflareGatewayKey(ctx, key))
                     ? buildBuiltInCloudflareModel(ctx, BUILTIN_CF_VISION_MODEL, "Cloudflare Vision (Gemma 4)")
                     : key;
             long t0 = System.currentTimeMillis();
@@ -1002,7 +1027,7 @@ public final class AuraAiKeyRouter {
                 }
                 if (key.id == null || !key.id.startsWith("builtin_cloudflare_")) {
                     boolean visionReject = hasImage && out.httpCode == 400
-                            && (!isVisionCapable(key) || (out.shortError != null && out.shortError.toLowerCase(Locale.US).matches(".*(image|vision|multimodal|unsupported).*")));
+                            && (!isVisionCapable(ctx, key) || (out.shortError != null && out.shortError.toLowerCase(Locale.US).matches(".*(image|vision|multimodal|unsupported).*")));
                     if (!visionReject) {
                         updateKeyHealth(ctx, key.id, elapsed, statusTag, cooldown, false);
                     }
@@ -1773,12 +1798,17 @@ public final class AuraAiKeyRouter {
         }
     }
 
-    private static synchronized void updateKeyModel(Context ctx, String id, String model) {
+    public static synchronized void updateKeyModel(Context ctx, String id, String model) {
+        updateKeyModel(ctx, id, model, false);
+    }
+
+    public static synchronized void updateKeyModel(Context ctx, String id, String model, boolean overwrite) {
         if (TextUtils.isEmpty(id) || TextUtils.isEmpty(model)) return;
-        List<KeyEntry> list = loadKeys(ctx);
+        List<KeyEntry> list = loadKeysOrNull(ctx);
+        if (list == null) return;
         for (KeyEntry e : list) {
             if (id.equals(e.id)) {
-                if ("opencode".equals(e.providerId) || !TextUtils.isEmpty(e.model)) {
+                if (!overwrite && ("opencode".equals(e.providerId) || !TextUtils.isEmpty(e.model))) {
                     return; // Preserve OpenCode auto-discover blank model and existing explicit model
                 }
                 e.model = model;

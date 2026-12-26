@@ -634,12 +634,19 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         radioViews[selectedEngine[0]].performClick();
 
         int keyInputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
-        EditText kernelEt = AuraUiHelper.createStyledInput(ctx, "Kernel API Key (~$5/mo free, optional)", AuraCloudBrowserEngine.getProviderKey(ctx, AuraCloudBrowserEngine.ENGINE_KERNEL), false);
+        String kVal = AuraCloudBrowserEngine.getProviderKeyOrNull(ctx, AuraCloudBrowserEngine.ENGINE_KERNEL);
+        String sVal = AuraCloudBrowserEngine.getProviderKeyOrNull(ctx, AuraCloudBrowserEngine.ENGINE_STEEL);
+        String hVal = AuraCloudBrowserEngine.getProviderKeyOrNull(ctx, AuraCloudBrowserEngine.ENGINE_HYPERBROWSER);
+        boolean ksLocked = (kVal == null || sVal == null || hVal == null);
+        EditText kernelEt = AuraUiHelper.createStyledInput(ctx, kVal == null ? "Locked — retry shortly" : "Kernel API Key (~$5/mo free, optional)", kVal != null ? kVal : "", false);
         kernelEt.setInputType(keyInputType);
-        EditText steelEt = AuraUiHelper.createStyledInput(ctx, "Steel.dev API Key ($30 free credit, optional)", AuraCloudBrowserEngine.getProviderKey(ctx, AuraCloudBrowserEngine.ENGINE_STEEL), false);
+        kernelEt.setEnabled(kVal != null);
+        EditText steelEt = AuraUiHelper.createStyledInput(ctx, sVal == null ? "Locked — retry shortly" : "Steel.dev API Key ($30 free credit, optional)", sVal != null ? sVal : "", false);
         steelEt.setInputType(keyInputType);
-        EditText hyperEt = AuraUiHelper.createStyledInput(ctx, "Hyperbrowser API Key (5k free, optional)", AuraCloudBrowserEngine.getProviderKey(ctx, AuraCloudBrowserEngine.ENGINE_HYPERBROWSER), false);
+        steelEt.setEnabled(sVal != null);
+        EditText hyperEt = AuraUiHelper.createStyledInput(ctx, hVal == null ? "Locked — retry shortly" : "Hyperbrowser API Key (5k free, optional)", hVal != null ? hVal : "", false);
         hyperEt.setInputType(keyInputType);
+        hyperEt.setEnabled(hVal != null);
         EditText selfSteelEt = AuraUiHelper.createStyledInput(ctx, "Self-Hosted Steel URL (e.g. https://vm:3000)", AuraCloudBrowserEngine.getSelfHostedSteelUrl(ctx), false);
         selfSteelEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
 
@@ -664,9 +671,9 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
 
         saveBtn.setOnClickListener(v -> {
             AuraCloudBrowserEngine.setEngineMode(ctx, selectedEngine[0]);
-            AuraCloudBrowserEngine.setProviderKey(ctx, AuraCloudBrowserEngine.ENGINE_KERNEL, kernelEt.getText().toString());
-            AuraCloudBrowserEngine.setProviderKey(ctx, AuraCloudBrowserEngine.ENGINE_STEEL, steelEt.getText().toString());
-            AuraCloudBrowserEngine.setProviderKey(ctx, AuraCloudBrowserEngine.ENGINE_HYPERBROWSER, hyperEt.getText().toString());
+            if (kVal != null) AuraCloudBrowserEngine.setProviderKey(ctx, AuraCloudBrowserEngine.ENGINE_KERNEL, kernelEt.getText().toString());
+            if (sVal != null) AuraCloudBrowserEngine.setProviderKey(ctx, AuraCloudBrowserEngine.ENGINE_STEEL, steelEt.getText().toString());
+            if (hVal != null) AuraCloudBrowserEngine.setProviderKey(ctx, AuraCloudBrowserEngine.ENGINE_HYPERBROWSER, hyperEt.getText().toString());
             AuraCloudBrowserEngine.setSelfHostedSteelUrl(ctx, selfSteelEt.getText().toString());
             sheet.dismiss();
             if (onSaved != null) onSaved.run();

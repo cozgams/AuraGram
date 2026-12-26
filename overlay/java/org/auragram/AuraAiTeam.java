@@ -281,7 +281,12 @@ public final class AuraAiTeam {
                 if (resCancel.get() || (cancelled != null && cancelled.get())) return "";
                 String lower = userTask.toLowerCase(Locale.US);
                 if (AuraAiWorkspace.isWebSearchEnabled(ctx) && (lower.contains("latest") || lower.contains("news") || lower.contains("price") || lower.contains("api") || lower.contains("research"))) {
-                    return AuraAiWorkspace.webSearch(userTask);
+                    String q = userTask;
+                    int refIdx = q.indexOf("\n\n[Referenced Workspace File:");
+                    if (refIdx >= 0) q = q.substring(0, refIdx);
+                    q = q.trim();
+                    if (q.length() > 160) q = q.substring(0, 160);
+                    return TextUtils.isEmpty(q) ? "" : AuraAiWorkspace.webSearch(q);
                 }
                 return "Workspace files:\n" + AuraAiWorkspace.listFiles(ctx, "projects/" + activeWs);
             };
@@ -419,7 +424,7 @@ public final class AuraAiTeam {
             while (m.find()) {
                 String rel = m.group(1).trim().replace('\\', '/');
                 while (rel.startsWith("/")) rel = rel.substring(1);
-                if (!rel.startsWith("projects/") || rel.contains("..")) continue;
+                if (!rel.startsWith("projects/") || rel.contains("..") || rel.contains("/.") || rel.startsWith(".")) continue;
                 String code = m.group(2);
                 AuraAiWorkspace.EditResult er = AuraAiWorkspace.writeFile(ctx, rel, code);
                 if (er.ok) {
@@ -458,7 +463,7 @@ public final class AuraAiTeam {
                             String candRel = rm.group(1).trim().replace('\\', '/');
                             while (candRel.startsWith("/")) candRel = candRel.substring(1);
                             recoveredHtml = rm.group(2);
-                            if (candRel.startsWith("projects/") && !candRel.contains("..")) {
+                            if (candRel.startsWith("projects/") && !candRel.contains("..") && !candRel.contains("/.") && !candRel.startsWith(".")) {
                                 targetRel = candRel;
                             }
                         } else {

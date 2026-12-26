@@ -70,6 +70,7 @@ public final class AuraAiWorkspace {
     private static final String KEY_PLUGIN_WEB_SEARCH = "plugin_web_search";
     private static final String KEY_PLUGIN_WEB_FETCH = "plugin_web_fetch";
     private static final String KEY_CUSTOM_PLUGINS = "custom_plugins_v1";
+    private static final String WS_KEY_ALIAS = "auragram_ws_aes_v2";
     private static final String KEY_DISABLED_SKILLS = "disabled_skills_v1";
     private static final String KEY_LOOPS = "loops_v1";
     private static final String KEY_LAST_UNDO_PATH = "last_undo_path";
@@ -316,10 +317,12 @@ public final class AuraAiWorkspace {
                     return new EditResult(false, "File too large for in-place edit (>512 KB): " + relPath, "", relPath);
                 }
                 String oldText = readTextRaw(f, 524_288);
-                if (TextUtils.isEmpty(target) || !oldText.contains(target)) {
+                int idx = TextUtils.isEmpty(target) ? -1 : oldText.indexOf(target);
+                if (idx < 0) {
                     return new EditResult(false, "Target snippet not found in " + relPath, "", relPath);
                 }
-                String updated = oldText.replace(target, replacement != null ? replacement : "");
+                String rep = replacement != null ? replacement : "";
+                String updated = oldText.substring(0, idx) + rep + oldText.substring(idx + target.length());
                 writeTextRawStrict(f, updated);
                 saveUndoSnapshot(ctx, relPath, oldText);
                 String diff = buildSimpleDiff(relPath, oldText, updated);
@@ -442,18 +445,17 @@ public final class AuraAiWorkspace {
     }
 
     public static String getRemoteBridgeToken(Context ctx) {
-        SharedPreferences p = prefs(ctx);
-        return p != null ? p.getString(KEY_REMOTE_BRIDGE_TOKEN, "") : "";
+        String v = AuraSecretStore.readPrefSecret(prefs(ctx), KEY_REMOTE_BRIDGE_TOKEN, WS_KEY_ALIAS);
+        return v != null ? v : "";
     }
 
     public static String getE2bApiKey(Context ctx) {
-        SharedPreferences p = prefs(ctx);
-        return p != null ? p.getString(KEY_E2B_API_KEY, "") : "";
+        String v = AuraSecretStore.readPrefSecret(prefs(ctx), KEY_E2B_API_KEY, WS_KEY_ALIAS);
+        return v != null ? v : "";
     }
 
     public static void setE2bApiKey(Context ctx, String key) {
-        SharedPreferences p = prefs(ctx);
-        if (p != null) p.edit().putString(KEY_E2B_API_KEY, key != null ? key.trim() : "").apply();
+        AuraSecretStore.writePrefSecret(prefs(ctx), KEY_E2B_API_KEY, WS_KEY_ALIAS, key != null ? key.trim() : "");
     }
 
     public static String getModalSandboxUrl(Context ctx) {
@@ -462,17 +464,15 @@ public final class AuraAiWorkspace {
     }
 
     public static String getModalSandboxToken(Context ctx) {
-        SharedPreferences p = prefs(ctx);
-        return p != null ? p.getString(KEY_MODAL_TOKEN, "") : "";
+        String v = AuraSecretStore.readPrefSecret(prefs(ctx), KEY_MODAL_TOKEN, WS_KEY_ALIAS);
+        return v != null ? v : "";
     }
 
     public static void setModalSandbox(Context ctx, String url, String token) {
         SharedPreferences p = prefs(ctx);
         if (p != null) {
-            p.edit()
-                    .putString(KEY_MODAL_URL, url != null ? url.trim() : "")
-                    .putString(KEY_MODAL_TOKEN, token != null ? token.trim() : "")
-                    .apply();
+            p.edit().putString(KEY_MODAL_URL, url != null ? url.trim() : "").apply();
+            AuraSecretStore.writePrefSecret(p, KEY_MODAL_TOKEN, WS_KEY_ALIAS, token != null ? token.trim() : "");
         }
     }
 
@@ -857,10 +857,8 @@ public final class AuraAiWorkspace {
     public static void setRemoteBridge(Context ctx, String url, String token) {
         SharedPreferences p = prefs(ctx);
         if (p != null) {
-            p.edit()
-                    .putString(KEY_REMOTE_BRIDGE_URL, url != null ? url.trim() : "")
-                    .putString(KEY_REMOTE_BRIDGE_TOKEN, token != null ? token.trim() : "")
-                    .apply();
+            p.edit().putString(KEY_REMOTE_BRIDGE_URL, url != null ? url.trim() : "").apply();
+            AuraSecretStore.writePrefSecret(p, KEY_REMOTE_BRIDGE_TOKEN, WS_KEY_ALIAS, token != null ? token.trim() : "");
         }
     }
 
@@ -1532,10 +1530,10 @@ public final class AuraAiWorkspace {
 
     public static synchronized List<CustomPlugin> loadCustomPlugins(Context ctx) {
         List<CustomPlugin> list = new ArrayList<>();
-        SharedPreferences p = prefs(ctx);
-        if (p == null) return list;
+        String raw = AuraSecretStore.readPrefSecret(prefs(ctx), KEY_CUSTOM_PLUGINS, WS_KEY_ALIAS);
+        if (TextUtils.isEmpty(raw)) return list;
         try {
-            JSONArray arr = new JSONArray(p.getString(KEY_CUSTOM_PLUGINS, "[]"));
+            JSONArray arr = new JSONArray(raw);
             for (int i = 0; i < arr.length(); i++) list.add(CustomPlugin.fromJson(arr.getJSONObject(i)));
         } catch (Throwable ignore) {
         }
@@ -1548,7 +1546,7 @@ public final class AuraAiWorkspace {
         try {
             JSONArray arr = new JSONArray();
             for (CustomPlugin cp : list) arr.put(cp.toJson());
-            p.edit().putString(KEY_CUSTOM_PLUGINS, arr.toString()).apply();
+            AuraSecretStore.writePrefSecret(p, KEY_CUSTOM_PLUGINS, WS_KEY_ALIAS, arr.toString());
         } catch (Throwable ignore) {
         }
     }
@@ -1948,8 +1946,12 @@ public final class AuraAiWorkspace {
                 js.cancel(JOB_ID_LOOPS);
                 return;
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && js.getPendingJob(JOB_ID_LOOPS) != null) {
-                return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                if (js.getPendingJob(JOB_ID_LOOPS) != null) return;
+            } else {
+                for (JobInfo info : js.getAllPendingJobs()) {
+                    if (info != null && info.getId() == JOB_ID_LOOPS) return;
+                }
             }
             ComponentName cn = new ComponentName(app, AuraLoopJobService.class);
             long intervalMs = 15L * 60_000L;
@@ -1997,7 +1999,11 @@ public final class AuraAiWorkspace {
                 || lower.endsWith(".webp") || lower.endsWith(".gif") || lower.endsWith(".mp4")
                 || lower.endsWith(".mp3") || lower.endsWith(".ogg") || lower.endsWith(".wav")
                 || lower.endsWith(".pdf") || lower.endsWith(".zip") || lower.endsWith(".apk")
-                || lower.endsWith(".bin") || lower.endsWith(".so") || lower.endsWith(".ico");
+                || lower.endsWith(".bin") || lower.endsWith(".so") || lower.endsWith(".ico")
+                || lower.endsWith(".docx") || lower.endsWith(".xlsx") || lower.endsWith(".pptx")
+                || lower.endsWith(".m4a") || lower.endsWith(".flac") || lower.endsWith(".webm")
+                || lower.endsWith(".gz") || lower.endsWith(".wasm") || lower.endsWith(".ttf")
+                || lower.endsWith(".otf") || lower.endsWith(".woff") || lower.endsWith(".woff2");
     }
 
     public static File exportWorkspaceZip(Context ctx) throws Exception {
@@ -2016,6 +2022,9 @@ public final class AuraAiWorkspace {
                     zipWorkspaceDir(zos, dir, dirName, totalBytes);
                 }
             }
+        } catch (Throwable e) {
+            if (out.exists()) out.delete();
+            throw e;
         }
         return out;
     }
@@ -2062,35 +2071,41 @@ public final class AuraAiWorkspace {
             ZipEntry entry;
             while ((entry = zis.getNextEntry()) != null) {
                 if (++entryCount > MAX_WORKSPACE_ZIP_ENTRIES) break;
-                try {
-                    if (entry.isDirectory()) continue;
-                    String rel = (entry.getName() != null ? entry.getName() : "").replace('\\', '/').trim();
-                    while (rel.startsWith("/")) rel = rel.substring(1);
-                    if (!isAllowedWorkspaceSubpath(rel)) continue;
-                    File dest = resolveSafe(app, rel);
-                    if (dest.isDirectory()) continue;
-                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                    long entryBytes = 0L;
-                    int n;
-                    boolean skip = false;
-                    while ((n = zis.read(buf)) > 0) {
-                        entryBytes += n;
-                        if (entryBytes > MAX_WORKSPACE_ZIP_ENTRY_BYTES || (totalBytes + entryBytes) > MAX_WORKSPACE_EXPORT_BYTES) {
-                            skip = true;
-                            break;
-                        }
-                        baos.write(buf, 0, n);
-                    }
-                    if (skip) continue;
-                    totalBytes += entryBytes;
-                    if (dest.getParentFile() != null) dest.getParentFile().mkdirs();
-                    try (FileOutputStream fos = new FileOutputStream(dest)) {
-                        fos.write(baos.toByteArray());
-                    }
-                    imported++;
-                } finally {
+                if (entry.isDirectory()) {
                     zis.closeEntry();
+                    continue;
                 }
+                String rel = (entry.getName() != null ? entry.getName() : "").replace('\\', '/').trim();
+                while (rel.startsWith("/")) rel = rel.substring(1);
+                if (!isAllowedWorkspaceSubpath(rel)) {
+                    zis.closeEntry();
+                    continue;
+                }
+                File dest = resolveSafe(app, rel);
+                if (dest.isDirectory()) {
+                    zis.closeEntry();
+                    continue;
+                }
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                long entryBytes = 0L;
+                int n;
+                while ((n = zis.read(buf)) > 0) {
+                    entryBytes += n;
+                    if (entryBytes > MAX_WORKSPACE_ZIP_ENTRY_BYTES) {
+                        throw new IOException("ZIP entry exceeds 2 MB safety limit: " + rel);
+                    }
+                    if ((totalBytes + entryBytes) > MAX_WORKSPACE_EXPORT_BYTES) {
+                        throw new IOException("Workspace ZIP exceeds 15 MB total safety limit");
+                    }
+                    baos.write(buf, 0, n);
+                }
+                totalBytes += entryBytes;
+                if (dest.getParentFile() != null) dest.getParentFile().mkdirs();
+                try (FileOutputStream fos = new FileOutputStream(dest)) {
+                    fos.write(baos.toByteArray());
+                }
+                zis.closeEntry();
+                imported++;
             }
         }
         return imported;
@@ -2130,6 +2145,7 @@ public final class AuraAiWorkspace {
                 if (len > MAX_CLOUD_BUNDLE_FILE_BYTES) continue;
                 if (rawBytes[0] + len > MAX_CLOUD_BUNDLE_RAW_BYTES) continue;
                 String txt = readTextRaw(k, MAX_CLOUD_BUNDLE_FILE_BYTES);
+                if (txt.indexOf('\0') >= 0) continue;
                 JSONObject item = new JSONObject();
                 item.put("path", childRel);
                 item.put("content", txt);

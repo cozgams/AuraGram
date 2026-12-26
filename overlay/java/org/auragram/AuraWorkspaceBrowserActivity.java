@@ -489,7 +489,11 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                 || lower.endsWith(".zip") || lower.endsWith(".apk") || lower.endsWith(".bin")
                 || lower.endsWith(".so") || lower.endsWith(".ico") || lower.endsWith(".db")
                 || lower.endsWith(".sqlite") || lower.endsWith(".webp") || lower.endsWith(".png")
-                || lower.endsWith(".jpg") || lower.endsWith(".jpeg");
+                || lower.endsWith(".jpg") || lower.endsWith(".jpeg")
+                || lower.endsWith(".docx") || lower.endsWith(".xlsx") || lower.endsWith(".pptx")
+                || lower.endsWith(".m4a") || lower.endsWith(".flac") || lower.endsWith(".webm")
+                || lower.endsWith(".gz") || lower.endsWith(".wasm") || lower.endsWith(".ttf")
+                || lower.endsWith(".otf") || lower.endsWith(".woff") || lower.endsWith(".woff2");
     }
 
     private void shareWorkspaceFile(Context ctx, String relPath, String fileName) {
@@ -556,6 +560,16 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
             if (isNonTextBinary(targetFile.getName()) || targetFile.length() > 262_144L) {
                 AuraUiHelper.showInfoBulletin(this, "Binary or large (>256 KB) files cannot be edited inline");
                 return;
+            }
+            try (FileInputStream probe = new FileInputStream(targetFile)) {
+                byte[] head = new byte[512];
+                int n = probe.read(head);
+                for (int i = 0; i < n; i++) {
+                    if (head[i] == 0) {
+                        AuraUiHelper.showInfoBulletin(this, "Binary file cannot be edited inline");
+                        return;
+                    }
+                }
             }
         } catch (Throwable e) {
             AuraUiHelper.showErrorBulletin(this, "Open failed: " + e.getMessage());

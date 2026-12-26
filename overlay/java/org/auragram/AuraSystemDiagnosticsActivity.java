@@ -88,6 +88,9 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         final Context app = ctx.getApplicationContext();
         if (!probing && "Not tested".equals(firebaseProbeStatus)) {
             cloudStatus = AuraFirebaseCloud.isSignedIn(app) ? "Signed in" : "Signed out";
+        } else if (!probing && (cloudStatus.startsWith("Active · ") || cloudStatus.startsWith("Off · "))) {
+            String suffix = cloudStatus.substring(cloudStatus.indexOf(" · "));
+            cloudStatus = (AuraFirebaseCloud.isSignedIn(app) ? "Active" : "Off") + suffix;
         }
         EXEC.execute(() -> {
             AuraVaultManager.syncActiveSlotsFromLive(app);
@@ -203,7 +206,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 trimming = true;
                 listView.adapter.update(true);
                 final Context app = ctx.getApplicationContext();
-                EXEC.execute(() -> {
+                new Thread(() -> {
                     try {
                         long freed = AuraCacheManager.cleanAllSleepingCaches(app);
                         long extraFreed = AuraCacheManager.cleanWebViewCacheDirs(app);

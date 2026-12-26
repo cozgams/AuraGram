@@ -215,7 +215,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                     final int idx = i;
                     o.addChecked(AuraConfig.miniAppPlatformMode == idx, AuraWebAppHelper.PLATFORM_LABELS[idx], () -> {
                         AuraConfig.setInt(AuraConfig.KEY_MINIAPP_PLATFORM_MODE, idx);
-                        listView.adapter.update(true);
+                        safeUpdateList(true);
                     });
                 }
                 o.setGravity(Gravity.RIGHT).show();
@@ -271,7 +271,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
         if (!isBookmark) {
             o.add(R.drawable.msg_pin, "Pin to Bookmarks", () -> {
                 AuraWebAppHelper.addBookmark(ctx, title, url);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 Toast.makeText(ctx, "Pinned " + title, Toast.LENGTH_SHORT).show();
             });
         }
@@ -290,14 +290,14 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                 AuraAiChatFragment.openWithContext(this, "Inspect this Telegram Mini App launch URL:\n" + url));
         o.add(R.drawable.aura_ic_skill, "Add to Daily Routine", () -> {
             if (AuraWebAppHelper.addRoutineBot(ctx, title, url)) {
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 Toast.makeText(ctx, "Added " + title + " to Daily Bot Routine", Toast.LENGTH_SHORT).show();
             }
         });
         if (isBookmark) {
             o.add(R.drawable.msg_delete, "Remove Bookmark", true, () -> {
                 AuraWebAppHelper.removeBookmark(ctx, url);
-                listView.adapter.update(true);
+                safeUpdateList(true);
             });
         }
         o.setGravity(Gravity.RIGHT).show();
@@ -317,8 +317,11 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                 return;
             }
             if (TextUtils.isEmpty(t)) t = "Mini App";
-            AuraWebAppHelper.addBookmark(ctx, t, u);
-            listView.adapter.update(true);
+            if (!AuraWebAppHelper.addBookmark(ctx, t, u)) {
+                Toast.makeText(ctx, "Enter a valid http://, https://, or tg:// URL", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            safeUpdateList(true);
         });
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
@@ -387,7 +390,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                 if (!routineBots.isEmpty()) {
                     AuraVaultManager.setDoneToday(ctx, accId, AuraWebAppHelper.countRoutineDoneToday(ctx, accId) >= routineBots.size());
                 }
-                listView.adapter.update(true);
+                safeUpdateList(true);
             });
         }
         if (idx > 0) {
@@ -396,12 +399,12 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                 AuraWebAppHelper.RoutineBot moved = copy.remove(idx);
                 copy.add(idx - 1, moved);
                 AuraWebAppHelper.saveRoutineBots(ctx, copy);
-                listView.adapter.update(true);
+                safeUpdateList(true);
             });
         }
         o.add(R.drawable.msg_delete, "Remove from Routine", true, () -> {
             AuraWebAppHelper.removeRoutineBot(ctx, rb.url);
-            listView.adapter.update(true);
+            safeUpdateList(true);
         });
         o.setGravity(Gravity.RIGHT).show();
     }
@@ -420,8 +423,11 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                 return;
             }
             if (TextUtils.isEmpty(t)) t = "Routine Bot";
-            AuraWebAppHelper.addRoutineBot(ctx, t, u);
-            listView.adapter.update(true);
+            if (!AuraWebAppHelper.addRoutineBot(ctx, t, u)) {
+                Toast.makeText(ctx, "Enter a valid http://, https://, or tg:// URL", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            safeUpdateList(true);
         });
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());

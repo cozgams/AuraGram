@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Cloud Hub Worker (v41.0.0)
+ * AuraGram Cloud Hub Worker (v42.3.0)
  * 100% Free Tier (Workers + D1 + SQLite Durable Objects + Cron Triggers + Workers AI + Cloud Browser Rendering)
  *
  * Endpoints:
@@ -51,7 +51,7 @@ const NODE_BUSY_STALE_MS = 90_000;
 
 const AURA_NODE_SCRIPT = `#!/usr/bin/env python3
 """
-AuraGram Cloud Compute Node Agent (v42.2.0)
+AuraGram Cloud Compute Node Agent (v42.3.0)
 Zero-dependency Python 3 reverse-connect bridge for:
   - Google Colab (free T4 GPU / 12 GB RAM)
   - Google Cloud Shell (free 5 GB persistent $HOME)
@@ -172,6 +172,10 @@ def run_subprocess_safe(argv_or_cmd, shell, workdir, timeout):
         try:
             out_b, err_b = p.communicate(timeout=3)
         except Exception:
+            try:
+                p.wait(timeout=1)
+            except Exception:
+                pass
             out_b, err_b = b"", b""
         return 124, (out_b or b"").decode("utf-8", errors="replace"), (err_b or b"").decode("utf-8", errors="replace") + "\\n[Command timed out]", True
 
@@ -367,6 +371,8 @@ def main():
                     print("[AuraNode] Unauthorized (401) — token rotated or invalid. Exiting.", flush=True)
                     break
                 if e.code == 404:
+                    if not STOP_EVENT.is_set():
+                        time.sleep(2.0)
                     try:
                         http_json(args.hub, token, "POST", "/nodes/register", meta, timeout=12)
                         last_reg = time.time()
@@ -564,6 +570,10 @@ export class ComputeNodeDO extends DurableObject {
       }
       const node = this.nodes.get(nid);
       node.lastSeenMs = now;
+      // Single-threaded aura-node.py polling guarantees any previous job finished (even if /result failed)
+      node.busy = false;
+      node.activeTask = "";
+      node.activeJobId = "";
 
       const queue = this.pendingQueues.get(nid);
       if (queue && queue.length > 0) {
@@ -572,6 +582,10 @@ export class ComputeNodeDO extends DurableObject {
         node.activeTask = nextJob.type;
         node.activeJobId = nextJob.id;
         return jsonResp({ ok: true, job: nextJob });
+      }
+
+      if (request.signal && request.signal.aborted) {
+        return jsonResp({ ok: true, job: null });
       }
 
       // Cancel any prior poll waiter for the same node
@@ -718,6 +732,10 @@ export class ComputeNodeDO extends DurableObject {
         if (idx >= 0) q.splice(idx, 1);
       };
 
+      if (request.signal && request.signal.aborted) {
+        return jsonResp({ ok: false, error: "CANCELLED: Request aborted by client" }, 499);
+      }
+
       const waiterPromise = new Promise((resolve) => {
         const settle = (val) => {
           const w = this.jobWaiters.get(jobId);
@@ -740,13 +758,8 @@ export class ComputeNodeDO extends DurableObject {
         this.jobWaiters.set(jobId, { resolve: settle, timer, nodeId: node.nodeId });
         if (request.signal) {
           request.signal.addEventListener("abort", () => {
+            // Only dequeue if not yet delivered; do NOT clear busy on an already-running node job.
             dequeueJob();
-            const n = this.nodes.get(node.nodeId);
-            if (n && n.activeJobId === jobId) {
-              n.busy = false;
-              n.activeTask = "";
-              n.activeJobId = "";
-            }
             settle({ ok: false, error: "CANCELLED: Request aborted by client" });
           }, { once: true });
         }
@@ -987,7 +1000,7 @@ function isPublicHttpUrl(rawUrl) {
           || /^::ffff:/i.test(host)
           || /^64:ff9b:/i.test(host)
           || /^100::/i.test(host)
-          || /^fe[89ab][0-9a-f]{0,2}:/i.test(host)
+          || /^fe[89abcf][0-9a-f]{0,2}:/i.test(host)
           || /^f[cd][0-9a-f]{0,2}:/i.test(host)
           || /^ff[0-9a-f]{2}:/i.test(host)) {
         return false;
@@ -1002,6 +1015,7 @@ function isPublicHttpUrl(rawUrl) {
       if (a === 169 && b === 254) return false;
       if (a === 172 && b >= 16 && b <= 31) return false;
       if (a === 192 && b === 168) return false;
+      if (a === 198 && (b === 18 || b === 19)) return false;
       if (a === 100 && b >= 64 && b <= 127) return false;
     }
     // Reject decimal/hex/octal single-integer hostnames (e.g., 2130706433, 0x7f000001)
@@ -1021,7 +1035,7 @@ async function safeFetchText(rawUrl, maxBytes = 128_000, timeoutMs = 10_000) {
     const res = await fetch(current, {
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { "User-Agent": "AuraGram-Hub/42.2.0" }
+      headers: { "User-Agent": "AuraGram-Hub/42.3.0" }
     });
     if (res.status >= 300 && res.status < 400) {
       try { await res.body?.cancel(); } catch (_) {}
@@ -1103,7 +1117,7 @@ async function sendNtfy(topic, title, message, priority = 3) {
       signal: AbortSignal.timeout(8000),
       headers: {
         "Content-Type": "application/json; charset=utf-8",
-        "User-Agent": "AuraGram-Hub/42.2.0"
+        "User-Agent": "AuraGram-Hub/42.3.0"
       },
       body: JSON.stringify({
         topic: topic.trim(),
@@ -1119,7 +1133,7 @@ async function sendNtfy(topic, title, message, priority = 3) {
   }
 }
 
-async function executeCronJob(env, job) {
+async function executeCronJob(env, job, force = false) {
   const jobType = job.job_type;
   const target = String(job.target || "").trim();
   const cond = String(job.condition_expr || "").trim();
@@ -1138,7 +1152,7 @@ async function executeCronJob(env, job) {
       const cgUrl = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=usd&include_24hr_change=true`;
       const res = await fetch(cgUrl, {
         signal: AbortSignal.timeout(10000),
-        headers: { "User-Agent": "AuraGram-Hub/42.2.0" }
+        headers: { "User-Agent": "AuraGram-Hub/42.3.0" }
       });
       if (!res.ok) throw new Error("CoinGecko HTTP " + res.status);
       const data = await res.json();
@@ -1209,6 +1223,9 @@ async function executeCronJob(env, job) {
       const text = stripHtmlSimple(raw).slice(0, 6000);
       const hash = await sha256Hex(text);
       newState = hash;
+      if (!force && prevState && prevState === hash) {
+        return { ok: true, triggered: false, newState: hash, statusText: "Unchanged (skipped AI)", detail: "Page unchanged" };
+      }
       const aiRes = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", {
         messages: [
           { role: "system", content: "Summarize the key updates or facts from this web page in 3 ultra-concise bullet points." },
@@ -1254,7 +1271,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-hub",
-        version: "42.2.0",
+        version: "42.3.0",
         d1Ready: Boolean(env.DB),
         aiReady: Boolean(env.AI),
         browserRenderingReady: Boolean(env.CF_BR_TOKEN && env.CF_ACCOUNT_ID),
@@ -1295,7 +1312,7 @@ export default {
     if (path.startsWith("/s/") && request.method === "GET") {
       if (!env.DB) return new Response("Database unavailable", { status: 503 });
       const pubIpHash = await getIpHash(request);
-      const waitSec = checkRate("site_get", pubIpHash, 120, pubIpHash);
+      const waitSec = checkRate("site_get", pubIpHash, 120, "unknown");
       if (waitSec > 0) return new Response("Rate limit exceeded", { status: 429, headers: { "Retry-After": String(waitSec) } });
       await ensureSchemaOnce(env.DB);
       const slug = sanitizeSlug(path.slice(3));
@@ -1317,7 +1334,7 @@ export default {
           "X-Content-Type-Options": "nosniff",
           "Referrer-Policy": "no-referrer",
           "Cross-Origin-Opener-Policy": "same-origin",
-          "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads; default-src 'self' 'unsafe-inline' 'unsafe-eval' https: data: blob:; frame-ancestors https://web.telegram.org https://*.telegram.org;"
+          "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads; default-src 'self' 'unsafe-inline' 'unsafe-eval' https: data: blob:; form-action https:; base-uri 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org;"
         }
       });
     }
@@ -1481,12 +1498,24 @@ export default {
       const targetUrl = String(body.url || "").trim();
       const rawHtml = typeof body.html === "string" ? body.html.slice(0, 220_000) : "";
       const hasHtmlInput = typeof body.html === "string" && body.html.trim().length > 0;
-      const safePdfHtml = hasHtmlInput
-        ? rawHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "").trim()
+      const sanitizedPdfBody = hasHtmlInput
+        ? rawHtml
+            .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "")
+            .replace(/<script\b[^>]*>/gi, "")
+            .replace(/<meta\b[^>]*>/gi, "")
+            .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe\s*>/gi, "")
+            .replace(/<iframe\b[^>]*>/gi, "")
+            .replace(/<object\b[^>]*>[\s\S]*?<\/object\s*>/gi, "")
+            .replace(/<object\b[^>]*>/gi, "")
+            .replace(/<embed\b[^>]*>/gi, "")
+            .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+            .trim()
         : "";
+      const pdfCspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;">`;
+      const safePdfHtml = sanitizedPdfBody ? (pdfCspMeta + "\n" + sanitizedPdfBody) : "";
 
       if (sub === "pdf" && hasHtmlInput) {
-        if (!safePdfHtml) {
+        if (!sanitizedPdfBody) {
           return jsonResp({ ok: false, error: "PDF html content is empty after sanitization" }, 400);
         }
       } else {
@@ -1554,7 +1583,11 @@ export default {
 
         if (sub === "pdf") {
           const payload = hasHtmlInput
-            ? { html: safePdfHtml, pdfOptions: { printBackground: true, landscape: Boolean(body.landscape) } }
+            ? {
+                html: safePdfHtml,
+                pdfOptions: { printBackground: true, landscape: Boolean(body.landscape) },
+                rejectRequestPattern: ["^https?://", "^file://", "^ftp://"]
+              }
             : { url: targetUrl, pdfOptions: { printBackground: true, landscape: Boolean(body.landscape) }, gotoOptions: { waitUntil: "networkidle2", timeout: 14000 } };
           const cfResp = await fetch(`${cfBase}/pdf`, {
             method: "POST",
@@ -1682,6 +1715,10 @@ export default {
         return jsonResp({ ok: false, error: `Slug '${slug}' is already claimed by another device.` }, 409);
       }
       if (!existing) {
+        const gCnt = await env.DB.prepare(`SELECT COUNT(*) AS c FROM sites`).first();
+        if (gCnt && Number(gCnt.c) >= 5000) {
+          return jsonResp({ ok: false, error: "Global free hub capacity reached" }, 503);
+        }
         const cnt = await env.DB.prepare(`SELECT COUNT(*) AS c FROM sites WHERE owner_hash = ?`).bind(ownerHash).first();
         if (cnt && Number(cnt.c) >= MAX_SITES_PER_OWNER) {
           return jsonResp({ ok: false, error: `Free limit of ${MAX_SITES_PER_OWNER} published sites reached. Delete an old site first.` }, 429);
@@ -1770,6 +1807,10 @@ export default {
         }
       }
 
+      const gCronCnt = await env.DB.prepare(`SELECT COUNT(*) AS c FROM crons`).first();
+      if (gCronCnt && Number(gCronCnt.c) >= 2000) {
+        return jsonResp({ ok: false, error: "Global free hub capacity reached" }, 503);
+      }
       const cnt = await env.DB.prepare(`SELECT COUNT(*) AS c FROM crons WHERE owner_hash = ?`).bind(ownerHash).first();
       if (cnt && Number(cnt.c) >= MAX_CRONS_PER_OWNER) {
         return jsonResp({ ok: false, error: `Maximum ${MAX_CRONS_PER_OWNER} 24/7 cloud crons allowed per device.` }, 429);
@@ -1811,7 +1852,7 @@ export default {
       const id = path.slice(10).trim();
       const job = await env.DB.prepare(`SELECT * FROM crons WHERE id = ? AND owner_hash = ?`).bind(id, ownerHash).first();
       if (!job) return jsonResp({ ok: false, error: "Cloud cron not found" }, 404);
-      const outcome = await executeCronJob(env, job);
+      const outcome = await executeCronJob(env, job, true);
       const now = Date.now();
       const nextMs = now + Math.max(15, Number(job.interval_minutes) || 60) * 60_000;
       await env.DB.prepare(
@@ -1839,7 +1880,14 @@ export default {
     await ensureSchemaOnce(env.DB);
     const now = Date.now();
     const due = await env.DB.prepare(
-      `SELECT * FROM crons WHERE enabled = 1 AND next_run_ms <= ? ORDER BY next_run_ms ASC LIMIT 12`
+      `SELECT * FROM (
+         SELECT *, ROW_NUMBER() OVER (PARTITION BY owner_hash ORDER BY next_run_ms ASC) AS rn
+         FROM crons
+         WHERE enabled = 1 AND next_run_ms <= ?
+       )
+       WHERE rn <= 3
+       ORDER BY rn ASC, next_run_ms ASC
+       LIMIT 24`
     ).bind(now).all();
     const jobs = due.results || [];
     if (jobs.length === 0) return;
@@ -1853,7 +1901,7 @@ export default {
     for (let i = 0; i < jobs.length; i += 4) {
       const chunk = jobs.slice(i, i + 4);
       await Promise.allSettled(chunk.map(async job => {
-        const outcome = await executeCronJob(env, job);
+        const outcome = await executeCronJob(env, job, true);
         const finishMs = Date.now();
         await env.DB.prepare(
           `UPDATE crons SET last_state = ?, last_status = ?, last_run_ms = ? WHERE id = ?`

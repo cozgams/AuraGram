@@ -1281,7 +1281,7 @@ new_ca_edit_group = """                items.add("Ask Aura AI");
                 items.add("Message Details");
                 options.add(910);
                 icons.add(R.drawable.msg_info);
-                if (allowChatActions && !isInsideContainer && chatMode == MODE_DEFAULT && !selectedObject.isSending()) {
+                if (allowChatActions && !isInsideContainer && chatMode == MODE_DEFAULT && selectedObject != null && !selectedObject.isSending()) {
                     items.add("Repeat (+1)");
                     options.add(911);
                     icons.add(R.drawable.msg_forward);
@@ -1305,7 +1305,7 @@ new_ca_edit_dm = """                items.add("Ask Aura AI");
                 items.add("Message Details");
                 options.add(910);
                 icons.add(R.drawable.msg_info);
-                if ((allowChatActions || isEphemeralFromBot) && !isInsideContainer && chatMode == MODE_DEFAULT && !selectedObject.isSending()) {
+                if ((allowChatActions || isEphemeralFromBot) && !isInsideContainer && chatMode == MODE_DEFAULT && selectedObject != null && !selectedObject.isSending()) {
                     items.add("Repeat (+1)");
                     options.add(911);
                     icons.add(R.drawable.msg_forward);
@@ -1430,7 +1430,7 @@ with open(pp_xml, "w", encoding="utf-8") as f:
     f.write(pp_s.replace(old_pp, new_pp, 1))
 
 old_swap_act = '        <activity\n            android:name="org.auragram.AuraSwapActivity"'
-new_swap_act = '        <activity\n            android:name="org.auragram.AuraSwapActivity"\n            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"'
+new_swap_act = '        <activity\n            android:name="org.auragram.AuraSwapActivity"\n            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboardHidden"'
 assert old_swap_act in s, "AndroidManifest AuraSwapActivity hook not found"
 swap_end_idx = s.find("/>", s.find(old_swap_act))
 swap_tag = s[s.find(old_swap_act):swap_end_idx] if swap_end_idx > 0 else ""
@@ -1900,7 +1900,7 @@ na_s = na_s.replace("DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS", "(auraStand
 with open(na_p, "w", encoding="utf-8") as f:
     f.write(na_s)
 
-print("Applied AuraGram v42.2 (Deep Audit Hardening, Android 11-16 Queries, Image Studio, Smooth Streaming & 126-Tool Parity) cleanly!")
+print("Applied AuraGram v42.3 (Deep Audit Security, Crash-Proof Vault, SHA-256 Updater, KeyStore Store & Streaming Fixes) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
@@ -1951,6 +1951,10 @@ if [ -n "${AURAGRAM_KEYSTORE_PATH:-}" ] && [ -f "$AURAGRAM_KEYSTORE_PATH" ]; the
 elif [ -n "${AURAGRAM_KEYSTORE_BASE64:-}" ]; then
   echo "$AURAGRAM_KEYSTORE_BASE64" | base64 -d > "$WORK_DIR/auragram.keystore"
 else
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    echo "ERROR: Missing AURAGRAM_KEYSTORE_BASE64 secret in CI — refusing to mint throwaway release keystore!" >&2
+    exit 1
+  fi
   keytool -genkeypair -v -keystore "$WORK_DIR/auragram.keystore" -alias auragram \
     -keyalg RSA -keysize 2048 -validity 10000 \
     -storepass auragram_release_2026 -keypass auragram_release_2026 \

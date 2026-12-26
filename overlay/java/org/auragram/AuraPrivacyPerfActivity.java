@@ -79,11 +79,11 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
                 ItemOptions o = ItemOptions.makeOptions(this, view);
                 o.addChecked(AuraConfig.maxActiveSlots == 1, "1 Slot (Lowest RAM)", () -> {
                     AuraConfig.setInt(AuraConfig.KEY_MAX_ACTIVE_SLOTS, 1);
-                    listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 o.addChecked(AuraConfig.maxActiveSlots == 2, "2 Slots (Recommended)", () -> {
                     AuraConfig.setInt(AuraConfig.KEY_MAX_ACTIVE_SLOTS, 2);
-                    listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 o.setGravity(Gravity.RIGHT).show();
                 break;

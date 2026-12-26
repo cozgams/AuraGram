@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v42.2.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v42.3.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -314,7 +314,13 @@ function messagesHaveMedia(messages) {
 
 async function normalizeBinaryOutput(res) {
   if (!res) return null;
-  if (res instanceof Response) return new Uint8Array(await res.arrayBuffer());
+  if (res instanceof Response) {
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      throw new Error("Upstream HTTP " + res.status + ": " + errBody.slice(0, 180));
+    }
+    return new Uint8Array(await res.arrayBuffer());
+  }
   if (res instanceof ReadableStream) return new Uint8Array(await new Response(res).arrayBuffer());
   if (res instanceof ArrayBuffer) return new Uint8Array(res);
   if (ArrayBuffer.isView(res)) return new Uint8Array(res.buffer, res.byteOffset, res.byteLength);
@@ -365,6 +371,10 @@ function isToolErrorText(out) {
     || out.startsWith("APPROVAL_REQUIRED_OR_DENIED:")
     || out.startsWith("PAUSED_USER_IN_CONTROL:")
     || out.startsWith("CANCELLED:")
+    || out.startsWith("[Command stopped]")
+    || out.startsWith("[Timed out]")
+    || out.endsWith("[Command stopped]")
+    || out.endsWith("[Timed out]")
     || out.endsWith(" cancelled]");
 }
 
@@ -617,7 +627,7 @@ export class McpRelayDO extends DurableObject {
           break;
         } catch (_) {
           try { cand.close(1011, "Send failed"); } catch (__) {}
-          this.rejectPendingForSocket(cand, "WebSocket send failed");
+          this.gracePendingForSocket(cand, "WebSocket send failed");
         }
       }
       if (!chosenWs) {
@@ -752,8 +762,10 @@ export class McpRelayDO extends DurableObject {
   }
 }
 
+let lastStatusCleanupMs = 0;
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS });
     }
@@ -764,7 +776,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "42.2.0",
+        version: "42.3.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -818,6 +830,11 @@ export default {
       if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
         return jsonResp({ error: "Upgrade: websocket required" }, 426);
       }
+      const ipHash = await getIpHash(request);
+      const rl = checkAiRateLimit("ws", tokenHash, ipHash, 30);
+      if (!rl.allowed) {
+        return jsonResp({ error: "Rate limit exceeded" }, 429, { "Retry-After": String(rl.retryAfterSec) });
+      }
       const stub = env.MCP_RELAY.get(env.MCP_RELAY.idFromName(tokenHash));
       const doUrl = new URL(request.url);
       doUrl.pathname = "/ws";
@@ -837,6 +854,7 @@ export default {
       const body = parsed.data;
       const prompt = String(body.prompt || "").trim();
       if (!prompt) return jsonResp({ error: { message: "Missing prompt" } }, 400);
+      if (prompt.length > 2000) return jsonResp({ error: { message: "Prompt exceeds 2000 character limit" } }, 400);
       const reqModel = String(body.model || "@cf/black-forest-labs/flux-1-schnell").trim();
       const imgModel = ALLOWED_IMAGE_MODELS.has(reqModel) ? reqModel : "@cf/black-forest-labs/flux-1-schnell";
       const rl = checkAiRateLimit("img", tokenHash, ipHash, 4);
@@ -1109,7 +1127,8 @@ export default {
       const ipHash = await getIpHash(request);
       const rl = checkAiRateLimit("offline", tokenHash, ipHash, 30);
       if (!rl.allowed) return jsonResp({ error: "Rate limit exceeded" }, 429, { "Retry-After": String(rl.retryAfterSec) });
-      const body = await request.json().catch(() => null);
+      const offParsed = await readBoundedJson(request, 8192);
+      const body = offParsed.ok ? offParsed.data : null;
       const connectedBeforeMs = (body && typeof body === "object" && !Array.isArray(body))
         ? (Number(body.connectedBeforeMs) || 0) : 0;
       const sessionId = (body && typeof body === "object" && !Array.isArray(body))
@@ -1146,6 +1165,15 @@ export default {
       const ipHash = await getIpHash(request);
       const rl = checkAiRateLimit("status", tokenHash, ipHash, 60);
       if (!rl.allowed) return jsonResp({ error: "Rate limit exceeded" }, 429, { "Retry-After": String(rl.retryAfterSec) });
+      if (env.DB && ctx && typeof ctx.waitUntil === "function" && Date.now() - lastStatusCleanupMs > 1_800_000) {
+        lastStatusCleanupMs = Date.now();
+        ctx.waitUntil((async () => {
+          try {
+            await ensureSchemaOnce(env.DB);
+            await cleanupOldRows(env.DB, Date.now());
+          } catch (_) {}
+        })());
+      }
       if (env.MCP_RELAY) {
         try {
           const stub = env.MCP_RELAY.get(env.MCP_RELAY.idFromName(tokenHash));
@@ -1207,7 +1235,14 @@ export default {
         if (bounded.status === 413) {
           return jsonResp({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request body exceeds 1 MB limit" } }, 413);
         }
-        return jsonResp({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
+        return jsonResp({
+          jsonrpc: "2.0",
+          id: null,
+          error: {
+            code: bounded.parseErr ? -32700 : -32600,
+            message: bounded.parseErr ? "Parse error" : "Invalid Request"
+          }
+        }, 400);
       }
       const parsed = bounded.data;
       if (Array.isArray(parsed)) {
@@ -1270,7 +1305,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "42.2.0" }
+        serverInfo: { name: "auragram-mcp", version: "42.3.0" }
       }
     };
   }

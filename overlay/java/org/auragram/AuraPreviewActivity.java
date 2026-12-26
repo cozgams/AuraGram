@@ -99,6 +99,7 @@ public class AuraPreviewActivity extends BaseFragment {
     private int imageCanvasMode = 0;
     private boolean publishing = false;
     private volatile File previewProjectDir = null;
+    private volatile File previewTargetFile = null;
 
     public interface FixErrorCallback {
         void onSendErrorToAi(String prompt);
@@ -642,7 +643,19 @@ public class AuraPreviewActivity extends BaseFragment {
             String path = uri.getPath();
             if (dir == null || TextUtils.isEmpty(path)) return false;
             try {
-                String cand = new File(path).getCanonicalPath();
+                File candFile = new File(path).getCanonicalFile();
+                String cand = candFile.getPath();
+                String normSlash = cand.replace('\\', '/');
+                if (normSlash.contains("/.sessions/") || normSlash.contains("/sessions/")
+                        || normSlash.contains("/memory/") || normSlash.contains("/.undo/")) {
+                    return false;
+                }
+                File wsRoot = AuraAiWorkspace.getRoot(ApplicationLoader.applicationContext).getCanonicalFile();
+                File projRoot = new File(wsRoot, "projects").getCanonicalFile();
+                if (dir.equals(wsRoot) || dir.equals(projRoot)) {
+                    File tgt = previewTargetFile;
+                    return tgt != null && candFile.equals(tgt);
+                }
                 String base = dir.getCanonicalPath();
                 return cand.equals(base) || cand.startsWith(base.endsWith(File.separator) ? base : (base + File.separator));
             } catch (Throwable e) {
@@ -650,7 +663,9 @@ public class AuraPreviewActivity extends BaseFragment {
             }
         }
         if ("http".equals(scheme) || "https".equals(scheme)) {
-            return uri.getPort() != 8765 && AuraCloudBrowserEngine.isSafePublicUrl(uri.toString());
+            return uri.getPort() != 8765 && (isNavigation
+                    ? AuraCloudBrowserEngine.isSafePublicUrl(uri.toString())
+                    : AuraCloudBrowserEngine.isSafePublicUrlResolved(uri.toString()));
         }
         return false;
     }
@@ -658,9 +673,11 @@ public class AuraPreviewActivity extends BaseFragment {
     private File resolvePreviewFile(Context ctx) throws Exception {
         File f = AuraAiWorkspace.resolveSafe(ctx, relPath);
         if (f.isDirectory()) f = new File(f, "index.html");
-        File parent = f.getParentFile();
-        previewProjectDir = parent != null ? parent.getCanonicalFile() : f.getCanonicalFile();
-        return f;
+        File canonTarget = f.getCanonicalFile();
+        previewTargetFile = canonTarget;
+        File parent = canonTarget.getParentFile();
+        previewProjectDir = parent != null ? parent.getCanonicalFile() : canonTarget;
+        return canonTarget;
     }
 
     private static boolean isRasterImageName(String name) {
@@ -719,7 +736,7 @@ public class AuraPreviewActivity extends BaseFragment {
                     bg = "#ffffff";
                     textCol = "#334155";
                 } else if (imageCanvasMode == 3) {
-                    bg = "#f8fafc repeating-conic-gradient(#cbd5e1 0% 25%, #f8fafc 0% 50%) 50% / 18px 18px";
+                    bg = "#f8fafc;background-image:linear-gradient(45deg,#cbd5e1 25%,transparent 25%),linear-gradient(-45deg,#cbd5e1 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#cbd5e1 75%),linear-gradient(-45deg,transparent 75%,#cbd5e1 75%);background-size:18px 18px;background-position:0 0,0 9px,9px -9px,-9px 0";
                     textCol = "#0f172a";
                 }
                 String cardBg = (imageCanvasMode == 1 || (imageCanvasMode == 0 && dark)) ? "#19202b" : "#ffffff";
@@ -750,7 +767,7 @@ public class AuraPreviewActivity extends BaseFragment {
                         + html + "</body></html>";
             }
             String shimHead = "<script>" + getTelegramShimJs() + "</script>";
-            java.util.regex.Matcher hm = java.util.regex.Pattern.compile("(?i)<head[^>]*>").matcher(html);
+            java.util.regex.Matcher hm = java.util.regex.Pattern.compile("(?i)<head(?:\\s[^>]*)?>").matcher(html);
             if (hm.find()) {
                 html = hm.replaceFirst(java.util.regex.Matcher.quoteReplacement(hm.group(0) + shimHead));
             } else {
@@ -953,10 +970,13 @@ public class AuraPreviewActivity extends BaseFragment {
 
     private File writeExportFile(Context ctx) throws Exception {
         File resolved = resolvePreviewFile(ctx);
+        if (!resolved.exists() || !resolved.isFile()) {
+            throw new Exception("File not found: " + relPath);
+        }
         File dl = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
         if (dl == null) dl = new File(ctx.getFilesDir(), "cache");
         if (!dl.exists()) dl.mkdirs();
-        if (resolved.exists() && resolved.isFile() && isRasterImageName(resolved.getName())) {
+        if (isRasterImageName(resolved.getName())) {
             String safeImg = resolved.getName().replaceAll("[^a-zA-Z0-9._-]", "_");
             File out = new File(dl, safeImg);
             byte[] buf = new byte[8192];
@@ -969,13 +989,13 @@ public class AuraPreviewActivity extends BaseFragment {
             }
             return out;
         }
-        String src = (resolved.exists() && resolved.isFile())
-                ? AuraAiWorkspace.readTextRaw(resolved, 524_288)
-                : AuraAiWorkspace.readFile(ctx, relPath);
+        String src = AuraAiWorkspace.readTextRaw(resolved, 524_288);
         String safeName = resolved.getName();
         if (TextUtils.isEmpty(safeName) || "index.html".equals(safeName)) {
             safeName = relPath.replace('/', '_');
         }
+        safeName = safeName.replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (TextUtils.isEmpty(safeName)) safeName = "preview.html";
         if (!safeName.endsWith(".html") && !safeName.endsWith(".htm") && !safeName.endsWith(".svg")) {
             safeName += ".html";
         }

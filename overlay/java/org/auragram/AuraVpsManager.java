@@ -157,6 +157,7 @@ public final class AuraVpsManager {
     private static final AtomicReference<Process> ACTIVE_LOCAL_PROC = new AtomicReference<>(null);
     private static final AtomicReference<ChannelExec> ACTIVE_SSH_CHAN = new AtomicReference<>(null);
     private static final AtomicReference<Session> ACTIVE_SSH_SESS = new AtomicReference<>(null);
+    private static volatile AtomicBoolean ACTIVE_USER_KILLED = null;
     private static final String KEYSTORE_ALIAS = "auragram_vps_aes_v2";
 
     private AuraVpsManager() {
@@ -210,20 +211,8 @@ public final class AuraVpsManager {
 
     private static String encrypt(Context ctx, String plain) {
         if (TextUtils.isEmpty(plain)) return "";
-        try {
-            SecretKey ksKey = getOrCreateKeystoreKey();
-            if (ksKey != null) {
-                Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-                c.init(Cipher.ENCRYPT_MODE, ksKey);
-                byte[] iv = c.getIV();
-                byte[] ct = c.doFinal(plain.getBytes(StandardCharsets.UTF_8));
-                byte[] out = new byte[1 + iv.length + ct.length];
-                out[0] = (byte) iv.length;
-                System.arraycopy(iv, 0, out, 1, iv.length);
-                System.arraycopy(ct, 0, out, 1 + iv.length, ct.length);
-                return "v2:" + Base64.encodeToString(out, Base64.NO_WRAP);
-            }
-        } catch (Throwable ignore) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            return AuraSecretStore.encryptV2(KEYSTORE_ALIAS, plain);
         }
         try {
             byte[] iv = new byte[12];
@@ -242,24 +231,8 @@ public final class AuraVpsManager {
 
     private static String decrypt(Context ctx, String enc) {
         if (TextUtils.isEmpty(enc)) return "";
-        if (enc.startsWith("v2:")) {
-            try {
-                SecretKey ksKey = getOrCreateKeystoreKey();
-                if (ksKey == null) return "";
-                byte[] raw = Base64.decode(enc.substring(3), Base64.NO_WRAP);
-                if (raw.length < 14) return "";
-                int ivLen = raw[0] & 0xFF;
-                if (ivLen < 8 || raw.length <= 1 + ivLen) return "";
-                byte[] iv = new byte[ivLen];
-                byte[] ct = new byte[raw.length - 1 - ivLen];
-                System.arraycopy(raw, 1, iv, 0, ivLen);
-                System.arraycopy(raw, 1 + ivLen, ct, 0, ct.length);
-                Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-                c.init(Cipher.DECRYPT_MODE, ksKey, new GCMParameterSpec(128, iv));
-                return new String(c.doFinal(ct), StandardCharsets.UTF_8);
-            } catch (Throwable t) {
-                return "";
-            }
+        if (AuraSecretStore.isEncryptedV2(enc)) {
+            return AuraSecretStore.decryptV2(KEYSTORE_ALIAS, enc);
         }
         if (!enc.startsWith("v1:")) return "";
         try {
@@ -277,12 +250,14 @@ public final class AuraVpsManager {
         }
     }
 
-    public static synchronized List<VpsProfile> loadProfiles(Context ctx) {
-        List<VpsProfile> list = new ArrayList<>();
+    private static synchronized List<VpsProfile> loadProfilesOrNull(Context ctx) {
         try {
             String stored = prefs(ctx).getString(KEY_PROFILES_ENC, "");
+            if (TextUtils.isEmpty(stored)) return new ArrayList<>();
             String raw = decrypt(ctx, stored);
-            if (TextUtils.isEmpty(raw)) return list;
+            if (raw == null) return null;
+            List<VpsProfile> list = new ArrayList<>();
+            if (raw.isEmpty()) return list;
             JSONArray arr = new JSONArray(raw);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
@@ -291,9 +266,15 @@ public final class AuraVpsManager {
             if (stored.startsWith("v1:") && !list.isEmpty()) {
                 saveProfiles(ctx, list);
             }
+            return list;
         } catch (Throwable ignore) {
+            return new ArrayList<>();
         }
-        return list;
+    }
+
+    public static synchronized List<VpsProfile> loadProfiles(Context ctx) {
+        List<VpsProfile> list = loadProfilesOrNull(ctx);
+        return list != null ? list : new ArrayList<>();
     }
 
     public static synchronized void saveProfiles(Context ctx, List<VpsProfile> list) {
@@ -313,7 +294,8 @@ public final class AuraVpsManager {
 
     public static synchronized void resetHostKey(Context ctx, String id) {
         if (TextUtils.isEmpty(id)) return;
-        List<VpsProfile> list = loadProfiles(ctx);
+        List<VpsProfile> list = loadProfilesOrNull(ctx);
+        if (list == null) return;
         for (VpsProfile p : list) {
             if (id.equals(p.id)) {
                 p.hostKeyFingerprint = "";
@@ -325,7 +307,8 @@ public final class AuraVpsManager {
 
     private static synchronized void persistHostKey(Context ctx, String id, String fp) {
         if (TextUtils.isEmpty(id) || TextUtils.isEmpty(fp)) return;
-        List<VpsProfile> list = loadProfiles(ctx);
+        List<VpsProfile> list = loadProfilesOrNull(ctx);
+        if (list == null) return;
         for (VpsProfile p : list) {
             if (id.equals(p.id)) {
                 p.hostKeyFingerprint = fp;
@@ -340,7 +323,8 @@ public final class AuraVpsManager {
         if (TextUtils.isEmpty(profile.id)) {
             profile.id = "vm_" + UUID.randomUUID().toString().substring(0, 8);
         }
-        List<VpsProfile> list = loadProfiles(ctx);
+        List<VpsProfile> list = loadProfilesOrNull(ctx);
+        if (list == null) return;
         boolean replaced = false;
         for (int i = 0; i < list.size(); i++) {
             if (profile.id.equals(list.get(i).id)) {
@@ -358,7 +342,8 @@ public final class AuraVpsManager {
 
     private static synchronized void updateProfileStatusById(Context ctx, String id, long connectedMs, String status) {
         if (TextUtils.isEmpty(id)) return;
-        List<VpsProfile> list = loadProfiles(ctx);
+        List<VpsProfile> list = loadProfilesOrNull(ctx);
+        if (list == null) return;
         boolean changed = false;
         for (VpsProfile p : list) {
             if (id.equals(p.id)) {
@@ -372,7 +357,8 @@ public final class AuraVpsManager {
     }
 
     public static synchronized void deleteProfile(Context ctx, String id) {
-        List<VpsProfile> list = loadProfiles(ctx);
+        List<VpsProfile> list = loadProfilesOrNull(ctx);
+        if (list == null) return;
         for (int i = list.size() - 1; i >= 0; i--) {
             if (id != null && id.equals(list.get(i).id)) list.remove(i);
         }
@@ -493,7 +479,8 @@ public final class AuraVpsManager {
         String[] parts = clean.split("\n", -1);
         synchronized (TERM_LOCK) {
             for (String p : parts) {
-                TERM_LINES.add(new TermLine(p, kind));
+                String bounded = p.length() > 2048 ? (p.substring(0, 2048) + "...") : p;
+                TERM_LINES.add(new TermLine(bounded, kind));
             }
             while (TERM_LINES.size() > MAX_TERM_LINES) {
                 TERM_LINES.remove(0);
@@ -552,6 +539,8 @@ public final class AuraVpsManager {
 
     public static void killActiveCommand() {
         AuraComputeNodeManager.cancelActiveCommand();
+        AtomicBoolean uk = ACTIVE_USER_KILLED;
+        if (uk != null) uk.set(true);
         final Process p = ACTIVE_LOCAL_PROC.getAndSet(null);
         final ChannelExec ch = ACTIVE_SSH_CHAN.getAndSet(null);
         final Session s = ACTIVE_SSH_SESS.getAndSet(null);
@@ -646,9 +635,11 @@ public final class AuraVpsManager {
                 : "password,keyboard-interactive,publickey");
         session.setConfig(cfg);
         session.setServerAliveInterval(15000);
+        ACTIVE_SSH_SESS.set(session);
         try {
             session.connect(connectTimeoutMs);
         } catch (Exception e) {
+            ACTIVE_SSH_SESS.compareAndSet(session, null);
             if (!TextUtils.isEmpty(mismatchErr[0])) {
                 throw new Exception(mismatchErr[0]);
             }
@@ -712,6 +703,8 @@ public final class AuraVpsManager {
             final AtomicBoolean done = new AtomicBoolean(false);
             final AtomicBoolean timedOut = new AtomicBoolean(false);
             final AtomicBoolean stopped = new AtomicBoolean(false);
+            final AtomicBoolean userKilled = new AtomicBoolean(false);
+            ACTIVE_USER_KILLED = userKilled;
             try {
                 File wsDir = AuraAiWorkspace.getRoot(ctx);
                 ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-c", command);
@@ -761,14 +754,26 @@ public final class AuraVpsManager {
                 }
                 int code = -1;
                 try {
-                    code = proc.waitFor();
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        if (proc.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                            code = proc.exitValue();
+                        } else {
+                            killProcess(proc);
+                            if (proc.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                                code = proc.exitValue();
+                            }
+                        }
+                    } else {
+                        code = proc.waitFor();
+                    }
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
                     stopped.set(true);
                 }
                 done.set(true);
                 if (killer != null) killer.interrupt();
-                if (stopped.get() || (cancelled != null && cancelled.get())) {
+                if (ACTIVE_USER_KILLED == userKilled) ACTIVE_USER_KILLED = null;
+                if (userKilled.get() || stopped.get() || (cancelled != null && cancelled.get())) {
                     appendTerminalLine("[Command stopped]", 2);
                     String txt = out.toString().trim();
                     return (TextUtils.isEmpty(txt) ? "" : (txt + "\n")) + "[Command stopped]";
@@ -848,10 +853,14 @@ public final class AuraVpsManager {
             Session sess = null;
             ChannelExec ch = null;
             StringBuilder out = new StringBuilder();
+            final AtomicBoolean timedOut = new AtomicBoolean(false);
+            final AtomicBoolean wasCancelled = new AtomicBoolean(false);
+            final AtomicBoolean userKilled = new AtomicBoolean(false);
+            ACTIVE_USER_KILLED = userKilled;
             try {
                 sess = openSshSession(ctx, p, 14000);
                 ACTIVE_SSH_SESS.set(sess);
-                if (cancelled != null && cancelled.get()) {
+                if (userKilled.get() || (cancelled != null && cancelled.get())) {
                     return "[SSH command cancelled]";
                 }
                 ch = (ChannelExec) sess.openChannel("exec");
@@ -871,13 +880,11 @@ public final class AuraVpsManager {
                 final ChannelExec runningCh = ch;
                 final Session runningSess = sess;
                 final int limitSec = Math.max(8, Math.min(180, timeoutSec));
-                final AtomicBoolean timedOut = new AtomicBoolean(false);
-                final AtomicBoolean wasCancelled = new AtomicBoolean(false);
                 Thread killer = new Thread(() -> {
                     long deadline = System.currentTimeMillis() + limitSec * 1000L;
                     try {
                         while (!runningCh.isClosed()) {
-                            if (cancelled != null && cancelled.get()) {
+                            if (userKilled.get() || (cancelled != null && cancelled.get())) {
                                 wasCancelled.set(true);
                                 try { runningCh.disconnect(); } catch (Throwable ignore) {}
                                 try { runningSess.disconnect(); } catch (Throwable ignore) {}
@@ -925,7 +932,7 @@ public final class AuraVpsManager {
                 try { errReader.join(1500); } catch (InterruptedException ignore) {}
                 killer.interrupt();
 
-                if (wasCancelled.get() || (cancelled != null && cancelled.get())) {
+                if (wasCancelled.get() || userKilled.get() || (cancelled != null && cancelled.get())) {
                     appendTerminalLine("^C [SSH command cancelled]", 2);
                     return "[SSH command cancelled]";
                 }
@@ -951,6 +958,7 @@ public final class AuraVpsManager {
                 appendTerminalLine("SSH ERROR: " + t.getMessage(), 2);
                 return "ERROR: SSH exec failed on " + p.name + " — " + t.getMessage();
             } finally {
+                if (ACTIVE_USER_KILLED == userKilled) ACTIVE_USER_KILLED = null;
                 ACTIVE_SSH_CHAN.compareAndSet(ch, null);
                 ACTIVE_SSH_SESS.compareAndSet(sess, null);
                 if (ch != null) try { ch.disconnect(); } catch (Throwable ignore) {}
@@ -1049,7 +1057,7 @@ public final class AuraVpsManager {
         ChannelSftp sftp = null;
         File parent = local.getParentFile();
         if (parent != null && !parent.exists()) parent.mkdirs();
-        File tmp = new File(parent != null ? parent : ctx.getCacheDir(), local.getName() + ".auratmp");
+        File tmp = new File(parent != null ? parent : ctx.getCacheDir(), "sftp_" + System.currentTimeMillis() + ".tmp");
         try {
             sess = openSshSession(ctx, p, 14000);
             sftp = (ChannelSftp) sess.openChannel("sftp");
@@ -1068,14 +1076,7 @@ public final class AuraVpsManager {
                     fos.write(buf, 0, n);
                 }
             }
-            if (local.exists() && !local.delete()) {
-                try (FileInputStream fis = new FileInputStream(tmp); FileOutputStream fos = new FileOutputStream(local)) {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = fis.read(buf)) != -1) fos.write(buf, 0, n);
-                }
-                tmp.delete();
-            } else if (!tmp.renameTo(local)) {
+            if (!tmp.renameTo(local)) {
                 try (FileInputStream fis = new FileInputStream(tmp); FileOutputStream fos = new FileOutputStream(local)) {
                     byte[] buf = new byte[8192];
                     int n;

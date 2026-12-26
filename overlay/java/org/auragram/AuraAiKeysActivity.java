@@ -385,8 +385,8 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                     return;
                 }
                 showSearchableModelPicker(act, entry.displayName() + " · Live Models (" + models.size() + ")", models, picked -> {
+                    AuraAiKeyRouter.updateKeyModel(app, entry.id, picked, true);
                     entry.model = picked;
-                    AuraAiKeyRouter.upsertKey(app, entry);
                     Activity cur = getParentActivity();
                     if (cur == null || cur.isFinishing() || (Build.VERSION.SDK_INT >= 17 && cur.isDestroyed())) return;
                     if (listView != null && listView.adapter != null) listView.adapter.update(true);
@@ -667,7 +667,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                     AuraAiKeyRouter.fetchModelsAsync(ctx, entry.providerId, nextBaseUrl, nextApiKey, entry.isGemini, (ok, models, msg) -> {
                         posBtn.setEnabled(true);
                         Activity act = getParentActivity();
-                        if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+                        if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed()) || !dlg.isShowing()) {
                             return;
                         }
                         if (ok && !models.isEmpty()) {

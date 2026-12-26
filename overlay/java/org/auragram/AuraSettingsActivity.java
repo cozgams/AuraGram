@@ -392,7 +392,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
             final File finalTarget = target;
             final Throwable finalErr = err;
             AndroidUtilities.runOnUIThread(() -> {
-                if (act.isFinishing()) return;
+                if (isFinished || act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
                 if (finalErr != null) {
                     Toast.makeText(act, "Share failed: " + finalErr.getMessage(), Toast.LENGTH_SHORT).show();
                     return;

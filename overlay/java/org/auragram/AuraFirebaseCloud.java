@@ -590,7 +590,7 @@ public final class AuraFirebaseCloud {
                 do {
                     token = ensureFreshIdToken(app);
                     String url = "https://firestore.googleapis.com/v1/projects/" + projectId
-                            + "/databases/(default)/documents/users/" + uid + "/vault_accounts?pageSize=200"
+                            + "/databases/(default)/documents/users/" + uid + "/vault_accounts?pageSize=15"
                             + (!TextUtils.isEmpty(pageToken) ? "&pageToken=" + URLEncoder.encode(pageToken, "UTF-8") : "");
                     HttpResult res = httpJsonAuthRetry(app, "GET", url, token, null);
                     if (res.code < 200 || res.code >= 300) {
@@ -1079,6 +1079,17 @@ public final class AuraFirebaseCloud {
             if (myUid <= 0) return "ERROR: Invalid Telegram account ID.";
 
             JSONObject bundle = buildAiBackupBundleJson(app);
+            JSONArray mcpsArr = bundle.optJSONArray("mcps");
+            if (mcpsArr != null) {
+                for (int i = 0; i < mcpsArr.length(); i++) {
+                    JSONObject mo = mcpsArr.optJSONObject(i);
+                    if (mo != null) {
+                        mo.remove("tools");
+                        mo.remove("resources");
+                        mo.remove("prompts");
+                    }
+                }
+            }
             bundle.put("auraConfig", buildAuraConfigJson());
             int keys = bundle.optJSONArray("keys") != null ? bundle.optJSONArray("keys").length() : 0;
             int mcps = bundle.optJSONArray("mcps") != null ? bundle.optJSONArray("mcps").length() : 0;
@@ -1464,6 +1475,7 @@ public final class AuraFirebaseCloud {
             manifest.put("chunks", chunks);
             manifest.put("gen", now);
             for (int idx = 0; idx < chunks; idx++) {
+                token = ensureFreshIdToken(app);
                 int start = idx * chunkSize;
                 int end = Math.min(enc.cipherB64.length(), start + chunkSize);
                 String slice = enc.cipherB64.substring(start, end);
@@ -1518,6 +1530,7 @@ public final class AuraFirebaseCloud {
             long gen = manifest.optLong("gen", 0L);
             StringBuilder joined = new StringBuilder();
             for (int idx = 0; idx < chunks; idx++) {
+                token = ensureFreshIdToken(app);
                 String docKey = gen > 0 ? ("aura_workspace_g" + gen + "_c" + idx) : ("aura_workspace_c" + idx);
                 String part = readSettingsDocPayload(app, projectId, uid, token, docKey);
                 if (TextUtils.isEmpty(part)) {
@@ -1796,7 +1809,7 @@ public final class AuraFirebaseCloud {
                 File m = new File(pDir, rec.activeSlot == 0 ? "mainconfig.xml" : "mainconfig" + rec.activeSlot + ".xml");
                 File n = new File(pDir, rec.activeSlot == 0 ? "Notifications.xml" : "Notifications" + rec.activeSlot + ".xml");
                 if (u.exists() && u.length() > 0) { addFile(zos, u, "prefs/userconfing.xml"); hasUserPref = true; }
-                if (m.exists() && m.length() > 0) { addFile(zos, m, "prefs/mainconfig.xml"); }
+                if (rec.activeSlot > 0 && m.exists() && m.length() > 0) { addFile(zos, m, "prefs/mainconfig.xml"); }
                 if (n.exists() && n.length() > 0) { addFile(zos, n, "prefs/Notifications.xml"); }
             } else {
                 File pDir = AuraVaultManager.getProfileDir(ctx, rec.id);
@@ -1835,8 +1848,15 @@ public final class AuraFirebaseCloud {
 
     private static String unpackCompactSessionBytes(Context ctx, String vaultId, byte[] zipBytes) throws Exception {
         File profileDir = AuraVaultManager.getProfileDir(ctx, vaultId);
-        String canon = profileDir.getCanonicalPath();
+        File stageDir = new File(profileDir.getParentFile(), profileDir.getName() + "_tmp_" + System.currentTimeMillis());
+        if (!stageDir.mkdirs() && !stageDir.isDirectory()) {
+            throw new java.io.IOException("Could not create staging directory for cloud restore");
+        }
+        String stageCanon = stageDir.getCanonicalPath();
         String restoredNote = "";
+        long totalOut = 0L;
+        final long maxOut = 20L * 1024L * 1024L;
+        boolean ok = false;
         try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
             ZipEntry entry;
             byte[] buf = new byte[8192];
@@ -1845,7 +1865,11 @@ public final class AuraFirebaseCloud {
                 if ("meta.json".equals(entry.getName())) {
                     ByteArrayOutputStream ms = new ByteArrayOutputStream();
                     int n;
-                    while ((n = zis.read(buf)) > 0) ms.write(buf, 0, n);
+                    while ((n = zis.read(buf)) > 0) {
+                        totalOut += n;
+                        if (totalOut > maxOut) throw new java.io.IOException("Cloud session exceeds 20 MB limit");
+                        ms.write(buf, 0, n);
+                    }
                     try {
                         restoredNote = new JSONObject(ms.toString("UTF-8")).optString("note", "");
                     } catch (Throwable ignore) {
@@ -1853,17 +1877,47 @@ public final class AuraFirebaseCloud {
                     zis.closeEntry();
                     continue;
                 }
-                File dest = new File(profileDir, entry.getName());
-                if (!dest.getCanonicalPath().startsWith(canon + File.separator)) continue;
+                File dest = new File(stageDir, entry.getName());
+                if (!dest.getCanonicalPath().startsWith(stageCanon + File.separator)) continue;
                 if (dest.getParentFile() != null) dest.getParentFile().mkdirs();
                 try (BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(dest))) {
                     int n;
-                    while ((n = zis.read(buf)) > 0) out.write(buf, 0, n);
+                    while ((n = zis.read(buf)) > 0) {
+                        totalOut += n;
+                        if (totalOut > maxOut) throw new java.io.IOException("Cloud session exceeds 20 MB limit");
+                        out.write(buf, 0, n);
+                    }
                 }
                 zis.closeEntry();
             }
+            File oldBak = new File(profileDir.getParentFile(), profileDir.getName() + "_old_" + System.currentTimeMillis());
+            boolean hadOld = profileDir.exists() && profileDir.renameTo(oldBak);
+            if (!stageDir.renameTo(profileDir)) {
+                if (hadOld) oldBak.renameTo(profileDir);
+                throw new java.io.IOException("Failed to finalize restored session directory");
+            }
+            if (hadOld) {
+                deleteDirRecursiveQuiet(oldBak);
+            }
+            ok = true;
+            return restoredNote;
+        } finally {
+            if (!ok && stageDir.exists()) {
+                deleteDirRecursiveQuiet(stageDir);
+            }
         }
-        return restoredNote;
+    }
+
+    private static void deleteDirRecursiveQuiet(File f) {
+        if (f == null || !f.exists()) return;
+        File[] kids = f.listFiles();
+        if (kids != null) {
+            for (File k : kids) {
+                if (k.isDirectory()) deleteDirRecursiveQuiet(k);
+                else k.delete();
+            }
+        }
+        f.delete();
     }
 
     private static void addFile(ZipOutputStream zos, File file, String name) throws Exception {

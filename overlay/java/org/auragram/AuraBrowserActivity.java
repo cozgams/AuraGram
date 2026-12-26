@@ -259,7 +259,7 @@ public class AuraBrowserActivity extends BaseFragment {
                     Uri u = request.getUrl();
                     String s = u.getScheme() != null ? u.getScheme().toLowerCase(Locale.US) : "";
                     boolean allowed = "data".equals(s) || "blob".equals(s) || "about".equals(s)
-                            || (("http".equals(s) || "https".equals(s)) && u.getPort() != 8765 && AuraCloudBrowserEngine.isSafePublicUrl(u.toString()));
+                            || (("http".equals(s) || "https".equals(s)) && u.getPort() != 8765 && AuraCloudBrowserEngine.isSafePublicUrlResolved(u.toString()));
                     if (!allowed) {
                         return new WebResourceResponse(
                                 "text/plain",
@@ -455,6 +455,7 @@ public class AuraBrowserActivity extends BaseFragment {
                 String cleanUrl = url.trim();
                 String lowUrl = cleanUrl.toLowerCase(Locale.US);
                 if ((!lowUrl.startsWith("http://") && !lowUrl.startsWith("https://"))
+                        || Uri.parse(cleanUrl).getPort() == 8765
                         || !AuraCloudBrowserEngine.isSafePublicUrl(cleanUrl)) {
                     AuraUiHelper.showErrorBulletin(AuraBrowserActivity.this, "Blocked unsafe download URL");
                     return;
@@ -835,6 +836,7 @@ public class AuraBrowserActivity extends BaseFragment {
     @Override
     public void onResume() {
         super.onResume();
+        CURRENT = new WeakReference<>(this);
         if (webView != null) {
             try {
                 webView.onResume();

@@ -19,6 +19,8 @@ public class AuraLoopJobService extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters params) {
+        final AtomicBoolean prev = this.currentCancel;
+        if (prev != null) prev.set(true);
         final AtomicBoolean runCancel = new AtomicBoolean(false);
         this.currentCancel = runCancel;
         final Context app = getApplicationContext();
@@ -28,6 +30,7 @@ public class AuraLoopJobService extends JobService {
                 AuraAiAgent.runDueLoopsSync(app, runCancel);
             } catch (Throwable ignore) {
             } finally {
+                if (this.currentCancel == runCancel) this.currentCancel = null;
                 try {
                     jobFinished(params, false);
                 } catch (Throwable ignore) {

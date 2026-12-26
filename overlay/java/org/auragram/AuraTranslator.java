@@ -89,6 +89,9 @@ public final class AuraTranslator {
     }
 
     public static String getLanguageDisplayName(String code) {
+        if ("none".equalsIgnoreCase(code)) {
+            return "None (Translate all)";
+        }
         if (TextUtils.isEmpty(code) || "app".equals(code)) {
             return "Follow app";
         }
@@ -128,7 +131,8 @@ public final class AuraTranslator {
         if (!TextUtils.isEmpty(fromLng)
                 && !"auto".equalsIgnoreCase(fromLng)
                 && !"und".equalsIgnoreCase(fromLng)
-                && !TextUtils.isEmpty(AuraConfig.translatorDoNotTranslate)) {
+                && !TextUtils.isEmpty(AuraConfig.translatorDoNotTranslate)
+                && !"none".equalsIgnoreCase(AuraConfig.translatorDoNotTranslate)) {
             String baseFrom = fromLng.split("[-_]")[0];
             String[] skipTokens = AuraConfig.translatorDoNotTranslate.split("[,\\s;]+");
             for (String tok : skipTokens) {

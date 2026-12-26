@@ -30,6 +30,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
@@ -1063,7 +1064,10 @@ public final class AuraVaultManager {
         requestActivateAccountInternal(activity, vaultId, targetSlot, true, "Keep-Alive Queue · Switching...");
     }
 
+    private static final java.util.concurrent.atomic.AtomicBoolean SWAP_IN_FLIGHT = new java.util.concurrent.atomic.AtomicBoolean(false);
+
     private static void requestActivateAccountInternal(Activity activity, String vaultId, int targetSlot, boolean keepAlive, String statusMsg) {
+        if (!SWAP_IN_FLIGHT.compareAndSet(false, true)) return;
         Context ctx = activity.getApplicationContext();
         syncActiveSlotsFromLive(ctx);
         try {
@@ -1076,11 +1080,13 @@ public final class AuraVaultManager {
             writePendingSwap(ctx, req);
             launchSwapTrampoline(activity, statusMsg);
         } catch (Exception e) {
+            SWAP_IN_FLIGHT.set(false);
             FileLog.e(e);
         }
     }
 
     public static void requestAddNewAccount(Activity activity, int targetSlot, String initialLabel, String initialGroup) {
+        if (!SWAP_IN_FLIGHT.compareAndSet(false, true)) return;
         Context ctx = activity.getApplicationContext();
         syncActiveSlotsFromLive(ctx);
         try {
@@ -1093,11 +1099,13 @@ public final class AuraVaultManager {
             writePendingSwap(ctx, req);
             launchSwapTrampoline(activity, "Preparing new account slot...");
         } catch (Exception e) {
+            SWAP_IN_FLIGHT.set(false);
             FileLog.e(e);
         }
     }
 
     public static void requestSleepSlot(Activity activity, int slot) {
+        if (!SWAP_IN_FLIGHT.compareAndSet(false, true)) return;
         Context ctx = activity.getApplicationContext();
         syncActiveSlotsFromLive(ctx);
         try {
@@ -1108,6 +1116,7 @@ public final class AuraVaultManager {
             writePendingSwap(ctx, req);
             launchSwapTrampoline(activity, "Moving account to Vault...");
         } catch (Exception e) {
+            SWAP_IN_FLIGHT.set(false);
             FileLog.e(e);
         }
     }
@@ -1162,6 +1171,7 @@ public final class AuraVaultManager {
             activity.startActivity(intent);
             activity.overridePendingTransition(0, 0);
         } catch (Throwable e) {
+            SWAP_IN_FLIGHT.set(false);
             FileLog.e(e);
         }
     }
@@ -1233,6 +1243,8 @@ public final class AuraVaultManager {
             if (occupant != null) {
                 parkSlotToVault(ctx, targetSlot, occupant.id, AuraConfig.autoCleanOnSwitch);
                 occupant.activeSlot = -1;
+                // Phase-1 checkpoint so a crash/retry during restore NEVER overwrites occupant's profile!
+                saveAccounts(ctx, accounts);
             } else if (slotHasLiveData(ctx, targetSlot)) {
                 // Safety net: slot has data not yet in index -> preserve it!
                 AccountRecord rescued = new AccountRecord();
@@ -1244,6 +1256,7 @@ public final class AuraVaultManager {
                 rescued.lastUsedMs = System.currentTimeMillis();
                 parkSlotToVault(ctx, targetSlot, rescued.id, AuraConfig.autoCleanOnSwitch);
                 accounts.add(rescued);
+                saveAccounts(ctx, accounts);
             } else {
                 // Ensure target slot is clean
                 clearLiveSlot(ctx, targetSlot);
@@ -1255,6 +1268,11 @@ public final class AuraVaultManager {
                 String targetVaultId = req.optString("vaultId", "");
                 AccountRecord incoming = findById(accounts, targetVaultId);
                 if (incoming != null) {
+                    File inDir = getProfileDir(ctx, incoming.id);
+                    if (!hasAnyFiles(new File(inDir, "files")) || !hasAnyFiles(new File(inDir, "prefs"))) {
+                        pendingFile.delete();
+                        return false;
+                    }
                     restoreVaultToSlot(ctx, incoming.id, targetSlot);
                     incoming.activeSlot = targetSlot;
                     incoming.lastUsedMs = System.currentTimeMillis();
@@ -1521,19 +1539,25 @@ public final class AuraVaultManager {
                     if (slot == 0 && !(f.isFile() && isSlot0AccountFile(f.getName()))) {
                         continue;
                     }
-                    moveFileOrDir(f, new File(dstFilesDir, f.getName()));
+                    String fn = f.getName();
+                    boolean keepAuthCopy = f.isFile() && (fn.startsWith("tgnet.dat") || "stats2.dat".equals(fn));
+                    if (keepAuthCopy) {
+                        copyFileSimple(f, new File(dstFilesDir, fn));
+                    } else {
+                        moveFileOrDir(f, new File(dstFilesDir, fn));
+                    }
                 }
             }
         }
 
-        // 2. Restore canonicalized SharedPreferences into slot-specific names (keep global mainconfig.xml on slot 0)
+        // 2. Restore canonicalized SharedPreferences (copy non-destructively so profile always stays recoverable)
         File prefsDir = new File(ctx.getFilesDir().getParentFile(), "shared_prefs");
         if (!prefsDir.exists()) prefsDir.mkdirs();
-        movePrefIfPresent(srcPrefs, "userconfing.xml", prefsDir, slot == 0 ? "userconfing.xml" : "userconfig" + slot + ".xml");
+        copyPrefIfPresent(srcPrefs, "userconfing.xml", prefsDir, slot == 0 ? "userconfing.xml" : "userconfig" + slot + ".xml");
         if (slot > 0) {
-            movePrefIfPresent(srcPrefs, "mainconfig.xml", prefsDir, "mainconfig" + slot + ".xml");
+            copyPrefIfPresent(srcPrefs, "mainconfig.xml", prefsDir, "mainconfig" + slot + ".xml");
         }
-        movePrefIfPresent(srcPrefs, "Notifications.xml", prefsDir, slot == 0 ? "Notifications.xml" : "Notifications" + slot + ".xml");
+        copyPrefIfPresent(srcPrefs, "Notifications.xml", prefsDir, slot == 0 ? "Notifications.xml" : "Notifications" + slot + ".xml");
 
         // 3. Restore isolated per-account media cache
         File liveCache = AuraCacheManager.getSlotCacheRoot(ctx, slot);
@@ -1598,6 +1622,44 @@ public final class AuraVaultManager {
         if (dir == null || !dir.exists() || !dir.isDirectory()) return false;
         File[] children = dir.listFiles();
         return children != null && children.length > 0;
+    }
+
+    private static void copyPrefIfPresent(File srcDir, String srcName, File dstDir, String dstName) {
+        File srcMain = new File(srcDir, srcName);
+        File srcBak = new File(srcDir, srcName + ".bak");
+        File src = (srcMain.exists() && srcMain.length() > 0) ? srcMain
+                : ((srcBak.exists() && srcBak.length() > 0) ? srcBak : null);
+        if (src != null) {
+            File dst = new File(dstDir, dstName);
+            File dstBak = new File(dstDir, dstName + ".bak");
+            if (dstBak.exists()) dstBak.delete();
+            copyFileSimple(src, dst);
+        }
+    }
+
+    private static boolean copyFileSimple(File src, File dst) {
+        if (src == null || !src.exists() || !src.isFile()) return false;
+        try {
+            if (dst.getParentFile() != null && !dst.getParentFile().exists()) dst.getParentFile().mkdirs();
+            File tmp = new File(dst.getParentFile(), dst.getName() + ".auracopy");
+            try (InputStream in = new BufferedInputStream(new FileInputStream(src));
+                 OutputStream out = new BufferedOutputStream(new FileOutputStream(tmp))) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                out.flush();
+            }
+            if (!tmp.renameTo(dst)) {
+                if (dst.exists()) dst.delete();
+                if (!tmp.renameTo(dst)) {
+                    tmp.delete();
+                    return false;
+                }
+            }
+            return true;
+        } catch (Throwable ignore) {
+            return false;
+        }
     }
 
     private static void movePrefIfPresent(File srcDir, String srcName, File dstDir, String dstName) {
@@ -1674,7 +1736,11 @@ public final class AuraVaultManager {
     }
 
     private static String readTextFile(File file) throws Exception {
-        byte[] data = new byte[(int) file.length()];
+        long len = file.length();
+        if (len > 5L * 1024L * 1024L) {
+            throw new java.io.IOException("File exceeds 5 MB safety limit: " + file.getName());
+        }
+        byte[] data = new byte[(int) Math.max(0L, len)];
         try (FileInputStream fis = new FileInputStream(file)) {
             int offset = 0;
             while (offset < data.length) {
@@ -1739,7 +1805,7 @@ public final class AuraVaultManager {
             File mPref = new File(prefsDir, rec.activeSlot == 0 ? "mainconfig.xml" : "mainconfig" + rec.activeSlot + ".xml");
             File nPref = new File(prefsDir, rec.activeSlot == 0 ? "Notifications.xml" : "Notifications" + rec.activeSlot + ".xml");
             if (uPref.exists()) addFileToZip(zos, uPref, basePrefix + "/prefs/userconfing.xml");
-            if (mPref.exists()) addFileToZip(zos, mPref, basePrefix + "/prefs/mainconfig.xml");
+            if (rec.activeSlot > 0 && mPref.exists()) addFileToZip(zos, mPref, basePrefix + "/prefs/mainconfig.xml");
             if (nPref.exists()) addFileToZip(zos, nPref, basePrefix + "/prefs/Notifications.xml");
         } else {
             File p = getProfileDir(ctx, rec.id);
@@ -1968,8 +2034,14 @@ public final class AuraVaultManager {
         try {
             try (BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(tmpZip))) {
                 byte[] buf = new byte[16384];
+                long totalCopied = 0L;
+                final long maxZipBytes = 100L * 1024L * 1024L;
                 int n;
                 while ((n = in.read(buf)) > 0) {
+                    totalCopied += n;
+                    if (totalCopied > maxZipBytes) {
+                        throw new java.io.IOException("Vault ZIP exceeds 100 MB import limit");
+                    }
                     out.write(buf, 0, n);
                 }
             }

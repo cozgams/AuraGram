@@ -186,7 +186,9 @@
         document.getElementById('apkBtn').href = apk.browser_download_url;
         const mb = apk.size > 0 ? ` (${(apk.size / (1024 * 1024)).toFixed(1)} MB)` : '';
         const date = rel.published_at ? (' · ' + rel.published_at.slice(0, 10)) : '';
-        metaEl.textContent = `Latest: ${rel.tag_name} · ${apk.name}${mb}${date}`;
+        const sha = (typeof rel.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(rel.sha256))
+          ? (` · SHA-256 ${rel.sha256.slice(0, 12)}...`) : '';
+        metaEl.textContent = `Latest: ${rel.tag_name} · ${apk.name}${mb}${date}${sha}`;
       } else {
         metaEl.textContent = `Latest release: ${rel.tag_name}`;
       }

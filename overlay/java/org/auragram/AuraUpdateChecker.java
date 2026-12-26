@@ -124,6 +124,7 @@ public final class AuraUpdateChecker {
                 if (apkSize <= 0) {
                     apkSize = rel.optLong("size", 0L);
                 }
+                final String finalSha256 = rel.optString("sha256", "").trim().toLowerCase(Locale.US);
 
                 final int remoteBuild = parseCiBuild(tag);
                 final boolean isUpToDate = AuraConfig.BUILD_NUMBER > 0 && remoteBuild > 0 && remoteBuild <= AuraConfig.BUILD_NUMBER;
@@ -157,7 +158,7 @@ public final class AuraUpdateChecker {
 
                     if (!TextUtils.isEmpty(finalApkUrl)) {
                         b.setPositiveButton(isUpToDate ? "Re-download & Install" : "Download & Install", (d, w) ->
-                                downloadAndInstallApk(activity, finalApkUrl, finalTag, finalApkSize));
+                                downloadAndInstallApk(activity, finalApkUrl, finalTag, finalApkSize, finalSha256));
                         b.setNeutralButton("Browser", (d, w) -> Browser.openUrl(activity, finalApkUrl));
                         b.setNegativeButton(isUpToDate ? "Close" : "Later", null);
                     } else {
@@ -205,12 +206,56 @@ public final class AuraUpdateChecker {
         }
     }
 
+    private static boolean isAllowedUpdateUrl(String rawUrl) {
+        if (TextUtils.isEmpty(rawUrl)) return false;
+        try {
+            java.net.URL u = new java.net.URL(rawUrl.trim());
+            if (!"https".equalsIgnoreCase(u.getProtocol())) return false;
+            String host = u.getHost() != null ? u.getHost().toLowerCase(Locale.US) : "";
+            return "github.com".equals(host)
+                    || "auragram-dl.pages.dev".equals(host)
+                    || "objects.githubusercontent.com".equals(host)
+                    || "release-assets.githubusercontent.com".equals(host)
+                    || host.endsWith(".githubusercontent.com");
+        } catch (Throwable ignore) {
+            return false;
+        }
+    }
+
+    private static String sha256FileHex(File f) {
+        try (InputStream is = new java.io.BufferedInputStream(new java.io.FileInputStream(f))) {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = is.read(buf)) > 0) md.update(buf, 0, n);
+            return bytesToHex(md.digest());
+        } catch (Throwable ignore) {
+            return "";
+        }
+    }
+
+    private static String bytesToHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) sb.append(String.format(Locale.US, "%02x", b & 0xFF));
+        return sb.toString();
+    }
+
     public static void downloadAndInstallApk(Activity activity, String apkUrl, String tag, long expectedSize) {
+        downloadAndInstallApk(activity, apkUrl, tag, expectedSize, "");
+    }
+
+    public static void downloadAndInstallApk(Activity activity, String apkUrl, String tag, long expectedSize, String expectedSha256) {
         if (activity == null || activity.isFinishing()
                 || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())
                 || TextUtils.isEmpty(apkUrl)) {
             return;
         }
+        if (!isAllowedUpdateUrl(apkUrl)) {
+            showToast(activity, "Blocked untrusted update download URL");
+            return;
+        }
+        final String wantSha = expectedSha256 != null ? expectedSha256.trim().toLowerCase(Locale.US) : "";
+        final boolean checkSha = wantSha.matches("^[0-9a-f]{64}$");
         if (!DOWNLOADING.compareAndSet(false, true)) {
             showToast(activity, "An update download is already in progress");
             return;
@@ -269,9 +314,12 @@ public final class AuraUpdateChecker {
             File partFile = null;
             HttpURLConnection conn = null;
             try {
-                File dlDir = app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-                if (dlDir == null) {
+                File dlDir;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     dlDir = new File(app.getFilesDir(), "cache");
+                } else {
+                    dlDir = app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                    if (dlDir == null) dlDir = new File(app.getFilesDir(), "cache");
                 }
                 if (!dlDir.exists()) dlDir.mkdirs();
 
@@ -290,7 +338,11 @@ public final class AuraUpdateChecker {
                         }
                     }
                 }
-                if (outFile.exists() && expectedSize > 0 && outFile.length() == expectedSize) {
+                if (outFile.exists() && expectedSize > 0 && outFile.length() == expectedSize
+                        && (!checkSha || wantSha.equals(sha256FileHex(outFile)))) {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+                        try { outFile.setReadable(true, false); } catch (Throwable ignore) {}
+                    }
                     AndroidUtilities.runOnUIThread(() -> {
                         try {
                             if (progDlg.isShowing()) progDlg.dismiss();
@@ -300,11 +352,17 @@ public final class AuraUpdateChecker {
                     });
                     return;
                 }
+                if (outFile.exists() && checkSha && !wantSha.equals(sha256FileHex(outFile))) {
+                    outFile.delete();
+                }
                 if (partFile.exists()) partFile.delete();
 
                 String currentUrl = apkUrl;
                 for (int hop = 0; hop < 6; hop++) {
                     if (cancelled.get()) throw new InterruptedException("Cancelled");
+                    if (!isAllowedUpdateUrl(currentUrl)) {
+                        throw new SecurityException("Blocked redirect to untrusted host");
+                    }
                     conn = (HttpURLConnection) new URL(currentUrl).openConnection();
                     activeConn.set(conn);
                     conn.setInstanceFollowRedirects(false);
@@ -337,6 +395,7 @@ public final class AuraUpdateChecker {
                         : conn.getContentLength();
                 if (totalBytes <= 0 && expectedSize > 0) totalBytes = expectedSize;
                 final long totalFinal = totalBytes;
+                final java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
 
                 try (InputStream is = conn.getInputStream();
                      BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(partFile))) {
@@ -349,6 +408,7 @@ public final class AuraUpdateChecker {
                             throw new InterruptedException("Download cancelled");
                         }
                         bos.write(buf, 0, n);
+                        md.update(buf, 0, n);
                         downloaded += n;
                         long now = System.currentTimeMillis();
                         if (now - lastUiMs >= 180L || (totalFinal > 0 && downloaded >= totalFinal)) {
@@ -378,9 +438,19 @@ public final class AuraUpdateChecker {
                         || (expectedSize > 0 && partFile.length() != expectedSize)) {
                     throw new IllegalStateException("Downloaded APK verification failed (size " + partFile.length() + ")");
                 }
+                if (checkSha) {
+                    String gotSha = bytesToHex(md.digest());
+                    if (!wantSha.equals(gotSha)) {
+                        partFile.delete();
+                        throw new SecurityException("APK SHA-256 verification failed");
+                    }
+                }
                 if (outFile.exists()) outFile.delete();
                 if (!partFile.renameTo(outFile)) {
                     throw new IllegalStateException("Could not finalize downloaded APK file");
+                }
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+                    try { outFile.setReadable(true, false); } catch (Throwable ignore) {}
                 }
 
                 AndroidUtilities.runOnUIThread(() -> {

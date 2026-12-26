@@ -196,6 +196,7 @@ public class AuraSwapActivity extends Activity {
         setContentView(root);
 
         if (!SWAP_STARTED.compareAndSet(false, true)) {
+            finish();
             return;
         }
         if (Build.VERSION.SDK_INT >= 33) {

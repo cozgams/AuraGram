@@ -219,6 +219,37 @@ public final class AuraVaultMonitor {
      * Fast light scan for synchronous UI callers (e.g. Settings Accounts Card):
      * skips recursive media/database size traversal so 100+ accounts evaluate in <3 ms.
      */
+    private static volatile VaultSummary CACHED_LIGHT_SUMMARY = null;
+    private static final java.util.concurrent.atomic.AtomicBoolean LIGHT_REFRESHING = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /**
+     * Zero-disk-syscall helper for synchronous UI thread callers (Settings Accounts card).
+     * Returns the latest cached summary (or a fast in-memory idle estimate on cold start)
+     * while scheduling an async refresh.
+     */
+    public static VaultSummary getCachedLightSummary(Context ctx, List<AuraVaultManager.AccountRecord> preloaded) {
+        VaultSummary cached = CACHED_LIGHT_SUMMARY;
+        if (cached != null) return cached;
+        VaultSummary fast = new VaultSummary();
+        if (ctx != null && LIGHT_REFRESHING.compareAndSet(false, true)) {
+            final Context app = ctx.getApplicationContext();
+            new Thread(() -> {
+                try {
+                    scanLightSync(app, null);
+                } finally {
+                    LIGHT_REFRESHING.set(false);
+                }
+            }, "AuraVaultLightScan").start();
+        }
+        if (preloaded != null) {
+            fast.totalCount = preloaded.size();
+            for (AuraVaultManager.AccountRecord r : preloaded) {
+                if (r.cloudSyncedMs <= 0) fast.unsyncedCount++;
+            }
+        }
+        return fast;
+    }
+
     public static VaultSummary scanLightSync(Context ctx) {
         return scanInternal(ctx, false, null);
     }
@@ -325,6 +356,7 @@ public final class AuraVaultMonitor {
             }
             summary.byId.put(rec.id, h);
         }
+        CACHED_LIGHT_SUMMARY = summary;
         return summary;
     }
 

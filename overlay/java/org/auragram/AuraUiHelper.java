@@ -367,7 +367,8 @@ public final class AuraUiHelper {
                 }
                 LinearLayout.LayoutParams fLp = (LinearLayout.LayoutParams) flexChild.getLayoutParams();
                 int remain = availH - fixedH - fLp.topMargin - fLp.bottomMargin;
-                int maxAllowed = Math.min(flexMaxPx, Math.max(AndroidUtilities.dp(110), remain));
+                int minFloor = Math.min(AndroidUtilities.dp(96), Math.max(AndroidUtilities.dp(56), remain));
+                int maxAllowed = Math.min(flexMaxPx, Math.max(minFloor, remain));
                 flexChild.measure(childWSpec, MeasureSpec.makeMeasureSpec(maxAllowed, MeasureSpec.AT_MOST));
                 int naturalH = flexChild.getMeasuredHeight();
                 int targetH = naturalH > 0 ? Math.min(maxAllowed, naturalH) : maxAllowed;
@@ -529,7 +530,7 @@ public final class AuraUiHelper {
         // v32: throttled background sync so Settings / Quick Switcher never spawn unbounded threads or stall UI.
         scheduleThrottledVaultSync(act);
         List<AuraVaultManager.AccountRecord> all = AuraVaultManager.loadAccounts(act);
-        AuraVaultMonitor.VaultSummary mon = AuraVaultMonitor.scanLightSync(act, all);
+        AuraVaultMonitor.VaultSummary mon = AuraVaultMonitor.getCachedLightSummary(act, all);
         int warnDays = AuraVaultMonitor.getIdleWarnDays(act);
         int attentionCount = mon.attentionCount();
 

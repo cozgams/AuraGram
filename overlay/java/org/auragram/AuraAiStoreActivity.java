@@ -1848,6 +1848,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             Activity act = activeParentActivity();
             if (act == null) return;
             if (!TextUtils.equals(querySnapshot, searchQuery)) {
+                rebuildRows(act);
                 return;
             }
             registryResults.clear();
@@ -1946,7 +1947,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         final AlertDialog dlg = b.create();
         oauthBtn.setOnClickListener(v -> {
             String u = urlEt.getText().toString().trim();
-            if (!u.startsWith("http://") && !u.startsWith("https://")) {
+            if (!u.startsWith("https://")) {
                 AuraUiHelper.showErrorBulletin(this, "Enter an https:// MCP URL first");
                 return;
             }

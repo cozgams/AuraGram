@@ -252,16 +252,23 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         root.addView(sv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 6, 0, 10));
         root.setFlexChild(sv, AndroidUtilities.dp(370));
 
+        String colabCmd = AuraComputeNodeManager.buildConnectCommand(ctx, "colab");
+        String shellCmd = AuraComputeNodeManager.buildConnectCommand(ctx, "cloud_shell");
+        String kaggleCmd = AuraComputeNodeManager.buildConnectCommand(ctx, "kaggle");
+        if (TextUtils.isEmpty(colabCmd) || TextUtils.isEmpty(shellCmd) || TextUtils.isEmpty(kaggleCmd)) {
+            AuraUiHelper.showErrorBulletin(this, "Secure storage temporarily locked — please retry in a moment.");
+            return;
+        }
         TextView colabCodeTv = addCommandCard(ctx, body, "1. Google Colab (Free GPU · 12 GB)",
-                AuraComputeNodeManager.buildConnectCommand(ctx, "colab"),
+                colabCmd,
                 "Copy Command", "Open Colab", "https://colab.research.google.com/#create=true");
 
         TextView shellCodeTv = addCommandCard(ctx, body, "2. Cloud Shell / Linux VPS / Instabox",
-                AuraComputeNodeManager.buildConnectCommand(ctx, "cloud_shell"),
+                shellCmd,
                 "Copy Command", "Open Shell", "https://shell.cloud.google.com");
 
         TextView kaggleCodeTv = addCommandCard(ctx, body, "3. Kaggle Notebook (30h/wk GPU)",
-                AuraComputeNodeManager.buildConnectCommand(ctx, "kaggle"),
+                kaggleCmd,
                 "Copy Command", "Open Kaggle", "https://www.kaggle.com/code");
 
         LinearLayout footerRow = new LinearLayout(ctx);

@@ -47,6 +47,7 @@ public final class AuraMcpClient {
     private static final String PREFS = "auragram_mcp_servers";
     private static final String KEY_LIST = "servers_v1";
     private static final String KEY_PENDING_OAUTH = "pending_oauth_v1";
+    private static final String MCP_KEY_ALIAS = "auragram_mcp_aes_v2";
     public static final String OAUTH_REDIRECT_URI = "auragram://mcp-oauth";
     private static final String REGISTRY_BASE = "https://registry.modelcontextprotocol.io/v0.1/servers";
     private static final Object OAUTH_REFRESH_LOCK = new Object();
@@ -317,18 +318,26 @@ public final class AuraMcpClient {
         return app != null ? app.getSharedPreferences(PREFS, Context.MODE_PRIVATE) : null;
     }
 
-    public static synchronized List<McpServer> loadServers(Context ctx) {
-        List<McpServer> list = new ArrayList<>();
+    private static synchronized List<McpServer> loadServersOrNull(Context ctx) {
         SharedPreferences p = prefs(ctx);
-        if (p == null) return list;
+        if (p == null) return null;
+        String raw = AuraSecretStore.readPrefSecret(p, KEY_LIST, MCP_KEY_ALIAS);
+        if (raw == null) return null;
+        List<McpServer> list = new ArrayList<>();
+        if (raw.isEmpty()) return list;
         try {
-            JSONArray arr = new JSONArray(p.getString(KEY_LIST, "[]"));
+            JSONArray arr = new JSONArray(raw);
             for (int i = 0; i < arr.length(); i++) {
                 list.add(McpServer.fromJson(arr.getJSONObject(i)));
             }
         } catch (Throwable ignore) {
         }
         return list;
+    }
+
+    public static synchronized List<McpServer> loadServers(Context ctx) {
+        List<McpServer> list = loadServersOrNull(ctx);
+        return list != null ? list : new ArrayList<>();
     }
 
     public static synchronized void saveServers(Context ctx, List<McpServer> list) {
@@ -341,14 +350,15 @@ public final class AuraMcpClient {
         try {
             JSONArray arr = new JSONArray();
             for (McpServer s : list) arr.put(s.toJson());
-            p.edit().putString(KEY_LIST, arr.toString()).apply();
+            AuraSecretStore.writePrefSecret(p, KEY_LIST, MCP_KEY_ALIAS, arr.toString());
             if (clearSessionCache) SESSION_CACHE.clear();
         } catch (Throwable ignore) {
         }
     }
 
     public static synchronized void upsertServer(Context ctx, McpServer server) {
-        List<McpServer> list = loadServers(ctx);
+        List<McpServer> list = loadServersOrNull(ctx);
+        if (list == null) return;
         if (TextUtils.isEmpty(server.id)) server.id = UUID.randomUUID().toString();
         String normUrl = server.url != null ? server.url.trim().toLowerCase(java.util.Locale.US) : "";
         boolean replaced = false;
@@ -382,7 +392,8 @@ public final class AuraMcpClient {
     /** Updates an existing server entry only if it has not been deleted while an async test was in flight. */
     public static synchronized void updateServerIfExists(Context ctx, McpServer server) {
         if (ctx == null || server == null || TextUtils.isEmpty(server.id)) return;
-        List<McpServer> list = loadServers(ctx);
+        List<McpServer> list = loadServersOrNull(ctx);
+        if (list == null) return;
         for (int i = 0; i < list.size(); i++) {
             if (server.id.equals(list.get(i).id)) {
                 list.set(i, server);
@@ -392,8 +403,49 @@ public final class AuraMcpClient {
         }
     }
 
+    /** Field-scoped discovery update so async tests never clobber concurrent auth/URL/enabled edits. */
+    public static synchronized void updateDiscoveryState(
+            Context ctx,
+            String serverId,
+            String lastStatus,
+            List<McpTool> tools,
+            List<McpResource> resources,
+            List<McpPrompt> prompts
+    ) {
+        if (ctx == null || TextUtils.isEmpty(serverId)) return;
+        List<McpServer> list = loadServersOrNull(ctx);
+        if (list == null) return;
+        for (McpServer cur : list) {
+            if (serverId.equals(cur.id)) {
+                if (lastStatus != null) cur.lastStatus = lastStatus;
+                if (tools != null) cur.tools = new ArrayList<>(tools);
+                if (resources != null) cur.resources = new ArrayList<>(resources);
+                if (prompts != null) cur.prompts = new ArrayList<>(prompts);
+                saveServers(ctx, list, false);
+                return;
+            }
+        }
+    }
+
+    /** Field-scoped OAuth token update so token refreshes never clobber concurrent metadata edits. */
+    public static synchronized void updateOAuthTokens(Context ctx, String serverId, String authToken, String refreshToken) {
+        if (ctx == null || TextUtils.isEmpty(serverId)) return;
+        List<McpServer> list = loadServersOrNull(ctx);
+        if (list == null) return;
+        for (McpServer cur : list) {
+            if (serverId.equals(cur.id)) {
+                if (!TextUtils.isEmpty(authToken)) cur.authToken = authToken;
+                if (!TextUtils.isEmpty(refreshToken)) cur.refreshToken = refreshToken;
+                if (!TextUtils.isEmpty(cur.url)) SESSION_CACHE.remove(cur.url.trim());
+                saveServers(ctx, list, false);
+                return;
+            }
+        }
+    }
+
     public static synchronized void deleteServer(Context ctx, String id) {
-        List<McpServer> list = loadServers(ctx);
+        List<McpServer> list = loadServersOrNull(ctx);
+        if (list == null) return;
         for (int i = list.size() - 1; i >= 0; i--) {
             if (id.equals(list.get(i).id)) {
                 String u = list.get(i).url;
@@ -438,7 +490,7 @@ public final class AuraMcpClient {
                 String err = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
                 if (err.length() > 80) err = err.substring(0, 80);
                 server.lastStatus = "Error: " + err;
-                updateServerIfExists(app, server);
+                updateDiscoveryState(app, server.id, server.lastStatus, null, null, null);
                 final String finalErr = server.lastStatus;
                 if (cb != null) MAIN.post(() -> cb.onDone(false, finalErr, server.tools));
             }
@@ -534,7 +586,7 @@ public final class AuraMcpClient {
             if (!discResources.isEmpty()) st.append(" \u00B7 ").append(discResources.size()).append(" res");
             if (!discPrompts.isEmpty()) st.append(" \u00B7 ").append(discPrompts.size()).append(" prompts");
             server.lastStatus = st.toString();
-            updateServerIfExists(app, server);
+            updateDiscoveryState(app, server.id, server.lastStatus, discovered, discResources, discPrompts);
             final String summary = server.lastStatus;
             if (cb != null) MAIN.post(() -> cb.onDone(true, summary, discovered));
         } catch (Exception e) {
@@ -610,7 +662,7 @@ public final class AuraMcpClient {
                     String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
                     if (msg.length() > 70) msg = msg.substring(0, 70);
                     s.lastStatus = "Error: " + msg;
-                    updateServerIfExists(app, s);
+                    updateDiscoveryState(app, s.id, s.lastStatus, null, null, null);
                     report.append("\u2717 ").append(s.name).append(": ").append(s.lastStatus).append("\n");
                 }
             }
@@ -686,8 +738,7 @@ public final class AuraMcpClient {
             }
             McpServer latest = findEnabledServer(ctx, serverNameOrId);
             if (latest != null) {
-                latest.resources = list;
-                updateServerIfExists(ctx, latest);
+                updateDiscoveryState(ctx, latest.id, null, null, list, null);
             }
             String displayName = latest != null ? latest.name : target.name;
             if (list.isEmpty()) return "Server '" + displayName + "' exposes 0 resources.";
@@ -754,8 +805,7 @@ public final class AuraMcpClient {
             }
             McpServer latest = findEnabledServer(ctx, serverNameOrId);
             if (latest != null) {
-                latest.prompts = list;
-                updateServerIfExists(ctx, latest);
+                updateDiscoveryState(ctx, latest.id, null, null, null, list);
             }
             String displayName = latest != null ? latest.name : target.name;
             if (list.isEmpty()) return "Server '" + displayName + "' exposes 0 prompts.";
@@ -919,7 +969,8 @@ public final class AuraMcpClient {
                             if (rm == null) continue;
                             String type = rm.optString("type", "");
                             String rUrl = rm.optString("url", "");
-                            if (rUrl.startsWith("https://") && ("streamable-http".equalsIgnoreCase(type) || "http".equalsIgnoreCase(type))) {
+                            if (rUrl.startsWith("https://") && AuraCloudBrowserEngine.isSafePublicUrl(rUrl)
+                                    && ("streamable-http".equalsIgnoreCase(type) || "http".equalsIgnoreCase(type))) {
                                 pickedUrl = rUrl;
                                 if ("streamable-http".equalsIgnoreCase(type)) break;
                             }
@@ -960,6 +1011,10 @@ public final class AuraMcpClient {
         final Context app = ctx.getApplicationContext();
         EXEC.execute(() -> {
             try {
+                if (server == null || !isSafeOAuthUrl(server.url)) {
+                    if (cb != null) MAIN.post(() -> cb.onNeedsManualKey("OAuth requires a valid public https:// MCP server URL."));
+                    return;
+                }
                 URL u = new URL(server.url.trim());
                 String origin = u.getProtocol() + "://" + u.getAuthority();
                 String authServerOrigin = origin;
@@ -1042,7 +1097,7 @@ public final class AuraMcpClient {
                 pending.put("createdMs", System.currentTimeMillis());
                 pending.put("server", server.toJson());
                 SharedPreferences p = prefs(app);
-                if (p != null) p.edit().putString(KEY_PENDING_OAUTH, pending.toString()).apply();
+                if (p != null) AuraSecretStore.writePrefSecret(p, KEY_PENDING_OAUTH, MCP_KEY_ALIAS, pending.toString());
 
                 Uri.Builder authBuilder = Uri.parse(authEp).buildUpon()
                         .appendQueryParameter("response_type", "code")
@@ -1081,17 +1136,26 @@ public final class AuraMcpClient {
             try {
                 if (uri == null) throw new Exception("Missing redirect URI");
                 String error = uri.getQueryParameter("error");
+                String state = uri.getQueryParameter("state");
+                String rawPending = p != null ? AuraSecretStore.readPrefSecret(p, KEY_PENDING_OAUTH, MCP_KEY_ALIAS) : "";
+                if (rawPending == null) throw new Exception("Secure storage temporarily locked. Try again.");
                 if (!TextUtils.isEmpty(error)) {
-                    if (p != null) p.edit().remove(KEY_PENDING_OAUTH).apply();
+                    if (!TextUtils.isEmpty(rawPending) && !TextUtils.isEmpty(state)) {
+                        try {
+                            JSONObject pendErr = new JSONObject(rawPending);
+                            if (state.equals(pendErr.optString("state", "")) && p != null) {
+                                p.edit().remove(KEY_PENDING_OAUTH).apply();
+                            }
+                        } catch (Throwable ignore) {
+                        }
+                    }
                     throw new Exception("OAuth denied: " + error);
                 }
                 String code = uri.getQueryParameter("code");
-                String state = uri.getQueryParameter("state");
                 if (TextUtils.isEmpty(code) || TextUtils.isEmpty(state)) {
                     throw new Exception("Missing authorization code");
                 }
 
-                String rawPending = p != null ? p.getString(KEY_PENDING_OAUTH, "") : "";
                 if (TextUtils.isEmpty(rawPending)) throw new Exception("No pending OAuth session");
                 JSONObject pending = new JSONObject(rawPending);
                 long createdMs = pending.optLong("createdMs", 0L);
@@ -1369,7 +1433,8 @@ public final class AuraMcpClient {
                 if (!TextUtils.isEmpty(nextRefresh)) {
                     server.refreshToken = nextRefresh;
                 }
-                updateServerIfExists(app, server);
+                if (!TextUtils.isEmpty(server.url)) SESSION_CACHE.remove(server.url.trim());
+                updateOAuthTokens(app, server.id, server.authToken, server.refreshToken);
                 return true;
             } catch (Throwable ignore) {
                 return false;

@@ -129,6 +129,12 @@ public final class AuraLoginTools {
         fragment.showDialog(b.create());
     }
 
+    private static boolean isDead(BaseFragment fragment, Activity act) {
+        return act == null || act.isFinishing()
+                || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())
+                || fragment == null || fragment.getParentActivity() == null;
+    }
+
     private static void sendBotAuthRequest(final BaseFragment fragment, final Activity act, final int currentAccount,
                                            final String tok, final AuthCallback authCallback, final boolean allowMigrate) {
         TL_auth_importBotAuthorization req = new TL_auth_importBotAuthorization();
@@ -137,7 +143,7 @@ public final class AuraLoginTools {
         req.api_hash = BuildVars.APP_HASH;
         req.bot_auth_token = tok;
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (resp, err) -> AndroidUtilities.runOnUIThread(() -> {
-            if (act.isFinishing()) return;
+            if (isDead(fragment, act)) return;
             if (err != null) {
                 if (allowMigrate && err.text != null && (err.text.startsWith("USER_MIGRATE_")
                         || err.text.startsWith("PHONE_MIGRATE_") || err.text.startsWith("NETWORK_MIGRATE_"))) {
@@ -245,7 +251,7 @@ public final class AuraLoginTools {
 
                 activeReqId[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (resp, err) -> AndroidUtilities.runOnUIThread(() -> {
                     activeReqId[0] = 0;
-                    if (dismissed[0] || act.isFinishing()) return;
+                    if (dismissed[0] || isDead(fragment, act)) return;
                     if (err != null) {
                         if (err.text != null && err.text.contains("SESSION_PASSWORD_NEEDED")) {
                             dlg.dismiss();
@@ -288,7 +294,7 @@ public final class AuraLoginTools {
                                 imp,
                                 (r2, e2) -> AndroidUtilities.runOnUIThread(() -> {
                                     activeReqId[0] = 0;
-                                    if (dismissed[0] || act.isFinishing()) return;
+                                    if (dismissed[0] || isDead(fragment, act)) return;
                                     if (e2 != null) {
                                         if (e2.text != null && e2.text.contains("SESSION_PASSWORD_NEEDED")) {
                                             dlg.dismiss();
@@ -345,7 +351,7 @@ public final class AuraLoginTools {
         Toast.makeText(act, "Opening Passkey selector...", Toast.LENGTH_SHORT).show();
         try {
             PasskeysController.login(act, currentAccount, true, (userId, authObject, err) -> AndroidUtilities.runOnUIThread(() -> {
-                if (act.isFinishing()) return;
+                if (isDead(fragment, act)) return;
                 if (authObject instanceof TLRPC.TL_auth_authorization && authCallback != null) {
                     authCallback.onAuthSuccess((TLRPC.TL_auth_authorization) authObject);
                     return;
@@ -480,7 +486,7 @@ public final class AuraLoginTools {
                     AuraRemoteLogin.finalizeAuthorization(act.getApplicationContext(), currentAccount, auth);
                 }
                 MAIN.post(() -> {
-                    if (act.isFinishing()) return;
+                    if (isDead(fragment, act)) return;
                     if (auth != null) {
                         if (authCallback != null) {
                             authCallback.onAuthSuccess(auth);
@@ -497,6 +503,7 @@ public final class AuraLoginTools {
     }
 
     private static void showErrorDialog(BaseFragment fragment, Activity act, String title, String msg) {
+        if (isDead(fragment, act)) return;
         AlertDialog.Builder b = new AlertDialog.Builder(act);
         b.setTitle(title);
         b.setMessage(!TextUtils.isEmpty(msg) ? msg : "Unknown error");

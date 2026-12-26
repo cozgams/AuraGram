@@ -51,6 +51,7 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -165,6 +166,8 @@ public final class AuraCloudBrowserEngine {
     private static volatile WeakReference<AuraCloudBrowserActivity> ACTIVE_FRAGMENT = new WeakReference<>(null);
     private static WaitSlot HAND_BACK_SLOT = null;
     private static final String KEYSTORE_ALIAS = "auragram_cb_aes_v2";
+    private static final ConcurrentHashMap<String, long[]> HOST_DNS_CACHE = new ConcurrentHashMap<>();
+    private static final long HOST_DNS_TTL_MS = 10_000L;
     private static final List<TabInfo> TABS = new ArrayList<>();
     private static volatile int ACTIVE_TAB_INDEX = 0;
 
@@ -220,20 +223,10 @@ public final class AuraCloudBrowserEngine {
 
     private static String encryptSecret(Context ctx, String plain) {
         if (TextUtils.isEmpty(plain)) return "";
-        try {
-            SecretKey ksKey = getOrCreateKeystoreKey();
-            if (ksKey != null) {
-                Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-                c.init(Cipher.ENCRYPT_MODE, ksKey);
-                byte[] iv = c.getIV();
-                byte[] ct = c.doFinal(plain.getBytes(StandardCharsets.UTF_8));
-                byte[] out = new byte[1 + iv.length + ct.length];
-                out[0] = (byte) iv.length;
-                System.arraycopy(iv, 0, out, 1, iv.length);
-                System.arraycopy(ct, 0, out, 1 + iv.length, ct.length);
-                return "v2:" + Base64.encodeToString(out, Base64.NO_WRAP);
-            }
-        } catch (Throwable ignore) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            String v2 = AuraSecretStore.encryptV2(KEYSTORE_ALIAS, plain);
+            if (AuraSecretStore.isEncryptedV2(v2)) return v2;
+            return null;
         }
         try {
             byte[] iv = new byte[12];
@@ -250,26 +243,13 @@ public final class AuraCloudBrowserEngine {
         }
     }
 
+    /**
+     * Returns decrypted string, "" if empty/permanently corrupted, or null if KeyStore is temporarily locked.
+     */
     private static String decryptSecret(Context ctx, String enc) {
         if (TextUtils.isEmpty(enc)) return "";
-        if (enc.startsWith("v2:")) {
-            try {
-                SecretKey ksKey = getOrCreateKeystoreKey();
-                if (ksKey == null) return "";
-                byte[] raw = Base64.decode(enc.substring(3), Base64.NO_WRAP);
-                if (raw.length < 14) return "";
-                int ivLen = raw[0] & 0xFF;
-                if (ivLen < 8 || ivLen > 32 || raw.length <= 1 + ivLen) return "";
-                byte[] iv = new byte[ivLen];
-                byte[] ct = new byte[raw.length - 1 - ivLen];
-                System.arraycopy(raw, 1, iv, 0, ivLen);
-                System.arraycopy(raw, 1 + ivLen, ct, 0, ct.length);
-                Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-                c.init(Cipher.DECRYPT_MODE, ksKey, new GCMParameterSpec(128, iv));
-                return new String(c.doFinal(ct), StandardCharsets.UTF_8);
-            } catch (Throwable t) {
-                return "";
-            }
+        if (AuraSecretStore.isEncryptedV2(enc)) {
+            return AuraSecretStore.decryptV2(KEYSTORE_ALIAS, enc);
         }
         if (!enc.startsWith("v1:")) return "";
         try {
@@ -328,16 +308,30 @@ public final class AuraCloudBrowserEngine {
         }
     }
 
-    public static String getProviderKey(Context ctx, int engine) {
+    public static String getProviderKeyOrNull(Context ctx, int engine) {
         String k = keyPrefName(engine);
-        return k == null ? "" : decryptSecret(ctx, prefs(ctx).getString(k, ""));
+        if (k == null) return "";
+        return decryptSecret(ctx, prefs(ctx).getString(k, ""));
+    }
+
+    public static String getProviderKey(Context ctx, int engine) {
+        String v = getProviderKeyOrNull(ctx, engine);
+        return v != null ? v : "";
     }
 
     public static void setProviderKey(Context ctx, int engine, String apiKey) {
         String k = keyPrefName(engine);
         if (k == null) return;
         String clean = apiKey != null ? apiKey.trim() : "";
-        prefs(ctx).edit().putString(k, TextUtils.isEmpty(clean) ? "" : encryptSecret(ctx, clean)).apply();
+        if (TextUtils.isEmpty(clean)) {
+            prefs(ctx).edit().putString(k, "").apply();
+            return;
+        }
+        String enc = encryptSecret(ctx, clean);
+        if (enc == null) {
+            return; // KeyStore temporarily locked — never wipe or downgrade existing v2: key
+        }
+        prefs(ctx).edit().putString(k, enc).apply();
     }
 
     public static String getSelfHostedSteelUrl(Context ctx) {
@@ -396,12 +390,19 @@ public final class AuraCloudBrowserEngine {
         ws.setBuiltInZoomControls(true);
         ws.setDisplayZoomControls(false);
         ws.setSupportMultipleWindows(false);
+        ws.setJavaScriptCanOpenWindowsAutomatically(false);
         ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setAllowFileAccess(false);
         ws.setAllowContentAccess(false);
         ws.setAllowFileAccessFromFileURLs(false);
         ws.setAllowUniversalAccessFromFileURLs(false);
         ws.setGeolocationEnabled(false);
+        if (Build.VERSION.SDK_INT >= 21) {
+            ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            ws.setSafeBrowsingEnabled(true);
+        }
         if (isDesktopMode(app)) {
             ws.setUserAgentString(DESKTOP_UA);
         }
@@ -444,7 +445,9 @@ public final class AuraCloudBrowserEngine {
                 if (u != null) {
                     String scheme = u.getScheme() != null ? u.getScheme().toLowerCase(Locale.US) : "";
                     if (!"data".equals(scheme) && !"blob".equals(scheme) && !"about".equals(scheme)) {
-                        if ((!"http".equals(scheme) && !"https".equals(scheme)) || isBlockedLocalTarget(u)) {
+                        if ((!"http".equals(scheme) && !"https".equals(scheme))
+                                || u.getPort() == 8765
+                                || !isSafePublicUrlResolved(u.toString())) {
                             return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", null,
                                     new ByteArrayInputStream(new byte[0]));
                         }
@@ -511,6 +514,9 @@ public final class AuraCloudBrowserEngine {
 
     public static void detachHostContainer(AuraCloudBrowserActivity frag) {
         AuraCloudBrowserActivity cur = ACTIVE_FRAGMENT.get();
+        if (cur != null && cur != frag) {
+            return;
+        }
         if (cur == frag) {
             ACTIVE_FRAGMENT = new WeakReference<>(null);
         }
@@ -878,6 +884,16 @@ public final class AuraCloudBrowserEngine {
             }
             return "WAITING_FOR_USER: Browser is waiting for user (" + wait + "s elapsed). Tell the user to tap 'Open browser' -> complete action -> tap 'Hand back'.";
         } catch (InterruptedException e) {
+            boolean owned;
+            synchronized (STATE_LOCK) {
+                owned = (HAND_BACK_SLOT == slot);
+                if (owned) {
+                    HAND_BACK_SLOT = null;
+                    STATE.waitingForHuman = false;
+                    STATE.statusText = "Paused";
+                }
+            }
+            if (owned) notifyListeners();
             Thread.currentThread().interrupt();
             return "CANCELLED: Wait for hand-back interrupted.";
         } finally {
@@ -938,56 +954,68 @@ public final class AuraCloudBrowserEngine {
         if (a == 172 && b >= 16 && b <= 31) return true;
         if (a == 192 && b == 168) return true;
         if (a == 100 && b >= 64 && b <= 127) return true;
+        if (a == 198 && (b == 18 || b == 19)) return true;
         return false;
+    }
+
+    private static boolean isPublicInetAddress(InetAddress addr) {
+        if (addr == null) return false;
+        if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+                || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
+            return false;
+        }
+        byte[] b = addr.getAddress();
+        if (b.length == 4) {
+            return !isPrivateIpv4Octets(b[0] & 0xFF, b[1] & 0xFF);
+        }
+        if (b.length == 16) {
+            int b0 = b[0] & 0xFF;
+            int b1 = b[1] & 0xFF;
+            // ULA fc00::/7, link-local fe80::/10, deprecated site-local fec0::/10, discard 100::/64, NAT64 64:ff9b::/96
+            if ((b0 & 0xFE) == 0xFC) return false;
+            if (b0 == 0xFE && (b1 & 0xC0) == 0x80) return false;
+            if (b0 == 0xFE && (b1 & 0xC0) == 0xC0) return false;
+            if (b0 == 0x01 && b1 == 0x00) return false;
+            if (b0 == 0x00 && b1 == 0x64 && (b[2] & 0xFF) == 0xFF && (b[3] & 0xFF) == 0x9B) return false;
+            boolean first10Zero = true;
+            for (int i = 0; i < 10; i++) {
+                if (b[i] != 0) { first10Zero = false; break; }
+            }
+            if (first10Zero) {
+                int m10 = b[10] & 0xFF;
+                int m11 = b[11] & 0xFF;
+                if ((m10 == 0 && m11 == 0) || (m10 == 0xFF && m11 == 0xFF)) {
+                    return !isPrivateIpv4Octets(b[12] & 0xFF, b[13] & 0xFF);
+                }
+            }
+        }
+        return true;
     }
 
     public static boolean isSafePublicUrl(String rawUrl) {
         if (TextUtils.isEmpty(rawUrl)) return false;
+        String trimmed = rawUrl.trim();
+        if (trimmed.indexOf('\\') >= 0 || trimmed.indexOf('\r') >= 0
+                || trimmed.indexOf('\n') >= 0 || trimmed.indexOf('\t') >= 0) {
+            return false;
+        }
         try {
-            Uri u = Uri.parse(rawUrl.trim());
+            Uri u = Uri.parse(trimmed);
             String scheme = u.getScheme();
             if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return false;
             if (!TextUtils.isEmpty(u.getUserInfo())) return false;
             String host = u.getHost();
             if (TextUtils.isEmpty(host)) return false;
+            if (host.indexOf('\\') >= 0 || host.indexOf('\r') >= 0 || host.indexOf('\n') >= 0) return false;
             String h = host.toLowerCase(Locale.US).replace("[", "").replace("]", "").replaceAll("\\.+$", "");
             if (TextUtils.isEmpty(h)) return false;
             if ("localhost".equals(h) || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return false;
             if (h.contains(":")) {
-                // Validate numeric IPv6 literals via InetAddress (no DNS lookup for numeric literals)
                 if (!h.matches("^[0-9a-f:.]+$")) return false;
                 InetAddress addr = InetAddress.getByName("[" + h + "]");
-                if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
-                        || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
-                    return false;
-                }
-                byte[] b = addr.getAddress();
-                if (b.length == 4) {
-                    return !isPrivateIpv4Octets(b[0] & 0xFF, b[1] & 0xFF);
-                }
-                if (b.length == 16) {
-                    int b0 = b[0] & 0xFF;
-                    int b1 = b[1] & 0xFF;
-                    // ULA fc00::/7, link-local fe80::/10, discard 100::/64, NAT64 64:ff9b::/96
-                    if ((b0 & 0xFE) == 0xFC) return false;
-                    if (b0 == 0xFE && (b1 & 0xC0) == 0x80) return false;
-                    if (b0 == 0x01 && b1 == 0x00) return false;
-                    if (b0 == 0x00 && b1 == 0x64 && (b[2] & 0xFF) == 0xFF && (b[3] & 0xFF) == 0x9B) return false;
-                    // IPv4-compatible ::w.x.y.z or IPv4-mapped ::ffff:w.x.y.z (first 10 bytes zero)
-                    boolean first10Zero = true;
-                    for (int i = 0; i < 10; i++) {
-                        if (b[i] != 0) { first10Zero = false; break; }
-                    }
-                    if (first10Zero) {
-                        int m10 = b[10] & 0xFF;
-                        int m11 = b[11] & 0xFF;
-                        if ((m10 == 0 && m11 == 0) || (m10 == 0xFF && m11 == 0xFF)) {
-                            return !isPrivateIpv4Octets(b[12] & 0xFF, b[13] & 0xFF);
-                        }
-                    }
-                }
-                return true;
+                return isPublicInetAddress(addr);
             }
+            if (!h.matches("^[a-z0-9.-]+$")) return false;
             String[] parts = h.split("\\.", -1);
             if (parts.length < 2) return false;
             boolean allNumericLike = true;
@@ -998,7 +1026,6 @@ public final class AuraCloudBrowserEngine {
                 }
             }
             if (allNumericLike) {
-                // Only allow canonical 4-octet decimal IPv4 with no leading zeros (blocks shorthand 127.1, octal 0177.*, hex 0x7f.*)
                 if (parts.length != 4) return false;
                 int[] oct = new int[4];
                 for (int i = 0; i < 4; i++) {
@@ -1010,6 +1037,49 @@ public final class AuraCloudBrowserEngine {
             }
             return true;
         } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * DNS-resolving SSRF guard (10s TTL cache) for background threads / shouldInterceptRequest.
+     * Never blocks the UI thread with DNS queries.
+     */
+    public static boolean isSafePublicUrlResolved(String rawUrl) {
+        if (!isSafePublicUrl(rawUrl)) return false;
+        try {
+            Uri u = Uri.parse(rawUrl.trim());
+            String host = u.getHost();
+            if (TextUtils.isEmpty(host)) return false;
+            String h = host.toLowerCase(Locale.US).replace("[", "").replace("]", "").replaceAll("\\.+$", "");
+            if (h.contains(":") || h.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+$")) {
+                return true; // already validated numerically in isSafePublicUrl
+            }
+            long now = System.currentTimeMillis();
+            long[] cached = HOST_DNS_CACHE.get(h);
+            if (cached != null && now < cached[1]) {
+                return cached[0] == 1L;
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                return true;
+            }
+            if (HOST_DNS_CACHE.size() > 512) {
+                HOST_DNS_CACHE.clear();
+            }
+            InetAddress[] addrs = InetAddress.getAllByName(h);
+            if (addrs == null || addrs.length == 0) {
+                HOST_DNS_CACHE.put(h, new long[]{0L, now + HOST_DNS_TTL_MS});
+                return false;
+            }
+            for (InetAddress a : addrs) {
+                if (!isPublicInetAddress(a)) {
+                    HOST_DNS_CACHE.put(h, new long[]{0L, now + HOST_DNS_TTL_MS});
+                    return false;
+                }
+            }
+            HOST_DNS_CACHE.put(h, new long[]{1L, now + HOST_DNS_TTL_MS});
+            return true;
+        } catch (Throwable ignore) {
             return false;
         }
     }
@@ -1456,6 +1526,10 @@ public final class AuraCloudBrowserEngine {
         }
         if (engine == ENGINE_STEEL && TextUtils.isEmpty(apiKey) && TextUtils.isEmpty(selfSteel)) {
             return "ERROR: No Steel.dev API key or self-hosted Steel URL configured.";
+        }
+        // Close any previously running remote session before allocating a new one
+        if (!TextUtils.isEmpty(STATE.remoteSessionId)) {
+            stopRemoteSession(ctx);
         }
         try {
             String endpoint, authHeader, authValue, provLabel;

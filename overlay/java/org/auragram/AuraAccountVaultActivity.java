@@ -1238,6 +1238,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
         vTv.setTypeface(AndroidUtilities.bold());
         vTv.setTextColor(valColor);
         vTv.setSingleLine(true);
+        vTv.setEllipsize(TextUtils.TruncateAt.END);
         vTv.setGravity(Gravity.CENTER);
         box.addView(vTv);
 
@@ -1246,6 +1247,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
         lTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f);
         lTv.setTextColor(AuraUiHelper.textSecondary());
         lTv.setSingleLine(true);
+        lTv.setEllipsize(TextUtils.TruncateAt.END);
         lTv.setGravity(Gravity.CENTER);
         lTv.setPadding(0, AndroidUtilities.dp(2), 0, 0);
         box.addView(lTv);

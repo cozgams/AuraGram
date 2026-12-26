@@ -153,54 +153,51 @@ public final class AuraBuiltInPlugins {
         return n;
     }
 
+    private static final String PLUG_KEY_ALIAS = "auragram_plug_aes_v2";
+
     public static String getGitHubToken(Context ctx) {
-        SharedPreferences p = prefs(ctx);
-        return p != null ? p.getString(KEY_GITHUB_PAT, "") : "";
+        String v = AuraSecretStore.readPrefSecret(prefs(ctx), KEY_GITHUB_PAT, PLUG_KEY_ALIAS);
+        return v != null ? v : "";
     }
 
     public static void setGitHubToken(Context ctx, String pat) {
-        SharedPreferences p = prefs(ctx);
-        if (p != null) p.edit().putString(KEY_GITHUB_PAT, pat != null ? pat.trim() : "").apply();
+        AuraSecretStore.writePrefSecret(prefs(ctx), KEY_GITHUB_PAT, PLUG_KEY_ALIAS, pat != null ? pat.trim() : "");
     }
 
     public static String getTavilyApiKey(Context ctx) {
-        SharedPreferences p = prefs(ctx);
-        return p != null ? p.getString(KEY_TAVILY_API_KEY, "") : "";
+        String v = AuraSecretStore.readPrefSecret(prefs(ctx), KEY_TAVILY_API_KEY, PLUG_KEY_ALIAS);
+        return v != null ? v : "";
     }
 
     public static void setTavilyApiKey(Context ctx, String key) {
-        SharedPreferences p = prefs(ctx);
-        if (p != null) p.edit().putString(KEY_TAVILY_API_KEY, key != null ? key.trim() : "").apply();
+        AuraSecretStore.writePrefSecret(prefs(ctx), KEY_TAVILY_API_KEY, PLUG_KEY_ALIAS, key != null ? key.trim() : "");
     }
 
     public static String getJinaApiKey(Context ctx) {
-        SharedPreferences p = prefs(ctx);
-        return p != null ? p.getString(KEY_JINA_API_KEY, "") : "";
+        String v = AuraSecretStore.readPrefSecret(prefs(ctx), KEY_JINA_API_KEY, PLUG_KEY_ALIAS);
+        return v != null ? v : "";
     }
 
     public static void setJinaApiKey(Context ctx, String key) {
-        SharedPreferences p = prefs(ctx);
-        if (p != null) p.edit().putString(KEY_JINA_API_KEY, key != null ? key.trim() : "").apply();
+        AuraSecretStore.writePrefSecret(prefs(ctx), KEY_JINA_API_KEY, PLUG_KEY_ALIAS, key != null ? key.trim() : "");
     }
 
     public static String getBraveApiKey(Context ctx) {
-        SharedPreferences p = prefs(ctx);
-        return p != null ? p.getString(KEY_BRAVE_API_KEY, "") : "";
+        String v = AuraSecretStore.readPrefSecret(prefs(ctx), KEY_BRAVE_API_KEY, PLUG_KEY_ALIAS);
+        return v != null ? v : "";
     }
 
     public static void setBraveApiKey(Context ctx, String key) {
-        SharedPreferences p = prefs(ctx);
-        if (p != null) p.edit().putString(KEY_BRAVE_API_KEY, key != null ? key.trim() : "").apply();
+        AuraSecretStore.writePrefSecret(prefs(ctx), KEY_BRAVE_API_KEY, PLUG_KEY_ALIAS, key != null ? key.trim() : "");
     }
 
     public static String getOnlineCompilerApiKey(Context ctx) {
-        SharedPreferences p = prefs(ctx);
-        return p != null ? p.getString(KEY_ONLINECOMPILER_KEY, "") : "";
+        String v = AuraSecretStore.readPrefSecret(prefs(ctx), KEY_ONLINECOMPILER_KEY, PLUG_KEY_ALIAS);
+        return v != null ? v : "";
     }
 
     public static void setOnlineCompilerApiKey(Context ctx, String key) {
-        SharedPreferences p = prefs(ctx);
-        if (p != null) p.edit().putString(KEY_ONLINECOMPILER_KEY, key != null ? key.trim() : "").apply();
+        AuraSecretStore.writePrefSecret(prefs(ctx), KEY_ONLINECOMPILER_KEY, PLUG_KEY_ALIAS, key != null ? key.trim() : "");
     }
 
     public static String getNtfyServerUrl(Context ctx) {

@@ -1,5 +1,5 @@
 /**
- * AuraGram Dedicated Free AI Gateway Worker (v42.2.0)
+ * AuraGram Dedicated Free AI Gateway Worker (v42.3.0)
  *
  * Strictly isolated from Telegram / Remote MCP relay (zero D1 binding, zero MCP tools):
  *   - Built-in Free Cloudflare Workers AI:
@@ -270,6 +270,10 @@ function messagesHaveMedia(messages) {
 async function normalizeBinaryOutput(res) {
   if (!res) return null;
   if (res instanceof Response) {
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      throw new Error("Upstream HTTP " + res.status + ": " + errBody.slice(0, 180));
+    }
     return new Uint8Array(await res.arrayBuffer());
   }
   if (res instanceof ReadableStream) {
@@ -297,7 +301,7 @@ export default {
         ok: true,
         service: "auragram-ai",
         role: "ai-gateway",
-        version: "42.2.0",
+        version: "42.3.0",
         workersAiReady: Boolean(env.AI),
         capabilities: {
           chat: true,
@@ -357,6 +361,7 @@ export default {
       const body = parsed.body;
       const prompt = String(body.prompt || "").trim();
       if (!prompt) return jsonResp({ error: { message: "Missing prompt" } }, 400);
+      if (prompt.length > 2000) return jsonResp({ error: { message: "Prompt exceeds 2000 character limit" } }, 400);
       const reqModel = String(body.model || "@cf/black-forest-labs/flux-1-schnell").trim();
       const imgModel = ALLOWED_IMAGE_MODELS.has(reqModel) ? reqModel : "@cf/black-forest-labs/flux-1-schnell";
 

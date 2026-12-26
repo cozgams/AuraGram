@@ -68,25 +68,24 @@ public final class AuraWebAppHelper {
      */
     public static final String ANTI_PAUSE_JS =
             "(function(){"
+            + "window.__auraKeepAliveOn=true;"
             + "if(window.__auraKeepAliveInstalled)return;"
             + "window.__auraKeepAliveInstalled=true;"
             + "try{"
-            + "  var def=function(obj,prop,val){try{Object.defineProperty(obj,prop,{get:function(){return val;},configurable:true});}catch(e){}};"
+            + "  var def=function(obj,prop,val){try{Object.defineProperty(obj,prop,{get:function(){return window.__auraKeepAliveOn===false?(prop==='visibilityState'||prop==='webkitVisibilityState'?document.visibilityState:false):val;},configurable:true});}catch(e){}};"
             + "  def(document,'hidden',false);"
             + "  def(document,'webkitHidden',false);"
             + "  def(document,'mozHidden',false);"
-            + "  def(document,'visibilityState','visible');"
-            + "  def(document,'webkitVisibilityState','visible');"
-            + "  try{document.hasFocus=function(){return true;};}catch(e){}"
+            + "  try{var origHasFocus=document.hasFocus?document.hasFocus.bind(document):null;document.hasFocus=function(){return window.__auraKeepAliveOn===false?(origHasFocus?origHasFocus():false):true;};}catch(e){}"
             + "  var blocked={'visibilitychange':1,'webkitvisibilitychange':1,'mozvisibilitychange':1,'blur':1,'pagehide':1,'freeze':1,'focusout':1};"
             + "  var origAdd=EventTarget.prototype.addEventListener;"
             + "  EventTarget.prototype.addEventListener=function(type,fn,opts){"
-            + "    if(blocked[type]&&(this===window||this===document))return;"
+            + "    if(window.__auraKeepAliveOn!==false&&blocked[type]&&(this===window||this===document))return;"
             + "    return origAdd.call(this,type,fn,opts);"
             + "  };"
             + "  ['visibilitychange','webkitvisibilitychange','mozvisibilitychange','blur','pagehide','freeze'].forEach(function(ev){"
-            + "    try{origAdd.call(window,ev,function(e){if(ev==='blur'&&e.target!==window&&e.target!==document)return;e.stopImmediatePropagation();},true);}catch(e){}"
-            + "    try{origAdd.call(document,ev,function(e){if(ev==='blur'&&e.target!==window&&e.target!==document)return;e.stopImmediatePropagation();},true);}catch(e){}"
+            + "    try{origAdd.call(window,ev,function(e){if(window.__auraKeepAliveOn===false)return;if(ev==='blur'&&e.target!==window&&e.target!==document)return;e.stopImmediatePropagation();},true);}catch(e){}"
+            + "    try{origAdd.call(document,ev,function(e){if(window.__auraKeepAliveOn===false)return;if(ev==='blur'&&e.target!==window&&e.target!==document)return;e.stopImmediatePropagation();},true);}catch(e){}"
             + "  });"
             + "  try{Object.defineProperty(document,'onvisibilitychange',{get:function(){return null;},set:function(){},configurable:true});}catch(e){}"
             + "  try{Object.defineProperty(window,'onblur',{get:function(){return null;},set:function(){},configurable:true});}catch(e){}"
@@ -95,6 +94,7 @@ public final class AuraWebAppHelper {
             + "  var origCaf=window.cancelAnimationFrame?window.cancelAnimationFrame.bind(window):null;"
             + "  var rafMap={},rafSeq=1;"
             + "  window.requestAnimationFrame=function(cb){"
+            + "    if(window.__auraKeepAliveOn===false&&origRaf){return origRaf(cb);}"
             + "    var id=rafSeq++,done=false;"
             + "    var run=function(ts){if(done)return;done=true;delete rafMap[id];try{cb(ts||performance.now());}catch(e){}};"
             + "    var r=0;"
@@ -110,16 +110,18 @@ public final class AuraWebAppHelper {
             + "  origAdd.call(document,'touchstart',function(){lastUserTap=Date.now();},true);"
             + "  var origPlay=HTMLMediaElement.prototype.play;"
             + "  HTMLMediaElement.prototype.play=function(){"
-            + "    try{this.playsInline=true;this.setAttribute('playsinline','');this.__auraShouldPlay=true;}catch(e){}"
+            + "    if(window.__auraKeepAliveOn!==false){try{this.playsInline=true;this.setAttribute('playsinline','');this.__auraShouldPlay=true;}catch(e){}}"
             + "    return origPlay.apply(this,arguments);"
             + "  };"
             + "  var origPause=HTMLMediaElement.prototype.pause;"
             + "  HTMLMediaElement.prototype.pause=function(){"
+            + "    if(window.__auraKeepAliveOn===false)return origPause.apply(this,arguments);"
             + "    if(Date.now()-lastUserTap<600){this.__auraShouldPlay=false;return origPause.apply(this,arguments);}"
             + "    if(this.__auraShouldPlay&&!this.ended&&this.currentTime>0){return;}"
             + "    return origPause.apply(this,arguments);"
             + "  };"
             + "  setInterval(function(){"
+            + "    if(window.__auraKeepAliveOn===false)return;"
             + "    try{"
             + "      var vids=document.querySelectorAll('video');"
             + "      for(var i=0;i<vids.length;i++){"
@@ -382,6 +384,8 @@ public final class AuraWebAppHelper {
                     syncDocumentStartScriptsInternal(wv);
                     if (AuraConfig.miniAppBackgroundKeepAlive) {
                         wv.evaluateJavascript(ANTI_PAUSE_JS, null);
+                    } else {
+                        wv.evaluateJavascript("window.__auraKeepAliveOn=false;", null);
                     }
                 } catch (Throwable ignore) {
                 }
@@ -756,6 +760,10 @@ public final class AuraWebAppHelper {
         }
         if (s.regionMatches(true, 0, "telegram.me/", 0, 12)) {
             return "https://t.me/" + s.substring(12);
+        }
+        String low = s.toLowerCase(java.util.Locale.US);
+        if (!low.startsWith("http://") && !low.startsWith("https://") && !low.startsWith("tg://")) {
+            return "";
         }
         return s;
     }

@@ -3552,7 +3552,8 @@ public final class AuraAiAgent {
                 AuraAiKeyRouter.CompletionResult res = AuraAiKeyRouter.complete(app, convo, AuraAiKeyRouter.TIER_ANY, false, null, cancelled);
                 if (!res.ok) return "ERROR: " + res.error;
                 String raw = res.text != null ? res.text : "";
-                String rawForTools = splitThinkBlocks(raw)[1];
+                String[] thinkSplit = splitThinkBlocks(raw);
+                String rawForTools = thinkSplit[1];
 
                 Matcher m = TOOL_PATTERN.matcher(rawForTools);
                 List<JSONObject> calls = new ArrayList<>();

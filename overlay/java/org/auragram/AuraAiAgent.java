@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v42.9)
+ * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v42.10)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -4567,8 +4567,8 @@ public final class AuraAiAgent {
         }
         AuraMcpClient.McpServer s = new AuraMcpClient.McpServer();
         s.id = java.util.UUID.randomUUID().toString();
-        s.url = rawUrl;
-        s.name = !TextUtils.isEmpty(name) ? name : (catMatch != null ? catMatch.title : AuraMcpClient.humanizeUrlName(rawUrl));
+        s.url = (catMatch != null && !rawUrl.contains("?")) ? catMatch.endpointOrFile : rawUrl;
+        s.name = !TextUtils.isEmpty(name) ? name : (catMatch != null ? catMatch.title : AuraMcpClient.humanizeUrlName(s.url));
         s.description = catMatch != null ? catMatch.description : "";
         s.category = catMatch != null ? catMatch.category : "";
         s.accentColor = catMatch != null ? catMatch.accentColor : 0xFF2563EB;

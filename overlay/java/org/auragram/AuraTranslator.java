@@ -315,7 +315,7 @@ public final class AuraTranslator {
                 conn.setReadTimeout(10000);
                 conn.setRequestProperty("Authorization", "Bearer " + token);
                 conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-                conn.setRequestProperty("User-Agent", "AuraGram/42.9");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.10");
                 JSONArray payload = new JSONArray();
                 JSONObject item = new JSONObject();
                 item.put("Text", text);
@@ -354,7 +354,7 @@ public final class AuraTranslator {
         try {
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(6000);
-            conn.setRequestProperty("User-Agent", "AuraGram/42.9");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.10");
             if (conn.getResponseCode() != 200) return null;
             tok = readAll(conn).trim();
         } finally {
@@ -380,7 +380,7 @@ public final class AuraTranslator {
                 conn = (HttpURLConnection) new URL(urlStr).openConnection();
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(8000);
-                conn.setRequestProperty("User-Agent", "AuraGram/42.9");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.10");
                 if (conn.getResponseCode() == 200) {
                     JSONObject j = new JSONObject(readAll(conn));
                     String out = !j.isNull("translation") ? j.optString("translation", "") : "";
@@ -406,7 +406,7 @@ public final class AuraTranslator {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(8000);
-            conn.setRequestProperty("User-Agent", "AuraGram/42.9");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.10");
             if (conn.getResponseCode() == 200) {
                 JSONObject j = new JSONObject(readAll(conn));
                 String out = !j.isNull("translated-text") ? j.optString("translated-text", "") : "";

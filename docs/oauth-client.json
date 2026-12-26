@@ -1,0 +1,16 @@
+{
+  "client_id": "https://auragram-dl.pages.dev/oauth-client.json",
+  "client_name": "AuraGram Android",
+  "client_uri": "https://auragram-dl.pages.dev",
+  "redirect_uris": [
+    "auragram://mcp-oauth"
+  ],
+  "grant_types": [
+    "authorization_code",
+    "refresh_token"
+  ],
+  "response_types": [
+    "code"
+  ],
+  "token_endpoint_auth_method": "none"
+}

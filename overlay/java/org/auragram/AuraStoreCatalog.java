@@ -121,9 +121,9 @@ public final class AuraStoreCatalog {
                 "https://mcp.zapier.com/api/mcp/mcp", "oauth", "Authorization", "https://zapier.com/mcp", ""));
         list.add(new CatalogItem(
                 KIND_MCP, "mcp_pipedream",
-                "Pipedream (2,400+ Apps)", "Managed OAuth for Gmail, Google Drive, Calendar, Sheets & more",
-                CAT_EVERYDAY, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFF1F2937,
-                "https://remote.mcp.pipedream.net", "oauth", "Authorization", "https://mcp.pipedream.com", ""));
+                "Pipedream (2,400+ Apps)", "2,400+ app connectors via Pipedream MCP API key",
+                CAT_EVERYDAY, R.drawable.aura_ic_mcp, "API Key", 0xFF1F2937,
+                "https://remote.mcp.pipedream.net", "bearer", "Authorization", "https://mcp.pipedream.com", ""));
         list.add(new CatalogItem(
                 KIND_MCP, "mcp_todoist",
                 "Todoist", "Create, complete & organize Todoist tasks and projects",
@@ -198,9 +198,9 @@ public final class AuraStoreCatalog {
                 "published_sites", "none", "", "", ""));
         list.add(new CatalogItem(
                 KIND_MCP, "mcp_slack",
-                "Slack", "Read channels, search messages & reply via official MCP",
-                CAT_PRODUCTIVITY, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFF4A154B,
-                "https://mcp.slack.com/mcp", "oauth", "Authorization", "https://api.slack.com", ""));
+                "Slack", "Read channels, search messages & reply via Slack token",
+                CAT_PRODUCTIVITY, R.drawable.aura_ic_mcp, "API Key", 0xFF4A154B,
+                "https://mcp.slack.com/mcp", "bearer", "Authorization", "https://api.slack.com", ""));
         list.add(new CatalogItem(
                 KIND_MCP, "mcp_atlassian",
                 "Atlassian Jira & Confluence", "Search Jira issues and Confluence pages via official MCP",
@@ -218,9 +218,9 @@ public final class AuraStoreCatalog {
                 "https://mcp.paypal.com/mcp", "oauth", "Authorization", "https://developer.paypal.com", ""));
         list.add(new CatalogItem(
                 KIND_MCP, "mcp_asana",
-                "Asana", "Manage Asana tasks, projects, sections & portfolios",
-                CAT_PRODUCTIVITY, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFFF06A6A,
-                "https://mcp.asana.com/v2/mcp", "oauth", "Authorization", "https://developers.asana.com", ""));
+                "Asana", "Manage Asana tasks, projects & portfolios via PAT",
+                CAT_PRODUCTIVITY, R.drawable.aura_ic_mcp, "API Key", 0xFFF06A6A,
+                "https://mcp.asana.com/v2/mcp", "bearer", "Authorization", "https://developers.asana.com", ""));
         list.add(new CatalogItem(
                 KIND_MCP, "mcp_monday",
                 "Monday.com", "Manage Monday boards, items, updates & workflows",
@@ -228,14 +228,14 @@ public final class AuraStoreCatalog {
                 "https://mcp.monday.com/mcp", "oauth", "Authorization", "https://monday.com", ""));
         list.add(new CatalogItem(
                 KIND_MCP, "mcp_box",
-                "Box Cloud Storage", "Search, inspect & organize files stored in Box",
-                CAT_PRODUCTIVITY, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFF0061D5,
-                "https://mcp.box.com", "oauth", "Authorization", "https://developer.box.com", ""));
+                "Box Cloud Storage", "Search, inspect & organize Box files via Developer Token",
+                CAT_PRODUCTIVITY, R.drawable.aura_ic_mcp, "API Key", 0xFF0061D5,
+                "https://mcp.box.com", "bearer", "Authorization", "https://developer.box.com", ""));
         list.add(new CatalogItem(
                 KIND_MCP, "mcp_hubspot",
-                "HubSpot CRM", "Query contacts, companies, deals & support tickets",
-                CAT_PRODUCTIVITY, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFFFF7A59,
-                "https://mcp.hubspot.com", "oauth", "Authorization", "https://developers.hubspot.com", ""));
+                "HubSpot CRM", "Query contacts, companies, deals & tickets via Private App token",
+                CAT_PRODUCTIVITY, R.drawable.aura_ic_mcp, "API Key", 0xFFFF7A59,
+                "https://mcp.hubspot.com", "bearer", "Authorization", "https://developers.hubspot.com", ""));
         list.add(new CatalogItem(
                 KIND_MCP, "mcp_intercom",
                 "Intercom", "Search customer conversations, contacts & help articles",
@@ -335,9 +335,9 @@ public final class AuraStoreCatalog {
                 "https://netlify-mcp.netlify.app/mcp", "oauth", "Authorization", "https://docs.netlify.com", ""));
         list.add(new CatalogItem(
                 KIND_MCP, "mcp_render",
-                "Render Cloud", "Inspect Render services, deploys, logs & databases",
-                CAT_DEVELOPER, R.drawable.aura_ic_cloud, "OAuth / Key", 0xFF46E3B7,
-                "https://mcp.render.com/mcp", "oauth", "Authorization", "https://render.com/docs/mcp-server", ""));
+                "Render Cloud", "Inspect Render services, deploys, logs & databases (API key)",
+                CAT_DEVELOPER, R.drawable.aura_ic_cloud, "API Key", 0xFF46E3B7,
+                "https://mcp.render.com/mcp", "bearer", "Authorization", "https://render.com/docs/mcp-server", ""));
         list.add(new CatalogItem(
                 KIND_MCP, "mcp_prisma",
                 "Prisma", "Manage Prisma Postgres databases & schema workflows",

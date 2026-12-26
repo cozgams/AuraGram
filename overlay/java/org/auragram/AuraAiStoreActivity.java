@@ -89,6 +89,7 @@ public class AuraAiStoreActivity extends BaseFragment {
     private boolean registryLoading = false;
     private String registryError = "";
     private boolean testingAllMcps = false;
+    private boolean installingStarter = false;
 
     private Activity activeParentActivity() {
         if (isFinished) return null;
@@ -378,7 +379,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         mcpByUrl.clear();
         for (AuraMcpClient.McpServer s : installedMcps) {
             if (s.url != null) {
-                String norm = s.url.trim().toLowerCase(Locale.US);
+                String norm = AuraMcpClient.normalizeServerUrl(s.url);
                 if (!norm.isEmpty() && !mcpByUrl.containsKey(norm)) {
                     mcpByUrl.put(norm, s);
                 }
@@ -411,7 +412,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         Set<String> catalogSkills = new HashSet<>();
         for (AuraStoreCatalog.CatalogItem ci : catalog) {
             if (ci.kind == AuraStoreCatalog.KIND_MCP && !TextUtils.isEmpty(ci.endpointOrFile)) {
-                catalogUrls.add(ci.endpointOrFile.trim().toLowerCase(Locale.US));
+                catalogUrls.add(AuraMcpClient.normalizeServerUrl(ci.endpointOrFile));
             } else if (ci.kind == AuraStoreCatalog.KIND_SKILL) {
                 catalogSkills.add(ci.endpointOrFile.trim().toLowerCase(Locale.US));
             }
@@ -488,7 +489,7 @@ public class AuraAiStoreActivity extends BaseFragment {
 
             List<AuraMcpClient.McpServer> extraMcps = new ArrayList<>();
             for (AuraMcpClient.McpServer s : installedMcps) {
-                String u = s.url != null ? s.url.trim().toLowerCase(Locale.US) : "";
+                String u = AuraMcpClient.normalizeServerUrl(s.url);
                 if (!catalogUrls.contains(u)) extraMcps.add(s);
             }
             if (!extraMcps.isEmpty()) {
@@ -553,8 +554,9 @@ public class AuraAiStoreActivity extends BaseFragment {
     }
 
     private AuraMcpClient.McpServer findInstalledMcpByUrl(String url) {
-        if (TextUtils.isEmpty(url)) return null;
-        return mcpByUrl.get(url.trim().toLowerCase(Locale.US));
+        String norm = AuraMcpClient.normalizeServerUrl(url);
+        if (norm.isEmpty()) return null;
+        return mcpByUrl.get(norm);
     }
 
     private void appendRegistrySection() {
@@ -1220,6 +1222,10 @@ public class AuraAiStoreActivity extends BaseFragment {
     }
 
     private void installFreeStarterPack(final Context ctx) {
+        if (installingStarter) {
+            AuraUiHelper.showInfoBulletin(this, "Free Starter setup is already running...");
+            return;
+        }
         String[] starterUrls = new String[]{
                 "https://mcp.context7.com/mcp",
                 "https://mcp.deepwiki.com/mcp",
@@ -1228,11 +1234,12 @@ public class AuraAiStoreActivity extends BaseFragment {
                 "https://mcp.api.coingecko.com/mcp"
         };
         List<AuraStoreCatalog.CatalogItem> all = AuraStoreCatalog.getAllItems();
-        int added = 0;
+        List<AuraMcpClient.McpServer> toAdd = new ArrayList<>();
         for (String u : starterUrls) {
             if (findInstalledMcpByUrl(u) != null) continue;
+            String normU = AuraMcpClient.normalizeServerUrl(u);
             for (AuraStoreCatalog.CatalogItem ci : all) {
-                if (ci.kind == AuraStoreCatalog.KIND_MCP && u.equalsIgnoreCase(ci.endpointOrFile)) {
+                if (ci.kind == AuraStoreCatalog.KIND_MCP && normU.equals(AuraMcpClient.normalizeServerUrl(ci.endpointOrFile))) {
                     AuraMcpClient.McpServer s = new AuraMcpClient.McpServer();
                     s.id = UUID.randomUUID().toString();
                     s.name = ci.title;
@@ -1244,20 +1251,37 @@ public class AuraAiStoreActivity extends BaseFragment {
                     s.accentColor = ci.accentColor;
                     s.enabled = true;
                     AuraMcpClient.upsertServer(ctx, s);
-                    added++;
-                    AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
-                        Activity act = activeParentActivity();
-                        if (act != null) rebuildRows(act);
-                    });
+                    toAdd.add(s);
                     break;
                 }
             }
         }
         rebuildRows(ctx);
-        if (added == 0) {
+        if (toAdd.isEmpty()) {
             AuraUiHelper.showInfoBulletin(this, "All 5 Free Starter MCPs are already installed");
-        } else {
-            AuraUiHelper.showSuccessBulletin(this, "Connecting " + added + " free zero-key MCPs...");
+            return;
+        }
+        installingStarter = true;
+        final int total = toAdd.size();
+        final java.util.concurrent.atomic.AtomicInteger remaining = new java.util.concurrent.atomic.AtomicInteger(total);
+        final java.util.concurrent.atomic.AtomicInteger okCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        AuraUiHelper.showInfoBulletin(this, "Connecting " + total + " free zero-key MCPs...");
+        for (AuraMcpClient.McpServer s : toAdd) {
+            AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
+                if (ok) okCount.incrementAndGet();
+                int left = remaining.decrementAndGet();
+                Activity act = activeParentActivity();
+                if (act != null) rebuildRows(act);
+                if (left == 0) {
+                    installingStarter = false;
+                    if (act != null) {
+                        int okN = okCount.get();
+                        String msg = "Free Starter ready: " + okN + "/" + total + " MCPs connected";
+                        if (okN > 0) AuraUiHelper.showSuccessBulletin(AuraAiStoreActivity.this, msg);
+                        else AuraUiHelper.showErrorBulletin(AuraAiStoreActivity.this, msg);
+                    }
+                }
+            });
         }
     }
 
@@ -1796,6 +1820,34 @@ public class AuraAiStoreActivity extends BaseFragment {
                     }), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
         }
 
+        boolean showOAuthRow = s.url != null && s.url.trim().startsWith("https://")
+                && ((s.lastStatus != null && (s.lastStatus.contains("401") || s.lastStatus.contains("403")))
+                || "oauth".equalsIgnoreCase(s.authType));
+        if (showOAuthRow) {
+            body.addView(buildSheetActionRow(ctx, R.drawable.aura_ic_key, "Sign In with Browser (OAuth 2.1)",
+                    "Reconnect or sign in using browser PKCE flow", false, () -> {
+                        sheet.dismiss();
+                        AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Checking OAuth metadata...");
+                        AuraMcpClient.startOAuthFlowAsync(ctx, s, new AuraMcpClient.OAuthStartCallback() {
+                            @Override
+                            public void onLaunchedBrowser() {
+                                if (activeParentActivity() != null) {
+                                    AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Complete sign-in in browser");
+                                }
+                            }
+
+                            @Override
+                            public void onNeedsManualKey(String reason) {
+                                Activity act = activeParentActivity();
+                                if (act != null) {
+                                    AuraUiHelper.showErrorBulletin(AuraAiStoreActivity.this, reason);
+                                    showEditMcpDialog(act, s, false);
+                                }
+                            }
+                        });
+                    }), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
+        }
+
         body.addView(buildSheetActionRow(ctx, R.drawable.msg_edit, "Edit URL & Credentials",
                 "Update server URL, Bearer key, header, or OAuth", false, () -> {
                     sheet.dismiss();
@@ -2134,7 +2186,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             if (ok) {
                 registryResults.addAll(items);
                 if (items.isEmpty()) {
-                    registryError = "No remote HTTP servers matched \"" + querySnapshot + "\"";
+                    registryError = "No remote HTTP/SSE servers matched \"" + querySnapshot + "\"";
                 }
             } else {
                 registryError = error;
@@ -2313,7 +2365,9 @@ public class AuraAiStoreActivity extends BaseFragment {
                         && !TextUtils.isEmpty(nextTok)) {
                     s.authType = "oauth";
                 } else {
-                    s.authType = TextUtils.isEmpty(s.authToken) ? "none" : (TextUtils.isEmpty(s.customHeaderName) ? "bearer" : "header");
+                    s.authType = TextUtils.isEmpty(s.authToken)
+                            ? (parsedExtra.isEmpty() ? "none" : "header")
+                            : (TextUtils.isEmpty(s.customHeaderName) ? "bearer" : "header");
                 }
                 s.enabled = true;
                 AuraMcpClient.upsertServer(ctx, s);

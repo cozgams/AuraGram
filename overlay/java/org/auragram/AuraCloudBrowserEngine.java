@@ -1468,7 +1468,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/42.7");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.9");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -1661,7 +1661,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/42.7");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.9");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -1755,7 +1755,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/42.7");
+                c.setRequestProperty("User-Agent", "AuraGram/42.9");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}

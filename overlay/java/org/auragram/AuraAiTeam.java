@@ -126,7 +126,9 @@ public final class AuraAiTeam {
                 "qr ", "qr code", "chart", "graph", "image", "picture", "draw ", "imagine",
                 "transcribe", "voice", "tts", "speak", "publish", "cron", "terminal", "sandbox",
                 "currency", "convert ", "wikipedia", "weather", "crypto", "bitcoin", "youtube", "paper",
-                "wallet", "passkey", "stars"
+                "wallet", "passkey", "stars",
+                "connector", "connect ", "notion", "linear", "asana", "todoist", "zapier", "pipedream",
+                "supabase", "slack", "jira", "figma", "canva", "github", "hubspot", "intercom", "stripe", "paypal"
         };
         for (String tk : toolKeywords) {
             if (lower.contains(tk)) return false;

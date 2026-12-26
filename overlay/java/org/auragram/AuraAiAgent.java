@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v42.8)
+ * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v42.9)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -1118,6 +1118,10 @@ public final class AuraAiAgent {
         }
         if ("aura_clean_cache".equals(name) && (args == null || !args.optBoolean("cleanNow", false))) {
             return false;
+        }
+        if ("mcp_manage".equals(name)) {
+            String act = optStr(args, "action", "").trim().toLowerCase(Locale.US);
+            if ("refresh".equals(act) || "test".equals(act)) return false;
         }
         return isMutatingTool(name);
     }
@@ -4503,8 +4507,10 @@ public final class AuraAiAgent {
             }
             StringBuilder sb = new StringBuilder();
             int okCnt = 0;
+            int blockedCnt = 0;
             for (AuraMcpClient.McpServer s : parsed.servers) {
                 if (AuraMcpClient.isBlockedSelfMcpUrl(s.url) || !AuraCloudBrowserEngine.isSafePublicUrlResolved(s.url)) {
+                    blockedCnt++;
                     sb.append("[BLOCKED] ").append(s.name).append(": Only public internet http(s) MCP URLs are allowed.\n");
                     continue;
                 }
@@ -4520,6 +4526,9 @@ public final class AuraAiAgent {
             }
             if (!parsed.skippedStdio.isEmpty()) {
                 sb.append("Skipped desktop stdio: ").append(TextUtils.join(", ", parsed.skippedStdio)).append("\n");
+            }
+            if (okCnt == 0 && blockedCnt == parsed.servers.size()) {
+                return "Blocked: Only public internet http(s) MCP URLs are allowed.\n" + sb.toString().trim();
             }
             return "Connected " + okCnt + "/" + parsed.servers.size() + " imported MCP connector(s):\n" + sb.toString().trim();
         }
@@ -4544,13 +4553,22 @@ public final class AuraAiAgent {
         if (TextUtils.isEmpty(rawUrl)) {
             return "ERROR: Provide url, configJson, or a catalog MCP name (call mcp_search first).";
         }
+        if (catMatch == null) {
+            String normTarget = AuraMcpClient.normalizeServerUrl(rawUrl);
+            for (AuraStoreCatalog.CatalogItem ci : AuraStoreCatalog.searchMcpCatalog("")) {
+                if (normTarget.equals(AuraMcpClient.normalizeServerUrl(ci.endpointOrFile))) {
+                    catMatch = ci;
+                    break;
+                }
+            }
+        }
         if (AuraMcpClient.isBlockedSelfMcpUrl(rawUrl) || !AuraCloudBrowserEngine.isSafePublicUrlResolved(rawUrl)) {
             return "Blocked: Only public internet http(s) MCP URLs are allowed.";
         }
         AuraMcpClient.McpServer s = new AuraMcpClient.McpServer();
         s.id = java.util.UUID.randomUUID().toString();
         s.url = rawUrl;
-        s.name = !TextUtils.isEmpty(name) ? name : (catMatch != null ? catMatch.title : rawUrl);
+        s.name = !TextUtils.isEmpty(name) ? name : (catMatch != null ? catMatch.title : AuraMcpClient.humanizeUrlName(rawUrl));
         s.description = catMatch != null ? catMatch.description : "";
         s.category = catMatch != null ? catMatch.category : "";
         s.accentColor = catMatch != null ? catMatch.accentColor : 0xFF2563EB;
@@ -4580,6 +4598,14 @@ public final class AuraAiAgent {
                     }
                 }
             }
+        }
+        if (TextUtils.isEmpty(s.authToken) && !s.extraHeaders.isEmpty()) {
+            java.util.Iterator<java.util.Map.Entry<String, String>> it = s.extraHeaders.entrySet().iterator();
+            java.util.Map.Entry<String, String> first = it.next();
+            s.authType = "header";
+            s.customHeaderName = first.getKey();
+            s.authToken = first.getValue();
+            it.remove();
         }
         s.enabled = true;
         AuraMcpClient.upsertServer(ctx, s);
@@ -4683,6 +4709,10 @@ public final class AuraAiAgent {
         if (lower.startsWith("/mcp ")) {
             String rest = cmd.substring(5).trim();
             String rl = rest.toLowerCase(Locale.US);
+            if (rl.equals("help") || rl.equals("list")) {
+                return AuraMcpClient.formatServersSummary(ctx, "", "")
+                        + "\n\nCommands:\n/mcp search <query>\n/mcp add <url>  or  /mcp add <name> <url>\n/mcp import <mcpServers JSON>\n/mcp test\n/mcp rm <name>";
+            }
             if (rl.equals("test") || rl.equals("refresh")) {
                 return AuraMcpClient.testAllServersSync(ctx);
             }
@@ -4698,15 +4728,20 @@ public final class AuraAiAgent {
             }
             if (rl.startsWith("add ")) {
                 String spec = rest.substring(4).trim();
-                String[] parts = spec.split("\\s+", 2);
+                String sl = spec.toLowerCase(Locale.US);
                 try {
                     JSONObject j = new JSONObject();
-                    if (parts.length == 2 && (parts[1].startsWith("http://") || parts[1].startsWith("https://"))) {
-                        j.put("name", parts[0]).put("url", parts[1]);
-                    } else if (spec.startsWith("http://") || spec.startsWith("https://")) {
-                        j.put("url", spec);
+                    if (spec.contains("--") || sl.contains("claude mcp") || sl.startsWith("npx ")) {
+                        j.put("configJson", spec);
                     } else {
-                        j.put("name", spec);
+                        String[] parts = spec.split("\\s+", 2);
+                        if (parts.length == 2 && (parts[1].startsWith("http://") || parts[1].startsWith("https://"))) {
+                            j.put("name", parts[0]).put("url", parts[1]);
+                        } else if (spec.startsWith("http://") || spec.startsWith("https://")) {
+                            j.put("url", spec);
+                        } else {
+                            j.put("name", spec);
+                        }
                     }
                     return toolMcpConnect(ctx, j);
                 } catch (Throwable e) {

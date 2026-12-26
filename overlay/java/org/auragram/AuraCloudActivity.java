@@ -58,9 +58,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
     private int busyActionId = 0;
 
     private void safeUpdateList() {
-        if (!isFinished && listView != null && listView.adapter != null) {
-            listView.adapter.update(true);
-        }
+        safeUpdateList(true);
     }
 
     private void showToastSafe(boolean ok, String msg) {

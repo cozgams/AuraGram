@@ -198,16 +198,16 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                     AuraBackgroundService.syncServiceState(ctx);
                 }
                 AuraWebAppHelper.applyAntiPauseToActiveWebViews();
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_MUTE_AUDIO:
                 AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_MUTE_AUDIO, !AuraConfig.miniAppMuteAudio);
                 AuraWebAppHelper.applyMuteToActiveWebView(AuraConfig.miniAppMuteAudio);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_SKIP_CLOSE:
                 AuraConfig.setBoolean(AuraConfig.KEY_SKIP_MINIAPP_CLOSE_CONFIRM, !AuraConfig.skipMiniAppCloseConfirm);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_PLATFORM: {
                 ItemOptions o = ItemOptions.makeOptions(this, view);
@@ -256,7 +256,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                 break;
             case ID_CLEAR_RECENT:
                 AuraWebAppHelper.clearRecentUrls();
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 AuraUiHelper.showDeleteBulletin(this, "Cleared recent Mini App history");
                 break;
         }
@@ -364,7 +364,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                 AuraVaultManager.setDoneToday(ctx, accId, true);
             }
         }
-        listView.adapter.update(true);
+        safeUpdateList(true);
     }
 
     private void showRoutineBotActions(Context ctx, View anchor, final int idx) {

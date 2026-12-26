@@ -65,6 +65,8 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
     private TextView controlStatusTv;
     private TextView controlBtnTv;
     private LinearLayout userToolsPill;
+    private View backBtn;
+    private View fwdBtn;
 
     public AuraCloudBrowserActivity() {
         this(null, false);
@@ -200,6 +202,9 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         // 2. Thin 2dp real load progress indicator right above WebView
         progressBar = new ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(100);
+        if (Build.VERSION.SDK_INT >= 21) {
+            progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(AuraUiHelper.accentBlue()));
+        }
         progressBar.setVisibility(View.GONE);
         FrameLayout.LayoutParams pbLp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(3), Gravity.TOP);
         pbLp.topMargin = topClearancePx;
@@ -320,13 +325,13 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         userToolsPill.setBackground(makeGlassPillDrawable(22));
         if (Build.VERSION.SDK_INT >= 21) userToolsPill.setElevation(AndroidUtilities.dp(4));
 
-        View backBtn = makeToolIconBtn(context, R.drawable.ic_ab_back, "Back", false);
+        backBtn = makeToolIconBtn(context, R.drawable.ic_ab_back, "Back", false);
         backBtn.setOnClickListener(v -> {
             if (webView != null && webView.canGoBack()) webView.goBack();
         });
         userToolsPill.addView(backBtn, LayoutHelper.createLinear(40, 34, 0, 0, 2, 0));
 
-        View fwdBtn = makeToolIconBtn(context, R.drawable.msg_arrow_forward, "Forward", false);
+        fwdBtn = makeToolIconBtn(context, R.drawable.msg_arrow_forward, "Forward", false);
         fwdBtn.setOnClickListener(v -> {
             if (webView != null && webView.canGoForward()) webView.goForward();
         });
@@ -410,6 +415,14 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             progressBar.setProgress(st.loadProgress);
             progressBar.setVisibility(st.pageLoading && st.loadProgress < 100 ? View.VISIBLE : View.GONE);
         }
+        if (backBtn != null) {
+            boolean canBack = webView != null && webView.canGoBack();
+            backBtn.setAlpha(canBack ? 1f : 0.38f);
+        }
+        if (fwdBtn != null) {
+            boolean canFwd = webView != null && webView.canGoForward();
+            fwdBtn.setAlpha(canFwd ? 1f : 0.38f);
+        }
 
         if ("Taking control...".equals(st.statusText)) {
             topTitleTv.setText("Taking control...");
@@ -484,6 +497,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
     private void showFindInPageDialog(Context ctx) {
         if (webView == null) return;
         EditText qEt = AuraUiHelper.createStyledInput(ctx, "Find text on page...", "", false);
+        qEt.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         org.telegram.ui.ActionBar.AlertDialog.Builder b = new org.telegram.ui.ActionBar.AlertDialog.Builder(ctx);
         b.setTitle("Find in Page");
         b.setView(AuraUiHelper.wrapDialogField(ctx, qEt));
@@ -495,8 +509,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         org.telegram.ui.ActionBar.AlertDialog dlg = b.create();
         showDialog(dlg);
         final String[] lastQ = new String[]{""};
-        View pos = dlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
-        if (pos != null) pos.setOnClickListener(v -> {
+        Runnable runSearchNext = () -> {
             String q = qEt.getText() != null ? qEt.getText().toString().trim() : "";
             if (TextUtils.isEmpty(q) || webView == null) return;
             if (!q.equals(lastQ[0])) {
@@ -505,7 +518,16 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             } else {
                 webView.findNext(true);
             }
+        };
+        qEt.setOnEditorActionListener((v, actionId, ev) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                runSearchNext.run();
+                return true;
+            }
+            return false;
         });
+        View pos = dlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (pos != null) pos.setOnClickListener(v -> runSearchNext.run());
         View neu = dlg.getButton(android.content.DialogInterface.BUTTON_NEUTRAL);
         if (neu != null) neu.setOnClickListener(v -> {
             String q = qEt.getText() != null ? qEt.getText().toString().trim() : "";

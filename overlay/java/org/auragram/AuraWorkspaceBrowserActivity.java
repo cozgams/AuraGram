@@ -35,6 +35,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -84,18 +85,14 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                         public void onSearchCollapse() {
                             searchExpanded = false;
                             searchQuery = "";
-                            if (listView != null && listView.adapter != null) {
-                                listView.adapter.update(true);
-                            }
+                            safeUpdateList(true);
                         }
 
                         @Override
                         public void onTextChanged(EditText editText) {
                             searchQuery = editText != null && editText.getText() != null
                                     ? editText.getText().toString().trim() : "";
-                            if (listView != null && listView.adapter != null) {
-                                listView.adapter.update(true);
-                            }
+                            safeUpdateList(true);
                         }
                     });
             searchItem.setSearchFieldHint("Filter files...");
@@ -130,7 +127,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         if (!TextUtils.isEmpty(lastUndo)) {
             o.add(R.drawable.msg_retry, "Undo Last Edit (" + lastUndo + ")", () -> {
                 AuraUiHelper.showInfoBulletin(this, AuraAiWorkspace.undoLastEdit(ctx));
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                safeUpdateList(true);
             });
         }
         o.add(R.drawable.msg_share, "Export Workspace ZIP", () -> exportAndShareWorkspaceZip(ctx));
@@ -198,7 +195,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
             }
             simpleActionBar.setTitle(getTitle());
         }
-        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+        safeUpdateList(true);
     }
 
     private void navigateUp() {
@@ -311,7 +308,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
             if (!qLow.isEmpty()) {
                 File root = AuraAiWorkspace.getRoot(ctx).getCanonicalFile();
                 searchRecursive(root, dir, qLow, entries, 100);
-                entries.sort((a, b) -> {
+                Collections.sort(entries, (a, b) -> {
                     if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
                     return a.getPath().compareToIgnoreCase(b.getPath());
                 });
@@ -427,7 +424,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                     db.setPositiveButton("Delete", (d, w) -> {
                         AuraAiWorkspace.deleteFile(ctx, childRel);
                         AuraUiHelper.showDeleteBulletin(this, "Deleted " + f.getName());
-                        listView.adapter.update(true);
+                        safeUpdateList(true);
                     });
                     db.setNegativeButton("Cancel", null);
                     showDialog(db.create());
@@ -455,7 +452,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
             } else {
                 AuraUiHelper.showErrorBulletin(this, er.message);
             }
-            listView.adapter.update(true);
+            safeUpdateList(true);
         });
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
@@ -481,7 +478,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                 } else {
                     AuraUiHelper.showInfoBulletin(this, "Folder ready");
                 }
-                listView.adapter.update(true);
+                safeUpdateList(true);
             } catch (Throwable e) {
                 AuraUiHelper.showErrorBulletin(this, "Create failed: " + e.getMessage());
             }
@@ -509,7 +506,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                 }
                 if (src.renameTo(dst)) {
                     AuraUiHelper.showSuccessBulletin(this, "Renamed to " + nextName);
-                    listView.adapter.update(true);
+                    safeUpdateList(true);
                 } else {
                     AuraUiHelper.showErrorBulletin(this, "Rename failed");
                 }
@@ -687,7 +684,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                     return;
                 }
                 sheet.dismiss();
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                safeUpdateList(true);
                 presentFragment(new AuraPreviewActivity(relPath));
             });
             LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f);
@@ -726,7 +723,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
             }
             sheet.dismiss();
             AuraUiHelper.showSuccessBulletin(AuraWorkspaceBrowserActivity.this, "Saved " + targetFile.getName());
-            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            safeUpdateList(true);
         });
         footer.addView(saveBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -758,7 +755,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
             db.setPositiveButton("Delete", (d, w) -> {
                 String res = AuraAiWorkspace.deleteFile(ctx, childRel);
                 AuraUiHelper.showInfoBulletin(this, res);
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                safeUpdateList(true);
             });
             db.setNegativeButton("Cancel", null);
             showDialog(db.create());

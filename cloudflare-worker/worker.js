@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v42.4.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v42.5.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -95,7 +95,7 @@ const TOOLS = [
   { name: "skill_save", description: "Create or update a Hermes skill file", inputSchema: { type: "object", properties: { name: { type: "string" }, content: { type: "string" } }, required: ["name", "content"] } },
   { name: "skill_delete", description: "Delete a Hermes skill file", inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } },
   { name: "loop_list", description: "List saved /loop automations", inputSchema: { type: "object", properties: {} } },
-  { name: "loop_create", description: "Create a repeating /loop automation", inputSchema: { type: "object", properties: { prompt: { type: "string" }, intervalMinutes: { type: "integer" }, workspace: { type: "string" }, notifyOnComplete: { type: "boolean" } }, required: ["prompt"] } },
+  { name: "loop_create", description: "Create a repeating /loop automation", inputSchema: { type: "object", properties: { prompt: { type: "string" }, name: { type: "string" }, intervalMinutes: { type: "integer" }, workspace: { type: "string" }, notifyOnComplete: { type: "boolean" } }, required: ["prompt"] } },
   { name: "loop_run", description: "Execute a saved /loop automation immediately", inputSchema: { type: "object", properties: { id: { type: "string" } } } },
   { name: "loop_delete", description: "Delete a /loop automation by id", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
   { name: "mcp_call", description: "Invoke a tool on an external MCP server registered in AuraGram", inputSchema: { type: "object", properties: { server: { type: "string" }, tool: { type: "string" }, args: { type: "object" } }, required: ["server", "tool"] } },
@@ -791,7 +791,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "42.4.0",
+        version: "42.5.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -1320,7 +1320,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "42.4.0" }
+        serverInfo: { name: "auragram-mcp", version: "42.5.0" }
       }
     };
   }

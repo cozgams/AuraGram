@@ -255,7 +255,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
                         if (isFinished || getParentActivity() == null) return;
                         if (ok) AuraUiHelper.showSuccessBulletin(this, msg);
                         else AuraUiHelper.showErrorBulletin(this, msg);
-                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                        safeUpdateList(true);
                     }));
             o.addGap();
             boolean autoOn = AuraFirebaseCloud.isAutoSyncEnabled(ctx);
@@ -325,7 +325,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
                         } else {
                             AuraUiHelper.showErrorBulletin(AuraSettingsActivity.this, "No new accounts imported (empty, duplicate, or invalid ZIP)");
                         }
-                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                        safeUpdateList(true);
                     });
                 });
             }
@@ -361,7 +361,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
                         Activity act = getParentActivity();
                         if (isFinished || act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
                         Toast.makeText(act, count > 0 ? ("Imported " + count + " account session(s)") : "No valid AuraGram sessions found in ZIP", Toast.LENGTH_LONG).show();
-                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                        safeUpdateList(true);
                     });
                 } catch (Throwable e) {
                     AndroidUtilities.runOnUIThread(() -> {

@@ -43,7 +43,7 @@ public final class AuraComputeNodeManager {
     private static final String KEY_NODE_TOKEN = "node_token_v1";
     private static final String KEYSTORE_ALIAS = "auragram_node_aes_v2";
     private static final int MAX_FILE_BYTES = 6 * 1024 * 1024;
-    private static final String USER_AGENT = "AuraGram/42.4";
+    private static final String USER_AGENT = "AuraGram/42.5";
 
     public static final String TARGET_PREFIX = "node:";
 
@@ -203,6 +203,18 @@ public final class AuraComputeNodeManager {
             return tok;
         }
         return rotateNodeToken(ctx);
+    }
+
+    public static synchronized boolean setNodeToken(Context ctx, String token) {
+        if (ctx == null || token == null) return false;
+        String clean = token.trim();
+        if (clean.length() < 16) return false;
+        if (!AuraSecretStore.writePrefSecret(prefs(ctx), KEY_NODE_TOKEN, KEYSTORE_ALIAS, clean)) {
+            return false;
+        }
+        CACHED_NODES = Collections.emptyList();
+        LAST_FETCH_MS = 0L;
+        return true;
     }
 
     public static synchronized String rotateNodeToken(Context ctx) {

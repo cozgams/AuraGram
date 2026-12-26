@@ -813,7 +813,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
         final String turnSessionId = sessionId;
         final String trimmedCmd = text != null ? text.trim() : "";
-        final boolean isClearCmd = trimmedCmd.equalsIgnoreCase("/clear") || trimmedCmd.equalsIgnoreCase("/new") || trimmedCmd.equalsIgnoreCase("/reset");
+        final boolean isClearCmd = trimmedCmd.equalsIgnoreCase("/clear") || trimmedCmd.equalsIgnoreCase("/reset");
         final long thisTurnId = ++activeTurnId;
         lastStreamUiMs = 0L;
         activeCancelToken = AuraAiAgent.runTurnAsync(ctx, UserConfig.selectedAccount, turnSessionId, text, imgB64, imgMime, new AuraAiAgent.RunCallback() {
@@ -880,6 +880,13 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 boolean forked = false;
                 if (!TextUtils.isEmpty(postSid) && !postSid.equals(sessionId)
                         && (trimmedCmd.equalsIgnoreCase("/fork") || trimmedCmd.equalsIgnoreCase("/new"))) {
+                    if (trimmedCmd.equalsIgnoreCase("/new") && !onDisk.isEmpty()) {
+                        AuraAiAgent.UiMessage lastOld = onDisk.get(onDisk.size() - 1);
+                        if (lastOld != null && "user".equals(lastOld.role) && "/new".equalsIgnoreCase(lastOld.text != null ? lastOld.text.trim() : "")) {
+                            onDisk.remove(onDisk.size() - 1);
+                            AuraAiAgent.saveMessages(ctx, turnWorkspace, turnSessionId, onDisk);
+                        }
+                    }
                     forked = true;
                     sessionId = postSid;
                     saveTargetSid = postSid;
@@ -1325,6 +1332,19 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     }
 
     private void showUserBubbleMenu(Context ctx, View anchor, AuraAiAgent.UiMessage msg, String rawUser) {
+        String promptOnly = rawUser;
+        int attCut = rawUser.indexOf("\n\n[Attached File:");
+        if (attCut >= 0) {
+            String head = rawUser.substring(0, attCut).trim();
+            if (!head.isEmpty()) promptOnly = head;
+        } else {
+            int attStart = rawUser.indexOf("[Attached File:");
+            if (attStart > 0) {
+                String head = rawUser.substring(0, attStart).trim();
+                if (!head.isEmpty()) promptOnly = head;
+            }
+        }
+        final String loadText = promptOnly;
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.msg_copy, "Copy", () -> {
             AuraWebAppHelper.copyToClipboard(ctx, "Message", rawUser);
@@ -1332,16 +1352,16 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         });
         o.add(R.drawable.msg_edit, "Load into Input", () -> {
             if (inputBox != null) {
-                inputBox.setText(rawUser);
-                inputBox.setSelection(rawUser.length());
+                inputBox.setText(loadText);
+                inputBox.setSelection(loadText.length());
                 AuraUiHelper.showInfoBulletin(this, "Loaded message into input");
             }
         });
         if (!isRunning) {
             o.add(R.drawable.msg_retry, "Edit & Resend", () -> {
                 if (inputBox != null) {
-                    inputBox.setText(rawUser);
-                    inputBox.setSelection(rawUser.length());
+                    inputBox.setText(loadText);
+                    inputBox.setSelection(loadText.length());
                 }
                 int idx = messages.indexOf(msg);
                 if (idx >= 0) {
@@ -2695,7 +2715,17 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 footer.addView(retryBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
 
                 String lastUndoPath = AuraAiWorkspace.getLastUndoRelPath(ctx);
-                if (!TextUtils.isEmpty(lastUndoPath) && !TextUtils.isEmpty(msg.trace) && msg.trace.contains(lastUndoPath)) {
+                int lastDiffPos = -1;
+                if (!TextUtils.isEmpty(lastUndoPath)) {
+                    for (int k = messages.size() - 1; k >= 0; k--) {
+                        AuraAiAgent.UiMessage m = messages.get(k);
+                        if ("assistant".equals(m.role) && !TextUtils.isEmpty(m.trace) && m.trace.contains(lastUndoPath)) {
+                            lastDiffPos = k;
+                            break;
+                        }
+                    }
+                }
+                if (lastDiffPos >= 0 && messages.get(lastDiffPos) == msg) {
                     TextView undoBtn = makeFooterChip(ctx, "Undo");
                     undoBtn.setOnClickListener(v -> {
                         String res = AuraAiWorkspace.undoLastEdit(ctx);

@@ -601,10 +601,9 @@ public final class AuraCloudBrowserEngine {
     public static boolean loadUrlSafeOnMain(WebView wv, String rawUrl) {
         if (wv == null || TextUtils.isEmpty(rawUrl)) return false;
         String clean = normalizeUrl(rawUrl);
+        if (!isSafePublicUrl(clean)) return false;
         try {
             Uri u = Uri.parse(clean);
-            String scheme = u != null ? u.getScheme() : null;
-            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return false;
             if (isBlockedLocalTarget(u)) return false;
         } catch (Throwable t) {
             return false;
@@ -1464,7 +1463,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/42.1");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.5");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -1657,7 +1656,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/42.1");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.5");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));

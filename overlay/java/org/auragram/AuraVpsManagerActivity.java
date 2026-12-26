@@ -71,9 +71,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
     private void refreshLiveNodesAsync(Context ctx, boolean showToast) {
         if (refreshingNodes || ctx == null) return;
         refreshingNodes = true;
-        if (!isFinished && listView != null && listView.adapter != null) {
-            listView.adapter.update(true);
-        }
+        safeUpdateList(true);
         final Context app = ctx.getApplicationContext();
         new Thread(() -> {
             List<AuraComputeNodeManager.NodeInfo> fetched = AuraComputeNodeManager.fetchNodesSync(app);
@@ -84,9 +82,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                 if (ok) {
                     liveNodes = fetched != null ? fetched : new ArrayList<>();
                 }
-                if (!isFinished && listView != null && listView.adapter != null) {
-                    listView.adapter.update(true);
-                }
+                safeUpdateList(true);
                 if (showToast && !isFinished && getParentActivity() != null) {
                     if (!ok) {
                         AuraUiHelper.showErrorBulletin(this, "Could not reach Cloud Hub · check internet");
@@ -334,7 +330,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                 shellCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "cloud_shell"));
                 kaggleCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "kaggle"));
                 liveNodes = new ArrayList<>();
-                if (!isFinished && listView != null && listView.adapter != null) listView.adapter.update(true);
+                safeUpdateList(true);
                 AuraUiHelper.showSuccessBulletin(this, "Node token rotated · old links revoked");
             });
             cb.setNegativeButton("Cancel", null);
@@ -431,7 +427,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                 String res = AuraVpsManager.testConnection(app, p.id);
                 AndroidUtilities.runOnUIThread(() -> {
                     if (isFinished || getParentActivity() == null) return;
-                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    safeUpdateList(true);
                     if (res.startsWith("CONNECTED")) {
                         AuraUiHelper.showSuccessBulletin(this, res.split("\n")[0]);
                     } else {
@@ -442,21 +438,21 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         });
         o.add(R.drawable.aura_ic_sparkle, "Set as Default AI VM", () -> {
             AuraVpsManager.setDefaultProfileId(ctx, p.id);
-            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            safeUpdateList(true);
             AuraUiHelper.showSuccessBulletin(this, p.name + " set as default AI VM");
         });
         if (!TextUtils.isEmpty(p.hostKeyFingerprint)) {
             o.add(R.drawable.aura_ic_shield, "Reset Pinned Host Key", () -> {
                 AuraVpsManager.resetHostKey(ctx, p.id);
                 p.hostKeyFingerprint = "";
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                safeUpdateList(true);
                 AuraUiHelper.showInfoBulletin(this, "Cleared pinned SSH host key for " + p.name);
             });
         }
         o.add(R.drawable.msg_edit, "Edit Server", () -> showEditServerSheet(ctx, p));
         o.add(R.drawable.msg_delete, "Delete Server", true, () -> {
             AuraVpsManager.deleteProfile(ctx, p.id);
-            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            safeUpdateList(true);
             AuraUiHelper.showDeleteBulletin(this, "Removed " + p.name);
         });
         o.setGravity(Gravity.RIGHT).show();
@@ -664,7 +660,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                 return;
             }
             sheet.dismiss();
-            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            safeUpdateList(true);
             AuraUiHelper.showSuccessBulletin(this, "Saved " + p.name);
         });
 

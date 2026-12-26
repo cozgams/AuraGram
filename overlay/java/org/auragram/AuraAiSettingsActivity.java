@@ -88,7 +88,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
 
     private void safeUpdateList() {
         if (!isFinished && getParentActivity() != null && listView != null && listView.adapter != null) {
-            listView.adapter.update(true);
+            safeUpdateList(true);
         }
     }
 
@@ -245,7 +245,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     final int idx = i;
                     o.addChecked(cur == idx, AuraAiAgent.MODE_NAMES[idx], () -> {
                         AuraAiAgent.setMode(ctx, idx);
-                        listView.adapter.update(true);
+                        safeUpdateList(true);
                     });
                 }
                 o.setGravity(Gravity.RIGHT).show();
@@ -258,7 +258,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     final int idx = i;
                     o.addChecked(cur == idx, AuraAiTeam.TEAM_MODE_LABELS[idx], () -> {
                         AuraAiTeam.setTeamMode(ctx, idx);
-                        listView.adapter.update(true);
+                        safeUpdateList(true);
                     });
                 }
                 o.setGravity(Gravity.RIGHT).show();
@@ -266,11 +266,11 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             }
             case ID_FULL_ACCESS:
                 AuraAiAgent.setFullAccess(ctx, !AuraAiAgent.isFullAccess(ctx));
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_PROTECT_SECRETS:
                 AuraAiAgent.setProtectSecrets(ctx, !AuraAiAgent.isProtectSecrets(ctx));
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_MAX_STEPS: {
                 ItemOptions o = ItemOptions.makeOptions(this, view);
@@ -279,7 +279,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 for (int c : choices) {
                     o.addChecked(cur == c, c + " steps", () -> {
                         AuraAiAgent.setMaxSteps(ctx, c);
-                        listView.adapter.update(true);
+                        safeUpdateList(true);
                     });
                 }
                 o.setGravity(Gravity.RIGHT).show();
@@ -287,12 +287,12 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             }
             case ID_AUTO_COMPACT:
                 AuraAiAgent.setAutoCompact(ctx, !AuraAiAgent.isAutoCompact(ctx));
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_PERSONA:
                 showEditTextDialog(ctx, "Custom Persona / System Prompt", AuraAiAgent.getCustomPersona(ctx), "e.g. You are a senior Android & Telegram developer...", text -> {
                     AuraAiAgent.setCustomPersona(ctx, text);
-                    listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 break;
             case ID_STORE:
@@ -475,7 +475,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 AuraAiWorkspace.LoopTask toggled = AuraAiWorkspace.toggleLoopEnabled(ctx, loopId);
                 boolean nextEnabled = toggled != null && toggled.enabled;
                 Toast.makeText(ctx, nextEnabled ? "Automation resumed (JobScheduler active)" : "Automation paused", Toast.LENGTH_SHORT).show();
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                safeUpdateList(true);
                 showLoopsManagerDialog(ctx);
             } else if (which == 1) {
                 Toast.makeText(ctx, "Running automation " + task.id + "...", Toast.LENGTH_SHORT).show();
@@ -490,7 +490,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                             rb.setPositiveButton("OK", null);
                             showDialog(rb.create());
                         }
-                        if (!isFinished && listView != null && listView.adapter != null) listView.adapter.update(true);
+                        safeUpdateList(true);
                     });
                 }).start();
             } else if (which == 2) {
@@ -508,7 +508,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             } else if (which == 4) {
                 AuraAiWorkspace.deleteLoop(ctx, loopId);
                 Toast.makeText(ctx, "Deleted automation", Toast.LENGTH_SHORT).show();
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                safeUpdateList(true);
                 showLoopsManagerDialog(ctx);
             }
         });
@@ -563,7 +563,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             }
             AuraAiWorkspace.saveLoops(ctx, latest);
             Toast.makeText(ctx, "Updated automation", Toast.LENGTH_SHORT).show();
-            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            safeUpdateList(true);
             showLoopsManagerDialog(ctx);
         });
         b.setNegativeButton("Cancel", null);
@@ -598,7 +598,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 lpDlg.dismiss();
                 AuraAiWorkspace.addLoop(ctx, p, mins, AuraAiWorkspace.getActiveWorkspace(ctx), true);
                 Toast.makeText(ctx, "Scheduled every " + mins + "m (background JobScheduler active)", Toast.LENGTH_LONG).show();
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                safeUpdateList(true);
             });
         }
     }
@@ -650,7 +650,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                             Toast.makeText(act, count > 0 ? ("Imported " + count + " workspace file(s)") : "No valid workspace files found in ZIP", Toast.LENGTH_LONG).show();
                         }
                         if (count > 0 && !isFinished) refreshWorkspaceSizeAsync();
-                        if (!isFinished && listView != null && listView.adapter != null) listView.adapter.update(true);
+                        safeUpdateList(true);
                     });
                 } catch (Throwable e) {
                     AndroidUtilities.runOnUIThread(() -> {
@@ -671,11 +671,11 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         b.setView(AuraUiHelper.wrapDialogField(ctx, urlEt, tokEt));
         b.setPositiveButton("Save", (d, w) -> {
             AuraAiWorkspace.setRemoteBridge(ctx, urlEt.getText().toString(), tokEt.getText().toString());
-            listView.adapter.update(true);
+            safeUpdateList(true);
         });
         b.setNeutralButton("Clear", (d, w) -> {
             AuraAiWorkspace.setRemoteBridge(ctx, "", "");
-            listView.adapter.update(true);
+            safeUpdateList(true);
         });
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
@@ -683,7 +683,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
 
     private void showNtfyDialog(Context ctx) {
         showNtfyDialog(this, ctx, () -> {
-            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            safeUpdateList(true);
         });
     }
 
@@ -755,7 +755,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
 
     private void showCloudSandboxDialog(Context ctx) {
         showCloudSandboxDialog(this, ctx, () -> {
-            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            safeUpdateList(true);
         });
     }
 
@@ -1134,7 +1134,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     @Override
     public void onResume() {
         super.onResume();
-        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+        safeUpdateList(true);
         refreshWorkspaceSizeAsync();
     }
 

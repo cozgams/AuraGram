@@ -56,7 +56,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
     private boolean testingCf = false;
     private final Runnable statusListener = () -> {
         if (!isFinished && getParentActivity() != null && listView != null && listView.adapter != null) {
-            listView.adapter.update(true);
+            safeUpdateList(true);
         }
     };
 
@@ -155,7 +155,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                         AuraUiHelper.showErrorBulletin(this, "Enable Cloudflare Global Relay or Local Server first");
                     }
                 }
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_DEVICE_NAME: {
                 EditText et = AuraUiHelper.createStyledInput(ctx, "e.g. Phone-01", AuraRemoteControl.getDeviceName(ctx), false);
@@ -166,7 +166,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 b.setPositiveButton("Save", (d, w) -> {
                     AuraRemoteControl.setDeviceName(ctx, et.getText() != null ? et.getText().toString() : "");
                     AuraRemoteControl.restartIfRunning(ctx);
-                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 b.setNegativeButton("Cancel", null);
                 showDialog(b.create());
@@ -178,11 +178,11 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 int toolCount = AuraRemoteControl.getLocalToolsCount();
                 o.addChecked(full, "Full Control (All " + toolCount + " Tools)", () -> {
                     AuraRemoteControl.setFullControl(ctx, true);
-                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 o.addChecked(!full, "Read-Only (Safe Inspect)", () -> {
                     AuraRemoteControl.setFullControl(ctx, false);
-                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 o.setGravity(Gravity.RIGHT).show();
                 break;
@@ -196,7 +196,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                     final int v = vals[i];
                     o.addChecked(cur == v, labels[i], () -> {
                         AuraRemoteControl.setAutoOffMinutes(ctx, v);
-                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                        safeUpdateList(true);
                     });
                 }
                 o.setGravity(Gravity.RIGHT).show();
@@ -205,7 +205,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
             case ID_ENABLE_CF:
                 AuraRemoteControl.setCloudflareEnabled(ctx, !AuraRemoteControl.isCloudflareEnabled(ctx));
                 AuraRemoteControl.restartIfRunning(ctx);
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_CF_URL: {
                 EditText et = AuraUiHelper.createStyledInput(ctx, "https://your-worker.workers.dev", AuraRemoteControl.getCloudflareUrl(ctx), false);
@@ -216,13 +216,13 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 b.setNeutralButton("Reset Default", (d, w) -> {
                     AuraRemoteControl.setCloudflareUrl(ctx, AuraRemoteControl.DEFAULT_CLOUDFLARE_URL);
                     AuraRemoteControl.restartIfRunning(ctx);
-                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    safeUpdateList(true);
                     AuraUiHelper.showInfoBulletin(this, "Reset Worker URL to default");
                 });
                 b.setPositiveButton("Save", (d, w) -> {
                     AuraRemoteControl.setCloudflareUrl(ctx, et.getText() != null ? et.getText().toString() : "");
                     AuraRemoteControl.restartIfRunning(ctx);
-                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 b.setNegativeButton("Cancel", null);
                 showDialog(b.create());
@@ -256,7 +256,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
             case ID_ENABLE_LOCAL:
                 AuraRemoteControl.setLocalEnabled(ctx, !AuraRemoteControl.isLocalEnabled(ctx));
                 AuraRemoteControl.restartIfRunning(ctx);
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_COPY_LOCAL_CONFIG:
                 AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Local MCP", AuraRemoteControl.buildMcpClientConfigJson(ctx, false));
@@ -273,7 +273,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 b.setPositiveButton("Regenerate", (d, w) -> {
                     AuraRemoteControl.regenerateToken(ctx);
                     AuraUiHelper.showSuccessBulletin(this, "Generated new Bearer Token");
-                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 b.setNegativeButton("Cancel", null);
                 b.makeRed(AlertDialog.BUTTON_POSITIVE);
@@ -348,7 +348,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
             clearBtn.setOnClickListener(v -> {
                 AuraRemoteControl.clearActivityLog();
                 sheet.dismiss();
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                safeUpdateList(true);
                 AuraUiHelper.showDeleteBulletin(this, "Activity log cleared");
             });
             LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.7f);

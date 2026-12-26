@@ -151,7 +151,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                             Context act = getParentActivity();
                             if (isFinished || act == null) return;
                             AuraUiHelper.showSuccessBulletin(this, "Cleaned " + AuraCacheManager.formatBytes(freed));
-                            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                            safeUpdateList(true);
                         });
                     } finally {
                         cleaning = false;
@@ -278,15 +278,15 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
             }
             case ID_AUTO_ON_SWITCH:
                 AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_ON_SWITCH, !AuraConfig.autoCleanOnSwitch);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_TRIM_DB:
                 AuraConfig.setBoolean(AuraConfig.KEY_TRIM_SLEEPING_DB, !AuraConfig.trimSleepingDb);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_AUTO_WEBVIEW:
                 AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_WEBVIEW, !AuraConfig.autoCleanWebView);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_PER_CAP:
                 showIntOptions(view, new String[]{"50 MB", "100 MB", "250 MB", "500 MB", "Unlimited"}, new int[]{50, 100, 250, 500, 0}, AuraConfig.perAccountCacheLimitMb, AuraConfig.KEY_PER_ACCOUNT_CACHE_MB);

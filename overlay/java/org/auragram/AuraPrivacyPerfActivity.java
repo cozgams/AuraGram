@@ -87,28 +87,28 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
             }
             case ID_LOW_RAM:
                 AuraConfig.setBoolean(AuraConfig.KEY_LOW_RAM_MODE, !AuraConfig.lowRamMode);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 AuraUiHelper.showInfoBulletin(this, "Restart AuraGram to apply RAM profile");
                 break;
             case ID_DOWNLOAD_BOOST:
                 AuraConfig.setBoolean(AuraConfig.KEY_DOWNLOAD_SPEED_BOOST, !AuraConfig.downloadSpeedBoost);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_DISABLE_TRENDING:
                 AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_TRENDING_STICKERS, !AuraConfig.disableTrendingStickers);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_DISABLE_AUTOPLAY:
                 AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTOPLAY_MEDIA, !AuraConfig.disableAutoPlayMedia);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_BLOCK_ADS:
                 AuraConfig.setBoolean(AuraConfig.KEY_BLOCK_SPONSORED_ADS, !AuraConfig.blockSponsoredAds);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_HIDE_UPSELLS:
                 AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PREMIUM_UPSELLS, !AuraConfig.hidePremiumUpsells);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_LIGHT_THEME:
                 AuraConfig.setBoolean(AuraConfig.KEY_FORCE_LIGHT_THEME, !AuraConfig.forceLightTheme);
@@ -125,35 +125,35 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
                 break;
             case ID_KEEP_DELETED:
                 AuraConfig.setBoolean(AuraConfig.KEY_KEEP_DELETED_MESSAGES, !AuraConfig.keepDeletedMessages);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_KEEP_EDIT_HISTORY:
                 AuraConfig.setBoolean(AuraConfig.KEY_KEEP_EDIT_HISTORY, !AuraConfig.keepEditHistory);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_GHOST_READ:
                 AuraConfig.setBoolean(AuraConfig.KEY_GHOST_READ_MODE, !AuraConfig.ghostReadMode);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_HIDE_TYPING:
                 AuraConfig.setBoolean(AuraConfig.KEY_HIDE_TYPING_STATUS, !AuraConfig.hideTypingStatus);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_ANON_STORIES:
                 AuraConfig.setBoolean(AuraConfig.KEY_ANONYMOUS_STORIES, !AuraConfig.anonymousStories);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_UNLOCK_LOCAL_STT:
                 AuraConfig.setBoolean(AuraConfig.KEY_UNLOCK_LOCAL_STT, !AuraConfig.unlockLocalStt);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_ALLOW_RESTRICTED_MEDIA:
                 AuraConfig.setBoolean(AuraConfig.KEY_ALLOW_SAVE_RESTRICTED, !AuraConfig.allowSaveRestrictedMedia);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_DISABLE_HEAVY_ANIMATIONS:
                 AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_HEAVY_ANIMATIONS, !AuraConfig.disableHeavyAnimations);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_DISABLE_CONTACT_SYNC: {
                 boolean next = !AuraConfig.disableAutoContactSync;
@@ -170,7 +170,7 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
                         }
                     }
                 }
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             }
         }

@@ -146,7 +146,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 final int idx = i;
                 o.addChecked(cur == idx, AuraAiKeyRouter.ROUTING_LABELS[idx], () -> {
                     AuraAiKeyRouter.setRoutingMode(ctx, idx);
-                    listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
             }
             o.setGravity(Gravity.RIGHT).show();
@@ -165,7 +165,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                         Activity act = getParentActivity();
                         if (act != null && !act.isFinishing() && (Build.VERSION.SDK_INT < 17 || !act.isDestroyed())
                                 && listView != null && listView.adapter != null) {
-                            listView.adapter.update(true);
+                            safeUpdateList(true);
                         }
                     },
                     () -> {
@@ -178,7 +178,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         } else if (item.id == ID_RESET_COOLDOWNS) {
             AuraAiKeyRouter.resetAllCooldowns(ctx);
             AuraUiHelper.showSuccessBulletin(this, "Reset all key cooldowns");
-            listView.adapter.update(true);
+            safeUpdateList(true);
         } else if (item.id == ID_AI_GATEWAY) {
             showAiGatewayDialog(ctx);
         } else if (item.id >= ID_KEY_BASE && item.id < ID_KEY_BASE + cachedKeys.size()) {
@@ -338,7 +338,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             AuraAiKeyRouter.setAiGatewayUrl(ctx, "");
             AuraAiKeyRouter.setAiGatewayToken(ctx, "");
             Toast.makeText(ctx, "Reset AI Gateway & regenerated per-device token", Toast.LENGTH_SHORT).show();
-            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            safeUpdateList(true);
         });
         b.setPositiveButton("Save", null);
         b.setNegativeButton("Cancel", null);
@@ -362,7 +362,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                     AuraAiKeyRouter.setAiGatewayToken(ctx, customTok);
                 }
                 gwDlg.dismiss();
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                safeUpdateList(true);
                 Toast.makeText(ctx, "Saved AI Gateway", Toast.LENGTH_SHORT).show();
             });
         }
@@ -384,7 +384,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 Activity act = getParentActivity();
                 if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
                 Toast.makeText(act, entry.displayName() + ": " + msg, Toast.LENGTH_LONG).show();
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                safeUpdateList(true);
             });
         });
         o.add(R.drawable.aura_ic_ai, "Switch Live Model", () -> {
@@ -402,7 +402,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                     entry.model = picked;
                     Activity cur = getParentActivity();
                     if (cur == null || cur.isFinishing() || (Build.VERSION.SDK_INT >= 17 && cur.isDestroyed())) return;
-                    if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                    safeUpdateList(true);
                     Toast.makeText(cur, "Updated model to " + picked, Toast.LENGTH_SHORT).show();
                 });
             });
@@ -411,12 +411,12 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         if (cachedKeys.size() > 1) {
             o.add(R.drawable.aura_ic_cloud_upload, "Move Priority Up", () -> {
                 if (AuraAiKeyRouter.moveKey(ctx, entry.id, -1)) {
-                    listView.adapter.update(true);
+                    safeUpdateList(true);
                 }
             });
             o.add(R.drawable.aura_ic_cloud_download, "Move Priority Down", () -> {
                 if (AuraAiKeyRouter.moveKey(ctx, entry.id, 1)) {
-                    listView.adapter.update(true);
+                    safeUpdateList(true);
                 }
             });
         }
@@ -424,11 +424,11 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             entry.enabled = !entry.enabled;
             if (entry.enabled) entry.cooldownUntilMs = 0L;
             AuraAiKeyRouter.upsertKey(ctx, entry);
-            listView.adapter.update(true);
+            safeUpdateList(true);
         });
         o.add(R.drawable.msg_delete, "Delete Key", true, () -> {
             AuraAiKeyRouter.deleteKey(ctx, entry.id);
-            listView.adapter.update(true);
+            safeUpdateList(true);
         });
         o.setGravity(Gravity.RIGHT).show();
     }
@@ -716,12 +716,12 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
     private void saveAndTestKey(Context ctx, AuraAiKeyRouter.KeyEntry entry) {
         entry.cooldownUntilMs = 0L;
         AuraAiKeyRouter.upsertKey(ctx, entry);
-        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+        safeUpdateList(true);
         AuraAiKeyRouter.testKeyAsync(ctx, entry, (ok, ms, msg) -> {
             Activity act = getParentActivity();
             if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
             Toast.makeText(act, entry.displayName() + " (" + entry.model + "): " + msg, Toast.LENGTH_LONG).show();
-            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            safeUpdateList(true);
         });
     }
 

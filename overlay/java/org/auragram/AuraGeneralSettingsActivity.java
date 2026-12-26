@@ -135,7 +135,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                     } catch (Throwable ignore) {
                     }
                 }
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_TR_TYPE: {
                 ItemOptions o = ItemOptions.makeOptions(this, view);
@@ -152,7 +152,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
             }
             case ID_TR_ORIGINAL:
                 AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_WITH_ORIGINAL, !AuraConfig.translatorWithOriginal);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_TR_PROVIDER: {
                 ItemOptions o = ItemOptions.makeOptions(this, view);
@@ -182,11 +182,11 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
             }
             case ID_TR_AUTO:
                 AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_AUTO, !AuraConfig.translatorAutoTranslate);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_SILENCE_NON_CONTACTS:
                 AuraConfig.setBoolean(AuraConfig.KEY_SILENCE_NON_CONTACTS, !AuraConfig.silenceNonContacts);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_NAME_ORDER: {
                 ItemOptions o = ItemOptions.makeOptions(this, view);
@@ -222,35 +222,35 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
             }
             case ID_HIDE_PHONE:
                 AuraConfig.setBoolean(AuraConfig.KEY_HIDE_PHONE_NUMBER, !AuraConfig.hidePhoneNumber);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_DISABLE_CAMERA:
                 AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_ATTACH_CAMERA, !AuraConfig.disableAttachCamera);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_ASK_CALL:
                 AuraConfig.setBoolean(AuraConfig.KEY_CONFIRM_BEFORE_CALLS, !AuraConfig.confirmBeforeCalls);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_HIDE_STORIES:
                 AuraConfig.setBoolean(AuraConfig.KEY_HIDE_STORIES_BAR, !AuraConfig.hideStoriesBar);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_DISABLE_NEXT_CHANNEL:
                 AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_NEXT_CHANNEL, !AuraConfig.disableNextChannelSwipe);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_EXACT_SECONDS:
                 AuraConfig.setBoolean(AuraConfig.KEY_EXACT_TIMESTAMPS, !AuraConfig.exactTimestampsSeconds);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_SKIP_UNDO:
                 AuraConfig.setBoolean(AuraConfig.KEY_SKIP_UNDO_DELAY, !AuraConfig.skipUndoDelay);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_OPEN_ARCHIVE_PULLDOWN:
                 AuraConfig.setBoolean(AuraConfig.KEY_OPEN_ARCHIVE_PULLDOWN, !AuraConfig.openArchiveOnPulldown);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_DOUBLE_TAP: {
                 ItemOptions o = ItemOptions.makeOptions(this, view);
@@ -266,15 +266,15 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
             }
             case ID_FORWARD_NO_QUOTE:
                 AuraConfig.setBoolean(AuraConfig.KEY_FORWARD_NO_QUOTE, !AuraConfig.forwardNoQuote);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_HIDE_JOIN_LEAVE:
                 AuraConfig.setBoolean(AuraConfig.KEY_HIDE_JOIN_LEAVE, !AuraConfig.hideJoinLeaveMessages);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_HIDE_BLOCKED:
                 AuraConfig.setBoolean(AuraConfig.KEY_HIDE_BLOCKED_MSGS, !AuraConfig.hideBlockedMessages);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_SPAM_KEYWORDS: {
                 Context ctx = getParentActivity();
@@ -299,12 +299,12 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
             }
             case ID_SHOW_AI_TAB:
                 AuraConfig.setBoolean(AuraConfig.KEY_SHOW_AI_BOTTOM_TAB, !AuraConfig.showAiBottomTab);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 AuraUiHelper.showInfoBulletin(this, "Restart AuraGram to update bottom bar tab");
                 break;
             case ID_SKIP_MINIAPP_CLOSE:
                 AuraConfig.setBoolean(AuraConfig.KEY_SKIP_MINIAPP_CLOSE_CONFIRM, !AuraConfig.skipMiniAppCloseConfirm);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_MINIAPP_KEEP_ALIVE:
                 AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, !AuraConfig.miniAppBackgroundKeepAlive);
@@ -314,12 +314,12 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                     AuraBackgroundService.syncServiceState(getParentActivity());
                 }
                 AuraWebAppHelper.applyAntiPauseToActiveWebViews();
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_MINIAPP_MUTE_AUDIO:
                 AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_MUTE_AUDIO, !AuraConfig.miniAppMuteAudio);
                 AuraWebAppHelper.applyMuteToActiveWebView(AuraConfig.miniAppMuteAudio);
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_MINIAPP_PLATFORM: {
                 ItemOptions o = ItemOptions.makeOptions(this, view);

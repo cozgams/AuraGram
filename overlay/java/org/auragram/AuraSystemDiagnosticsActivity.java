@@ -204,7 +204,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
             case ID_TRIM_NOW: {
                 if (trimming) return;
                 trimming = true;
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 final Context app = ctx.getApplicationContext();
                 new Thread(() -> {
                     try {
@@ -226,12 +226,12 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                             if (!isFinished && getParentActivity() != null) {
                                 AuraUiHelper.showSuccessBulletin(this, "Freed " + AuraCacheManager.formatBytes(fFreed) + " & compacted memory");
                             }
-                            if (!isFinished && listView != null && listView.adapter != null) listView.adapter.update(true);
+                            safeUpdateList(true);
                         });
                     } catch (Throwable ignore) {
                         trimming = false;
                         AndroidUtilities.runOnUIThread(() -> {
-                            if (!isFinished && listView != null && listView.adapter != null) listView.adapter.update(true);
+                            safeUpdateList(true);
                         });
                     }
                 }, "AuraDiagTrim").start();
@@ -246,7 +246,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
             case ID_CLEAR_TR_CACHE:
                 AuraTranslator.clearCache();
                 AuraUiHelper.showSuccessBulletin(this, "Cleared translator cache");
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_COPY_REPORT:
                 AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Diagnostics", buildRedactedReport(ctx));
@@ -285,7 +285,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         firebaseProbeStatus = "Checking...";
         final boolean signedIn = AuraFirebaseCloud.isSignedIn(ctx);
         cloudStatus = "Checking...";
-        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+        safeUpdateList(true);
 
         final Context app = ctx.getApplicationContext();
         final Runnable postRefresh = () -> AndroidUtilities.runOnUIThread(() -> {
@@ -395,14 +395,14 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                     android.app.Activity act = getParentActivity();
                     if (act != null && !act.isFinishing() && (Build.VERSION.SDK_INT < 17 || !act.isDestroyed())
                             && !isFinished && listView != null && listView.adapter != null) {
-                        listView.adapter.update(true);
+                        safeUpdateList(true);
                         AuraUiHelper.showSuccessBulletin(this, "Live endpoint check complete");
                     }
                 });
             } catch (Throwable ignore) {
                 probing = false;
                 AndroidUtilities.runOnUIThread(() -> {
-                    if (!isFinished && listView != null && listView.adapter != null) listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
             }
         }, "AuraDiagCoord");

@@ -752,11 +752,14 @@ public final class AuraAiAgent {
                             batchResults.append("[Tool Result: ").append(toolName).append("]\n").append(boundedOut).append("\n\n");
                         }
                         if (cancelled.get()) break;
-                        convo.add(new AuraAiKeyRouter.ChatMsg("assistant", raw));
+                        convo.add(new AuraAiKeyRouter.ChatMsg("assistant", TextUtils.isEmpty(rawForTools) ? raw : rawForTools));
                         convo.add(new AuraAiKeyRouter.ChatMsg("user", batchResults.toString().trim()));
                     } else {
                         // Final natural answer!
                         reply.text = stripToolTags(raw);
+                        if (TextUtils.isEmpty(reply.text) && !TextUtils.isEmpty(thinkSplit[0])) {
+                            reply.text = thinkSplit[0];
+                        }
                         reply.trace = traceBuf.toString().trim();
                         String sec = String.format(Locale.US, "%.1fs", totalLatency / 1000.0);
                         reply.meta = AuraAiKeyRouter.prettyModelName(lastModelUsed) + " · " + sec + (toolCount > 0 ? (" · " + toolCount + " tool" + (toolCount == 1 ? "" : "s")) : "");
@@ -991,7 +994,7 @@ public final class AuraAiAgent {
             sb.append("- app_open {target:\"youtube\"|\"chrome\"|\"colab\"|\"cloudshell\"|\"drive\"|\"url\", queryOrUrl:string}\n");
             sb.append("- memory_read {}, memory_save {note:string, file?:\"MEMORY.md\"|\"USER.md\"}, memory_forget {keyword:string}\n");
             sb.append("- skill_list {}, skill_read {name:string}, skill_save {name:string, content:string}, skill_delete {name:string}\n");
-            sb.append("- loop_list {}, loop_create {prompt:string, intervalMinutes:number, workspace?:string, notifyOnComplete?:boolean}, loop_run {id?:string}, loop_delete {id:string}\n");
+            sb.append("- loop_list {}, loop_create {prompt:string, name?:string, intervalMinutes:number, workspace?:string, notifyOnComplete?:boolean}, loop_run {id?:string}, loop_delete {id:string}\n");
             sb.append("- mcp_call {server:string, tool:string, args?:object}, mcp_list_resources {server:string}, mcp_read_resource {server:string, uri:string}, mcp_list_prompts {server:string}, mcp_get_prompt {server:string, name:string, args?:object}, plugin_call {name:string, args?:object, input?:string}\n");
             sb.append("- aura_transcribe_audio {path:string, language?:string}, aura_text_to_speech {text:string, voice?:string, lang?:string}, doc_to_markdown {path:string}\n");
             sb.append("- site_publish {path?:string, html?:string, title?:string, slug?:string}, site_list {}, site_delete {slug:string}\n");
@@ -1462,7 +1465,7 @@ public final class AuraAiAgent {
                 case "aura_vault_next":
                     return new ToolOutcome(toolVaultNext(ctx, optStr(args, "group", "")), "", "");
                 case "knowledge_search":
-                    return new ToolOutcome(AuraAppKnowledge.searchKnowledge(ctx, optStr(args, "query", "")), "", "");
+                    return new ToolOutcome(AuraAppKnowledge.searchKnowledge(ctx, optStr(args, "query", ""), cancelled), "", "");
                 case "image_generate": {
                     String[] imgRes = AuraAiKeyRouter.generateFreeImageWithFallback(ctx, optStr(args, "prompt", ""), optStr(args, "provider", "auto"));
                     if (imgRes[0].startsWith("ERROR:")) {
@@ -1606,7 +1609,9 @@ public final class AuraAiAgent {
                     if (loops.isEmpty()) return new ToolOutcome("No scheduled automations.", "", "");
                     StringBuilder sb = new StringBuilder("Scheduled Automations (" + loops.size() + "):\n");
                     for (AuraAiWorkspace.LoopTask t : loops) {
-                        sb.append("- [").append(t.id).append("] every ").append(t.intervalMinutes).append("m")
+                        sb.append("- [").append(t.id).append("]")
+                                .append(!TextUtils.isEmpty(t.name) ? (" (" + t.name + ")") : "")
+                                .append(" every ").append(t.intervalMinutes).append("m")
                                 .append(t.enabled ? " · ON" : " · OFF")
                                 .append(" · runs=").append(t.runCount)
                                 .append(!TextUtils.isEmpty(t.lastRunStatus) ? (" (" + t.lastRunStatus + ")") : "")
@@ -1617,11 +1622,12 @@ public final class AuraAiAgent {
                 case "loop_create": {
                     String prompt = optStr(args, "prompt", "").trim();
                     if (TextUtils.isEmpty(prompt)) return new ToolOutcome("ERROR: Provide non-empty prompt for loop_create.", "", "");
+                    String loopName = optStr(args, "name", "").trim();
                     int interval = Math.max(5, args.optInt("intervalMinutes", 60));
                     String ws = optStr(args, "workspace", AuraAiWorkspace.getActiveWorkspace(ctx));
                     boolean notify = args.optBoolean("notifyOnComplete", true);
-                    AuraAiWorkspace.LoopTask t = AuraAiWorkspace.addLoop(ctx, prompt, interval, ws, notify);
-                    return new ToolOutcome("Created automation " + t.id + " (every " + t.intervalMinutes + " min, workspace=" + t.workspace + ").", "", "");
+                    AuraAiWorkspace.LoopTask t = AuraAiWorkspace.addLoop(ctx, loopName, prompt, interval, ws, notify);
+                    return new ToolOutcome("Created automation " + t.id + (!TextUtils.isEmpty(t.name) ? (" (" + t.name + ")") : "") + " (every " + t.intervalMinutes + " min, workspace=" + t.workspace + ").", "", "");
                 }
                 case "loop_run":
                     return new ToolOutcome(toolRunLoopNow(ctx, optStr(args, "id", ""), cancelled), "", "");
@@ -3562,6 +3568,9 @@ public final class AuraAiAgent {
                         continue;
                     }
                     String clean = stripToolTags(raw);
+                    if (TextUtils.isEmpty(clean) && !TextUtils.isEmpty(thinkSplit[0])) {
+                        clean = thinkSplit[0];
+                    }
                     return clean.isEmpty() ? "(no output)" : clean;
                 }
 
@@ -4449,7 +4458,9 @@ public final class AuraAiAgent {
             } else {
                 sb.append("Scheduled Automations (").append(loops.size()).append("):\n");
                 for (AuraAiWorkspace.LoopTask t : loops) {
-                    sb.append("- [").append(t.id).append("] every ").append(t.intervalMinutes).append("m")
+                    sb.append("- [").append(t.id).append("]")
+                            .append(!TextUtils.isEmpty(t.name) ? (" (" + t.name + ")") : "")
+                            .append(" every ").append(t.intervalMinutes).append("m")
                             .append(t.enabled ? " · ON" : " · OFF")
                             .append(" · runs=").append(t.runCount)
                             .append(!TextUtils.isEmpty(t.lastRunStatus) ? (" (" + t.lastRunStatus + ")") : "")

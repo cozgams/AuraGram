@@ -445,14 +445,19 @@ public final class AuraAiWorkspace {
     public static String fileGrep(Context ctx, String query, String relDir, int maxResults) {
         if (TextUtils.isEmpty(query)) return "ERROR: Provide a non-empty search query.";
         try {
-            File base = resolveSafe(ctx, relDir != null ? relDir : "");
+            String dirStr = relDir != null ? relDir.trim().replace('\\', '/') : "";
+            File base = resolveSafe(ctx, dirStr);
             if (!base.exists()) return "Directory or file not found: " + relDir;
             File root = getRoot(ctx).getCanonicalFile();
+            boolean skipSessions = dirStr.isEmpty()
+                    || (!dirStr.equals("sessions") && !dirStr.startsWith("sessions/")
+                    && !dirStr.equals(".sessions") && !dirStr.startsWith(".sessions/")
+                    && !dirStr.contains("/sessions"));
             int cap = Math.max(1, Math.min(100, maxResults > 0 ? maxResults : 40));
             String qLow = query.toLowerCase(Locale.US);
             StringBuilder sb = new StringBuilder();
             int[] hits = new int[]{0};
-            grepWalk(root, base, qLow, sb, hits, cap);
+            grepWalk(root, base, qLow, skipSessions, sb, hits, cap);
             if (hits[0] == 0) return "No matches for \"" + query + "\".";
             if (hits[0] >= cap) sb.append("\n... [capped at ").append(cap).append(" matches]");
             return sb.toString().trim();
@@ -461,15 +466,26 @@ public final class AuraAiWorkspace {
         }
     }
 
-    private static void grepWalk(File root, File f, String qLow, StringBuilder out, int[] hits, int cap) {
+    private static void grepWalk(File root, File f, String qLow, boolean skipSessions, StringBuilder out, int[] hits, int cap) {
         if (hits[0] >= cap || f == null || !f.exists()) return;
         String name = f.getName();
         if (name.startsWith(".")) return;
+        String cp;
+        String rp = root.getPath();
+        try {
+            cp = f.getCanonicalPath();
+            if (!cp.equals(rp) && !cp.startsWith(rp.endsWith(File.separator) ? rp : (rp + File.separator))) {
+                return;
+            }
+        } catch (Throwable ignore) {
+            return;
+        }
         if (f.isDirectory()) {
+            if (skipSessions && ("sessions".equals(name) || ".sessions".equals(name))) return;
             File[] kids = f.listFiles();
             if (kids == null) return;
             for (File k : kids) {
-                grepWalk(root, k, qLow, out, hits, cap);
+                grepWalk(root, k, qLow, skipSessions, out, hits, cap);
                 if (hits[0] >= cap) return;
             }
             return;
@@ -477,14 +493,7 @@ public final class AuraAiWorkspace {
         if (isLikelyBinaryFile(name) || f.length() > 262_144L) return;
         String txt = readTextRaw(f, 262_144);
         if (txt.indexOf('\0') >= 0) return;
-        String rel;
-        try {
-            String cp = f.getCanonicalPath();
-            String rp = root.getPath();
-            rel = cp.startsWith(rp + File.separator) ? cp.substring(rp.length() + 1).replace('\\', '/') : name;
-        } catch (Throwable ignore) {
-            rel = name;
-        }
+        String rel = cp.startsWith(rp + File.separator) ? cp.substring(rp.length() + 1).replace('\\', '/') : name;
         String[] lines = txt.split("\n", -1);
         for (int i = 0; i < lines.length && hits[0] < cap; i++) {
             if (lines[i].toLowerCase(Locale.US).contains(qLow)) {
@@ -702,7 +711,7 @@ public final class AuraAiWorkspace {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 conn.setRequestProperty("Authorization", apiKey.trim());
-                conn.setRequestProperty("User-Agent", "AuraGram/42.1");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.5");
 
                 JSONObject body = new JSONObject()
                         .put("compiler", compiler)
@@ -1408,7 +1417,7 @@ public final class AuraAiWorkspace {
             conn.setReadTimeout(12000);
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("X-Subscription-Token", apiKey.trim());
-            conn.setRequestProperty("User-Agent", "AuraGram/42.1");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.5");
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) return "";
             JSONObject root = new JSONObject(readStream(conn.getInputStream(), 65_536));

@@ -765,7 +765,7 @@ public final class AuraFirebaseCloud {
         SharedPreferences mcpP = app.getSharedPreferences("auragram_mcp_servers", Context.MODE_PRIVATE);
         SharedPreferences wsP = app.getSharedPreferences("auragram_ai_workspace", Context.MODE_PRIVATE);
         SharedPreferences plugP = app.getSharedPreferences("auragram_builtin_plugins", Context.MODE_PRIVATE);
-        SharedPreferences vpsP = app.getSharedPreferences("auragram_vps_ssh", Context.MODE_PRIVATE);
+        SharedPreferences vpsP = app.getSharedPreferences("auragram_vps_manager", Context.MODE_PRIVATE);
         SharedPreferences cbP = app.getSharedPreferences("auragram_cloud_browser", Context.MODE_PRIVATE);
         SharedPreferences cnP = app.getSharedPreferences("auragram_compute_nodes", Context.MODE_PRIVATE);
         if (AuraSecretStore.isSecretUnreadable(aiP, "entries_json_v1", "auragram_ai_aes_v2")
@@ -784,7 +784,7 @@ public final class AuraFirebaseCloud {
                 || AuraSecretStore.isSecretUnreadable(cbP, "enc_kernel_key", "auragram_cb_aes_v2")
                 || AuraSecretStore.isSecretUnreadable(cbP, "enc_steel_key", "auragram_cb_aes_v2")
                 || AuraSecretStore.isSecretUnreadable(cbP, "enc_hyper_key", "auragram_cb_aes_v2")
-                || AuraSecretStore.isSecretUnreadable(cnP, "node_token_v1", "auragram_cn_aes_v2")) {
+                || AuraSecretStore.isSecretUnreadable(cnP, "node_token_v1", "auragram_node_aes_v2")) {
             throw new IllegalStateException("Secure storage temporarily locked — skipped AI backup to protect cloud data.");
         }
 
@@ -984,9 +984,22 @@ public final class AuraFirebaseCloud {
         if (bundle.has("vaultDailyResetUtc")) AuraVaultManager.setDailyResetUtc(app, bundle.optBoolean("vaultDailyResetUtc", false));
         JSONArray vpsArr = bundle.optJSONArray("vpsProfiles");
         if (vpsArr != null) {
+            java.util.Map<String, AuraVpsManager.VpsProfile> existingById = new java.util.HashMap<>();
+            for (AuraVpsManager.VpsProfile ep : AuraVpsManager.loadProfiles(app)) {
+                if (ep != null && !TextUtils.isEmpty(ep.id)) existingById.put(ep.id, ep);
+            }
             for (int i = 0; i < vpsArr.length(); i++) {
                 JSONObject vo = vpsArr.optJSONObject(i);
-                if (vo != null) AuraVpsManager.upsertProfile(app, AuraVpsManager.VpsProfile.fromJson(vo));
+                if (vo == null) continue;
+                AuraVpsManager.VpsProfile incoming = AuraVpsManager.VpsProfile.fromJson(vo);
+                AuraVpsManager.VpsProfile existing = !TextUtils.isEmpty(incoming.id) ? existingById.get(incoming.id) : null;
+                if (existing != null && TextUtils.isEmpty(incoming.secret) && !TextUtils.isEmpty(existing.secret)) {
+                    incoming.secret = existing.secret;
+                    if (TextUtils.isEmpty(incoming.passphrase) && !TextUtils.isEmpty(existing.passphrase)) {
+                        incoming.passphrase = existing.passphrase;
+                    }
+                }
+                AuraVpsManager.upsertProfile(app, incoming);
             }
         }
         if (bundle.has("vpsDefaultId")) {
@@ -1003,9 +1016,7 @@ public final class AuraFirebaseCloud {
         }
         String restoreNodeTok = bundle.optString("computeNodeToken", "").trim();
         if (restoreNodeTok.length() >= 16) {
-            AuraSecretStore.writePrefSecret(
-                    app.getSharedPreferences("auragram_compute_nodes", Context.MODE_PRIVATE),
-                    "node_token_v1", "auragram_cn_aes_v2", restoreNodeTok);
+            AuraComputeNodeManager.setNodeToken(app, restoreNodeTok);
         }
         JSONObject ac = bundle.optJSONObject("auraConfig");
         if (ac != null) applyAuraConfigJson(ac);

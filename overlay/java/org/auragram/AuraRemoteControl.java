@@ -71,7 +71,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "42.4.0";
+    public static final String SERVER_VERSION = "42.5.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -1058,7 +1058,7 @@ public final class AuraRemoteControl {
             {"skill_save", "Create or update a Hermes skill", "name:string,content:string", "name,content"},
             {"skill_delete", "Delete a Hermes skill", "name:string", "name"},
             {"loop_list", "List saved /loop automations", "", ""},
-            {"loop_create", "Create a repeating /loop automation", "prompt:string,intervalMinutes:integer,workspace:string,notifyOnComplete:boolean", "prompt"},
+            {"loop_create", "Create a repeating /loop automation", "prompt:string,name:string,intervalMinutes:integer,workspace:string,notifyOnComplete:boolean", "prompt"},
             {"loop_run", "Execute a saved /loop automation immediately", "id:string", ""},
             {"loop_delete", "Delete a /loop automation", "id:string", "id"},
             {"mcp_call", "Call an external MCP server tool", "server:string,tool:string,args:object", "server,tool"},

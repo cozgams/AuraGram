@@ -44,9 +44,7 @@ public class AuraPhoneControlActivity extends AuraBaseFragment {
     @Override
     public void onResume() {
         super.onResume();
-        if (listView != null && listView.adapter != null) {
-            listView.adapter.update(true);
-        }
+        safeUpdateList(true);
     }
 
     @Override
@@ -110,7 +108,7 @@ public class AuraPhoneControlActivity extends AuraBaseFragment {
             case ID_ENABLE_TOGGLE: {
                 boolean next = !AuraAccessibilityService.isUserEnabled(ctx);
                 AuraAccessibilityService.setUserEnabled(ctx, next);
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                safeUpdateList(true);
                 if (next && !AuraAccessibilityService.isServiceConnected()) {
                     AuraUiHelper.showInfoBulletin(this, "Next: Grant Accessibility below");
                 }
@@ -144,7 +142,7 @@ public class AuraPhoneControlActivity extends AuraBaseFragment {
                     final int idx = i;
                     o.addChecked(cur == idx, AuraAccessibilityService.SAFETY_LABELS[i], () -> {
                         AuraAccessibilityService.setSafetyMode(ctx, idx);
-                        if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                        safeUpdateList(true);
                     });
                 }
                 o.setGravity(Gravity.RIGHT).show();
@@ -236,7 +234,7 @@ public class AuraPhoneControlActivity extends AuraBaseFragment {
             clearBtn.setOnClickListener(v -> {
                 AuraAccessibilityService.clearActionLog();
                 sheet.dismiss();
-                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+                safeUpdateList(true);
                 AuraUiHelper.showDeleteBulletin(this, "Action log cleared");
             });
         }

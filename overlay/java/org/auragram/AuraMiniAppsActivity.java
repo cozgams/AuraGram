@@ -223,26 +223,53 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
             }
             case ID_CLEAR_WEBVIEW: {
                 if (clearing) return;
-                clearing = true;
-                AuraUiHelper.showInfoBulletin(this, "Clearing WebView cache & cookies...");
                 final Context appCtx = ctx.getApplicationContext();
-                IO_EXEC.execute(() -> {
-                    long freed = 0L;
-                    try {
-                        freed = AuraWebAppHelper.clearWebViewCacheAndCookies(appCtx, true);
-                        if (freed > 0) AuraConfig.recordCleanup(appCtx, freed);
-                    } finally {
-                        clearing = false;
-                    }
-                    final long fFreed = freed;
-                    AndroidUtilities.runOnUIThread(() -> {
-                        Context act = getParentActivity();
-                        if (!isFinished && act != null) {
-                            AuraUiHelper.showSuccessBulletin(this, "Cleared WebView cache (" + AuraCacheManager.formatBytes(fFreed) + ")");
-                            refreshWebViewSize(act);
+                ItemOptions o = ItemOptions.makeOptions(this, view);
+                o.add(R.drawable.msg_clear, "Clear Cache Only", "Keeps Mini App & Cloud Browser logins", () -> {
+                    if (clearing) return;
+                    clearing = true;
+                    AuraUiHelper.showInfoBulletin(this, "Clearing WebView disk cache...");
+                    IO_EXEC.execute(() -> {
+                        long freed = 0L;
+                        try {
+                            freed = AuraWebAppHelper.clearWebViewCacheAndCookies(appCtx, false);
+                            if (freed > 0) AuraConfig.recordCleanup(appCtx, freed);
+                        } finally {
+                            clearing = false;
                         }
+                        final long fFreed = freed;
+                        AndroidUtilities.runOnUIThread(() -> {
+                            Context act = getParentActivity();
+                            if (!isFinished && act != null) {
+                                AuraUiHelper.showSuccessBulletin(this, "Cleared WebView disk cache (" + AuraCacheManager.formatBytes(fFreed) + ")");
+                                refreshWebViewSize(act);
+                            }
+                        });
                     });
                 });
+                o.add(R.drawable.msg_delete, "Clear Cache & Cookies", "Signs out Mini Apps & Cloud Browser", true, () -> {
+                    if (clearing) return;
+                    clearing = true;
+                    AuraUiHelper.showInfoBulletin(this, "Clearing WebView cache & cookies...");
+                    IO_EXEC.execute(() -> {
+                        long freed = 0L;
+                        try {
+                            freed = AuraWebAppHelper.clearWebViewCacheAndCookies(appCtx, true);
+                            if (freed > 0) AuraConfig.recordCleanup(appCtx, freed);
+                        } finally {
+                            clearing = false;
+                        }
+                        final long fFreed = freed;
+                        AndroidUtilities.runOnUIThread(() -> {
+                            Context act = getParentActivity();
+                            if (!isFinished && act != null) {
+                                AuraUiHelper.showSuccessBulletin(this, "Cleared WebView cache & cookies (" + AuraCacheManager.formatBytes(fFreed) + ")");
+                                refreshWebViewSize(act);
+                            }
+                        });
+                    });
+                });
+                o.setGravity(Gravity.RIGHT).show();
                 break;
             }
             case ID_ADD_BOOKMARK:

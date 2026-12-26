@@ -711,7 +711,7 @@ public final class AuraAiWorkspace {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 conn.setRequestProperty("Authorization", apiKey.trim());
-                conn.setRequestProperty("User-Agent", "AuraGram/42.6");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.7");
 
                 JSONObject body = new JSONObject()
                         .put("compiler", compiler)
@@ -727,8 +727,8 @@ public final class AuraAiWorkspace {
                     return "Sandbox failed (OnlineCompiler HTTP " + c + "): " + raw;
                 }
                 JSONObject obj = new JSONObject(raw);
-                String out = obj.optString("output", "");
-                String err = obj.optString("error", "");
+                String out = optJsonStr(obj, "output", "");
+                String err = optJsonStr(obj, "error", "");
                 return "[OnlineCompiler " + compiler + "]\n"
                         + (!TextUtils.isEmpty(out) ? out : "")
                         + (!TextUtils.isEmpty(err) ? ("\n[stderr] " + err) : "");
@@ -774,6 +774,12 @@ public final class AuraAiWorkspace {
         return bos.toByteArray();
     }
 
+    private static String optJsonStr(JSONObject o, String key, String fallback) {
+        if (o == null || o.isNull(key)) return fallback;
+        String v = o.optString(key, fallback);
+        return v != null ? v : fallback;
+    }
+
     private static String runE2bSandbox(String apiKey, String cmd, AtomicBoolean cancelled) {
         String sandboxId = "";
         String envdToken = "";
@@ -793,6 +799,7 @@ public final class AuraAiWorkspace {
                 createConn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 createConn.setRequestProperty("X-API-Key", apiKey.trim());
                 createConn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
+                createConn.setRequestProperty("User-Agent", "AuraGram/42.7");
                 try (OutputStream os = createConn.getOutputStream()) {
                     os.write("{\"templateID\":\"base\"}".getBytes(StandardCharsets.UTF_8));
                 }
@@ -827,6 +834,7 @@ public final class AuraAiWorkspace {
                 runConn.setRequestProperty("Connect-Protocol-Version", "1");
                 runConn.setRequestProperty("E2b-Sandbox-Port", "49983");
                 runConn.setRequestProperty("E2b-Sandbox-Id", sandboxId);
+                runConn.setRequestProperty("User-Agent", "AuraGram/42.7");
                 if (!TextUtils.isEmpty(envdToken)) {
                     runConn.setRequestProperty("X-Access-Token", envdToken);
                 }
@@ -860,10 +868,10 @@ public final class AuraAiWorkspace {
                     try {
                         JSONObject r = new JSONObject(rawStr);
                         if (r.has("error") && r.optJSONObject("error") != null) {
-                            return "Sandbox failed (E2B): " + r.optJSONObject("error").optString("message", rawStr);
+                            return "Sandbox failed (E2B): " + optJsonStr(r.optJSONObject("error"), "message", rawStr);
                         }
-                        String stdout = r.optString("stdout", r.optString("output", ""));
-                        String stderr = r.optString("stderr", "");
+                        String stdout = optJsonStr(r, "stdout", optJsonStr(r, "output", ""));
+                        String stderr = optJsonStr(r, "stderr", "");
                         int exitCode = r.optInt("exitCode", 0);
                         StringBuilder sb = new StringBuilder("[E2B Sandbox exit=" + exitCode + "]\n");
                         if (!TextUtils.isEmpty(stdout)) sb.append(stdout);
@@ -893,7 +901,7 @@ public final class AuraAiWorkspace {
                         if ((flags & 2) != 0) {
                             JSONObject endErr = fo.optJSONObject("error");
                             if (endErr != null) {
-                                return "Sandbox failed (E2B " + endErr.optString("code", "error") + "): " + endErr.optString("message", fJson);
+                                return "Sandbox failed (E2B " + optJsonStr(endErr, "code", "error") + "): " + optJsonStr(endErr, "message", fJson);
                             }
                             continue;
                         }
@@ -916,7 +924,7 @@ public final class AuraAiWorkspace {
                         JSONObject end = ev.optJSONObject("end");
                         if (end != null) {
                             exitCode = end.optInt("exitCode", exitCode);
-                            String eMsg = end.optString("error", "");
+                            String eMsg = optJsonStr(end, "error", "");
                             if (!TextUtils.isEmpty(eMsg) && errBuf.length() < 32_768) {
                                 errBuf.append(eMsg);
                             }
@@ -947,6 +955,7 @@ public final class AuraAiWorkspace {
                     delConn.setReadTimeout(8000);
                     delConn.setRequestProperty("X-API-Key", apiKey.trim());
                     delConn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
+                    delConn.setRequestProperty("User-Agent", "AuraGram/42.7");
                     delConn.getResponseCode();
                 } catch (Throwable ignore) {
                 } finally {
@@ -1032,6 +1041,7 @@ public final class AuraAiWorkspace {
             conn.setReadTimeout(45000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.7");
             if (!TextUtils.isEmpty(token)) {
                 conn.setRequestProperty("Authorization", token.startsWith("Bearer ") ? token : ("Bearer " + token));
             }
@@ -1335,7 +1345,7 @@ public final class AuraAiWorkspace {
                 conn = (HttpURLConnection) new URL(wUrl).openConnection();
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(10000);
-                conn.setRequestProperty("User-Agent", "AuraGram/42.6");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.7");
                 JSONArray arr = new JSONArray(readStream(conn.getInputStream(), 32_768));
                 JSONArray titles = arr.optJSONArray(1);
                 JSONArray urls = arr.optJSONArray(3);
@@ -1362,7 +1372,7 @@ public final class AuraAiWorkspace {
             conn.setReadTimeout(14000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/42.6");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.7");
             JSONObject body = new JSONObject();
             body.put("api_key", apiKey.trim());
             body.put("query", query);
@@ -1417,7 +1427,7 @@ public final class AuraAiWorkspace {
             conn.setReadTimeout(12000);
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("X-Subscription-Token", apiKey.trim());
-            conn.setRequestProperty("User-Agent", "AuraGram/42.6");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.7");
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) return "";
             JSONObject root = new JSONObject(readStream(conn.getInputStream(), 65_536));
@@ -1588,7 +1598,7 @@ public final class AuraAiWorkspace {
             conn.setReadTimeout(20000);
             conn.setRequestProperty("Accept", "text/plain");
             conn.setRequestProperty("X-Return-Format", "markdown");
-            conn.setRequestProperty("User-Agent", "AuraGram/42.6");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.7");
             String jinaKey = ctx != null ? AuraBuiltInPlugins.getJinaApiKey(ctx) : "";
             if (!TextUtils.isEmpty(jinaKey)) {
                 conn.setRequestProperty("Authorization", "Bearer " + jinaKey.trim());
@@ -1778,6 +1788,7 @@ public final class AuraAiWorkspace {
                     conn.setInstanceFollowRedirects(false);
                     conn.setConnectTimeout(10000);
                     conn.setReadTimeout(20000);
+                    conn.setRequestProperty("User-Agent", "AuraGram/42.7");
                     boolean hasContentType = false;
                     if (!TextUtils.isEmpty(cp.headersJson)) {
                         try {

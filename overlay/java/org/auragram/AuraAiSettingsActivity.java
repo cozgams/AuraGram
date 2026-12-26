@@ -806,6 +806,12 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         }
     }
 
+    private static String optJsonStr(org.json.JSONObject o, String key, String fallback) {
+        if (o == null || o.isNull(key)) return fallback;
+        String v = o.optString(key, fallback);
+        return v != null ? v : fallback;
+    }
+
     public static void showCloudCronsManagerDialog(final BaseFragment frag, final Context ctx) {
         if (frag == null || ctx == null || loadingCrons) return;
         loadingCrons = true;
@@ -842,15 +848,21 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     CharSequence[] rows = new CharSequence[validItems.size()];
                     for (int i = 0; i < validItems.size(); i++) {
                         org.json.JSONObject c = validItems.get(i);
-                        rows[i] = c.optString("name", c.optString("id"))
-                                + " (" + c.optString("job_type") + " · " + c.optInt("interval_minutes") + "m)\n"
-                                + c.optString("last_status", "Scheduled");
+                        String cId = optJsonStr(c, "id", "");
+                        String cName = optJsonStr(c, "name", cId);
+                        if (TextUtils.isEmpty(cName)) cName = cId;
+                        String cType = optJsonStr(c, "job_type", "");
+                        String cStatus = optJsonStr(c, "last_status", "Scheduled");
+                        if (TextUtils.isEmpty(cStatus)) cStatus = "Scheduled";
+                        rows[i] = cName
+                                + " (" + cType + " · " + c.optInt("interval_minutes") + "m)\n"
+                                + cStatus;
                     }
                     b.setItems(rows, (d, which) -> {
                         if (which < 0 || which >= validItems.size()) return;
                         org.json.JSONObject item = validItems.get(which);
-                        final String cid = item.optString("id", "");
-                        final String cname = item.optString("name", cid);
+                        final String cid = optJsonStr(item, "id", "");
+                        final String cname = optJsonStr(item, "name", cid);
                         CharSequence[] acts = new CharSequence[]{"Run Now", "Delete Trigger"};
                         AlertDialog.Builder ab = new AlertDialog.Builder(act);
                         ab.setTitle(cname);
@@ -960,6 +972,11 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     Toast.makeText(ctx, "url_watch target must start with http:// or https://", Toast.LENGTH_LONG).show();
                     return;
                 }
+                if ("url_watch".equals(jType) && !cd.isEmpty() && cd.toLowerCase(java.util.Locale.US).startsWith("contains:")
+                        && cd.substring(9).trim().isEmpty()) {
+                    Toast.makeText(ctx, "Enter search text after 'contains:' (or leave condition blank)", Toast.LENGTH_LONG).show();
+                    return;
+                }
                 if ("crypto_alert".equals(jType) && !cd.isEmpty()) {
                     String lowerCd = cd.toLowerCase(java.util.Locale.US);
                     if (!lowerCd.startsWith("above:") && !lowerCd.startsWith("below:")) {
@@ -1038,14 +1055,17 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     CharSequence[] rows = new CharSequence[validSites.size()];
                     for (int i = 0; i < validSites.size(); i++) {
                         org.json.JSONObject s = validSites.get(i);
-                        rows[i] = s.optString("title", s.optString("slug")) + "\n" + s.optString("url", "");
+                        String slug = optJsonStr(s, "slug", "");
+                        String title = optJsonStr(s, "title", slug);
+                        if (TextUtils.isEmpty(title)) title = slug;
+                        rows[i] = title + "\n" + optJsonStr(s, "url", "");
                     }
                     b.setItems(rows, (d, which) -> {
                         if (which < 0 || which >= validSites.size()) return;
                         org.json.JSONObject s = validSites.get(which);
-                        final String siteUrl = s.optString("url", "");
-                        final String slug = s.optString("slug", "");
-                        final String title = s.optString("title", slug);
+                        final String siteUrl = optJsonStr(s, "url", "");
+                        final String slug = optJsonStr(s, "slug", "");
+                        final String title = optJsonStr(s, "title", slug);
                         CharSequence[] acts = new CharSequence[]{"Open in Browser", "Copy Live URL", "Delete Site"};
                         AlertDialog.Builder ab = new AlertDialog.Builder(act);
                         ab.setTitle(title);

@@ -341,8 +341,9 @@ public class AuraSettingsActivity extends AuraBaseFragment {
             intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
             startActivityForResult(intent, RC_IMPORT_ZIP);
         } catch (Throwable e) {
-            if (getParentActivity() != null) {
-                Toast.makeText(getParentActivity(), "File picker unavailable on this device", Toast.LENGTH_SHORT).show();
+            Activity act = getParentActivity();
+            if (act != null && !act.isFinishing()) {
+                Toast.makeText(act, "File picker unavailable on this device", Toast.LENGTH_SHORT).show();
             }
         }
     }

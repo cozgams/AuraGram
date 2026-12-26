@@ -50,11 +50,11 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v42.2.0):
+ * AuraGram Remote AI Control Engine (v42.7.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
- *   1. Local MCP Server (HTTP JSON-RPC 2.0 on port 8765 over Wi-Fi / ADB / Tailscale, 126 tools)
+ *   1. Local MCP Server (HTTP JSON-RPC 2.0 on port 8765 over Wi-Fi / ADB / Tailscale, 127 tools)
  *   2. Cloudflare Worker Instant WebSocket Durable Object Relay (with automatic HTTP long-poll fallback)
  */
 public final class AuraRemoteControl {
@@ -71,7 +71,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "42.6.0";
+    public static final String SERVER_VERSION = "42.7.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -188,6 +188,7 @@ public final class AuraRemoteControl {
             conn.setConnectTimeout(7000);
             conn.setReadTimeout(7000);
             conn.setRequestProperty("Authorization", "Bearer " + tok);
+            conn.setRequestProperty("User-Agent", "AuraGram/" + SERVER_VERSION);
             int code = conn.getResponseCode();
             long ms = System.currentTimeMillis() - t0;
             if (code == 200) {
@@ -1256,6 +1257,7 @@ public final class AuraRemoteControl {
                     conn.setConnectTimeout(8000);
                     conn.setReadTimeout(26000);
                     conn.setRequestProperty("Authorization", "Bearer " + tok);
+            conn.setRequestProperty("User-Agent", "AuraGram/" + SERVER_VERSION);
                     conn.setRequestProperty("User-Agent", "AuraGram/" + SERVER_VERSION);
 
                     int code = conn.getResponseCode();
@@ -1678,6 +1680,7 @@ public final class AuraRemoteControl {
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + tok);
             conn.setRequestProperty("User-Agent", "AuraGram/" + SERVER_VERSION);
+            conn.setRequestProperty("User-Agent", "AuraGram/" + SERVER_VERSION);
             JSONObject body = new JSONObject();
             body.put("connectedBeforeMs", connectedBeforeMs);
             if (!TextUtils.isEmpty(sessionId)) body.put("sessionId", sessionId);
@@ -1704,6 +1707,7 @@ public final class AuraRemoteControl {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 conn.setRequestProperty("Authorization", "Bearer " + tok);
+            conn.setRequestProperty("User-Agent", "AuraGram/" + SERVER_VERSION);
                 conn.setRequestProperty("User-Agent", "AuraGram/" + SERVER_VERSION);
                 JSONObject body = new JSONObject().put("id", id).put("result", result != null ? result : "");
                 try (OutputStream os = conn.getOutputStream()) {

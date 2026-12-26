@@ -43,7 +43,13 @@ public final class AuraComputeNodeManager {
     private static final String KEY_NODE_TOKEN = "node_token_v1";
     private static final String KEYSTORE_ALIAS = "auragram_node_aes_v2";
     private static final int MAX_FILE_BYTES = 6 * 1024 * 1024;
-    private static final String USER_AGENT = "AuraGram/42.6";
+    private static final String USER_AGENT = "AuraGram/42.7";
+
+    private static String optJsonStr(JSONObject o, String key, String fallback) {
+        if (o == null || o.isNull(key)) return fallback;
+        String v = o.optString(key, fallback);
+        return v != null ? v : fallback;
+    }
 
     public static final String TARGET_PREFIX = "node:";
 
@@ -160,7 +166,7 @@ public final class AuraComputeNodeManager {
                 fetchNodesSync(ctx);
                 return "Disconnected node " + nodeId;
             }
-            return "ERROR: " + res.optString("error", "Disconnect failed");
+            return "ERROR: " + optJsonStr(res, "error", "Disconnect failed");
         } catch (Throwable t) {
             return "ERROR: Disconnect failed — " + t.getMessage();
         }
@@ -474,15 +480,15 @@ public final class AuraComputeNodeManager {
                 return "CANCELLED: Compute node command stopped.";
             }
             if (!res.optBoolean("ok", false)) {
-                String err = res.optString("error", "Compute node command failed");
+                String err = optJsonStr(res, "error", "Compute node command failed");
                 AuraVpsManager.appendTerminalLine("NODE ERROR: " + err, 2);
                 return "ERROR: " + err;
             }
-            String nodeName = res.optString("nodeName", label);
-            String kind = res.optString("nodeKind", "node");
+            String nodeName = optJsonStr(res, "nodeName", label);
+            String kind = optJsonStr(res, "nodeKind", "node");
             int exitCode = res.optInt("exitCode", 0);
-            String stdout = res.optString("stdout", "");
-            String stderr = res.optString("stderr", "");
+            String stdout = optJsonStr(res, "stdout", "");
+            String stderr = optJsonStr(res, "stderr", "");
             long ms = res.optLong("durationMs", 0L);
 
             if (!TextUtils.isEmpty(stdout)) AuraVpsManager.appendTerminalLine(stdout.trim(), 0);
@@ -532,15 +538,15 @@ public final class AuraComputeNodeManager {
                 return "CANCELLED: Compute node Python stopped.";
             }
             if (!res.optBoolean("ok", false)) {
-                String err = res.optString("error", "Compute node Python execution failed");
+                String err = optJsonStr(res, "error", "Compute node Python execution failed");
                 AuraVpsManager.appendTerminalLine("NODE ERROR: " + err, 2);
                 return "ERROR: " + err;
             }
-            String nodeName = res.optString("nodeName", label);
-            String gpu = res.optString("nodeGpu", "");
+            String nodeName = optJsonStr(res, "nodeName", label);
+            String gpu = optJsonStr(res, "nodeGpu", "");
             int exitCode = res.optInt("exitCode", 0);
-            String stdout = res.optString("stdout", "");
-            String stderr = res.optString("stderr", "");
+            String stdout = optJsonStr(res, "stdout", "");
+            String stderr = optJsonStr(res, "stderr", "");
             long ms = res.optLong("durationMs", 0L);
 
             if (!TextUtils.isEmpty(stdout)) AuraVpsManager.appendTerminalLine(stdout.trim(), 0);
@@ -598,10 +604,10 @@ public final class AuraComputeNodeManager {
             req.put("base64", Base64.encodeToString(raw, Base64.NO_WRAP));
             JSONObject res = httpJson(ctx, "POST", "/nodes/upload", req, 48000, false, new AtomicBoolean(false));
             if (!res.optBoolean("ok", false)) {
-                return "ERROR: " + res.optString("error", "Compute node upload failed");
+                return "ERROR: " + optJsonStr(res, "error", "Compute node upload failed");
             }
-            String nodeName = res.optString("nodeName", "CloudNode");
-            String resolved = res.optString("path", remotePath);
+            String nodeName = optJsonStr(res, "nodeName", "CloudNode");
+            String resolved = optJsonStr(res, "path", remotePath);
             AuraVpsManager.appendTerminalLine("[Node ↑ " + nodeName + "] " + localRelPath + " -> " + resolved, 3);
             return "Uploaded " + localRelPath + " (" + AuraCacheManager.formatBytes(raw.length) + ") -> " + nodeName + ":" + resolved;
         } catch (Throwable t) {
@@ -628,9 +634,9 @@ public final class AuraComputeNodeManager {
             req.put("remotePath", remotePath.trim());
             JSONObject res = httpJson(ctx, "POST", "/nodes/download", req, 48000, false, new AtomicBoolean(false));
             if (!res.optBoolean("ok", false)) {
-                return "ERROR: " + res.optString("error", "Compute node download failed");
+                return "ERROR: " + optJsonStr(res, "error", "Compute node download failed");
             }
-            String b64 = res.optString("base64", "");
+            String b64 = optJsonStr(res, "base64", "");
             if (TextUtils.isEmpty(b64)) {
                 return "ERROR: Compute node returned empty file payload.";
             }

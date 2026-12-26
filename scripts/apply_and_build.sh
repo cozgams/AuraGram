@@ -9,12 +9,36 @@ OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist}"
 mkdir -p "$WORK_DIR" "$OUT_DIR"
 
 echo "==> 1. Downloading official Telegram Android APK for native engine libraries..."
-curl -fsSL -o "$WORK_DIR/official-telegram.apk" "${OFFICIAL_TELEGRAM_APK_URL:-https://telegram.org/dl/android/apk}"
+curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 300 -o "$WORK_DIR/official-telegram.apk" "${OFFICIAL_TELEGRAM_APK_URL:-https://telegram.org/dl/android/apk}"
 
 echo "==> 2. Checking out pinned official Telegram 13.4.6 source code..."
+export GIT_HTTP_LOW_SPEED_LIMIT=1000
+export GIT_HTTP_LOW_SPEED_TIME=45
 if [ ! -d "$SRC_DIR/.git" ]; then
   mkdir -p "$SRC_DIR"
-  (cd "$SRC_DIR" && git init && git remote add origin https://github.com/TelegramMessenger/Telegram-Android.git && git fetch --depth 1 origin 4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7 && git checkout FETCH_HEAD && git submodule update --init --depth 1 TMessagesProj_Modules/jlatexmath TMessagesProj_Modules/media)
+  (
+    cd "$SRC_DIR"
+    git init
+    git remote add origin https://github.com/TelegramMessenger/Telegram-Android.git
+    for attempt in 1 2 3; do
+      if git fetch --depth 1 origin 4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7; then
+        break
+      fi
+      echo "git fetch attempt $attempt failed, retrying..." >&2
+      [ "$attempt" -eq 3 ] && exit 1
+      sleep 5
+    done
+    git checkout FETCH_HEAD
+    for attempt in 1 2 3; do
+      if git submodule update --init --depth 1 TMessagesProj_Modules/jlatexmath TMessagesProj_Modules/media; then
+        break
+      fi
+      echo "git submodule attempt $attempt failed, cleaning and retrying..." >&2
+      rm -rf TMessagesProj_Modules/jlatexmath TMessagesProj_Modules/media .git/modules/TMessagesProj_Modules
+      [ "$attempt" -eq 3 ] && exit 1
+      sleep 5
+    done
+  )
 else
   (cd "$SRC_DIR" && git reset --hard FETCH_HEAD && git clean -fd)
 fi
@@ -1235,22 +1259,10 @@ new_bws_menu = """                webViewContainer.reload();
             })
             .add(R.drawable.msg_clear, "Clear Mini App Cache", () -> {
                 final android.content.Context wvCtx = getContext().getApplicationContext();
-                try {
-                    android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
-                    if (cm != null) {
-                        cm.removeAllCookies(null);
-                        cm.flush();
-                    }
-                    android.webkit.WebStorage ws = android.webkit.WebStorage.getInstance();
-                    if (ws != null) {
-                        ws.deleteAllData();
-                    }
-                } catch (Throwable ignore) {
-                }
                 new Thread(() -> {
                     long freed = org.auragram.AuraCacheManager.cleanWebViewCacheDirs(wvCtx);
                     org.telegram.messenger.AndroidUtilities.runOnUIThread(() ->
-                        android.widget.Toast.makeText(wvCtx, "Cleared Mini App cache (" + org.auragram.AuraCacheManager.formatBytes(freed) + ")", android.widget.Toast.LENGTH_SHORT).show()
+                        android.widget.Toast.makeText(wvCtx, "Cleared Mini App disk cache (" + org.auragram.AuraCacheManager.formatBytes(freed) + ")", android.widget.Toast.LENGTH_SHORT).show()
                     );
                 }, "AuraClearWv").start();
             })
@@ -1909,7 +1921,7 @@ na_s = na_s.replace("DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS", "(auraStand
 with open(na_p, "w", encoding="utf-8") as f:
     f.write(na_s)
 
-print("Applied AuraGram v42.6 (Compute Node Disconnect Fix, Cancel/Lifecycle Hardening & Worker Validation) cleanly!")
+print("Applied AuraGram v42.7 (Streaming OOM Cap, JSON-Null Safety, API < 29 Browser Download Fix & CI Resilience) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

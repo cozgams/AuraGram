@@ -700,7 +700,8 @@ public final class AuraAiMarkdown {
                 boolean prevBoundary = !(Character.isLetterOrDigit(prevCh) || prevCh == '_');
                 if (prevBoundary) {
                     int close = text.indexOf('*', i + 1);
-                    if (close > i + 1 && text.charAt(close - 1) != ' ' && text.indexOf('\n', i + 1) == -1 || (close > i + 1 && text.charAt(close - 1) != ' ' && text.indexOf('\n', i + 1) > close)) {
+                    int nl = text.indexOf('\n', i + 1);
+                    if (close > i + 1 && text.charAt(close - 1) != ' ' && (nl < 0 || nl > close)) {
                         char nextCh = close + 1 < n ? text.charAt(close + 1) : ' ';
                         boolean nextBoundary = !(Character.isLetterOrDigit(nextCh) || nextCh == '_');
                         if (nextBoundary) {

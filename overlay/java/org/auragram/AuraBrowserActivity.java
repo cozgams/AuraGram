@@ -90,7 +90,6 @@ public class AuraBrowserActivity extends BaseFragment {
     private TextView backBtn;
     private TextView forwardBtn;
     private TextView goBtn;
-    private TextView statusSubtitle;
     private TextView controlLabel;
     private TextView controlButton;
     private ValueCallback<Uri[]> filePathCallback;
@@ -278,7 +277,6 @@ public class AuraBrowserActivity extends BaseFragment {
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 if (loadProgress != null) loadProgress.setVisibility(View.VISIBLE);
-                if (statusSubtitle != null) statusSubtitle.setText("Loading...");
                 updateUrlBar(url);
             }
 
@@ -287,10 +285,6 @@ public class AuraBrowserActivity extends BaseFragment {
                 super.onPageFinished(view, url);
                 if (loadProgress != null) loadProgress.setVisibility(View.GONE);
                 updateUrlBar(url);
-                if (statusSubtitle != null) {
-                    String title = view.getTitle();
-                    statusSubtitle.setText(!TextUtils.isEmpty(title) ? title : (!TextUtils.isEmpty(url) ? url : "Ready"));
-                }
                 updateNavigationButtons();
                 view.postDelayed(AuraBrowserActivity.this::updateNavigationButtons, 350);
                 recordHistory(url, view.getTitle());
@@ -304,7 +298,6 @@ public class AuraBrowserActivity extends BaseFragment {
                     String msg = error != null && error.getDescription() != null
                             ? error.getDescription().toString() : "Page failed to load";
                     AuraUiHelper.showErrorBulletin(AuraBrowserActivity.this, msg);
-                    if (statusSubtitle != null) statusSubtitle.setText("Page failed to load");
                     if (loadProgress != null) loadProgress.setVisibility(View.GONE);
                 }
             }
@@ -326,7 +319,6 @@ public class AuraBrowserActivity extends BaseFragment {
             public void onReceivedTitle(WebView view, String title) {
                 if (!TextUtils.isEmpty(title)) {
                     if (actionBar != null) actionBar.setSubtitle(title);
-                    if (statusSubtitle != null) statusSubtitle.setText(title);
                 }
             }
 
@@ -476,7 +468,11 @@ public class AuraBrowserActivity extends BaseFragment {
                             req.setTitle(fileName);
                             req.setDescription("Downloaded from AuraGram Browser");
                             req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
+                            try {
+                                req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
+                            } catch (SecurityException se) {
+                                req.setDestinationInExternalFilesDir(context.getApplicationContext(), Environment.DIRECTORY_DOWNLOADS, fileName);
+                            }
                             if (!TextUtils.isEmpty(userAgent)) req.addRequestHeader("User-Agent", userAgent);
                             String cookies = CookieManager.getInstance().getCookie(cleanUrl);
                             if (!TextUtils.isEmpty(cookies)) req.addRequestHeader("Cookie", cookies);
@@ -652,7 +648,12 @@ public class AuraBrowserActivity extends BaseFragment {
             if (label.length() > 70) label = label.substring(0, 67) + "...";
             labels[i] = label;
         }
-        AlertDialog.Builder b = new AlertDialog.Builder(hostContext);
+        Activity act = getParentActivity();
+        if (isFinished || act == null || act.isFinishing()
+                || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+            return;
+        }
+        AlertDialog.Builder b = new AlertDialog.Builder(act);
         b.setTitle(title);
         b.setItems(labels, (dialog, which) -> {
             if (which >= 0 && which < pages.size()) loadUrl(pages.get(which).url);

@@ -1361,9 +1361,9 @@ public final class AuraAiAgent {
             return "Call MCP tool '" + optStr(args, "tool", "") + "' on server '" + optStr(args, "server", "") + "'";
         }
         if ("mcp_connect".equals(name)) {
-            String target = !TextUtils.isEmpty(optStr(args, "url", "")) ? optStr(args, "url", "")
+            String mcpTarget = !TextUtils.isEmpty(optStr(args, "url", "")) ? optStr(args, "url", "")
                     : (!TextUtils.isEmpty(optStr(args, "name", "")) ? optStr(args, "name", "") : "JSON config");
-            return "Connect MCP connector: " + target;
+            return "Connect MCP connector: " + mcpTarget;
         }
         if ("mcp_manage".equals(name)) {
             return "Manage MCP connector (" + optStr(args, "action", "") + "): " + optStr(args, "server", "");

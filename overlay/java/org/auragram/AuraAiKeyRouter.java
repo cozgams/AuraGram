@@ -1175,7 +1175,7 @@ public final class AuraAiKeyRouter {
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(60000);
                 conn.setInstanceFollowRedirects(false);
-                conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.6");
                 code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = conn.getHeaderField("Location");
@@ -1238,7 +1238,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/42.5");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.6");
 
             JSONObject body = new JSONObject();
             body.put("prompt", prompt.trim());
@@ -1429,7 +1429,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/42.5");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.6");
 
             String clean = text.trim();
             if (clean.length() > 1500) clean = clean.substring(0, 1500);
@@ -1484,7 +1484,7 @@ public final class AuraAiKeyRouter {
             conn.setChunkedStreamingMode(16384);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/42.5");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.6");
 
             String safeFn = !TextUtils.isEmpty(filename) ? filename : "document.pdf";
             StringBuilder prefix = new StringBuilder();
@@ -1525,7 +1525,7 @@ public final class AuraAiKeyRouter {
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(30000);
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/42.5");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.6");
             if (payload != null) {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -1718,7 +1718,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/42.5");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.6");
 
             JSONObject body = new JSONObject().put("input", inputs);
             try (OutputStream os = conn.getOutputStream()) {

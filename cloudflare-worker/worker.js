@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v42.5.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v42.6.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -10,7 +10,7 @@ import { DurableObject } from "cloudflare:workers";
  *   POST /phone/result         HTTP fallback tool result delivery
  *   POST /phone/offline        Immediate phone disconnect (closes WS sockets + clears D1 heartbeat)
  *   GET  /phone/status         Live phone status (checks WebSocket DO first, falls back to D1 heartbeat)
- *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (126 real tools)
+ *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (127 real tools)
  *   POST /v1/chat/completions  OpenAI-compatible Free Cloudflare AI Gateway
  *   POST /v1/images/generations Free Cloudflare Flux Image Generator
  *   GET  /health               Public liveness & capability check
@@ -791,7 +791,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "42.5.0",
+        version: "42.6.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -1320,7 +1320,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "42.5.0" }
+        serverInfo: { name: "auragram-mcp", version: "42.6.0" }
       }
     };
   }

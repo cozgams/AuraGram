@@ -231,7 +231,31 @@ public final class AuraAiTeam {
 
     private static String stripThinkTags(String s) {
         if (TextUtils.isEmpty(s)) return "";
-        return s.replaceAll("(?s)<think>.*?</think>", "").trim();
+        StringBuilder thought = new StringBuilder();
+        Matcher tm = Pattern.compile("(?is)<(?:think|thinking)>([\\s\\S]*?)</(?:think|thinking)>").matcher(s);
+        while (tm.find()) {
+            String g = tm.group(1);
+            if (!TextUtils.isEmpty(g)) {
+                if (thought.length() > 0) thought.append("\n");
+                thought.append(g.trim());
+            }
+        }
+        String stripped = tm.replaceAll("");
+        String low = stripped.toLowerCase(Locale.US);
+        int unclosed = low.indexOf("<think");
+        if (unclosed >= 0) {
+            int gt = stripped.indexOf('>', unclosed);
+            if (gt >= 0 && gt + 1 < stripped.length()) {
+                String tail = stripped.substring(gt + 1).trim();
+                if (!tail.isEmpty()) {
+                    if (thought.length() > 0) thought.append("\n");
+                    thought.append(tail);
+                }
+            }
+            stripped = stripped.substring(0, unclosed);
+        }
+        stripped = stripped.trim();
+        return stripped.isEmpty() ? thought.toString().trim() : stripped;
     }
 
     public static TeamResult runTeamTask(Context ctx, String userTask, TeamProgress progress) {
@@ -325,7 +349,7 @@ public final class AuraAiTeam {
                     if (refIdx >= 0) q = q.substring(0, refIdx);
                     q = q.trim();
                     if (q.length() > 160) q = q.substring(0, 160);
-                    return TextUtils.isEmpty(q) ? "" : AuraAiWorkspace.webSearch(q);
+                    return TextUtils.isEmpty(q) ? "" : AuraAiWorkspace.webSearch(ctx, q);
                 }
                 return "Workspace files:\n" + AuraAiWorkspace.listFiles(ctx, "projects/" + activeWs);
             };

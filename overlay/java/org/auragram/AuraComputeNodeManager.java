@@ -43,7 +43,7 @@ public final class AuraComputeNodeManager {
     private static final String KEY_NODE_TOKEN = "node_token_v1";
     private static final String KEYSTORE_ALIAS = "auragram_node_aes_v2";
     private static final int MAX_FILE_BYTES = 6 * 1024 * 1024;
-    private static final String USER_AGENT = "AuraGram/42.5";
+    private static final String USER_AGENT = "AuraGram/42.6";
 
     public static final String TARGET_PREFIX = "node:";
 
@@ -383,6 +383,12 @@ public final class AuraComputeNodeManager {
             }
             out.put("_httpCode", code);
             return out;
+        } catch (Throwable t) {
+            if ((activeCall != null && activeCall.isCancelled()) || (externalCancel != null && externalCancel.get())) {
+                throw new Exception("CANCELLED: Compute node command stopped.");
+            }
+            if (t instanceof Exception) throw (Exception) t;
+            throw new Exception(t);
         } finally {
             callDone.set(true);
             if (cancelWatcher != null) cancelWatcher.interrupt();
@@ -493,7 +499,8 @@ public final class AuraComputeNodeManager {
             if (TextUtils.isEmpty(stdout) && TextUtils.isEmpty(stderr)) out.append("(no output)");
             return out.toString().trim();
         } catch (Throwable t) {
-            if (callCancel.get() || (externalCancel != null && externalCancel.get())) {
+            if (callCancel.get() || (externalCancel != null && externalCancel.get())
+                    || (t.getMessage() != null && t.getMessage().startsWith("CANCELLED:"))) {
                 return "CANCELLED: Compute node command stopped.";
             }
             AuraVpsManager.appendTerminalLine("NODE ERROR: " + t.getMessage(), 2);
@@ -551,7 +558,8 @@ public final class AuraComputeNodeManager {
             if (TextUtils.isEmpty(stdout) && TextUtils.isEmpty(stderr)) out.append("(no output)");
             return out.toString().trim();
         } catch (Throwable t) {
-            if (callCancel.get() || (externalCancel != null && externalCancel.get())) {
+            if (callCancel.get() || (externalCancel != null && externalCancel.get())
+                    || (t.getMessage() != null && t.getMessage().startsWith("CANCELLED:"))) {
                 return "CANCELLED: Compute node Python stopped.";
             }
             AuraVpsManager.appendTerminalLine("NODE ERROR: " + t.getMessage(), 2);
@@ -612,6 +620,7 @@ public final class AuraComputeNodeManager {
             return "ERROR: Invalid workspace localPath: " + e.getMessage();
         }
         if (local == null) return "ERROR: Invalid workspace localPath.";
+        if (local.isDirectory()) return "ERROR: localPath is a directory: " + localRelPath;
         File tmp = null;
         try {
             JSONObject req = new JSONObject();

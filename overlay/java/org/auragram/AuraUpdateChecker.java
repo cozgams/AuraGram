@@ -72,6 +72,11 @@ public final class AuraUpdateChecker {
         return 0;
     }
 
+    private static String optJsonStr(JSONObject o, String key, String def) {
+        if (o == null || !o.has(key) || o.isNull(key)) return def;
+        return o.optString(key, def);
+    }
+
     public static void checkForUpdates(Activity activity) {
         if (activity == null || activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) return;
         if (!CHECKING.compareAndSet(false, true)) {
@@ -91,9 +96,9 @@ public final class AuraUpdateChecker {
                 }
 
                 JSONObject rel = new JSONObject(jsonBody);
-                String tag = rel.optString("tag_name", "");
-                String title = rel.optString("name", tag);
-                String notes = rel.optString("body", "")
+                String tag = optJsonStr(rel, "tag_name", "");
+                String title = optJsonStr(rel, "name", tag);
+                String notes = optJsonStr(rel, "body", "")
                         .replaceAll("(?m)^#{1,6}\\s*", "")
                         .replace("**", "")
                         .replace("`", "")
@@ -101,7 +106,7 @@ public final class AuraUpdateChecker {
                 if (notes.length() > 600) {
                     notes = notes.substring(0, 600).trim() + "...";
                 }
-                String htmlUrl = rel.optString("html_url", "https://github.com/cozgams/AuraGram/releases");
+                String htmlUrl = optJsonStr(rel, "html_url", "https://github.com/cozgams/AuraGram/releases");
                 String apkUrl = "";
                 long apkSize = 0L;
                 String assetSha = "";
@@ -110,12 +115,12 @@ public final class AuraUpdateChecker {
                 if (assets != null) {
                     for (int i = 0; i < assets.length(); i++) {
                         JSONObject a = assets.optJSONObject(i);
-                        if (a != null && a.optString("name", "").endsWith(".apk")) {
-                            String dl = a.optString("browser_download_url", "");
+                        if (a != null && optJsonStr(a, "name", "").endsWith(".apk")) {
+                            String dl = optJsonStr(a, "browser_download_url", "");
                             if (!TextUtils.isEmpty(dl)) {
                                 apkUrl = dl;
                                 apkSize = a.optLong("size", 0L);
-                                String dig = a.optString("digest", "").trim().toLowerCase(Locale.US);
+                                String dig = optJsonStr(a, "digest", "").trim().toLowerCase(Locale.US);
                                 if (dig.startsWith("sha256:")) dig = dig.substring(7);
                                 if (dig.matches("^[0-9a-f]{64}$")) assetSha = dig;
                                 break;
@@ -124,12 +129,12 @@ public final class AuraUpdateChecker {
                     }
                 }
                 if (TextUtils.isEmpty(apkUrl)) {
-                    apkUrl = rel.optString("download_url", "");
+                    apkUrl = optJsonStr(rel, "download_url", "");
                 }
                 if (apkSize <= 0) {
                     apkSize = rel.optLong("size", 0L);
                 }
-                String topSha = rel.optString("sha256", "").trim().toLowerCase(Locale.US);
+                String topSha = optJsonStr(rel, "sha256", "").trim().toLowerCase(Locale.US);
                 final String finalSha256 = topSha.matches("^[0-9a-f]{64}$") ? topSha : assetSha;
 
                 final int remoteBuild = parseCiBuild(tag);

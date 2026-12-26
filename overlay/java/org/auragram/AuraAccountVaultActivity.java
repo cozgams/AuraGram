@@ -2205,12 +2205,12 @@ public class AuraAccountVaultActivity extends BaseFragment {
             }
             final long total = freed;
             AndroidUtilities.runOnUIThread(() -> {
-                if (getParentActivity() != null) {
+                if (getParentActivity() != null && !isFinishing()) {
                     AuraUiHelper.showSuccessBulletin(AuraAccountVaultActivity.this,
                             "Freed " + AuraCacheManager.formatBytes(total));
+                    exitBatchMode();
+                    refreshVaultAsync(app);
                 }
-                exitBatchMode();
-                refreshVaultAsync(app);
             });
         });
     }
@@ -2319,11 +2319,11 @@ public class AuraAccountVaultActivity extends BaseFragment {
             }
             final long total = freed;
             AndroidUtilities.runOnUIThread(() -> {
-                if (getParentActivity() != null) {
+                if (getParentActivity() != null && !isFinishing()) {
                     AuraUiHelper.showSuccessBulletin(AuraAccountVaultActivity.this,
                             "Cleaned " + AuraCacheManager.formatBytes(total));
+                    refreshVaultAsync(app);
                 }
-                refreshVaultAsync(app);
             });
         });
     }
@@ -2546,7 +2546,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 try (InputStream in = app.getContentResolver().openInputStream(uri)) {
                     int count = AuraVaultManager.importVaultBackupStream(app, in);
                     AndroidUtilities.runOnUIThread(() -> {
-                        if (getParentActivity() != null) {
+                        if (getParentActivity() != null && !isFinishing()) {
                             if (count > 0) {
                                 AuraUiHelper.showSuccessBulletin(AuraAccountVaultActivity.this,
                                         "Imported " + count + " account session(s)");
@@ -2554,8 +2554,8 @@ public class AuraAccountVaultActivity extends BaseFragment {
                                 AuraUiHelper.showInfoBulletin(AuraAccountVaultActivity.this,
                                         "No valid AuraGram sessions found in ZIP");
                             }
+                            refreshVaultAsync(app);
                         }
-                        refreshVaultAsync(app);
                     });
                 } catch (Throwable e) {
                     AndroidUtilities.runOnUIThread(() -> {

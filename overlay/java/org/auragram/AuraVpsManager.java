@@ -1049,16 +1049,18 @@ public final class AuraVpsManager {
             return "ERROR: Invalid workspace localPath: " + e.getMessage();
         }
         if (local == null) return "ERROR: Invalid workspace localPath: " + localRelPath;
+        if (local.isDirectory()) return "ERROR: localPath is a directory: " + localRelPath;
 
         Session sess = null;
         ChannelSftp sftp = null;
         File parent = local.getParentFile();
-        if (parent != null && !parent.exists()) parent.mkdirs();
-        File tmp = new File(parent != null ? parent : ctx.getCacheDir(), "sftp_" + System.currentTimeMillis() + ".tmp");
+        File tmp = null;
         try {
             sess = openSshSession(ctx, p, 14000, false);
             sftp = (ChannelSftp) sess.openChannel("sftp");
             sftp.connect(10000);
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            tmp = File.createTempFile("sftp_", ".tmp", parent != null ? parent : ctx.getCacheDir());
             String resolvedRemote = expandRemotePath(sftp, remotePath);
             long total = 0;
             try (InputStream is = sftp.get(resolvedRemote);
@@ -1085,9 +1087,9 @@ public final class AuraVpsManager {
             appendTerminalLine("[SFTP ↓ " + p.name + "] " + resolvedRemote + " -> " + localRelPath, 3);
             return "Downloaded " + p.name + ":" + resolvedRemote + " (" + AuraCacheManager.formatBytes(total) + ") -> " + localRelPath;
         } catch (Throwable t) {
-            if (tmp.exists()) try { tmp.delete(); } catch (Throwable ignore) {}
             return "ERROR: SFTP download failed — " + t.getMessage();
         } finally {
+            if (tmp != null && tmp.exists()) try { tmp.delete(); } catch (Throwable ignore) {}
             if (sftp != null) try { sftp.disconnect(); } catch (Throwable ignore) {}
             if (sess != null) try { sess.disconnect(); } catch (Throwable ignore) {}
         }
@@ -1132,7 +1134,12 @@ public final class AuraVpsManager {
                 readAny = true;
             }
             if (baos.size() >= maxBytes || (ch.isClosed() && !readAny && is.available() == 0)) break;
-            Thread.sleep(40);
+            try {
+                Thread.sleep(40);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                break;
+            }
         }
         return new String(baos.toByteArray(), StandardCharsets.UTF_8);
     }

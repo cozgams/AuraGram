@@ -976,7 +976,7 @@ public final class AuraMcpClient {
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(12000);
-                conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.6");
                 int code = conn.getResponseCode();
                 String body = readBody(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
                 if (code < 200 || code >= 300) {
@@ -1690,7 +1690,7 @@ public final class AuraMcpClient {
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
         conn.setRequestProperty("Accept", "application/json, text/event-stream");
-        conn.setRequestProperty("User-Agent", "AuraGram/42.5");
+        conn.setRequestProperty("User-Agent", "AuraGram/42.6");
         if (sendAuth && !TextUtils.isEmpty(server.authToken)) {
             String tok = server.authToken.trim();
             if ("header".equalsIgnoreCase(server.authType) && !TextUtils.isEmpty(server.customHeaderName)) {

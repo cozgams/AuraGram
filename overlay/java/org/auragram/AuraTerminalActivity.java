@@ -49,6 +49,7 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
     private EditText cmdInput;
     private TextView runBtn;
     private int historyCursor = -1;
+    private long lastNodeRefreshMs = 0L;
 
     public AuraTerminalActivity() {
         this(null);
@@ -246,6 +247,15 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
             AuraVpsManager.appendTerminalLine("AuraGram Terminal ready · Tap top pill to switch between Phone sh, Colab/Cloud Shell Nodes, and VPS SSH.", 3);
         }
         renderSnapshot(AuraVpsManager.getTerminalSnapshot());
+        refreshNodesAsync(context);
+
+        fragmentView = root;
+        return fragmentView;
+    }
+
+    private void refreshNodesAsync(Context context) {
+        if (context == null) return;
+        lastNodeRefreshMs = System.currentTimeMillis();
         final Context appCtx = context.getApplicationContext();
         new Thread(() -> {
             AuraComputeNodeManager.fetchNodesSync(appCtx);
@@ -259,9 +269,6 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
                 });
             }
         }, "AuraTermNodes").start();
-
-        fragmentView = root;
-        return fragmentView;
     }
 
     private void submitInput(Context ctx) {
@@ -315,6 +322,9 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
     public void onResume() {
         super.onResume();
         renderSnapshot(AuraVpsManager.getTerminalSnapshot());
+        if (System.currentTimeMillis() - lastNodeRefreshMs > 4000L && getParentActivity() != null) {
+            refreshNodesAsync(getParentActivity());
+        }
     }
 
     @Override
@@ -351,7 +361,11 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
             if (i < snap.lines.size() - 1) sb.append('\n');
         }
         outputTv.setText(sb);
-        outputScroll.post(() -> outputScroll.fullScroll(View.FOCUS_DOWN));
+        outputScroll.post(() -> {
+            if (!isFinished && outputScroll != null) {
+                outputScroll.fullScroll(View.FOCUS_DOWN);
+            }
+        });
     }
 
     private void showTargetPicker(Context ctx, View anchor) {

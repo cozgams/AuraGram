@@ -625,7 +625,7 @@ public class AuraAccessibilityService extends AccessibilityService {
                 return "ERROR: Unsupported key '" + key + "'. Use: back, home, recents, notifications, quick_settings.";
         }
         int safety = getSafetyMode(ctx);
-        if (safety != SAFETY_TRUSTED_AUTO && !"back".equals(k) && !"home".equals(k)) {
+        if (safety == SAFETY_ASK_EVERY_TAP || (safety == SAFETY_CONFIRM_SENSITIVE && !"back".equals(k) && !"home".equals(k))) {
             AccessibilityNodeInfo root = svc.getRootInActiveWindow();
             String pkg;
             String sample;

@@ -2188,8 +2188,14 @@ public final class AuraFirebaseCloud {
         if (in == null) return "";
         StringBuilder sb = new StringBuilder();
         try (BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = br.readLine()) != null) sb.append(line);
+            char[] buf = new char[8192];
+            int n;
+            int maxChars = 16_777_216;
+            while ((n = br.read(buf)) != -1) {
+                int take = Math.min(n, maxChars - sb.length());
+                if (take > 0) sb.append(buf, 0, take);
+                if (sb.length() >= maxChars) break;
+            }
         }
         return sb.toString();
     }

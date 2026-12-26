@@ -378,7 +378,7 @@ public final class AuraTranslator {
                 conn = (HttpURLConnection) new URL(urlStr).openConnection();
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(8000);
-                conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.6");
                 if (conn.getResponseCode() == 200) {
                     JSONObject j = new JSONObject(readAll(conn));
                     String out = !j.isNull("translation") ? j.optString("translation", "") : "";
@@ -404,7 +404,7 @@ public final class AuraTranslator {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(8000);
-            conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.6");
             if (conn.getResponseCode() == 200) {
                 JSONObject j = new JSONObject(readAll(conn));
                 String out = !j.isNull("translated-text") ? j.optString("translated-text", "") : "";

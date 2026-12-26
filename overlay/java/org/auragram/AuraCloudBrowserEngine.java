@@ -504,7 +504,11 @@ public final class AuraCloudBrowserEngine {
                         if (TextUtils.isEmpty(fn)) fn = "download";
                         req.setTitle(fn);
                         req.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                        req.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, fn);
+                        try {
+                            req.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, fn);
+                        } catch (SecurityException se) {
+                            req.setDestinationInExternalFilesDir(app, android.os.Environment.DIRECTORY_DOWNLOADS, fn);
+                        }
                         if (!TextUtils.isEmpty(userAgent)) req.addRequestHeader("User-Agent", userAgent);
                         String ck = CookieManager.getInstance().getCookie(cleanUrl);
                         if (!TextUtils.isEmpty(ck)) req.addRequestHeader("Cookie", ck);
@@ -512,6 +516,7 @@ public final class AuraCloudBrowserEngine {
                         if (dm != null) dm.enqueue(req);
                         setAiIdle("Downloading " + fn);
                     } catch (Throwable ignore) {
+                        setAiIdle("Download failed");
                     }
                 });
             }, "AuraCbDlCheck").start();
@@ -1463,7 +1468,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/42.5");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.6");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -1656,7 +1661,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/42.5");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.6");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));

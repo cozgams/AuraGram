@@ -1550,7 +1550,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         bounds.inJustDecodeBounds = true;
                         try (InputStream isBounds = appCtx.getContentResolver().openInputStream(uri)) {
                             if (isBounds == null) {
-                                AndroidUtilities.runOnUIThread(() -> AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Unable to open selected image"));
+                                AndroidUtilities.runOnUIThread(() -> {
+                                    if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Unable to open selected image");
+                                });
                                 return;
                             }
                             BitmapFactory.decodeStream(isBounds, null, bounds);
@@ -1567,7 +1569,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         Bitmap bmp;
                         try (InputStream isDecode = appCtx.getContentResolver().openInputStream(uri)) {
                             if (isDecode == null) {
-                                AndroidUtilities.runOnUIThread(() -> AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Unable to open selected image"));
+                                AndroidUtilities.runOnUIThread(() -> {
+                                    if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Unable to open selected image");
+                                });
                                 return;
                             }
                             BitmapFactory.Options opts = new BitmapFactory.Options();
@@ -1576,7 +1580,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                             bmp = BitmapFactory.decodeStream(isDecode, null, opts);
                         }
                         if (bmp == null) {
-                            AndroidUtilities.runOnUIThread(() -> AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Could not decode image format"));
+                            AndroidUtilities.runOnUIThread(() -> {
+                                if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Could not decode image format");
+                            });
                             return;
                         }
                         final int reportW = origW > 0 ? origW : bmp.getWidth();
@@ -1621,7 +1627,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
                         long declaredSize = resolveDocumentSize(appCtx, uri);
                         if (isOfficeOrPdf && declaredSize > 4_500_000L) {
-                            AndroidUtilities.runOnUIThread(() -> AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Document exceeds 4.5 MB limit"));
+                            AndroidUtilities.runOnUIThread(() -> {
+                                if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Document exceeds 4.5 MB limit");
+                            });
                             return;
                         }
 
@@ -1640,16 +1648,22 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                                 total += n;
                             }
                             if (isOfficeOrPdf && total > maxRead) {
-                                AndroidUtilities.runOnUIThread(() -> AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Document exceeds 4.5 MB limit"));
+                                AndroidUtilities.runOnUIThread(() -> {
+                                    if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Document exceeds 4.5 MB limit");
+                                });
                                 return;
                             }
                             final String rawContent;
                             final String chipText;
                             if (isOfficeOrPdf) {
-                                AndroidUtilities.runOnUIThread(() -> AuraUiHelper.showInfoBulletin(AuraAiChatFragment.this, "Reading " + fileName + "..."));
+                                AndroidUtilities.runOnUIThread(() -> {
+                                    if (resolveHostActivity() != null) AuraUiHelper.showInfoBulletin(AuraAiChatFragment.this, "Reading " + fileName + "...");
+                                });
                                 rawContent = AuraAiKeyRouter.extractDocumentMarkdownSync(appCtx, fileName, bos.toByteArray(), mime);
                                 if (rawContent.startsWith("ERROR:")) {
-                                    AndroidUtilities.runOnUIThread(() -> AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, rawContent));
+                                    AndroidUtilities.runOnUIThread(() -> {
+                                        if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, rawContent);
+                                    });
                                     return;
                                 }
                                 chipText = "Doc: " + fileName + " (Markdown) \u00B7 \u00D7";
@@ -1673,7 +1687,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         }
                     }
                 } catch (Throwable e) {
-                    AndroidUtilities.runOnUIThread(() -> AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Attach failed: " + e.getMessage()));
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Attach failed: " + e.getMessage());
+                    });
                 }
             });
         }

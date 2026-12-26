@@ -146,7 +146,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
     @Override
     public void onResume() {
         super.onResume();
-        if (webView != null) {
+        if (webView != null && webView == AuraCloudBrowserEngine.getPersistentWebView()) {
             try {
                 webView.onResume();
             } catch (Throwable ignore) {
@@ -415,12 +415,13 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             progressBar.setProgress(st.loadProgress);
             progressBar.setVisibility(st.pageLoading && st.loadProgress < 100 ? View.VISIBLE : View.GONE);
         }
+        boolean liveWv = (webView != null && webView == AuraCloudBrowserEngine.getPersistentWebView());
         if (backBtn != null) {
-            boolean canBack = webView != null && webView.canGoBack();
+            boolean canBack = liveWv && webView.canGoBack();
             backBtn.setAlpha(canBack ? 1f : 0.38f);
         }
         if (fwdBtn != null) {
-            boolean canFwd = webView != null && webView.canGoForward();
+            boolean canFwd = liveWv && webView.canGoForward();
             fwdBtn.setAlpha(canFwd ? 1f : 0.38f);
         }
 
@@ -507,7 +508,11 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             if (webView != null) webView.clearMatches();
         });
         org.telegram.ui.ActionBar.AlertDialog dlg = b.create();
-        showDialog(dlg);
+        showDialog(dlg, false, d -> {
+            if (webView != null && webView == AuraCloudBrowserEngine.getPersistentWebView()) {
+                webView.clearMatches();
+            }
+        });
         final String[] lastQ = new String[]{""};
         Runnable runSearchNext = () -> {
             String q = qEt.getText() != null ? qEt.getText().toString().trim() : "";
@@ -769,6 +774,15 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         String sVal = AuraCloudBrowserEngine.getProviderKeyOrNull(ctx, AuraCloudBrowserEngine.ENGINE_STEEL);
         String hVal = AuraCloudBrowserEngine.getProviderKeyOrNull(ctx, AuraCloudBrowserEngine.ENGINE_HYPERBROWSER);
         boolean ksLocked = (kVal == null || sVal == null || hVal == null);
+        if (ksLocked) {
+            TextView lockTv = new TextView(ctx);
+            lockTv.setText("Secure KeyStore temporarily locked — unlock device or retry shortly to edit API keys.");
+            lockTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f);
+            lockTv.setTextColor(0xFFB45309);
+            lockTv.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(8));
+            lockTv.setBackground(AuraUiHelper.makeRoundedDrawable(0xFFFEF3C7, 0xFFFDE68A, 10));
+            body.addView(lockTv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 4, 0, 4));
+        }
         EditText kernelEt = AuraUiHelper.createStyledInput(ctx, kVal == null ? "Locked — retry shortly" : "Kernel API Key (~$5/mo free, optional)", kVal != null ? kVal : "", false);
         kernelEt.setInputType(keyInputType);
         kernelEt.setEnabled(kVal != null);

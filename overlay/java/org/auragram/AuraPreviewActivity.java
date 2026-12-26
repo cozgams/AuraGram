@@ -850,6 +850,7 @@ public class AuraPreviewActivity extends BaseFragment {
 
     private void refreshConsoleUi() {
         AndroidUtilities.runOnUIThread(() -> {
+            if (isFinished) return;
             if (consoleBadge != null) {
                 if (errors.isEmpty()) {
                     consoleBadge.setVisibility(View.GONE);
@@ -1033,6 +1034,15 @@ public class AuraPreviewActivity extends BaseFragment {
     }
 
     private void showInlineSourceEditor(Context ctx) {
+        String writeRel = relPath;
+        try {
+            if (AuraAiWorkspace.resolveSafe(ctx, relPath).isDirectory()) {
+                String clean = relPath.replaceAll("/+$", "");
+                writeRel = clean.isEmpty() ? "index.html" : (clean + "/index.html");
+            }
+        } catch (Throwable ignore) {
+        }
+        final String targetRel = writeRel;
         String current = readResolvedPreviewText(ctx);
         EditText et = AuraUiHelper.createStyledInput(ctx, "HTML / SVG source", current, true);
         et.setTypeface(Typeface.MONOSPACE);
@@ -1040,15 +1050,15 @@ public class AuraPreviewActivity extends BaseFragment {
         et.setMinLines(10);
         et.setMaxLines(18);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-        b.setTitle("Edit " + relPath);
+        b.setTitle("Edit " + targetRel);
         b.setView(AuraUiHelper.wrapDialogField(ctx, et));
         b.setPositiveButton("Save & Reload", (d, w) -> {
-            AuraAiWorkspace.EditResult er = AuraAiWorkspace.writeFile(ctx, relPath, et.getText().toString());
+            AuraAiWorkspace.EditResult er = AuraAiWorkspace.writeFile(ctx, targetRel, et.getText().toString());
             if (!er.ok) {
                 AuraUiHelper.showErrorBulletin(this, er.message);
                 return;
             }
-            AuraUiHelper.showSuccessBulletin(this, "Saved " + relPath);
+            AuraUiHelper.showSuccessBulletin(this, "Saved " + targetRel);
             loadProject();
         });
         b.setNegativeButton("Cancel", null);

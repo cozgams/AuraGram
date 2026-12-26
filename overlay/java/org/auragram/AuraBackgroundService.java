@@ -182,10 +182,15 @@ public class AuraBackgroundService extends Service {
         try {
             promoteToForegroundSafe(notif);
         } catch (Throwable ignore) {
-            try {
-                startForeground(NOTIF_ID, notif);
-                foregroundStarted = true;
-            } catch (Throwable ignore2) {
+            if (Build.VERSION.SDK_INT < 34) {
+                try {
+                    startForeground(NOTIF_ID, notif);
+                    foregroundStarted = true;
+                } catch (Throwable ignore2) {
+                    stopSelf(startId);
+                    return START_NOT_STICKY;
+                }
+            } else {
                 stopSelf(startId);
                 return START_NOT_STICKY;
             }

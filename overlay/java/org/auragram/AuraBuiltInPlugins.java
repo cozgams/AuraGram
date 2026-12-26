@@ -225,6 +225,13 @@ public final class AuraBuiltInPlugins {
             String sch = u.getProtocol() != null ? u.getProtocol().toLowerCase(Locale.US) : "";
             if (!"http".equals(sch) && !"https".equals(sch)) return false;
             if (TextUtils.isEmpty(u.getHost()) || !TextUtils.isEmpty(u.getUserInfo())) return false;
+            String h = u.getHost().toLowerCase(Locale.US).replaceAll("^\\[|\\]$", "").replaceAll("\\.+$", "");
+            int port = u.getPort();
+            if (port == 8765) return false;
+            if ("localhost".equals(h) || h.endsWith(".localhost") || h.startsWith("127.")
+                    || "0.0.0.0".equals(h) || "::1".equals(h) || "0:0:0:0:0:0:0:1".equals(h)) {
+                return false;
+            }
             return TextUtils.isEmpty(u.getQuery()) && TextUtils.isEmpty(u.getRef());
         } catch (Throwable e) {
             return false;
@@ -259,8 +266,9 @@ public final class AuraBuiltInPlugins {
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
+            conn.setInstanceFollowRedirects(false);
             conn.setDoOutput(true);
-            conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.6");
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
 
             String cleanTitle = !TextUtils.isEmpty(title) ? title.replaceAll("[\\r\\n]+", " ").trim() : "AuraGram AI";
@@ -764,7 +772,7 @@ public final class AuraBuiltInPlugins {
             conn.setReadTimeout(20000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/42.5");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.6");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(req.toString().getBytes(StandardCharsets.UTF_8));
             }
@@ -899,7 +907,7 @@ public final class AuraBuiltInPlugins {
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
                 conn.setInstanceFollowRedirects(false);
-                conn.setRequestProperty("User-Agent", "AuraGram/13.4.6");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.6");
                 int tPort = targetUrl.getPort() != -1 ? targetUrl.getPort() : targetUrl.getDefaultPort();
                 if (!TextUtils.isEmpty(bearerPat)
                         && "https".equals(tScheme)

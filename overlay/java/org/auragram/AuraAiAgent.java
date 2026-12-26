@@ -605,6 +605,7 @@ public final class AuraAiAgent {
                 String lastModelUsed = "";
                 Map<String, Integer> sigCounts = new HashMap<>();
                 String lastToolSummary = "";
+                int malformedRetries = 0;
 
                 for (int step = 1; step <= maxSteps; step++) {
                     if (cancelled.get()) {
@@ -664,8 +665,9 @@ public final class AuraAiAgent {
                         }
                     }
 
-                    if (mode != MODE_CHAT && calls.isEmpty() && firstParseErr != null) {
-                        convo.add(new AuraAiKeyRouter.ChatMsg("assistant", raw));
+                    if (mode != MODE_CHAT && calls.isEmpty() && firstParseErr != null && malformedRetries < 2) {
+                        malformedRetries++;
+                        convo.add(new AuraAiKeyRouter.ChatMsg("assistant", TextUtils.isEmpty(rawForTools) ? raw : rawForTools));
                         convo.add(new AuraAiKeyRouter.ChatMsg("user", "Tool JSON parse error: " + firstParseErr.getMessage() + ". Please output valid JSON inside <tool_call>...</tool_call> or give your final answer."));
                         continue;
                     }
@@ -783,7 +785,11 @@ public final class AuraAiAgent {
                     }
                     AuraAiKeyRouter.CompletionResult finRes = AuraAiKeyRouter.complete(ctx, finalConvo, preferredTier, false, null, cancelled);
                     if (finRes.ok && !TextUtils.isEmpty(finRes.text)) {
-                        reply.text = stripToolTags(finRes.text);
+                        String[] finSplit = splitThinkBlocks(finRes.text);
+                        String finClean = stripToolTags(finRes.text);
+                        if (TextUtils.isEmpty(finClean)) finClean = finSplit[0];
+                        reply.text = !TextUtils.isEmpty(finClean) ? finClean
+                                : (!TextUtils.isEmpty(lastToolSummary) ? ("Completed " + toolCount + " tool call(s) (step limit " + maxSteps + "):\n\n" + lastToolSummary) : "");
                         totalLatency += finRes.latencyMs;
                     } else if (!TextUtils.isEmpty(lastToolSummary)) {
                         reply.text = "Completed " + toolCount + " tool call(s) (step limit " + maxSteps + "):\n\n" + lastToolSummary;
@@ -3563,7 +3569,7 @@ public final class AuraAiAgent {
                 if (calls.isEmpty()) {
                     if (rawForTools.toLowerCase(Locale.US).contains("<tool_call") && !retriedMalformed && step < maxSteps) {
                         retriedMalformed = true;
-                        convo.add(new AuraAiKeyRouter.ChatMsg("assistant", raw));
+                        convo.add(new AuraAiKeyRouter.ChatMsg("assistant", TextUtils.isEmpty(rawForTools) ? raw : rawForTools));
                         convo.add(new AuraAiKeyRouter.ChatMsg("user",
                                 "Your <tool_call> block contained malformed JSON and could not be parsed. Output valid JSON inside <tool_call>{\"name\":\"...\",\"args\":{...}}</tool_call> or respond in plain text."));
                         continue;
@@ -3617,7 +3623,7 @@ public final class AuraAiAgent {
                         toolSummary.append(toolName).append(" -> ").append(bounded.replace('\n', ' ')).append("; ");
                     }
                 }
-                convo.add(new AuraAiKeyRouter.ChatMsg("assistant", raw));
+                convo.add(new AuraAiKeyRouter.ChatMsg("assistant", TextUtils.isEmpty(rawForTools) ? raw : rawForTools));
                 convo.add(new AuraAiKeyRouter.ChatMsg("user", batchResults.toString().trim()));
             }
             return toolSummary.length() > 0 ? ("Completed tools: " + toolSummary.toString().trim()) : "Reached max headless steps (" + maxSteps + ").";
@@ -3630,7 +3636,7 @@ public final class AuraAiAgent {
 
     private static void postLoopNotification(Context app, AuraAiWorkspace.LoopTask task, String resultText) {
         if (app == null || task == null) return;
-        String title = "Loop [" + (task.id != null ? task.id : "task") + "] " + (task.lastRunStatus != null ? task.lastRunStatus : "");
+        String title = "Loop [" + (!TextUtils.isEmpty(task.name) ? task.name : (task.id != null ? task.id : "task")) + "] " + (task.lastRunStatus != null ? task.lastRunStatus : "");
         String body = resultText != null ? resultText.replace('\n', ' ').trim() : "(no output)";
         if (body.length() > 160) body = body.substring(0, 160) + "...";
         try {
@@ -3917,7 +3923,8 @@ public final class AuraAiAgent {
         if (found.activeSlot >= 0) {
             final int liveSlot = found.activeSlot;
             MAIN.post(() -> {
-                if (LaunchActivity.instance != null && !LaunchActivity.instance.isFinishing()) {
+                if (LaunchActivity.instance != null && !LaunchActivity.instance.isFinishing()
+                        && (Build.VERSION.SDK_INT < 17 || !LaunchActivity.instance.isDestroyed())) {
                     LaunchActivity.instance.switchToAccount(liveSlot, true);
                 } else {
                     UserConfig.selectedAccount = liveSlot;
@@ -3926,13 +3933,15 @@ public final class AuraAiAgent {
             });
             return "Switched live focus to " + found.getEffectiveTitle() + " (Slot " + (liveSlot + 1) + ").";
         }
-        if (LaunchActivity.instance == null || LaunchActivity.instance.isFinishing()) {
+        if (LaunchActivity.instance == null || LaunchActivity.instance.isFinishing()
+                || (Build.VERSION.SDK_INT >= 17 && LaunchActivity.instance.isDestroyed())) {
             return "ERROR: Open AuraGram in foreground once before triggering a Vault process swap.";
         }
         int slot = targetSlot < 0 ? AuraVaultManager.pickTargetSlot(ctx) : Math.max(0, Math.min(1, targetSlot));
         AuraRemoteControl.markResumeAfterSwapIfRunning(ctx);
         MAIN.postDelayed(() -> {
-            if (LaunchActivity.instance != null && !LaunchActivity.instance.isFinishing()) {
+            if (LaunchActivity.instance != null && !LaunchActivity.instance.isFinishing()
+                    && (Build.VERSION.SDK_INT < 17 || !LaunchActivity.instance.isDestroyed())) {
                 AuraVaultManager.requestActivateAccount(LaunchActivity.instance, cleanId, slot);
             }
         }, 1200L);
@@ -3961,7 +3970,8 @@ public final class AuraAiAgent {
         if (next.activeSlot >= 0) {
             final int target = next.activeSlot;
             MAIN.post(() -> {
-                if (LaunchActivity.instance != null) {
+                if (LaunchActivity.instance != null && !LaunchActivity.instance.isFinishing()
+                        && (Build.VERSION.SDK_INT < 17 || !LaunchActivity.instance.isDestroyed())) {
                     LaunchActivity.instance.switchToAccount(target, true);
                 } else {
                     UserConfig.selectedAccount = target;
@@ -4128,6 +4138,8 @@ public final class AuraAiAgent {
             case "skipMiniAppCloseConfirm": AuraConfig.setBoolean(AuraConfig.KEY_SKIP_MINIAPP_CLOSE_CONFIRM, b); return "skipMiniAppCloseConfirm set to " + b;
             case "miniAppBackgroundKeepAlive":
                 AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, b);
+                AuraWebAppHelper.applyAntiPauseToActiveWebViews(b);
+                AuraBackgroundService.syncOpenWebViewsKeepAlive(ctx);
                 AuraBackgroundService.syncServiceState(ctx);
                 return "miniAppBackgroundKeepAlive set to " + b;
             case "miniAppMuteAudio":
@@ -4350,7 +4362,8 @@ public final class AuraAiAgent {
         if (next.activeSlot >= 0) {
             final int target = next.activeSlot;
             MAIN.post(() -> {
-                if (LaunchActivity.instance != null) {
+                if (LaunchActivity.instance != null && !LaunchActivity.instance.isFinishing()
+                        && (Build.VERSION.SDK_INT < 17 || !LaunchActivity.instance.isDestroyed())) {
                     LaunchActivity.instance.switchToAccount(target, true);
                 } else {
                     UserConfig.selectedAccount = target;

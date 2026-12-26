@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Cloud Hub Worker (v42.5.0)
+ * AuraGram Cloud Hub Worker (v42.6.0)
  * 100% Free Tier (Workers + D1 + SQLite Durable Objects + Cron Triggers + Workers AI + Cloud Browser Rendering)
  *
  * Endpoints:
@@ -51,7 +51,7 @@ const NODE_BUSY_STALE_MS = 90_000;
 
 const AURA_NODE_SCRIPT = `#!/usr/bin/env python3
 """
-AuraGram Cloud Compute Node Agent (v42.5.0)
+AuraGram Cloud Compute Node Agent (v42.6.0)
 Zero-dependency Python 3 reverse-connect bridge for:
   - Google Colab (free T4 GPU / 12 GB RAM)
   - Google Cloud Shell (free 5 GB persistent $HOME)
@@ -128,7 +128,7 @@ def http_json(hub, token, method, path, payload=None, timeout=30):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {
         "Authorization": "Bearer " + token,
-        "User-Agent": "AuraNode/42.5.0",
+        "User-Agent": "AuraNode/42.6.0",
         "Accept": "application/json"
     }
     if data is not None:
@@ -378,6 +378,9 @@ def main():
                 if e.code == 401:
                     print("[AuraNode] Unauthorized (401) — token rotated or invalid. Exiting.", flush=True)
                     break
+                if e.code == 410:
+                    print("[AuraNode] Disconnected by AuraGram (410). Exiting.", flush=True)
+                    break
                 if e.code == 404:
                     if not STOP_EVENT.is_set():
                         time.sleep(2.0)
@@ -453,6 +456,13 @@ export class ComputeNodeDO extends DurableObject {
     this.pollWaiters = new Map();
     this.pendingQueues = new Map();
     this.jobWaiters = new Map();
+    this.stoppingNodes = new Map();
+  }
+
+  pruneStoppingNodes(now = Date.now()) {
+    for (const [nid, exp] of this.stoppingNodes.entries()) {
+      if (exp <= now) this.stoppingNodes.delete(nid);
+    }
   }
 
   hasActiveJobWaiter(nid) {
@@ -535,7 +545,12 @@ export class ComputeNodeDO extends DurableObject {
       const body = await request.json().catch(() => null);
       if (!body || !body.nodeId) return jsonResp({ ok: false, error: "nodeId required" }, 400);
       this.pruneStaleNodes(now);
+      this.pruneStoppingNodes(now);
       const nid = String(body.nodeId).slice(0, 64);
+      if (this.stoppingNodes.has(nid)) {
+        this.stoppingNodes.delete(nid);
+        return jsonResp({ ok: false, error: "Node disconnected by user", disconnected: true }, 410);
+      }
       if (!this.nodes.has(nid) && this.nodes.size >= MAX_NODES_PER_OWNER) {
         // Evict oldest IDLE node first before considering busy nodes
         const oldest = [...this.nodes.values()].sort((a, b) => {
@@ -573,6 +588,11 @@ export class ComputeNodeDO extends DurableObject {
 
     if (p === "/poll" && request.method === "GET") {
       const nid = String(url.searchParams.get("nodeId") || "").slice(0, 64);
+      this.pruneStoppingNodes(now);
+      if (nid && this.stoppingNodes.has(nid)) {
+        this.stoppingNodes.delete(nid);
+        return jsonResp({ ok: true, job: { id: "stop_" + now, type: "stop" } });
+      }
       if (!nid || !this.nodes.has(nid)) {
         return jsonResp({ ok: false, error: "Node not registered" }, 404);
       }
@@ -696,9 +716,7 @@ export class ComputeNodeDO extends DurableObject {
         this.pollWaiters.delete(nid);
         pw.resolve(stopJob);
       } else {
-        const q = this.jobQueues.get(nid) || [];
-        q.unshift(stopJob);
-        this.jobQueues.set(nid, q.slice(0, 12));
+        this.stoppingNodes.set(nid, now + 120_000);
       }
       this.evictNode(nid, "Disconnected by user");
       return jsonResp({ ok: true, nodeId: nid, disconnected: true });
@@ -1064,7 +1082,7 @@ async function safeFetchText(rawUrl, maxBytes = 128_000, timeoutMs = 10_000) {
     const res = await fetch(current, {
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { "User-Agent": "AuraGram-Hub/42.5.0" }
+      headers: { "User-Agent": "AuraGram-Hub/42.6.0" }
     });
     if (res.status >= 300 && res.status < 400) {
       try { await res.body?.cancel(); } catch (_) {}
@@ -1146,7 +1164,7 @@ async function sendNtfy(topic, title, message, priority = 3) {
       signal: AbortSignal.timeout(8000),
       headers: {
         "Content-Type": "application/json; charset=utf-8",
-        "User-Agent": "AuraGram-Hub/42.5.0"
+        "User-Agent": "AuraGram-Hub/42.6.0"
       },
       body: JSON.stringify({
         topic: topic.trim(),
@@ -1181,7 +1199,7 @@ async function executeCronJob(env, job, force = false) {
       const cgUrl = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=usd&include_24hr_change=true`;
       const res = await fetch(cgUrl, {
         signal: AbortSignal.timeout(10000),
-        headers: { "User-Agent": "AuraGram-Hub/42.5.0" }
+        headers: { "User-Agent": "AuraGram-Hub/42.6.0" }
       });
       if (!res.ok) throw new Error("CoinGecko HTTP " + res.status);
       const data = await res.json();
@@ -1300,7 +1318,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-hub",
-        version: "42.5.0",
+        version: "42.6.0",
         d1Ready: Boolean(env.DB),
         aiReady: Boolean(env.AI),
         browserRenderingReady: Boolean(env.CF_BR_TOKEN && env.CF_ACCOUNT_ID),
@@ -1769,8 +1787,9 @@ export default {
         return jsonResp({ ok: false, error: `HTML exceeds ${MAX_SITE_BYTES / 1024} KB free limit` }, 413);
       }
 
-      let slug = sanitizeSlug(body.slug);
-      if (body.slug && (!slug || slug.length < 3 || RESERVED_SLUGS.has(slug))) {
+      const rawSlug = String(body.slug || "").trim();
+      let slug = sanitizeSlug(rawSlug);
+      if (rawSlug && (!slug || slug.length < 3 || RESERVED_SLUGS.has(slug))) {
         return jsonResp({ ok: false, error: "Invalid slug (use 3-48 lowercase letters, digits, hyphens)" }, 400);
       }
       if (!slug) {
@@ -1860,6 +1879,9 @@ export default {
       }
       if ((jobType === "url_watch" || jobType === "ai_digest") && !isPublicHttpUrl(target)) {
         return jsonResp({ ok: false, error: "target must be a valid public http(s) URL" }, 400);
+      }
+      if (jobType === "url_watch" && condition.toLowerCase().startsWith("contains:") && condition.slice(9).trim().length === 0) {
+        return jsonResp({ ok: false, error: "Condition 'contains:<text>' requires non-empty search text" }, 400);
       }
       if (ntfyTopic && !isValidNtfyTopic(ntfyTopic)) {
         return jsonResp({ ok: false, error: "Invalid ntfyTopic format" }, 400);

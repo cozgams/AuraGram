@@ -71,7 +71,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "42.5.0";
+    public static final String SERVER_VERSION = "42.6.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -1256,6 +1256,7 @@ public final class AuraRemoteControl {
                     conn.setConnectTimeout(8000);
                     conn.setReadTimeout(26000);
                     conn.setRequestProperty("Authorization", "Bearer " + tok);
+                    conn.setRequestProperty("User-Agent", "AuraGram/" + SERVER_VERSION);
 
                     int code = conn.getResponseCode();
                     if (!running || myGen != POLLER_GEN.get()) break;
@@ -1676,6 +1677,7 @@ public final class AuraRemoteControl {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + tok);
+            conn.setRequestProperty("User-Agent", "AuraGram/" + SERVER_VERSION);
             JSONObject body = new JSONObject();
             body.put("connectedBeforeMs", connectedBeforeMs);
             if (!TextUtils.isEmpty(sessionId)) body.put("sessionId", sessionId);
@@ -1702,6 +1704,7 @@ public final class AuraRemoteControl {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 conn.setRequestProperty("Authorization", "Bearer " + tok);
+                conn.setRequestProperty("User-Agent", "AuraGram/" + SERVER_VERSION);
                 JSONObject body = new JSONObject().put("id", id).put("result", result != null ? result : "");
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -1725,7 +1728,9 @@ public final class AuraRemoteControl {
             StringBuilder sb = new StringBuilder();
             char[] buf = new char[2048];
             int n;
-            while ((n = br.read(buf)) > 0) sb.append(buf, 0, n);
+            while ((n = br.read(buf)) > 0 && sb.length() < 262_144) {
+                sb.append(buf, 0, Math.min(n, 262_144 - sb.length()));
+            }
             return sb.toString();
         } catch (Throwable e) {
             return "";

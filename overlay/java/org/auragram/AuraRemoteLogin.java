@@ -465,8 +465,8 @@ public final class AuraRemoteLogin {
         if (requestedSlot >= maxSlots) {
             return "ERROR: Requested slot " + requestedSlot + " is out of range (maxActiveSlots=" + maxSlots + ").";
         }
-        int targetSlot = requestedSlot >= 0 ? requestedSlot : AuraVaultManager.pickTargetSlot(ctx);
-        if (targetSlot < 0 || targetSlot >= maxSlots) targetSlot = 0;
+        int rawSlot = requestedSlot >= 0 ? requestedSlot : AuraVaultManager.pickTargetSlot(ctx);
+        final int targetSlot = (rawSlot < 0 || rawSlot >= maxSlots) ? 0 : rawSlot;
         if (!UserConfig.getInstance(targetSlot).isClientActivated()) {
             return "Slot " + targetSlot + " is already empty and ready for tg_login_send_code.";
         }

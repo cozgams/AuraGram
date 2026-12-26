@@ -1049,7 +1049,7 @@ public class AuraPreviewActivity extends BaseFragment {
                 return;
             }
             AuraUiHelper.showSuccessBulletin(this, "Saved " + relPath);
-            loadPreview(ctx);
+            loadProject();
         });
         b.setNegativeButton("Cancel", null);
         showDialog(b.create());
@@ -1239,7 +1239,7 @@ public class AuraPreviewActivity extends BaseFragment {
             try {
                 File f = resolvePreviewFile(act);
                 if (f.exists() && f.lastModified() != lastLoadedModifiedMs) {
-                    loadPreview(act);
+                    loadProject();
                 }
             } catch (Throwable ignore) {
             }

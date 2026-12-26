@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 127 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Pro MCP & Plugin tools (v42.7)
+ * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v42.8)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -1001,6 +1001,7 @@ public final class AuraAiAgent {
             sb.append("- memory_read {}, memory_save {note:string, file?:\"MEMORY.md\"|\"USER.md\"}, memory_forget {keyword:string}\n");
             sb.append("- skill_list {}, skill_read {name:string}, skill_save {name:string, content:string}, skill_delete {name:string}\n");
             sb.append("- loop_list {}, loop_create {prompt:string, name?:string, intervalMinutes:number, workspace?:string, notifyOnComplete?:boolean}, loop_run {id?:string}, loop_delete {id:string}\n");
+            sb.append("- mcp_list {server?:string, query?:string}, mcp_search {query?:string, source?:\"all\"|\"catalog\"|\"registry\"}, mcp_connect {name?:string, url?:string, configJson?:string, authToken?:string, headerName?:string, headers?:object, transport?:\"auto\"|\"http\"|\"sse\"}, mcp_manage {action:\"enable\"|\"disable\"|\"refresh\"|\"remove\", server:string}\n");
             sb.append("- mcp_call {server:string, tool:string, args?:object}, mcp_list_resources {server:string}, mcp_read_resource {server:string, uri:string}, mcp_list_prompts {server:string}, mcp_get_prompt {server:string, name:string, args?:object}, plugin_call {name:string, args?:object, input?:string}\n");
             sb.append("- aura_transcribe_audio {path:string, language?:string}, aura_text_to_speech {text:string, voice?:string, lang?:string}, doc_to_markdown {path:string}\n");
             sb.append("- site_publish {path?:string, html?:string, title?:string, slug?:string}, site_list {}, site_delete {slug:string}\n");
@@ -1021,13 +1022,16 @@ public final class AuraAiAgent {
             for (AuraMcpClient.McpServer s : mcps) {
                 if (!s.enabled || (s.tools.isEmpty() && s.resources.isEmpty() && s.prompts.isEmpty())) continue;
                 sb.append("MCP Server '").append(s.name).append("' (call via mcp_call {server:\"").append(s.name).append("\", tool:\"...\", args:{...}}): ");
-                for (int i = 0; i < Math.min(12, s.tools.size()); i++) {
+                for (int i = 0; i < Math.min(15, s.tools.size()); i++) {
                     if (i > 0) sb.append(", ");
                     AuraMcpClient.McpTool t = s.tools.get(i);
                     sb.append(t.name);
                     if (!TextUtils.isEmpty(t.inputSchemaSummary)) {
                         sb.append("(").append(t.inputSchemaSummary).append(")");
                     }
+                }
+                if (s.tools.size() > 15) {
+                    sb.append(" (+").append(s.tools.size() - 15).append(" more; call mcp_list {server:\"").append(s.name).append("\"})");
                 }
                 if (!s.resources.isEmpty()) sb.append(" [").append(s.resources.size()).append(" resources]");
                 if (!s.prompts.isEmpty()) sb.append(" [").append(s.prompts.size()).append(" prompts]");
@@ -1159,7 +1163,8 @@ public final class AuraAiAgent {
                 || "node_exec".equals(name) || "node_python".equals(name) || "node_upload".equals(name) || "node_download".equals(name)
                 || "phone_tap".equals(name) || "phone_type".equals(name)
                 || "phone_swipe".equals(name) || "phone_key".equals(name) || "phone_open_app".equals(name)
-                || "mcp_call".equals(name) || "plugin_call".equals(name);
+                || "mcp_call".equals(name) || "mcp_connect".equals(name) || "mcp_manage".equals(name)
+                || "plugin_call".equals(name);
     }
 
     private static boolean isApprovalRequiredTool(String name) {
@@ -1215,6 +1220,8 @@ public final class AuraAiAgent {
                 || "loop_run".equals(name)
                 || "loop_delete".equals(name)
                 || "mcp_call".equals(name)
+                || "mcp_connect".equals(name)
+                || "mcp_manage".equals(name)
                 || "plugin_call".equals(name);
     }
 
@@ -1352,6 +1359,14 @@ public final class AuraAiAgent {
         }
         if ("mcp_call".equals(name)) {
             return "Call MCP tool '" + optStr(args, "tool", "") + "' on server '" + optStr(args, "server", "") + "'";
+        }
+        if ("mcp_connect".equals(name)) {
+            String target = !TextUtils.isEmpty(optStr(args, "url", "")) ? optStr(args, "url", "")
+                    : (!TextUtils.isEmpty(optStr(args, "name", "")) ? optStr(args, "name", "") : "JSON config");
+            return "Connect MCP connector: " + target;
+        }
+        if ("mcp_manage".equals(name)) {
+            return "Manage MCP connector (" + optStr(args, "action", "") + "): " + optStr(args, "server", "");
         }
         if ("plugin_call".equals(name)) {
             return "Call custom plugin webhook: " + optStr(args, "name", "");
@@ -1821,6 +1836,14 @@ public final class AuraAiAgent {
                     if (pa == null) pa = args.optJSONObject("arguments");
                     return new ToolOutcome(AuraMcpClient.getPromptSync(ctx, optStr(args, "server", ""), optStr(args, "name", ""), pa), "", "");
                 }
+                case "mcp_list":
+                    return new ToolOutcome(AuraMcpClient.formatServersSummary(ctx, optStr(args, "server", ""), optStr(args, "query", "")), "", "");
+                case "mcp_search":
+                    return new ToolOutcome(toolMcpSearch(optStr(args, "query", ""), optStr(args, "source", "all")), "", "");
+                case "mcp_connect":
+                    return new ToolOutcome(toolMcpConnect(ctx, args), "", "");
+                case "mcp_manage":
+                    return new ToolOutcome(toolMcpManage(ctx, optStr(args, "action", ""), optStr(args, "server", "")), "", "");
                 case "cloud_browser_open": {
                     String rawUrl = optStr(args, "url", "https://www.google.com");
                     String normUrl = AuraCloudBrowserEngine.normalizeUrl(rawUrl);
@@ -4433,10 +4456,196 @@ public final class AuraAiAgent {
     }
 
     // ---- Instant Offline Slash Commands ----
+    private static String toolMcpSearch(String query, String source) {
+        String src = TextUtils.isEmpty(source) ? "all" : source.trim().toLowerCase(Locale.US);
+        StringBuilder sb = new StringBuilder();
+        if ("all".equals(src) || "catalog".equals(src)) {
+            List<AuraStoreCatalog.CatalogItem> cats = AuraStoreCatalog.searchMcpCatalog(query);
+            sb.append("Curated Official MCP Catalog (").append(cats.size()).append("):\n");
+            int lim = Math.min(20, cats.size());
+            for (int i = 0; i < lim; i++) {
+                AuraStoreCatalog.CatalogItem ci = cats.get(i);
+                sb.append("- ").append(ci.title).append(" [").append(ci.badgeText).append("] — ").append(ci.endpointOrFile)
+                        .append("\n  ").append(ci.description).append("\n");
+            }
+            if (cats.size() > lim) sb.append("... (").append(cats.size() - lim).append(" more; pass narrower query)\n");
+            if (cats.isEmpty()) sb.append("(none matched catalog)\n");
+        }
+        if ("all".equals(src) || "registry".equals(src)) {
+            try {
+                List<AuraMcpClient.RegistryItem> regs = AuraMcpClient.searchOfficialRegistrySync(query, 15);
+                if (sb.length() > 0) sb.append("\n");
+                sb.append("Official MCP Registry · Remote HTTP/SSE (").append(regs.size()).append("):\n");
+                for (AuraMcpClient.RegistryItem ri : regs) {
+                    sb.append("- ").append(ri.title).append(" [").append(ri.transportType.toUpperCase(Locale.US))
+                            .append(" v").append(ri.version).append("] — ").append(ri.remoteUrl)
+                            .append("\n  ").append(ri.description).append("\n");
+                }
+                if (regs.isEmpty()) sb.append("(no remote HTTP/SSE matches)\n");
+            } catch (Throwable e) {
+                if (sb.length() > 0) sb.append("\n");
+                sb.append("Official MCP Registry unavailable: ").append(e.getMessage()).append("\n");
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    private static String toolMcpConnect(Context ctx, JSONObject args) {
+        String configJson = optStr(args, "configJson", "").trim();
+        if (!TextUtils.isEmpty(configJson)) {
+            AuraMcpClient.ParsedMcpImport parsed = AuraMcpClient.parseMcpImportInput(configJson);
+            if (!TextUtils.isEmpty(parsed.error)) {
+                return "MCP_ERROR: " + parsed.error;
+            }
+            if (parsed.servers.isEmpty()) {
+                return "ERROR: No remote http/https MCP servers found."
+                        + (!parsed.skippedStdio.isEmpty() ? (" Skipped desktop stdio: " + TextUtils.join(", ", parsed.skippedStdio)) : "");
+            }
+            StringBuilder sb = new StringBuilder();
+            int okCnt = 0;
+            for (AuraMcpClient.McpServer s : parsed.servers) {
+                if (AuraMcpClient.isBlockedSelfMcpUrl(s.url) || !AuraCloudBrowserEngine.isSafePublicUrlResolved(s.url)) {
+                    sb.append("[BLOCKED] ").append(s.name).append(": Only public internet http(s) MCP URLs are allowed.\n");
+                    continue;
+                }
+                AuraMcpClient.upsertServer(ctx, s);
+                String status = AuraMcpClient.discoverToolsSync(ctx, s);
+                if (status.startsWith("Connected")) okCnt++;
+                sb.append(status.startsWith("Connected") ? "[OK] " : "[WARN] ")
+                        .append(s.name).append(": ").append(status);
+                if (status.contains("401") || status.contains("403")) {
+                    sb.append(" (open Aura Store -> Connectors to sign in with Browser OAuth or paste API key)");
+                }
+                sb.append("\n");
+            }
+            if (!parsed.skippedStdio.isEmpty()) {
+                sb.append("Skipped desktop stdio: ").append(TextUtils.join(", ", parsed.skippedStdio)).append("\n");
+            }
+            return "Connected " + okCnt + "/" + parsed.servers.size() + " imported MCP connector(s):\n" + sb.toString().trim();
+        }
+
+        String rawUrl = optStr(args, "url", "").trim();
+        String name = optStr(args, "name", "").trim();
+        AuraStoreCatalog.CatalogItem catMatch = null;
+        if (TextUtils.isEmpty(rawUrl) && !TextUtils.isEmpty(name)) {
+            List<AuraStoreCatalog.CatalogItem> matches = AuraStoreCatalog.searchMcpCatalog(name);
+            if (!matches.isEmpty()) {
+                catMatch = matches.get(0);
+                for (AuraStoreCatalog.CatalogItem ci : matches) {
+                    if (ci.title.equalsIgnoreCase(name) || ci.id.equalsIgnoreCase(name)) {
+                        catMatch = ci;
+                        break;
+                    }
+                }
+                rawUrl = catMatch.endpointOrFile;
+                name = catMatch.title;
+            }
+        }
+        if (TextUtils.isEmpty(rawUrl)) {
+            return "ERROR: Provide url, configJson, or a catalog MCP name (call mcp_search first).";
+        }
+        if (AuraMcpClient.isBlockedSelfMcpUrl(rawUrl) || !AuraCloudBrowserEngine.isSafePublicUrlResolved(rawUrl)) {
+            return "Blocked: Only public internet http(s) MCP URLs are allowed.";
+        }
+        AuraMcpClient.McpServer s = new AuraMcpClient.McpServer();
+        s.id = java.util.UUID.randomUUID().toString();
+        s.url = rawUrl;
+        s.name = !TextUtils.isEmpty(name) ? name : (catMatch != null ? catMatch.title : rawUrl);
+        s.description = catMatch != null ? catMatch.description : "";
+        s.category = catMatch != null ? catMatch.category : "";
+        s.accentColor = catMatch != null ? catMatch.accentColor : 0xFF2563EB;
+        String tr = optStr(args, "transport", "auto").trim().toLowerCase(Locale.US);
+        s.transport = ("http".equals(tr) || "sse".equals(tr)) ? tr : "auto";
+        String tok = optStr(args, "authToken", "").trim();
+        String hdr = optStr(args, "headerName", "").trim();
+        if (!TextUtils.isEmpty(tok)) {
+            s.authToken = tok;
+            s.customHeaderName = hdr;
+            s.authType = TextUtils.isEmpty(hdr) || "Authorization".equalsIgnoreCase(hdr) ? "bearer" : "header";
+        } else if (catMatch != null && !TextUtils.isEmpty(catMatch.headerName)) {
+            s.customHeaderName = catMatch.headerName;
+        }
+        JSONObject extraObj = args.optJSONObject("headers");
+        if (extraObj != null) {
+            java.util.Iterator<String> keys = extraObj.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                String v = extraObj.isNull(k) ? "" : extraObj.optString(k, "").trim();
+                if (!TextUtils.isEmpty(k) && !TextUtils.isEmpty(v)) {
+                    if ("Authorization".equalsIgnoreCase(k) && TextUtils.isEmpty(s.authToken)) {
+                        s.authType = "bearer";
+                        s.authToken = v.regionMatches(true, 0, "Bearer ", 0, 7) ? v.substring(7).trim() : v;
+                    } else {
+                        s.extraHeaders.put(k.trim(), v);
+                    }
+                }
+            }
+        }
+        s.enabled = true;
+        AuraMcpClient.upsertServer(ctx, s);
+        String status = AuraMcpClient.discoverToolsSync(ctx, s);
+        StringBuilder out = new StringBuilder();
+        out.append(s.name).append(" -> ").append(status);
+        if (!s.tools.isEmpty()) {
+            out.append("\nTools: ");
+            for (int i = 0; i < Math.min(12, s.tools.size()); i++) {
+                if (i > 0) out.append(", ");
+                out.append(s.tools.get(i).name);
+            }
+            if (s.tools.size() > 12) out.append(" (+").append(s.tools.size() - 12).append(" more)");
+        } else if (status.contains("401") || status.contains("403")) {
+            out.append("\nSign-in required: open Aura Store -> Connectors -> tap ").append(s.name)
+                    .append(" to authenticate with Browser OAuth 2.1 or paste an API key.");
+        }
+        return out.toString();
+    }
+
+    private static String toolMcpManage(Context ctx, String action, String serverRef) {
+        String act = action != null ? action.trim().toLowerCase(Locale.US) : "";
+        String ref = serverRef != null ? serverRef.trim().toLowerCase(Locale.US) : "";
+        if (TextUtils.isEmpty(ref)) return "ERROR: Provide server name or id.";
+        List<AuraMcpClient.McpServer> all = AuraMcpClient.loadServers(ctx);
+        AuraMcpClient.McpServer target = null;
+        for (AuraMcpClient.McpServer s : all) {
+            if (s.id.equalsIgnoreCase(ref) || s.name.equalsIgnoreCase(ref) || AuraMcpClient.sanitize(s.name).equalsIgnoreCase(ref)) {
+                target = s;
+                break;
+            }
+        }
+        if (target == null) {
+            for (AuraMcpClient.McpServer s : all) {
+                if (s.name.toLowerCase(Locale.US).contains(ref) || (s.url != null && s.url.toLowerCase(Locale.US).contains(ref))) {
+                    target = s;
+                    break;
+                }
+            }
+        }
+        if (target == null) return "MCP_ERROR: Server not found matching '" + serverRef + "'.";
+        if ("enable".equals(act)) {
+            target.enabled = true;
+            AuraMcpClient.upsertServer(ctx, target);
+            return "Enabled MCP connector: " + target.name;
+        }
+        if ("disable".equals(act) || "pause".equals(act)) {
+            target.enabled = false;
+            AuraMcpClient.upsertServer(ctx, target);
+            return "Paused MCP connector: " + target.name;
+        }
+        if ("refresh".equals(act) || "test".equals(act)) {
+            return target.name + ": " + AuraMcpClient.discoverToolsSync(ctx, target);
+        }
+        if ("remove".equals(act) || "delete".equals(act)) {
+            AuraMcpClient.deleteServer(ctx, target.id);
+            return "Removed MCP connector: " + target.name;
+        }
+        return "ERROR: Unknown action '" + act + "'. Use enable, disable, refresh, or remove.";
+    }
+
     private static String handleSlashCommand(Context ctx, int account, String sessionId, String cmd, AtomicBoolean cancelled) {
         String lower = cmd.toLowerCase(Locale.US);
         if (lower.equals("/help")) {
             return "Aura AI Commands (work offline too):\n"
+                    + "/mcp — manage MCP connectors (search, add, import, test, rm)\n"
                     + "/chats — list recent chats\n"
                     + "/unread — list unread chats\n"
                     + "/vault — show Account Vault status\n"
@@ -4466,6 +4675,49 @@ public final class AuraAiAgent {
                     + "/new — start a fresh chat session\n"
                     + "/clear — clear current chat\n"
                     + "Tip: Type @projects/general/index.html to inject any workspace file!";
+        }
+        if (lower.equals("/mcp")) {
+            return AuraMcpClient.formatServersSummary(ctx, "", "")
+                    + "\n\nCommands:\n/mcp search <query>\n/mcp add <url>  or  /mcp add <name> <url>\n/mcp import <mcpServers JSON>\n/mcp test\n/mcp rm <name>";
+        }
+        if (lower.startsWith("/mcp ")) {
+            String rest = cmd.substring(5).trim();
+            String rl = rest.toLowerCase(Locale.US);
+            if (rl.equals("test") || rl.equals("refresh")) {
+                return AuraMcpClient.testAllServersSync(ctx);
+            }
+            if (rl.startsWith("search ")) {
+                return toolMcpSearch(rest.substring(7).trim(), "all");
+            }
+            if (rl.startsWith("import ")) {
+                try {
+                    return toolMcpConnect(ctx, new JSONObject().put("configJson", rest.substring(7).trim()));
+                } catch (Throwable e) {
+                    return "MCP_ERROR: " + e.getMessage();
+                }
+            }
+            if (rl.startsWith("add ")) {
+                String spec = rest.substring(4).trim();
+                String[] parts = spec.split("\\s+", 2);
+                try {
+                    JSONObject j = new JSONObject();
+                    if (parts.length == 2 && (parts[1].startsWith("http://") || parts[1].startsWith("https://"))) {
+                        j.put("name", parts[0]).put("url", parts[1]);
+                    } else if (spec.startsWith("http://") || spec.startsWith("https://")) {
+                        j.put("url", spec);
+                    } else {
+                        j.put("name", spec);
+                    }
+                    return toolMcpConnect(ctx, j);
+                } catch (Throwable e) {
+                    return "MCP_ERROR: " + e.getMessage();
+                }
+            }
+            if (rl.startsWith("rm ") || rl.startsWith("del ") || rl.startsWith("remove ")) {
+                String target = rest.substring(rest.indexOf(' ') + 1).trim();
+                return toolMcpManage(ctx, "remove", target);
+            }
+            return AuraMcpClient.formatServersSummary(ctx, rest, "");
         }
         if (lower.equals("/loops") || lower.equals("/loop")) {
             List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);

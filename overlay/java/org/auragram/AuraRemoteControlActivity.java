@@ -229,8 +229,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 break;
             }
             case ID_COPY_CF_CONFIG:
-                AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Cloudflare MCP", AuraRemoteControl.buildMcpClientConfigJson(ctx, true));
-                AuraUiHelper.showCopyBulletin(this, "Copied Cloudflare MCP config JSON");
+                showCopyClientConfigMenu(ctx, view, true);
                 break;
             case ID_TEST_CF:
                 if (testingCf) return;
@@ -259,8 +258,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 safeUpdateList(true);
                 break;
             case ID_COPY_LOCAL_CONFIG:
-                AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Local MCP", AuraRemoteControl.buildMcpClientConfigJson(ctx, false));
-                AuraUiHelper.showCopyBulletin(this, "Copied Local MCP config JSON");
+                showCopyClientConfigMenu(ctx, view, false);
                 break;
             case ID_TOKEN:
                 AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Bearer Token", AuraRemoteControl.getOrCreateToken(ctx));
@@ -285,6 +283,32 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 break;
             }
         }
+    }
+
+    private void showCopyClientConfigMenu(Context ctx, View anchor, boolean useCloudflare) {
+        String label = useCloudflare ? "Cloudflare" : "Local";
+        ItemOptions o = ItemOptions.makeOptions(this, anchor);
+        o.add(R.drawable.msg_copy, "Claude / Cursor / Antigravity JSON", () -> {
+            AuraWebAppHelper.copyToClipboard(ctx, "AuraGram " + label + " MCP", AuraRemoteControl.buildMcpClientConfigJson(ctx, useCloudflare));
+            AuraUiHelper.showCopyBulletin(this, "Copied universal mcpServers JSON");
+        });
+        o.add(R.drawable.aura_ic_terminal, "Claude Code CLI (claude mcp add)", () -> {
+            AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Claude CLI", AuraRemoteControl.buildClaudeCliCommand(ctx, useCloudflare));
+            AuraUiHelper.showCopyBulletin(this, "Copied claude mcp add command");
+        });
+        o.add(R.drawable.msg_link2, "VS Code / Copilot JSON", () -> {
+            AuraWebAppHelper.copyToClipboard(ctx, "AuraGram VS Code MCP", AuraRemoteControl.buildVsCodeMcpConfigJson(ctx, useCloudflare));
+            AuraUiHelper.showCopyBulletin(this, "Copied VS Code servers JSON");
+        });
+        o.add(R.drawable.aura_ic_ai, "OpenCode JSON", () -> {
+            AuraWebAppHelper.copyToClipboard(ctx, "AuraGram OpenCode MCP", AuraRemoteControl.buildOpenCodeMcpConfigJson(ctx, useCloudflare));
+            AuraUiHelper.showCopyBulletin(this, "Copied OpenCode mcp JSON");
+        });
+        o.add(R.drawable.aura_ic_globe, "Endpoint URL Only", () -> {
+            AuraWebAppHelper.copyToClipboard(ctx, "AuraGram MCP URL", AuraRemoteControl.getMcpEndpointUrl(ctx, useCloudflare));
+            AuraUiHelper.showCopyBulletin(this, "Copied /mcp endpoint URL");
+        });
+        o.setGravity(Gravity.RIGHT).show();
     }
 
     private void showActivityLogSheet(Context ctx) {

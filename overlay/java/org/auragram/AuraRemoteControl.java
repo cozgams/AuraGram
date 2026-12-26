@@ -50,11 +50,11 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v42.7.0):
+ * AuraGram Remote AI Control Engine (v42.8.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
- *   1. Local MCP Server (HTTP JSON-RPC 2.0 on port 8765 over Wi-Fi / ADB / Tailscale, 127 tools)
+ *   1. Local MCP Server (HTTP JSON-RPC 2.0 on port 8765 over Wi-Fi / ADB / Tailscale, 131 tools)
  *   2. Cloudflare Worker Instant WebSocket Durable Object Relay (with automatic HTTP long-poll fallback)
  */
 public final class AuraRemoteControl {
@@ -71,7 +71,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "42.7.0";
+    public static final String SERVER_VERSION = "42.8.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -380,15 +380,23 @@ public final class AuraRemoteControl {
         return fallbackIp != null ? fallbackIp : "127.0.0.1";
     }
 
-    public static String buildMcpClientConfigJson(Context ctx, boolean useCloudflare) {
-        String url = useCloudflare
-                ? (getCloudflareUrl(ctx) + "/mcp")
-                : ("http://" + getLocalIpAddress() + ":" + LOCAL_PORT + "/mcp");
-        String tok = getOrCreateToken(ctx);
+    private static String buildDeviceSlug(Context ctx) {
         String slug = getDeviceName(ctx).toLowerCase(Locale.US).replaceAll("[^a-z0-9]+", "-").replaceAll("^-+|-+$", "");
         if (TextUtils.isEmpty(slug)) slug = "phone";
         if (slug.length() > 20) slug = slug.substring(0, 20).replaceAll("-+$", "");
-        String serverKey = "auragram-" + slug;
+        return "auragram-" + slug;
+    }
+
+    public static String getMcpEndpointUrl(Context ctx, boolean useCloudflare) {
+        return useCloudflare
+                ? (getCloudflareUrl(ctx) + "/mcp")
+                : ("http://" + getLocalIpAddress() + ":" + LOCAL_PORT + "/mcp");
+    }
+
+    public static String buildMcpClientConfigJson(Context ctx, boolean useCloudflare) {
+        String url = getMcpEndpointUrl(ctx, useCloudflare);
+        String tok = getOrCreateToken(ctx);
+        String serverKey = buildDeviceSlug(ctx);
         try {
             JSONObject headers = new JSONObject().put("Authorization", "Bearer " + tok);
             JSONObject server = new JSONObject().put("url", url).put("headers", headers);
@@ -396,6 +404,41 @@ public final class AuraRemoteControl {
             return new JSONObject().put("mcpServers", servers).toString(2).replace("\\/", "/");
         } catch (Throwable e) {
             return "{\"mcpServers\":{\"" + serverKey + "\":{\"url\":\"" + url + "\"}}}";
+        }
+    }
+
+    public static String buildClaudeCliCommand(Context ctx, boolean useCloudflare) {
+        String url = getMcpEndpointUrl(ctx, useCloudflare);
+        String tok = getOrCreateToken(ctx);
+        String serverKey = buildDeviceSlug(ctx);
+        return "claude mcp add --transport http " + serverKey + " " + url + " --header \"Authorization: Bearer " + tok + "\"";
+    }
+
+    public static String buildVsCodeMcpConfigJson(Context ctx, boolean useCloudflare) {
+        String url = getMcpEndpointUrl(ctx, useCloudflare);
+        String tok = getOrCreateToken(ctx);
+        String serverKey = buildDeviceSlug(ctx);
+        try {
+            JSONObject headers = new JSONObject().put("Authorization", "Bearer " + tok);
+            JSONObject server = new JSONObject().put("type", "http").put("url", url).put("headers", headers);
+            JSONObject servers = new JSONObject().put(serverKey, server);
+            return new JSONObject().put("servers", servers).toString(2).replace("\\/", "/");
+        } catch (Throwable e) {
+            return "{\"servers\":{\"" + serverKey + "\":{\"type\":\"http\",\"url\":\"" + url + "\"}}}";
+        }
+    }
+
+    public static String buildOpenCodeMcpConfigJson(Context ctx, boolean useCloudflare) {
+        String url = getMcpEndpointUrl(ctx, useCloudflare);
+        String tok = getOrCreateToken(ctx);
+        String serverKey = buildDeviceSlug(ctx);
+        try {
+            JSONObject headers = new JSONObject().put("Authorization", "Bearer " + tok);
+            JSONObject server = new JSONObject().put("type", "remote").put("url", url).put("headers", headers);
+            JSONObject mcp = new JSONObject().put(serverKey, server);
+            return new JSONObject().put("mcp", mcp).toString(2).replace("\\/", "/");
+        } catch (Throwable e) {
+            return "{\"mcp\":{\"" + serverKey + "\":{\"type\":\"remote\",\"url\":\"" + url + "\"}}}";
         }
     }
 
@@ -1086,6 +1129,10 @@ public final class AuraRemoteControl {
             {"wikipedia_search", "Search Wikipedia articles and summaries in any language zero-key", "query:string,lang:string", "query"},
             {"chart_generate", "Generate a clean PNG data chart (bar/line/pie/doughnut) into workspace + Live Preview", "chartJson:object,type:string,title:string,labels:array,values:array<number>,datasetLabel:string", ""},
             {"qr_generate", "Generate a crisp offline PNG QR code into workspace + Live Preview", "content:string,filename:string,size:integer", "content"},
+            {"mcp_list", "List installed MCP connectors, or inspect all tools/schemas on a specific server", "server:string,query:string", ""},
+            {"mcp_search", "Search 47 curated official MCP connectors and the live Official MCP Registry (HTTP & SSE)", "query:string,source:string", ""},
+            {"mcp_connect", "Connect an MCP server by URL, catalog name, or pasted mcpServers/VS Code/OpenCode JSON or CLI command", "name:string,url:string,configJson:string,authToken:string,headerName:string,headers:object,transport:string", ""},
+            {"mcp_manage", "Enable, disable, refresh, or remove an installed MCP connector", "action:string,server:string", "action,server"},
             {"mcp_list_resources", "List resources exposed by an external MCP connector", "server:string", "server"},
             {"mcp_read_resource", "Read a resource URI from an external MCP connector", "server:string,uri:string", "server,uri"},
             {"mcp_list_prompts", "List prompt templates exposed by an external MCP connector", "server:string", "server"},

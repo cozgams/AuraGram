@@ -69,6 +69,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     private static final int ID_LIVE_TERMINAL = 31;
     private static final int ID_VPS_SSH = 32;
     private static final int ID_PHONE_CONTROL = 33;
+    private static final int ID_MCP_CONNECTORS = 34;
     private static final int RC_WS_IMPORT_ZIP = 9442;
 
     private int busyCloudRowId = 0;
@@ -168,6 +169,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         // 3. Extensions & Compute
         items.add(UItem.asHeader("Extensions & Compute"));
         int mcpCount = AuraMcpClient.countEnabledServers(ctx);
+        int mcpTools = AuraMcpClient.countActiveTools(ctx);
         int plugCount = AuraBuiltInPlugins.countEnabled(ctx);
         for (AuraAiWorkspace.CustomPlugin cp : AuraAiWorkspace.loadCustomPlugins(ctx)) {
             if (cp.enabled) plugCount++;
@@ -176,7 +178,9 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         for (File sf : AuraAiWorkspace.listSkillFiles(ctx)) {
             if (AuraAiWorkspace.isSkillEnabled(ctx, sf.getName())) skillCount++;
         }
-        items.add(AuraUiHelper.colorRow(ID_STORE, IconBackgroundColors.PURPLE, R.drawable.aura_ic_store, "Aura Store · MCP", (mcpCount + plugCount + skillCount) + " active").accent());
+        String mcpBadge = mcpCount > 0 ? (mcpCount + " · " + mcpTools + " tools") : "47+ ready";
+        items.add(AuraUiHelper.colorRow(ID_MCP_CONNECTORS, IconBackgroundColors.BLUE_ALT, R.drawable.aura_ic_mcp, "MCP Connectors", mcpBadge).accent());
+        items.add(AuraUiHelper.colorRow(ID_STORE, IconBackgroundColors.PURPLE, R.drawable.aura_ic_store, "Aura Store · Plugins", (plugCount + skillCount) + " active"));
         items.add(AuraUiHelper.colorRow(ID_CLOUD_BROWSER, IconBackgroundColors.BLUE, R.drawable.aura_ic_globe, "Cloud Browser", AuraCloudBrowserEngine.getEngineShortLabel(ctx)));
         items.add(AuraUiHelper.colorRow(ID_LIVE_TERMINAL, IconBackgroundColors.GRAY, R.drawable.aura_ic_terminal, "Live Terminal", "Local + Cloud"));
         int vpsCount = AuraVpsManager.loadProfiles(ctx).size();
@@ -294,6 +298,9 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     AuraAiAgent.setCustomPersona(ctx, text);
                     safeUpdateList(true);
                 });
+                break;
+            case ID_MCP_CONNECTORS:
+                presentFragment(new AuraAiStoreActivity(AuraAiStoreActivity.TAB_CONNECTORS));
                 break;
             case ID_STORE:
                 presentFragment(new AuraAiStoreActivity(AuraAiStoreActivity.TAB_DISCOVER));

@@ -580,9 +580,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     }
 
     private void showHeaderOverflowMenu(Context ctx, View anchor) {
+        int mcpOn = AuraMcpClient.countEnabledServers(ctx);
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.msg_folders, "Sessions & Branches", () -> showSessionsDialog(ctx));
-        o.add(R.drawable.aura_ic_store, "Aura Store · MCP", () -> openSubFragment(new AuraAiStoreActivity()));
+        o.add(R.drawable.aura_ic_mcp, mcpOn > 0 ? ("MCP Connectors (" + mcpOn + " active)") : "MCP Connectors", () -> openSubFragment(new AuraAiStoreActivity(AuraAiStoreActivity.TAB_CONNECTORS)));
+        o.add(R.drawable.aura_ic_store, "Aura Store · Plugins & Skills", () -> openSubFragment(new AuraAiStoreActivity(AuraAiStoreActivity.TAB_DISCOVER)));
         o.add(R.drawable.aura_ic_globe, "Cloud Browser", () -> openCloudBrowser(ctx));
         o.add(R.drawable.aura_ic_terminal, "Live Terminal (Local + Cloud)", () -> openSubFragment(new AuraTerminalActivity()));
         o.add(R.drawable.aura_ic_cloud, "VPS & Cloud Nodes", () -> openSubFragment(new AuraVpsManagerActivity()));
@@ -1403,6 +1405,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         o.add(R.drawable.msg_folders, "Browse Workspace Files", () -> openSubFragment(new AuraWorkspaceBrowserActivity()));
         o.add(R.drawable.msg_share, "Export Chat (.md)", () -> exportChatMarkdown(ctx));
         o.add(R.drawable.aura_ic_key, "Providers & API Keys", () -> openSubFragment(new AuraAiKeysActivity()));
+        int mcpActive = AuraMcpClient.countEnabledServers(ctx);
+        o.add(R.drawable.aura_ic_mcp, mcpActive > 0 ? ("MCP Connectors (" + mcpActive + ")") : "MCP Connectors", () -> openSubFragment(new AuraAiStoreActivity(AuraAiStoreActivity.TAB_CONNECTORS)));
         o.add(R.drawable.aura_ic_remote, "Remote AI Control (MCP)", () -> openSubFragment(new AuraRemoteControlActivity()));
         o.setGravity(Gravity.LEFT).show();
     }

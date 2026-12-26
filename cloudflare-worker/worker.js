@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v42.7.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v42.8.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -10,7 +10,7 @@ import { DurableObject } from "cloudflare:workers";
  *   POST /phone/result         HTTP fallback tool result delivery
  *   POST /phone/offline        Immediate phone disconnect (closes WS sockets + clears D1 heartbeat)
  *   GET  /phone/status         Live phone status (checks WebSocket DO first, falls back to D1 heartbeat)
- *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (127 real tools)
+ *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (131 real tools)
  *   POST /v1/chat/completions  OpenAI-compatible Free Cloudflare AI Gateway
  *   POST /v1/images/generations Free Cloudflare Flux Image Generator
  *   GET  /health               Public liveness & capability check
@@ -122,6 +122,10 @@ const TOOLS = [
   { name: "wikipedia_search", description: "Search Wikipedia articles and summaries in any language zero-key", inputSchema: { type: "object", properties: { query: { type: "string" }, lang: { type: "string" } }, required: ["query"] } },
   { name: "chart_generate", description: "Generate a clean PNG data chart (bar/line/pie/doughnut) into workspace + Live Preview", inputSchema: { type: "object", properties: { chartJson: { type: "object" }, type: { type: "string" }, title: { type: "string" }, labels: { type: "array", items: { type: "string" } }, values: { type: "array", items: { type: "number" } }, datasetLabel: { type: "string" } } } },
   { name: "qr_generate", description: "Generate a crisp offline PNG QR code into workspace + Live Preview", inputSchema: { type: "object", properties: { content: { type: "string" }, filename: { type: "string" }, size: { type: "integer" } }, required: ["content"] } },
+  { name: "mcp_list", description: "List installed MCP connectors, or inspect all tools and schemas on a specific server", inputSchema: { type: "object", properties: { server: { type: "string" }, query: { type: "string" } } } },
+  { name: "mcp_search", description: "Search 47 curated official MCP connectors and the live Official MCP Registry (HTTP & SSE)", inputSchema: { type: "object", properties: { query: { type: "string" }, source: { type: "string" } } } },
+  { name: "mcp_connect", description: "Connect an MCP server by URL, catalog name, or pasted mcpServers/VS Code/OpenCode JSON or CLI command", inputSchema: { type: "object", properties: { name: { type: "string" }, url: { type: "string" }, configJson: { type: "string" }, authToken: { type: "string" }, headerName: { type: "string" }, headers: { type: "object" }, transport: { type: "string" } } } },
+  { name: "mcp_manage", description: "Enable, disable, refresh, or remove an installed MCP connector", inputSchema: { type: "object", properties: { action: { type: "string" }, server: { type: "string" } }, required: ["action", "server"] } },
   { name: "mcp_list_resources", description: "List available resources exposed by an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" } }, required: ["server"] } },
   { name: "mcp_read_resource", description: "Read a resource URI from an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" }, uri: { type: "string" } }, required: ["server", "uri"] } },
   { name: "mcp_list_prompts", description: "List prompt templates exposed by an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" } }, required: ["server"] } },
@@ -791,7 +795,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "42.7.0",
+        version: "42.8.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -1320,7 +1324,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "42.7.0" }
+        serverInfo: { name: "auragram-mcp", version: "42.8.0" }
       }
     };
   }

@@ -115,6 +115,21 @@ public final class AuraStoreCatalog {
                 CAT_EVERYDAY, R.drawable.aura_ic_cloud, "Free", 0xFF0284C7,
                 AuraBuiltInPlugins.ID_WEATHER, "none", "", "", ""));
         list.add(new CatalogItem(
+                KIND_MCP, "mcp_zapier",
+                "Zapier (8,000+ Apps)", "Connect Gmail, Drive, Sheets, Calendar, Discord & 8,000+ apps",
+                CAT_EVERYDAY, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFFFF4A00,
+                "https://mcp.zapier.com/api/mcp/mcp", "oauth", "Authorization", "https://zapier.com/mcp", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_pipedream",
+                "Pipedream (2,400+ Apps)", "Managed OAuth for Gmail, Google Drive, Calendar, Sheets & more",
+                CAT_EVERYDAY, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFF1F2937,
+                "https://remote.mcp.pipedream.net", "oauth", "Authorization", "https://mcp.pipedream.com", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_todoist",
+                "Todoist", "Create, complete & organize Todoist tasks and projects",
+                CAT_EVERYDAY, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFFE44332,
+                "https://ai.todoist.net/mcp", "oauth", "Authorization", "https://todoist.com", ""));
+        list.add(new CatalogItem(
                 KIND_ACTION, "action_ntfy_push",
                 "Push Alerts (ntfy.sh)", "Free instant cross-device push notifications for AI & /loop",
                 CAT_EVERYDAY, R.drawable.aura_ic_remote, "Free", 0xFF0EA5E9,
@@ -201,6 +216,36 @@ public final class AuraStoreCatalog {
                 "PayPal", "Track orders, invoices & transactions via official MCP",
                 CAT_PRODUCTIVITY, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFF003087,
                 "https://mcp.paypal.com/mcp", "oauth", "Authorization", "https://developer.paypal.com", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_asana",
+                "Asana", "Manage Asana tasks, projects, sections & portfolios",
+                CAT_PRODUCTIVITY, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFFF06A6A,
+                "https://mcp.asana.com/v2/mcp", "oauth", "Authorization", "https://developers.asana.com", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_monday",
+                "Monday.com", "Manage Monday boards, items, updates & workflows",
+                CAT_PRODUCTIVITY, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFFFF3D57,
+                "https://mcp.monday.com/mcp", "oauth", "Authorization", "https://monday.com", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_box",
+                "Box Cloud Storage", "Search, inspect & organize files stored in Box",
+                CAT_PRODUCTIVITY, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFF0061D5,
+                "https://mcp.box.com", "oauth", "Authorization", "https://developer.box.com", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_hubspot",
+                "HubSpot CRM", "Query contacts, companies, deals & support tickets",
+                CAT_PRODUCTIVITY, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFFFF7A59,
+                "https://mcp.hubspot.com", "oauth", "Authorization", "https://developers.hubspot.com", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_intercom",
+                "Intercom", "Search customer conversations, contacts & help articles",
+                CAT_PRODUCTIVITY, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFF286EFA,
+                "https://mcp.intercom.com/mcp", "oauth", "Authorization", "https://developers.intercom.com", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_square",
+                "Square", "Inspect Square catalog, orders, payments & customers",
+                CAT_PRODUCTIVITY, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFF1F2937,
+                "https://mcp.squareup.com/mcp", "oauth", "Authorization", "https://developer.squareup.com", ""));
 
         // ---- 3. DEVELOPER TOOLS ----
         list.add(new CatalogItem(
@@ -218,6 +263,26 @@ public final class AuraStoreCatalog {
                 "Cloudflare Docs", "Official Cloudflare Workers, D1 & Pages docs",
                 CAT_DEVELOPER, R.drawable.aura_ic_cloud, "Free", 0xFFF38020,
                 "https://docs.mcp.cloudflare.com/mcp", "none", "", "https://developers.cloudflare.com", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_google_dev_docs",
+                "Google Dev Docs", "Official Android, Firebase, Chrome, Flutter & Cloud docs",
+                CAT_DEVELOPER, R.drawable.aura_ic_mcp, "Free", 0xFF4285F4,
+                "https://developerknowledge.googleapis.com/mcp", "none", "", "https://developers.google.com", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_ms_learn",
+                "Microsoft Learn", "Official Azure, TypeScript, .NET, Windows & VS Code docs",
+                CAT_DEVELOPER, R.drawable.aura_ic_mcp, "Free", 0xFF0078D4,
+                "https://learn.microsoft.com/api/mcp", "none", "", "https://learn.microsoft.com", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_aws_knowledge",
+                "AWS Knowledge", "Official AWS docs, service guides & region reference",
+                CAT_DEVELOPER, R.drawable.aura_ic_cloud, "Free", 0xFFFF9900,
+                "https://knowledge-mcp.global.api.aws", "none", "", "https://aws.amazon.com", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_astro_docs",
+                "Astro Docs", "Official Astro web framework documentation zero-key",
+                CAT_DEVELOPER, R.drawable.aura_ic_mcp, "Free", 0xFFFF5D01,
+                "https://mcp.docs.astro.build/mcp", "none", "", "https://docs.astro.build", ""));
         list.add(new CatalogItem(
                 KIND_PLUGIN, AuraBuiltInPlugins.ID_GITHUB,
                 "GitHub Public Explorer", "Search public repos, stars & latest releases",
@@ -259,6 +324,31 @@ public final class AuraStoreCatalog {
                 CAT_DEVELOPER, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFF111827,
                 "https://mcp.vercel.com", "oauth", "Authorization", "https://vercel.com/docs/mcp", ""));
         list.add(new CatalogItem(
+                KIND_MCP, "mcp_neon",
+                "Neon Postgres", "Manage serverless Postgres databases, branches & SQL",
+                CAT_DEVELOPER, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFF00E599,
+                "https://mcp.neon.tech/mcp", "oauth", "Authorization", "https://neon.tech/docs/ai/neon-mcp-server", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_netlify",
+                "Netlify", "Manage Netlify sites, deployments, builds & env vars",
+                CAT_DEVELOPER, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFF00C7B7,
+                "https://netlify-mcp.netlify.app/mcp", "oauth", "Authorization", "https://docs.netlify.com", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_render",
+                "Render Cloud", "Inspect Render services, deploys, logs & databases",
+                CAT_DEVELOPER, R.drawable.aura_ic_cloud, "OAuth / Key", 0xFF46E3B7,
+                "https://mcp.render.com/mcp", "oauth", "Authorization", "https://render.com/docs/mcp-server", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_prisma",
+                "Prisma", "Manage Prisma Postgres databases & schema workflows",
+                CAT_DEVELOPER, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFF2D3748,
+                "https://mcp.prisma.io/mcp", "oauth", "Authorization", "https://www.prisma.io/docs", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_cf_browser",
+                "Cloudflare Browser MCP", "Fetch & render web pages via Cloudflare Browser MCP",
+                CAT_DEVELOPER, R.drawable.aura_ic_globe, "OAuth / Key", 0xFFF38020,
+                "https://browser.mcp.cloudflare.com/mcp", "oauth", "Authorization", "https://developers.cloudflare.com", ""));
+        list.add(new CatalogItem(
                 KIND_ACTION, "action_remote_bridge",
                 "Remote Computer & Shell", "Run commands on your PC/Colab or connect Antigravity",
                 CAT_DEVELOPER, R.drawable.aura_ic_terminal, "Built-In", 0xFF6366F1,
@@ -293,6 +383,11 @@ public final class AuraStoreCatalog {
                 CAT_RESEARCH, R.drawable.aura_ic_globe, "Free", 0xFF1D4ED8,
                 "https://mcp.exa.ai/mcp", "none", "", "https://exa.ai", ""));
         list.add(new CatalogItem(
+                KIND_MCP, "mcp_coingecko",
+                "CoinGecko MCP", "Live crypto prices, token data & market docs zero-key",
+                CAT_RESEARCH, R.drawable.aura_ic_general, "Free", 0xFF8DC63F,
+                "https://mcp.api.coingecko.com/mcp", "none", "", "https://docs.coingecko.com", ""));
+        list.add(new CatalogItem(
                 KIND_PLUGIN, AuraBuiltInPlugins.ID_WIKIPEDIA,
                 "Wikipedia Research", "Encyclopedia articles & summaries in any language zero-key",
                 CAT_RESEARCH, R.drawable.aura_ic_plugin, "Free", 0xFF475569,
@@ -320,8 +415,18 @@ public final class AuraStoreCatalog {
         list.add(new CatalogItem(
                 KIND_MCP, "mcp_tavily",
                 "Tavily AI Search MCP", "Agent-ready web search & extract (1,000 free/mo)",
-                CAT_RESEARCH, R.drawable.aura_ic_globe, "API Key", 0xFF2563EB,
-                "https://mcp.tavily.com/mcp", "bearer", "Authorization", "https://tavily.com", ""));
+                CAT_RESEARCH, R.drawable.aura_ic_globe, "OAuth / Key", 0xFF2563EB,
+                "https://mcp.tavily.com/mcp", "oauth", "Authorization", "https://tavily.com", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_apify",
+                "Apify (4,000+ Scrapers)", "Run 4,000+ cloud web scrapers & data extraction actors",
+                CAT_RESEARCH, R.drawable.aura_ic_globe, "OAuth / Key", 0xFF00A859,
+                "https://mcp.apify.com", "oauth", "Authorization", "https://mcp.apify.com", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_cf_radar",
+                "Cloudflare Radar", "Global internet traffic, DNS & security trend insights",
+                CAT_RESEARCH, R.drawable.aura_ic_cloud, "OAuth / Key", 0xFFF38020,
+                "https://radar.mcp.cloudflare.com/mcp", "oauth", "Authorization", "https://developers.cloudflare.com", ""));
         list.add(new CatalogItem(
                 KIND_MCP, "mcp_posthog",
                 "PostHog Analytics", "Query product funnels, events & analytics insights",
@@ -339,6 +444,16 @@ public final class AuraStoreCatalog {
                 "Canva", "Search, generate & export Canva designs via MCP",
                 CAT_CREATIVE, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFF00C4CC,
                 "https://mcp.canva.com/mcp", "oauth", "Authorization", "https://www.canva.dev", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_webflow",
+                "Webflow", "Manage Webflow sites, CMS collections & pages",
+                CAT_CREATIVE, R.drawable.aura_ic_globe, "OAuth / Key", 0xFF4353FF,
+                "https://mcp.webflow.com/mcp", "oauth", "Authorization", "https://developers.webflow.com", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_wix",
+                "Wix", "Manage Wix sites, collections & business data",
+                CAT_CREATIVE, R.drawable.aura_ic_globe, "OAuth / Key", 0xFF0C6EFC,
+                "https://mcp.wix.com/mcp", "oauth", "Authorization", "https://dev.wix.com", ""));
         list.add(new CatalogItem(
                 KIND_PLUGIN, AuraBuiltInPlugins.ID_YOUTUBE,
                 "YouTube Research", "Inspect video title, channel & description without API key",
@@ -371,5 +486,19 @@ public final class AuraStoreCatalog {
                 "# Account Vault Assistant\nUse aura_vault_health and aura_vault_list to spot idle accounts near 30+ days, unsynced accounts, or undone daily checks cleanly."));
 
         return list;
+    }
+
+    /** Returns curated official remote MCP catalog entries matching an optional search query. */
+    public static List<CatalogItem> searchMcpCatalog(String query) {
+        String q = query != null ? query.trim().toLowerCase(java.util.Locale.US) : "";
+        List<CatalogItem> out = new ArrayList<>();
+        for (CatalogItem ci : getAllItems()) {
+            if (ci.kind != KIND_MCP) continue;
+            if (q.isEmpty() || (ci.title + " " + ci.description + " " + ci.category + " " + ci.endpointOrFile)
+                    .toLowerCase(java.util.Locale.US).contains(q)) {
+                out.add(ci);
+            }
+        }
+        return out;
     }
 }

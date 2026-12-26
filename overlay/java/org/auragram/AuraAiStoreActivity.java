@@ -106,7 +106,9 @@ public class AuraAiStoreActivity extends BaseFragment {
         c.url = s.url;
         c.authToken = s.authToken;
         c.authType = s.authType;
+        c.transport = s.transport;
         c.customHeaderName = s.customHeaderName;
+        c.extraHeaders = s.extraHeaders != null ? new java.util.LinkedHashMap<>(s.extraHeaders) : new java.util.LinkedHashMap<>();
         c.refreshToken = s.refreshToken;
         c.tokenEndpoint = s.tokenEndpoint;
         c.clientId = s.clientId;
@@ -140,6 +142,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         static final int TYPE_REGISTRY_BTN = 6;
         static final int TYPE_REGISTRY_ITEM = 7;
         static final int TYPE_INFO = 8;
+        static final int TYPE_MCP_QUICK_BAR = 9;
 
         int type;
         String title;
@@ -479,6 +482,10 @@ public class AuraAiStoreActivity extends BaseFragment {
                 }
             }
         } else if (currentTab == TAB_CONNECTORS) {
+            StoreRow qb = new StoreRow();
+            qb.type = StoreRow.TYPE_MCP_QUICK_BAR;
+            rows.add(qb);
+
             List<AuraMcpClient.McpServer> extraMcps = new ArrayList<>();
             for (AuraMcpClient.McpServer s : installedMcps) {
                 String u = s.url != null ? s.url.trim().toLowerCase(Locale.US) : "";
@@ -488,14 +495,27 @@ public class AuraAiStoreActivity extends BaseFragment {
                 addHeaderRow("Your Custom & Registry Connectors (" + extraMcps.size() + ")", null);
                 for (AuraMcpClient.McpServer s : extraMcps) addCustomMcpRow(s);
             }
-            addHeaderRow("Free & Built-In MCP Connectors", null);
+            List<AuraStoreCatalog.CatalogItem> freeMcps = new ArrayList<>();
+            List<AuraStoreCatalog.CatalogItem> routerMcps = new ArrayList<>();
+            List<AuraStoreCatalog.CatalogItem> appMcps = new ArrayList<>();
             for (AuraStoreCatalog.CatalogItem ci : catalog) {
-                if (ci.kind == AuraStoreCatalog.KIND_MCP && "none".equals(ci.authMode)) addCatalogRow(ci);
+                if (ci.kind != AuraStoreCatalog.KIND_MCP) continue;
+                if ("none".equals(ci.authMode)) {
+                    freeMcps.add(ci);
+                } else if ("mcp_zapier".equals(ci.id) || "mcp_pipedream".equals(ci.id) || "mcp_apify".equals(ci.id)) {
+                    routerMcps.add(ci);
+                } else {
+                    appMcps.add(ci);
+                }
             }
-            addHeaderRow("Popular App Connectors (OAuth / Key)", null);
-            for (AuraStoreCatalog.CatalogItem ci : catalog) {
-                if (ci.kind == AuraStoreCatalog.KIND_MCP && !"none".equals(ci.authMode)) addCatalogRow(ci);
+            addHeaderRow("Free Zero-Key Official MCPs (" + freeMcps.size() + ")", null);
+            for (AuraStoreCatalog.CatalogItem ci : freeMcps) addCatalogRow(ci);
+            if (!routerMcps.isEmpty()) {
+                addHeaderRow("Multi-App MCP Routers (Connect 8,000+ Apps)", null);
+                for (AuraStoreCatalog.CatalogItem ci : routerMcps) addCatalogRow(ci);
             }
+            addHeaderRow("Official App Connectors · OAuth / Key (" + appMcps.size() + ")", null);
+            for (AuraStoreCatalog.CatalogItem ci : appMcps) addCatalogRow(ci);
             appendRegistrySection();
         } else if (currentTab == TAB_PLUGINS) {
             addHeaderRow("Built-In Free Plugins (Zero Key)", null);
@@ -538,13 +558,13 @@ public class AuraAiStoreActivity extends BaseFragment {
     }
 
     private void appendRegistrySection() {
-        addHeaderRow("Official MCP Registry (Remote HTTP)", null);
+        addHeaderRow("Official MCP Registry (Remote HTTP & SSE)", null);
         StoreRow btnRow = new StoreRow();
         btnRow.type = StoreRow.TYPE_REGISTRY_BTN;
         btnRow.title = registryLoading ? "Searching registry.modelcontextprotocol.io..."
                 : (TextUtils.isEmpty(searchQuery) ? "Live MCP Registry" : ("Registry: \"" + searchQuery + "\""));
         btnRow.subtitle = TextUtils.isEmpty(registryError)
-                ? "Finds phone-ready Streamable-HTTP MCP servers (filters out desktop stdio)"
+                ? "Finds phone-ready remote HTTP & SSE MCP servers (filters out desktop stdio)"
                 : ("Last check: " + registryError);
         rows.add(btnRow);
         for (AuraMcpClient.RegistryItem ri : registryResults) {
@@ -630,6 +650,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             Context ctx = parent.getContext();
             if (viewType == StoreRow.TYPE_HEADER) return new HeaderHolder(ctx);
             if (viewType == StoreRow.TYPE_INFO) return new InfoHolder(ctx);
+            if (viewType == StoreRow.TYPE_MCP_QUICK_BAR) return new QuickBarHolder(ctx);
             return new ItemHolder(ctx);
         }
 
@@ -640,9 +661,91 @@ public class AuraAiStoreActivity extends BaseFragment {
                 ((HeaderHolder) holder).bind(row);
             } else if (holder instanceof InfoHolder) {
                 ((InfoHolder) holder).bind(row.title);
+            } else if (holder instanceof QuickBarHolder) {
+                ((QuickBarHolder) holder).bind();
             } else if (holder instanceof ItemHolder) {
                 ((ItemHolder) holder).bind(row);
             }
+        }
+    }
+
+    private class QuickBarHolder extends RecyclerView.ViewHolder {
+        final LinearLayout card;
+        final TextView titleTv;
+        final TextView subTv;
+        final TextView importBtn;
+        final TextView starterBtn;
+        final TextView testBtn;
+
+        QuickBarHolder(Context ctx) {
+            super(new FrameLayout(ctx));
+            FrameLayout outer = (FrameLayout) itemView;
+            outer.setLayoutParams(new RecyclerView.LayoutParams(
+                    RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT));
+            outer.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
+
+            card = new LinearLayout(ctx);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(12));
+
+            titleTv = new TextView(ctx);
+            titleTv.setText("Universal MCP Hub · HTTP & SSE");
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f);
+            titleTv.setTypeface(AndroidUtilities.bold());
+            card.addView(titleTv);
+
+            subTv = new TextView(ctx);
+            subTv.setText("Paste mcpServers JSON, CLI commands, or URLs — or add 5 free MCPs in 1 tap.");
+            subTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.2f);
+            subTv.setPadding(0, AndroidUtilities.dp(3), 0, AndroidUtilities.dp(10));
+            card.addView(subTv);
+
+            LinearLayout btnRow = new LinearLayout(ctx);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            btnRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            importBtn = makeQuickPill(ctx, "Paste JSON / URL");
+            starterBtn = makeQuickPill(ctx, "Free Starter");
+            testBtn = makeQuickPill(ctx, "Test All");
+
+            LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, AndroidUtilities.dp(34), 1.35f);
+            p1.rightMargin = AndroidUtilities.dp(6);
+            btnRow.addView(importBtn, p1);
+            LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(0, AndroidUtilities.dp(34), 1.0f);
+            p2.rightMargin = AndroidUtilities.dp(6);
+            btnRow.addView(starterBtn, p2);
+            btnRow.addView(testBtn, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(34), 0.78f));
+
+            card.addView(btnRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+            outer.addView(card, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        }
+
+        private TextView makeQuickPill(Context ctx, String label) {
+            TextView tv = new TextView(ctx);
+            tv.setText(label);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f);
+            tv.setTypeface(AndroidUtilities.bold());
+            tv.setGravity(Gravity.CENTER);
+            tv.setSingleLine(true);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            tv.setPadding(AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), 0);
+            return tv;
+        }
+
+        void bind() {
+            Context ctx = card.getContext();
+            card.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 16));
+            titleTv.setTextColor(AuraUiHelper.textPrimary());
+            subTv.setTextColor(AuraUiHelper.textSecondary());
+            importBtn.setTextColor(Color.WHITE);
+            importBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 11));
+            importBtn.setOnClickListener(v -> showImportMcpDialog(ctx));
+            starterBtn.setTextColor(AuraUiHelper.softGreenText());
+            starterBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softGreenBg(), 0, 11));
+            starterBtn.setOnClickListener(v -> installFreeStarterPack(ctx));
+            testBtn.setTextColor(AuraUiHelper.softBlueText());
+            testBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 11));
+            testBtn.setOnClickListener(v -> runTestAllMcps(ctx));
         }
     }
 
@@ -852,7 +955,8 @@ public class AuraAiStoreActivity extends BaseFragment {
                 descTv.setText(ri.description);
                 boolean installed = existing != null;
                 tagPill.setVisibility(View.VISIBLE);
-                tagPill.setText(installed ? (existing.tools.size() + " tools") : "v" + ri.version);
+                String tLabel = "sse".equalsIgnoreCase(ri.transportType) ? ("SSE \u00B7 v" + ri.version) : ("HTTP \u00B7 v" + ri.version);
+                tagPill.setText(installed ? (existing.tools.size() + " tools") : tLabel);
                 tagPill.setTextColor(installed ? AuraUiHelper.softGreenText() : AuraUiHelper.softBlueText());
                 tagPill.setBackground(AuraUiHelper.makeRoundedDrawable(installed ? AuraUiHelper.softGreenBg() : AuraUiHelper.softBlueBg(), 0, 8));
                 styleActionPill(installed ? "\u2022\u2022\u2022" : "Get", installed, false);
@@ -1066,6 +1170,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         s.url = ri.remoteUrl;
         s.description = ri.description;
         s.authType = "none";
+        s.transport = "sse".equalsIgnoreCase(ri.transportType) ? "sse" : "auto";
         s.accentColor = 0xFF6366F1;
         s.enabled = true;
         AuraMcpClient.upsertServer(ctx, s);
@@ -1075,8 +1180,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             Activity act = activeParentActivity();
             if (act == null) return;
             if (!ok && (summary.contains("401") || summary.contains("403"))) {
-                AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, ri.title + " needs authentication — add API key");
-                showEditMcpDialog(act, s, false);
+                promptAuthForMcpServer(act, s);
             } else if (ok) {
                 AuraUiHelper.showSuccessBulletin(AuraAiStoreActivity.this, ri.title + ": " + summary);
             } else {
@@ -1084,6 +1188,165 @@ public class AuraAiStoreActivity extends BaseFragment {
             }
             rebuildRows(act);
         });
+    }
+
+    private void promptAuthForMcpServer(final Activity act, final AuraMcpClient.McpServer s) {
+        AlertDialog.Builder b = new AlertDialog.Builder(act);
+        b.setTitle(s.name + " Needs Sign-In");
+        b.setMessage("This MCP server requires authentication (HTTP 401/403). Sign in with Browser OAuth 2.1 or add an API key.");
+        b.setPositiveButton("Browser OAuth", (d, w) -> {
+            AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Checking OAuth metadata...");
+            AuraMcpClient.startOAuthFlowAsync(act, s, new AuraMcpClient.OAuthStartCallback() {
+                @Override
+                public void onLaunchedBrowser() {
+                    if (activeParentActivity() != null) {
+                        AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Finish sign-in in browser to connect " + s.name);
+                    }
+                }
+
+                @Override
+                public void onNeedsManualKey(String reason) {
+                    Activity a2 = activeParentActivity();
+                    if (a2 != null) {
+                        AuraUiHelper.showErrorBulletin(AuraAiStoreActivity.this, reason);
+                        showEditMcpDialog(a2, s, false);
+                    }
+                }
+            });
+        });
+        b.setNeutralButton("Add API Key", (d, w) -> showEditMcpDialog(act, s, false));
+        b.setNegativeButton("Later", null);
+        showDialog(b.create());
+    }
+
+    private void installFreeStarterPack(final Context ctx) {
+        String[] starterUrls = new String[]{
+                "https://mcp.context7.com/mcp",
+                "https://mcp.deepwiki.com/mcp",
+                "https://developerknowledge.googleapis.com/mcp",
+                "https://mcp.exa.ai/mcp",
+                "https://mcp.api.coingecko.com/mcp"
+        };
+        List<AuraStoreCatalog.CatalogItem> all = AuraStoreCatalog.getAllItems();
+        int added = 0;
+        for (String u : starterUrls) {
+            if (findInstalledMcpByUrl(u) != null) continue;
+            for (AuraStoreCatalog.CatalogItem ci : all) {
+                if (ci.kind == AuraStoreCatalog.KIND_MCP && u.equalsIgnoreCase(ci.endpointOrFile)) {
+                    AuraMcpClient.McpServer s = new AuraMcpClient.McpServer();
+                    s.id = UUID.randomUUID().toString();
+                    s.name = ci.title;
+                    s.url = ci.endpointOrFile;
+                    s.authType = "none";
+                    s.transport = "auto";
+                    s.description = ci.description;
+                    s.category = ci.category;
+                    s.accentColor = ci.accentColor;
+                    s.enabled = true;
+                    AuraMcpClient.upsertServer(ctx, s);
+                    added++;
+                    AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
+                        Activity act = activeParentActivity();
+                        if (act != null) rebuildRows(act);
+                    });
+                    break;
+                }
+            }
+        }
+        rebuildRows(ctx);
+        if (added == 0) {
+            AuraUiHelper.showInfoBulletin(this, "All 5 Free Starter MCPs are already installed");
+        } else {
+            AuraUiHelper.showSuccessBulletin(this, "Connecting " + added + " free zero-key MCPs...");
+        }
+    }
+
+    private void runTestAllMcps(final Context ctx) {
+        if (testingAllMcps) {
+            AuraUiHelper.showInfoBulletin(this, "Connector check already running...");
+            return;
+        }
+        testingAllMcps = true;
+        AuraUiHelper.showInfoBulletin(this, "Testing enabled MCP connectors...");
+        AuraMcpClient.testAllServersAsync(ctx, (okCount, totalCount, report) -> {
+            testingAllMcps = false;
+            Activity act = activeParentActivity();
+            if (act == null) return;
+            rebuildRows(act);
+            AlertDialog.Builder b = new AlertDialog.Builder(act);
+            b.setTitle("MCP Health Check (" + okCount + "/" + totalCount + " Online)");
+            b.setMessage(report);
+            b.setPositiveButton("OK", null);
+            showDialog(b.create());
+        });
+    }
+
+    private void showImportMcpDialog(final Context ctx) {
+        EditText pasteEt = AuraUiHelper.createStyledInput(ctx,
+                "Paste mcpServers JSON, VS Code/OpenCode JSON, claude mcp add command, or https:// URLs...", "", true);
+        pasteEt.setMinLines(5);
+        LinearLayout box = AuraUiHelper.wrapDialogField(ctx, pasteEt);
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Import MCP JSON / CLI / URL");
+        b.setMessage("Works with Claude Desktop, Cursor, Antigravity, VS Code, OpenCode configs, CLI commands, and Streamable-HTTP or SSE URLs.");
+        b.setView(box);
+        b.setPositiveButton("Import & Connect", null);
+        b.setNegativeButton("Cancel", null);
+        AlertDialog dlg = b.create();
+        showDialog(dlg);
+        View pos = dlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (pos != null) {
+            pos.setOnClickListener(v -> {
+                String raw = pasteEt.getText() != null ? pasteEt.getText().toString() : "";
+                AuraMcpClient.ParsedMcpImport parsed = AuraMcpClient.parseMcpImportInput(raw);
+                if (!TextUtils.isEmpty(parsed.error)) {
+                    AuraUiHelper.showErrorBulletin(this, parsed.error);
+                    return;
+                }
+                dlg.dismiss();
+                if (parsed.servers.isEmpty() && !parsed.skippedStdio.isEmpty()) {
+                    AlertDialog.Builder sb = new AlertDialog.Builder(ctx);
+                    sb.setTitle("Desktop-Only (stdio) Servers");
+                    sb.setMessage("Skipped local command server(s): " + TextUtils.join(", ", parsed.skippedStdio)
+                            + "\n\nPhones cannot run desktop npx/uvx commands directly. Search the Official MCP Registry for hosted HTTP/SSE versions or use Zapier/Pipedream MCP.");
+                    sb.setPositiveButton("Search Registry", (d2, w2) -> {
+                        currentTab = TAB_CONNECTORS;
+                        activeCategory = null;
+                        if (searchBox != null) searchBox.setText(parsed.skippedStdio.get(0));
+                        triggerRegistrySearch(ctx);
+                    });
+                    sb.setNegativeButton("Close", null);
+                    showDialog(sb.create());
+                    return;
+                }
+                for (AuraMcpClient.McpServer s : parsed.servers) {
+                    AuraMcpClient.upsertServer(ctx, s);
+                }
+                rebuildRows(ctx);
+                String note = "Imported " + parsed.servers.size() + " connector(s)";
+                if (!parsed.skippedStdio.isEmpty()) {
+                    note += " (skipped " + parsed.skippedStdio.size() + " desktop stdio)";
+                }
+                AuraUiHelper.showSuccessBulletin(this, note + " — testing...");
+                final boolean single = parsed.servers.size() == 1;
+                for (final AuraMcpClient.McpServer s : parsed.servers) {
+                    AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
+                        Activity act = activeParentActivity();
+                        if (act == null) return;
+                        rebuildRows(act);
+                        if (single) {
+                            if (!ok && (summary.contains("401") || summary.contains("403"))) {
+                                promptAuthForMcpServer(act, s);
+                            } else if (ok) {
+                                AuraUiHelper.showSuccessBulletin(AuraAiStoreActivity.this, s.name + ": " + summary);
+                            } else {
+                                AuraUiHelper.showErrorBulletin(AuraAiStoreActivity.this, s.name + ": " + summary);
+                            }
+                        }
+                    });
+                }
+            });
+        }
     }
 
     private void showConnectKeyOrOAuthDialog(final Context ctx, final AuraStoreCatalog.CatalogItem ci) {
@@ -1398,7 +1661,17 @@ public class AuraAiStoreActivity extends BaseFragment {
         authPill.setTextColor(AuraUiHelper.softBlueText());
         authPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 8));
         authPill.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(2), AndroidUtilities.dp(8), AndroidUtilities.dp(2));
-        pillsRow.addView(authPill);
+        pillsRow.addView(authPill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
+
+        TextView trPill = new TextView(ctx);
+        String trLabel = TextUtils.isEmpty(s.transport) ? "AUTO" : s.transport.toUpperCase(Locale.US);
+        trPill.setText(trLabel);
+        trPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+        trPill.setTypeface(AndroidUtilities.bold());
+        trPill.setTextColor(AuraUiHelper.softGrayText());
+        trPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softGrayBg(), 0, 8));
+        trPill.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(2), AndroidUtilities.dp(8), AndroidUtilities.dp(2));
+        pillsRow.addView(trPill);
 
         titleCol.addView(pillsRow);
         LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -1873,26 +2146,9 @@ public class AuraAiStoreActivity extends BaseFragment {
     // ---- Top-Right "+" Creation Menu & Dialogs ----
     private void showCreateMenu(final Context ctx, View anchor) {
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
+        o.add(R.drawable.msg_copy, "Import MCP JSON / CLI / URL", () -> showImportMcpDialog(ctx));
         o.add(R.drawable.aura_ic_mcp, "Add Custom MCP Server", () -> showEditMcpDialog(ctx, new AuraMcpClient.McpServer(), true));
-        o.add(R.drawable.aura_ic_sync, "Test All Connectors", () -> {
-            if (testingAllMcps) {
-                AuraUiHelper.showInfoBulletin(this, "Connector check already running...");
-                return;
-            }
-            testingAllMcps = true;
-            AuraUiHelper.showInfoBulletin(this, "Testing enabled MCP connectors...");
-            AuraMcpClient.testAllServersAsync(ctx, (okCount, totalCount, report) -> {
-                testingAllMcps = false;
-                Activity act = activeParentActivity();
-                if (act == null) return;
-                rebuildRows(act);
-                AlertDialog.Builder b = new AlertDialog.Builder(act);
-                b.setTitle("MCP Health Check (" + okCount + "/" + totalCount + " Online)");
-                b.setMessage(report);
-                b.setPositiveButton("OK", null);
-                showDialog(b.create());
-            });
-        });
+        o.add(R.drawable.aura_ic_sync, "Test All Connectors", () -> runTestAllMcps(ctx));
         o.add(R.drawable.aura_ic_globe, "Search Official MCP Registry", () -> {
             currentTab = TAB_CONNECTORS;
             activeCategory = null;
@@ -1919,12 +2175,44 @@ public class AuraAiStoreActivity extends BaseFragment {
 
     private void showEditMcpDialog(final Context ctx, final AuraMcpClient.McpServer s, final boolean isNew) {
         EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Server Name", isNew ? "" : s.name, false);
-        EditText urlEt = AuraUiHelper.createStyledInput(ctx, "Streamable-HTTP URL (https://...)", s.url, false);
+        EditText urlEt = AuraUiHelper.createStyledInput(ctx, "Remote MCP URL (HTTP or SSE, https://...)", s.url, false);
         urlEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         EditText tokEt = AuraUiHelper.createStyledInput(ctx, "Bearer Token / API Key (optional)", s.authToken, false);
         tokEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         EditText hdrEt = AuraUiHelper.createStyledInput(ctx, "Custom Header Name (optional, e.g. x-api-key)", s.customHeaderName, false);
-        LinearLayout box = AuraUiHelper.wrapDialogField(ctx, nameEt, urlEt, tokEt, hdrEt);
+        String existingExtra = "";
+        if (s.extraHeaders != null && !s.extraHeaders.isEmpty()) {
+            try {
+                existingExtra = new JSONObject(s.extraHeaders).toString();
+            } catch (Throwable ignore) {
+            }
+        }
+        EditText extraHdrEt = AuraUiHelper.createStyledInput(ctx, "Extra Headers JSON (optional, e.g. {\"X-Org\":\"123\"})", existingExtra, true);
+        LinearLayout box = AuraUiHelper.wrapDialogField(ctx, nameEt, urlEt, tokEt, hdrEt, extraHdrEt);
+
+        final String[] transportRef = new String[]{!TextUtils.isEmpty(s.transport) ? s.transport.toLowerCase(Locale.US) : "auto"};
+        TextView trPill = new TextView(ctx);
+        Runnable syncTrLabel = () -> {
+            String lbl = "sse".equals(transportRef[0]) ? "Legacy SSE" : ("http".equals(transportRef[0]) ? "Streamable HTTP" : "Auto (HTTP / SSE)");
+            trPill.setText("Transport: " + lbl + " (tap to switch)");
+        };
+        syncTrLabel.run();
+        trPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        trPill.setTypeface(AndroidUtilities.bold());
+        trPill.setGravity(Gravity.CENTER);
+        trPill.setTextColor(AuraUiHelper.textPrimary());
+        trPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 10));
+        trPill.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(9), AndroidUtilities.dp(12), AndroidUtilities.dp(9));
+        trPill.setOnClickListener(v -> {
+            if ("auto".equals(transportRef[0])) transportRef[0] = "http";
+            else if ("http".equals(transportRef[0])) transportRef[0] = "sse";
+            else transportRef[0] = "auto";
+            syncTrLabel.run();
+        });
+        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        trLp.topMargin = AndroidUtilities.dp(10);
+        box.addView(trPill, trLp);
 
         TextView oauthBtn = new TextView(ctx);
         oauthBtn.setText("Sign In with Browser (OAuth 2.1)");
@@ -1936,7 +2224,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         oauthBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(9), AndroidUtilities.dp(12), AndroidUtilities.dp(9));
         LinearLayout.LayoutParams oLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        oLp.topMargin = AndroidUtilities.dp(10);
+        oLp.topMargin = AndroidUtilities.dp(8);
         box.addView(oauthBtn, oLp);
 
         ScrollView scroll = new ScrollView(ctx);
@@ -1960,6 +2248,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             AuraMcpClient.McpServer oauthTarget = copyMcpServer(s);
             oauthTarget.name = TextUtils.isEmpty(nameEt.getText().toString().trim()) ? "MCP Server" : nameEt.getText().toString().trim();
             oauthTarget.url = u;
+            oauthTarget.transport = transportRef[0];
             AuraUiHelper.showInfoBulletin(this, "Checking OAuth metadata...");
             AuraMcpClient.startOAuthFlowAsync(ctx, oauthTarget, new AuraMcpClient.OAuthStartCallback() {
                 @Override
@@ -1990,9 +2279,31 @@ public class AuraAiStoreActivity extends BaseFragment {
                     AuraUiHelper.showErrorBulletin(this, "Enter a valid http:// or https:// MCP URL");
                     return;
                 }
+                if (AuraMcpClient.isBlockedSelfMcpUrl(u)) {
+                    AuraUiHelper.showErrorBulletin(this, "Cannot connect AuraGram MCP to its own local port 8765");
+                    return;
+                }
+                java.util.LinkedHashMap<String, String> parsedExtra = new java.util.LinkedHashMap<>();
+                String rawExtra = extraHdrEt.getText() != null ? extraHdrEt.getText().toString().trim() : "";
+                if (!rawExtra.isEmpty()) {
+                    try {
+                        JSONObject eo = new JSONObject(rawExtra);
+                        java.util.Iterator<String> keys = eo.keys();
+                        while (keys.hasNext()) {
+                            String k = keys.next();
+                            String val = eo.isNull(k) ? "" : eo.optString(k, "").trim();
+                            if (!TextUtils.isEmpty(k) && !TextUtils.isEmpty(val)) parsedExtra.put(k.trim(), val);
+                        }
+                    } catch (Throwable e) {
+                        AuraUiHelper.showErrorBulletin(this, "Invalid Extra Headers JSON");
+                        return;
+                    }
+                }
                 dlg.dismiss();
                 s.name = TextUtils.isEmpty(nameEt.getText().toString().trim()) ? "MCP Server" : nameEt.getText().toString().trim();
                 s.url = u;
+                s.transport = transportRef[0];
+                s.extraHeaders = parsedExtra;
                 String nextTok = tokEt.getText().toString().trim();
                 s.authToken = nextTok;
                 s.customHeaderName = hdrEt.getText().toString().trim();

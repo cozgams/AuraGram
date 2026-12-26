@@ -1921,7 +1921,7 @@ na_s = na_s.replace("DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS", "(auraStand
 with open(na_p, "w", encoding="utf-8") as f:
     f.write(na_s)
 
-print("Applied AuraGram v42.7 (Streaming OOM Cap, JSON-Null Safety, API < 29 Browser Download Fix & CI Resilience) cleanly!")
+print("Applied AuraGram v42.8 (Universal HTTP+SSE MCP Client, 47 Official MCPs, JSON/CLI Import & 131 Tools) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

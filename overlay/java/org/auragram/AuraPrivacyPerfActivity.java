@@ -3,15 +3,12 @@ package org.auragram;
 import android.content.Context;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.Toast;
 
 import org.telegram.messenger.UserConfig;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.ItemOptions;
-import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
-import org.telegram.ui.Components.UniversalFragment;
 
 import java.util.ArrayList;
 
@@ -118,8 +115,13 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
                 if (AuraConfig.forceLightTheme) {
                     Theme.selectedAutoNightType = Theme.AUTO_NIGHT_TYPE_NONE;
                     Theme.saveAutoNightThemeConfig();
+                    if (Theme.isCurrentThemeDark()) {
+                        Theme.ThemeInfo lightTheme = Theme.getTheme("Day");
+                        if (lightTheme == null) lightTheme = Theme.getTheme("Blue");
+                        if (lightTheme != null) Theme.applyTheme(lightTheme, false);
+                    }
                 }
-                listView.adapter.update(true);
+                safeUpdateList(true);
                 break;
             case ID_KEEP_DELETED:
                 AuraConfig.setBoolean(AuraConfig.KEY_KEEP_DELETED_MESSAGES, !AuraConfig.keepDeletedMessages);

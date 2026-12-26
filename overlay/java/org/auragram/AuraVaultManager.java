@@ -444,11 +444,22 @@ public final class AuraVaultManager {
             }
 
             // Clear activeSlot for records whose slot is no longer activated
+            boolean hasPendingSwap = new File(getVaultRoot(ctx), PENDING_SWAP_FILE_NAME).exists();
             for (AccountRecord rec : accounts) {
                 if (rec.activeSlot >= 0 && !liveActiveSlots.contains(rec.activeSlot)) {
-                    File pFiles = new File(getProfileDirExisting(ctx, rec.id), "files");
+                    int prevSlot = rec.activeSlot;
+                    File pDir = getProfileDirExisting(ctx, rec.id);
+                    File pFiles = new File(pDir, "files");
+                    File pPrefs = new File(pDir, "prefs");
                     rec.activeSlot = -1;
-                    if (pFiles.exists() && pFiles.list() != null && pFiles.list().length > 0) {
+                    // Since restoreVaultToSlot copies (not moves) auth files, an active slot becoming empty
+                    // with no pending swap means the user logged out inside Telegram: clear stale copies.
+                    if (!hasPendingSwap && !slotHasLiveData(ctx, prevSlot)) {
+                        deleteDirQuiet(pFiles);
+                        deleteDirQuiet(pPrefs);
+                        rec.lastHealthNote = "Logged out";
+                        changed = true;
+                    } else if (pFiles.exists() && pFiles.list() != null && pFiles.list().length > 0) {
                         changed = true;
                     } else {
                         if ("OK".equals(rec.lastHealthNote)) {
@@ -1235,6 +1246,12 @@ public final class AuraVaultManager {
                     }
                     pendingFile.delete();
                     return true;
+                }
+                // Validate incoming sleeping profile BEFORE evicting/parking the live occupant!
+                File inCheckDir = getProfileDir(ctx, incoming.id);
+                if (!hasAnyFiles(new File(inCheckDir, "files")) || !hasAnyFiles(new File(inCheckDir, "prefs"))) {
+                    pendingFile.delete();
+                    return false;
                 }
             }
 

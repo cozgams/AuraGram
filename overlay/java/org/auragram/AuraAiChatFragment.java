@@ -878,7 +878,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 String saveTargetSid = turnSessionId;
                 String postSid = AuraAiAgent.getActiveSessionId(ctx);
                 boolean forked = false;
-                if (!TextUtils.isEmpty(postSid) && !postSid.equals(sessionId) && trimmedCmd.equalsIgnoreCase("/fork")) {
+                if (!TextUtils.isEmpty(postSid) && !postSid.equals(sessionId)
+                        && (trimmedCmd.equalsIgnoreCase("/fork") || trimmedCmd.equalsIgnoreCase("/new"))) {
                     forked = true;
                     sessionId = postSid;
                     saveTargetSid = postSid;
@@ -1092,6 +1093,25 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 AuraAiAgent.switchSession(ctx, sessionId);
                 reloadSession(ctx);
             });
+            if (sessions.size() > 1) {
+                row.setOnLongClickListener(v -> {
+                    AlertDialog.Builder db = new AlertDialog.Builder(ctx);
+                    db.setTitle("Delete Session");
+                    db.setMessage("Delete \"" + s.title + "\" permanently?");
+                    db.setPositiveButton("Delete", (d, w) -> {
+                        sheet.dismiss();
+                        if (active) cancelActiveTurnIfAny(ctx);
+                        AuraAiAgent.deleteSession(ctx, s.id);
+                        sessionId = AuraAiAgent.getActiveSessionId(ctx);
+                        reloadSession(ctx);
+                        AuraUiHelper.showDeleteBulletin(AuraAiChatFragment.this, "Deleted session");
+                        showSessionsDialog(ctx);
+                    });
+                    db.setNegativeButton("Cancel", null);
+                    showDialog(db.create());
+                    return true;
+                });
+            }
             listCol.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
         }
 
@@ -1302,6 +1322,45 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED && act != null) {
             startWhisperRecordingWithPermission(act);
         }
+    }
+
+    private void showUserBubbleMenu(Context ctx, View anchor, AuraAiAgent.UiMessage msg, String rawUser) {
+        ItemOptions o = ItemOptions.makeOptions(this, anchor);
+        o.add(R.drawable.msg_copy, "Copy", () -> {
+            AuraWebAppHelper.copyToClipboard(ctx, "Message", rawUser);
+            AuraUiHelper.showCopyBulletin(this, "Copied message");
+        });
+        o.add(R.drawable.msg_edit, "Load into Input", () -> {
+            if (inputBox != null) {
+                inputBox.setText(rawUser);
+                inputBox.setSelection(rawUser.length());
+                AuraUiHelper.showInfoBulletin(this, "Loaded message into input");
+            }
+        });
+        if (!isRunning) {
+            o.add(R.drawable.msg_retry, "Edit & Resend", () -> {
+                if (inputBox != null) {
+                    inputBox.setText(rawUser);
+                    inputBox.setSelection(rawUser.length());
+                }
+                int idx = messages.indexOf(msg);
+                if (idx >= 0) {
+                    while (messages.size() > idx) messages.remove(messages.size() - 1);
+                    AuraAiAgent.saveMessages(ctx, currentWorkspace, sessionId, messages);
+                    if (adapter != null) adapter.notifyDataSetChanged();
+                }
+                AuraUiHelper.showInfoBulletin(this, "Edit and tap Send");
+            });
+            o.add(R.drawable.msg_delete, "Delete Message", true, () -> {
+                int idx = messages.indexOf(msg);
+                if (idx >= 0) {
+                    messages.remove(idx);
+                    AuraAiAgent.saveMessages(ctx, currentWorkspace, sessionId, messages);
+                    if (adapter != null) adapter.notifyDataSetChanged();
+                }
+            });
+        }
+        o.setGravity(Gravity.RIGHT).show();
     }
 
     private void showSmartContextMenu(Context ctx, View anchor) {
@@ -1890,8 +1949,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                         @Override public void onStart(String utteranceId) { ttsSpeaking = true; }
                         @Override public void onDone(String utteranceId) {
-                            ttsSpeaking = false;
                             if (utteranceId != null && utteranceId.equals("aura_tts_" + voiceGen.get())) {
+                                ttsSpeaking = false;
                                 speakingMessageId = null;
                                 abandonSpeechAudioFocus();
                             }
@@ -2152,21 +2211,47 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             }
 
             if (isUser) {
-                TextView body = new TextView(ctx);
-                body.setText(msg.text);
-                body.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-                body.setTextColor(0xFFFFFFFF);
-                body.setLineSpacing(AndroidUtilities.dp(3), 1.06f);
-                body.setTextIsSelectable(true);
-                body.setOnLongClickListener(v -> {
-                    if (inputBox != null) {
-                        inputBox.setText(msg.text);
-                        inputBox.setSelection(msg.text.length());
-                        AuraUiHelper.showInfoBulletin(AuraAiChatFragment.this, "Loaded message into input");
+                String rawUser = msg.text != null ? msg.text : "";
+                String displayUser = rawUser;
+                String attachedLabel = null;
+                int attIdx = rawUser.indexOf("[Attached File:");
+                if (attIdx >= 0) {
+                    int endBracket = rawUser.indexOf(']', attIdx);
+                    if (endBracket > attIdx) {
+                        attachedLabel = rawUser.substring(attIdx + "[Attached File:".length(), endBracket).trim();
+                        displayUser = rawUser.substring(0, attIdx).trim();
                     }
+                }
+                if (!TextUtils.isEmpty(displayUser)) {
+                    TextView body = new TextView(ctx);
+                    body.setText(displayUser);
+                    body.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+                    body.setTextColor(0xFFFFFFFF);
+                    body.setLineSpacing(AndroidUtilities.dp(3), 1.06f);
+                    body.setTextIsSelectable(true);
+                    body.setOnLongClickListener(v -> {
+                        showUserBubbleMenu(ctx, bubble, msg, rawUser);
+                        return true;
+                    });
+                    bubble.addView(body);
+                }
+                if (!TextUtils.isEmpty(attachedLabel)) {
+                    TextView pill = new TextView(ctx);
+                    pill.setText("Attached: " + attachedLabel);
+                    pill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+                    pill.setTypeface(AndroidUtilities.bold());
+                    pill.setTextColor(0xFFE0F2FE);
+                    pill.setBackground(AuraUiHelper.makeRoundedDrawable(0x33FFFFFF, 0, 8));
+                    pill.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(4), AndroidUtilities.dp(8), AndroidUtilities.dp(4));
+                    LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    if (!TextUtils.isEmpty(displayUser)) aLp.topMargin = AndroidUtilities.dp(6);
+                    bubble.addView(pill, aLp);
+                }
+                bubble.setOnLongClickListener(v -> {
+                    showUserBubbleMenu(ctx, bubble, msg, rawUser);
                     return true;
                 });
-                bubble.addView(body);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 lp.leftMargin = AndroidUtilities.dp(52);
@@ -2609,11 +2694,13 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 });
                 footer.addView(retryBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
 
-                if (!TextUtils.isEmpty(msg.trace) && msg.trace.contains("--- ")) {
+                String lastUndoPath = AuraAiWorkspace.getLastUndoRelPath(ctx);
+                if (!TextUtils.isEmpty(lastUndoPath) && !TextUtils.isEmpty(msg.trace) && msg.trace.contains(lastUndoPath)) {
                     TextView undoBtn = makeFooterChip(ctx, "Undo");
                     undoBtn.setOnClickListener(v -> {
                         String res = AuraAiWorkspace.undoLastEdit(ctx);
                         AuraUiHelper.showInfoBulletin(AuraAiChatFragment.this, res);
+                        if (adapter != null) adapter.notifyDataSetChanged();
                     });
                     footer.addView(undoBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
                 }

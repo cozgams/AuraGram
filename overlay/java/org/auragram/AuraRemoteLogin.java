@@ -234,6 +234,7 @@ public final class AuraRemoteLogin {
     }
 
     public static String verifyLoginCode(Context ctx, String phoneRaw, String phoneCodeHash, String code, int requestedSlot) {
+        synchronized (AUTH_LOCK) {
         AuraConfig.ensureLoaded();
         if (TextUtils.isEmpty(phoneRaw) || TextUtils.isEmpty(phoneCodeHash) || TextUtils.isEmpty(code)) {
             return "ERROR: phoneNumber, phoneCodeHash, and code are all required.";
@@ -284,6 +285,7 @@ public final class AuraRemoteLogin {
             return "ERROR: This phone number is not registered on Telegram yet (sign-up required).";
         }
         return "ERROR: Unexpected Telegram response: " + (res.response != null ? res.response.getClass().getSimpleName() : "null");
+        }
     }
 
     private static String fetch2faHint(int slot) {
@@ -460,7 +462,14 @@ public final class AuraRemoteLogin {
             return "ERROR: Open AuraGram in foreground once before parking an active slot to Vault.";
         }
         int maxSlots = Math.min(2, Math.max(1, AuraConfig.maxActiveSlots));
-        int targetSlot = (requestedSlot >= 0 && requestedSlot < maxSlots) ? requestedSlot : AuraVaultManager.pickTargetSlot(ctx);
+        if (requestedSlot >= maxSlots) {
+            return "ERROR: Requested slot " + requestedSlot + " is out of range (maxActiveSlots=" + maxSlots + ").";
+        }
+        int targetSlot = requestedSlot >= 0 ? requestedSlot : AuraVaultManager.pickTargetSlot(ctx);
+        if (targetSlot < 0 || targetSlot >= maxSlots) targetSlot = 0;
+        if (!UserConfig.getInstance(targetSlot).isClientActivated()) {
+            return "Slot " + targetSlot + " is already empty and ready for tg_login_send_code.";
+        }
         MAIN.postDelayed(() -> {
             LaunchActivity act = LaunchActivity.instance;
             if (act != null && !act.isFinishing() && (android.os.Build.VERSION.SDK_INT < 17 || !act.isDestroyed())) {

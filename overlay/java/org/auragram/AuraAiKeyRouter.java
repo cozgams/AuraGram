@@ -390,55 +390,20 @@ public final class AuraAiKeyRouter {
     private static List<String> fetchOpenAiCompatModelsSync(String providerId, String baseUrl, String apiKey) throws Exception {
         String urlStr = deriveModelsUrl(providerId, baseUrl, apiKey);
         if (TextUtils.isEmpty(urlStr)) throw new Exception("Enter a valid Base URL first");
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        String raw = "";
-        int code = 0;
-        try {
-            conn.setRequestMethod("GET");
-            conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(12000);
-            conn.setReadTimeout(20000);
-            conn.setRequestProperty("Accept", "application/json");
-            if (!TextUtils.isEmpty(apiKey)) {
-                conn.setRequestProperty("Authorization", "Bearer " + apiKey);
-            }
-            if ("openrouter".equals(providerId)) {
-                conn.setRequestProperty("HTTP-Referer", "https://github.com/cozgams/AuraGram");
-                conn.setRequestProperty("X-Title", "AuraGram AI");
-            }
-            code = conn.getResponseCode();
-            raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 3_500_000);
-        } finally {
-            conn.disconnect();
-        }
+        String[] resPair = fetchModelsHttpGet(providerId, urlStr, apiKey);
+        int code = Integer.parseInt(resPair[0]);
+        String raw = resPair[1];
         // Fallback: if proxy baseUrl had a subpath like /api and models actually live at /api/v1/models (preserving query string)
         int qIdx = urlStr.indexOf('?');
         String basePart = qIdx >= 0 ? urlStr.substring(0, qIdx) : urlStr;
         String queryPart = qIdx >= 0 ? urlStr.substring(qIdx) : "";
         if (code == 404 && !basePart.contains("/v1/models") && basePart.endsWith("/models")) {
             String altUrl = basePart.substring(0, basePart.length() - "/models".length()) + "/v1/models" + queryPart;
-            HttpURLConnection conn2 = (HttpURLConnection) new URL(altUrl).openConnection();
-            try {
-                conn2.setRequestMethod("GET");
-                conn2.setInstanceFollowRedirects(false);
-                conn2.setConnectTimeout(12000);
-                conn2.setReadTimeout(20000);
-                conn2.setRequestProperty("Accept", "application/json");
-                if (!TextUtils.isEmpty(apiKey)) {
-                    conn2.setRequestProperty("Authorization", "Bearer " + apiKey);
-                }
-                if ("openrouter".equals(providerId)) {
-                    conn2.setRequestProperty("HTTP-Referer", "https://github.com/cozgams/AuraGram");
-                    conn2.setRequestProperty("X-Title", "AuraGram AI");
-                }
-                int altCode = conn2.getResponseCode();
-                String altRaw = readAllLimited(altCode >= 200 && altCode < 300 ? conn2.getInputStream() : conn2.getErrorStream(), 3_500_000);
-                if (altCode >= 200 && altCode < 300) {
-                    code = altCode;
-                    raw = altRaw;
-                }
-            } finally {
-                conn2.disconnect();
+            String[] altPair = fetchModelsHttpGet(providerId, altUrl, apiKey);
+            int altCode = Integer.parseInt(altPair[0]);
+            if (altCode >= 200 && altCode < 300) {
+                code = altCode;
+                raw = altPair[1];
             }
         }
         if (code < 200 || code >= 300) {
@@ -769,7 +734,64 @@ public final class AuraAiKeyRouter {
         p.edit().putString(KEY_HUB_GATEWAY_URL, TextUtils.isEmpty(clean) ? DEFAULT_HUB_GATEWAY_URL : clean).apply();
     }
 
+    private static volatile String cachedGatewayToken = null;
+
+    private static String[] fetchModelsHttpGet(String providerId, String startUrl, String apiKey) throws Exception {
+        String curUrl = startUrl;
+        String origOrigin = extractOrigin(startUrl);
+        boolean sendAuth = !TextUtils.isEmpty(apiKey);
+        for (int hop = 0; hop < 4; hop++) {
+            HttpURLConnection conn = (HttpURLConnection) new URL(curUrl).openConnection();
+            try {
+                conn.setRequestMethod("GET");
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(12000);
+                conn.setReadTimeout(20000);
+                conn.setRequestProperty("Accept", "application/json");
+                if (sendAuth && !TextUtils.isEmpty(apiKey)) {
+                    conn.setRequestProperty("Authorization", "Bearer " + apiKey);
+                }
+                if ("openrouter".equals(providerId)) {
+                    conn.setRequestProperty("HTTP-Referer", "https://github.com/cozgams/AuraGram");
+                    conn.setRequestProperty("X-Title", "AuraGram AI");
+                }
+                int code = conn.getResponseCode();
+                if ((code == 301 || code == 302 || code == 303 || code == 307 || code == 308) && hop < 3) {
+                    String loc = conn.getHeaderField("Location");
+                    if (TextUtils.isEmpty(loc)) return new String[]{String.valueOf(code), ""};
+                    String nextUrl = new URL(new URL(curUrl), loc).toString();
+                    if (!AuraCloudBrowserEngine.isSafePublicUrl(nextUrl)) {
+                        throw new Exception("Blocked unsafe redirect while fetching models");
+                    }
+                    if (!origOrigin.equals(extractOrigin(nextUrl))) {
+                        sendAuth = false;
+                    }
+                    curUrl = nextUrl;
+                    continue;
+                }
+                String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 3_500_000);
+                return new String[]{String.valueOf(code), raw};
+            } finally {
+                conn.disconnect();
+            }
+        }
+        throw new Exception("Too many redirects while fetching models");
+    }
+
+    private static String extractOrigin(String urlStr) {
+        try {
+            URL u = new URL(urlStr);
+            int p = u.getPort();
+            if (p < 0) p = u.getDefaultPort();
+            return (u.getProtocol() != null ? u.getProtocol().toLowerCase(Locale.US) : "") + "://"
+                    + (u.getHost() != null ? u.getHost().toLowerCase(Locale.US) : "") + ":" + p;
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
     public static synchronized String getOrCreateAiGatewayToken(Context ctx) {
+        if (!TextUtils.isEmpty(cachedGatewayToken)) return cachedGatewayToken;
         SharedPreferences p = prefs(ctx);
         if (p == null) return "aura_ai_default_token";
         String tok = AuraSecretStore.readPrefSecret(p, KEY_AI_GATEWAY_TOKEN, AI_KEY_ALIAS);
@@ -784,10 +806,12 @@ public final class AuraAiKeyRouter {
             tok = sb.toString();
             AuraSecretStore.writePrefSecret(p, KEY_AI_GATEWAY_TOKEN, AI_KEY_ALIAS, tok);
         }
-        return tok.trim();
+        cachedGatewayToken = tok.trim();
+        return cachedGatewayToken;
     }
 
     public static synchronized void setAiGatewayToken(Context ctx, String token) {
+        cachedGatewayToken = null;
         SharedPreferences p = prefs(ctx);
         if (p == null) return;
         String clean = token != null ? token.trim() : "";
@@ -795,7 +819,21 @@ public final class AuraAiKeyRouter {
             p.edit().remove(KEY_AI_GATEWAY_TOKEN).apply();
         } else if (clean.length() >= 12) {
             AuraSecretStore.writePrefSecret(p, KEY_AI_GATEWAY_TOKEN, AI_KEY_ALIAS, clean);
+            cachedGatewayToken = clean;
         }
+    }
+
+    public static synchronized void resetAllCooldowns(Context ctx) {
+        List<KeyEntry> list = loadKeysOrNull(ctx);
+        if (list == null) return;
+        boolean changed = false;
+        for (KeyEntry e : list) {
+            if (e.cooldownUntilMs > 0L) {
+                e.cooldownUntilMs = 0L;
+                changed = true;
+            }
+        }
+        if (changed) saveKeys(ctx, list);
     }
 
     public static KeyEntry buildBuiltInCloudflareModel(Context ctx, String model, String label) {
@@ -1014,10 +1052,19 @@ public final class AuraAiKeyRouter {
                 int estTokens = Math.max(1, out.text.length() / 4);
                 return new CompletionResult(true, out.text, "", execKey.displayName(), actualModel, elapsed, estTokens);
             } else {
-                long cooldown = cooldownForHttpCode(out.httpCode);
+                long nowErr = System.currentTimeMillis();
+                long cooldown;
+                if (out.httpCode == 429 && out.retryAfterMs > 0L) {
+                    cooldown = nowErr + out.retryAfterMs;
+                } else if (out.httpCode == 0 && candidates.size() > 1) {
+                    cooldown = nowErr + 30_000L;
+                } else {
+                    cooldown = cooldownForHttpCode(out.httpCode);
+                }
                 String statusTag;
                 if (out.httpCode == 429) {
-                    statusTag = "429 Rate Limit (cooldown 60s)";
+                    long secWait = out.retryAfterMs > 0L ? (out.retryAfterMs / 1000L) : 65L;
+                    statusTag = "429 Rate Limit (cooldown " + secWait + "s)";
                 } else if (out.httpCode == 401 || out.httpCode == 403) {
                     statusTag = "HTTP " + out.httpCode + " Auth Error";
                 } else if (out.httpCode >= 500) {
@@ -1029,7 +1076,7 @@ public final class AuraAiKeyRouter {
                     boolean visionReject = hasImage && out.httpCode == 400
                             && (!isVisionCapable(ctx, key) || (out.shortError != null && out.shortError.toLowerCase(Locale.US).matches(".*(image|vision|multimodal|unsupported).*")));
                     if (!visionReject) {
-                        updateKeyHealth(ctx, key.id, elapsed, statusTag, cooldown, false);
+                        updateKeyHealth(ctx, key.id, 0L, statusTag, cooldown, false);
                     }
                 }
                 if (errorTrail.length() > 0) errorTrail.append(" | ");
@@ -1818,23 +1865,44 @@ public final class AuraAiKeyRouter {
         }
     }
 
+    private static long parseRetryAfterMs(HttpURLConnection conn, int httpCode) {
+        if (conn == null || httpCode != 429) return 0L;
+        try {
+            String ra = conn.getHeaderField("Retry-After");
+            if (TextUtils.isEmpty(ra)) return 0L;
+            String t = ra.trim();
+            if (t.matches("\\d{1,4}")) {
+                long ms = Long.parseLong(t) * 1000L;
+                return Math.max(5_000L, Math.min(300_000L, ms));
+            }
+        } catch (Throwable ignore) {
+        }
+        return 0L;
+    }
+
     private static final class CallOutcome {
         final boolean ok;
         final int httpCode;
         final String text;
         final String shortError;
         final String usedModel;
+        final long retryAfterMs;
 
         CallOutcome(boolean ok, int httpCode, String text, String shortError) {
-            this(ok, httpCode, text, shortError, "");
+            this(ok, httpCode, text, shortError, "", 0L);
         }
 
         CallOutcome(boolean ok, int httpCode, String text, String shortError, String usedModel) {
+            this(ok, httpCode, text, shortError, usedModel, 0L);
+        }
+
+        CallOutcome(boolean ok, int httpCode, String text, String shortError, String usedModel, long retryAfterMs) {
             this.ok = ok;
             this.httpCode = httpCode;
             this.text = text;
             this.shortError = shortError;
             this.usedModel = usedModel != null ? usedModel : "";
+            this.retryAfterMs = retryAfterMs;
         }
     }
 
@@ -2020,7 +2088,7 @@ public final class AuraAiKeyRouter {
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) {
                 String err = readAll(conn.getErrorStream());
-                return new CallOutcome(false, code, "", extractShortError(code, err));
+                return new CallOutcome(false, code, "", extractShortError(code, err), "", parseRetryAfterMs(conn, code));
             }
 
             if (stream && streamListener != null) {
@@ -2200,7 +2268,7 @@ public final class AuraAiKeyRouter {
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) {
                 String err = readAll(conn.getErrorStream());
-                return new CallOutcome(false, code, "", extractShortError(code, err));
+                return new CallOutcome(false, code, "", extractShortError(code, err), "", parseRetryAfterMs(conn, code));
             }
 
             if (stream && streamListener != null) {

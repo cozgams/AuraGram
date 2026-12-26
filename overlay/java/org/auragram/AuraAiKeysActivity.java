@@ -49,6 +49,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
     private static final int ID_ADD_KEY = 2;
     private static final int ID_TEST_ALL = 3;
     private static final int ID_AI_GATEWAY = 4;
+    private static final int ID_RESET_COOLDOWNS = 5;
     private static final int ID_KEY_BASE = 100;
 
     private List<AuraAiKeyRouter.KeyEntry> cachedKeys = new ArrayList<>();
@@ -96,6 +97,14 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         items.add(AuraUiHelper.colorRow(ID_ROUTING_MODE, IconBackgroundColors.BLUE, R.drawable.aura_ic_sync, "Routing mode", AuraAiKeyRouter.ROUTING_LABELS[mode]));
         items.add(AuraUiHelper.colorRow(ID_ADD_KEY, IconBackgroundColors.GREEN, R.drawable.msg_add, "Add API Key", AuraAiKeyRouter.PRESETS.length + " providers").accent());
         items.add(AuraUiHelper.colorRow(ID_TEST_ALL, IconBackgroundColors.PURPLE, R.drawable.aura_ic_sparkle, "Test All Keys", cachedKeys.size() + " total"));
+        long nowMs = System.currentTimeMillis();
+        int coolingCount = 0;
+        for (AuraAiKeyRouter.KeyEntry ke : cachedKeys) {
+            if (ke.cooldownUntilMs > nowMs) coolingCount++;
+        }
+        if (coolingCount > 0) {
+            items.add(AuraUiHelper.colorRow(ID_RESET_COOLDOWNS, IconBackgroundColors.ORANGE, R.drawable.msg_retry, "Reset Cooldowns", coolingCount + " cooling"));
+        }
         items.add(AuraUiHelper.colorRow(ID_AI_GATEWAY, IconBackgroundColors.CYAN, R.drawable.aura_ic_globe, "AI Gateway", shortHost(AuraAiKeyRouter.getAiGatewayUrl(ctx))));
         items.add(UItem.asShadow("Add API keys from " + AuraAiKeyRouter.PRESETS.length + " providers or any custom Base URL (OpenAI proxy, Ollama, vLLM). Live models auto-fetch when you paste a key or URL."));
 
@@ -166,6 +175,10 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                             AuraUiHelper.showSuccessBulletin(this, "All key tests completed");
                         }
                     });
+        } else if (item.id == ID_RESET_COOLDOWNS) {
+            AuraAiKeyRouter.resetAllCooldowns(ctx);
+            AuraUiHelper.showSuccessBulletin(this, "Reset all key cooldowns");
+            listView.adapter.update(true);
         } else if (item.id == ID_AI_GATEWAY) {
             showAiGatewayDialog(ctx);
         } else if (item.id >= ID_KEY_BASE && item.id < ID_KEY_BASE + cachedKeys.size()) {
@@ -409,6 +422,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         }
         o.add(R.drawable.aura_ic_general, entry.enabled ? "Disable Key" : "Enable Key", () -> {
             entry.enabled = !entry.enabled;
+            if (entry.enabled) entry.cooldownUntilMs = 0L;
             AuraAiKeyRouter.upsertKey(ctx, entry);
             listView.adapter.update(true);
         });
@@ -700,6 +714,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
     }
 
     private void saveAndTestKey(Context ctx, AuraAiKeyRouter.KeyEntry entry) {
+        entry.cooldownUntilMs = 0L;
         AuraAiKeyRouter.upsertKey(ctx, entry);
         if (listView != null && listView.adapter != null) listView.adapter.update(true);
         AuraAiKeyRouter.testKeyAsync(ctx, entry, (ok, ms, msg) -> {

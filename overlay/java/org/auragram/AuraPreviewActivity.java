@@ -98,6 +98,7 @@ public class AuraPreviewActivity extends BaseFragment {
     private int viewportMode = VIEWPORT_FULL;
     private int imageCanvasMode = 0;
     private boolean publishing = false;
+    private long lastLoadedModifiedMs = 0L;
     private volatile File previewProjectDir = null;
     private volatile File previewTargetFile = null;
 
@@ -423,6 +424,16 @@ public class AuraPreviewActivity extends BaseFragment {
         sourceStatsTv.setEllipsize(TextUtils.TruncateAt.END);
         srcHeader.addView(sourceStatsTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
+        TextView editSrcBtn = new TextView(context);
+        editSrcBtn.setText("Edit");
+        editSrcBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        editSrcBtn.setTypeface(AndroidUtilities.bold());
+        editSrcBtn.setTextColor(0xFFE2E8F0);
+        editSrcBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(0xFF334155, 0, 9));
+        editSrcBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(5), AndroidUtilities.dp(10), AndroidUtilities.dp(5));
+        editSrcBtn.setOnClickListener(v -> showInlineSourceEditor(context));
+        srcHeader.addView(editSrcBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
+
         TextView copySrcBtn = new TextView(context);
         copySrcBtn.setText("Copy");
         copySrcBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
@@ -654,7 +665,11 @@ public class AuraPreviewActivity extends BaseFragment {
                 File projRoot = new File(wsRoot, "projects").getCanonicalFile();
                 if (dir.equals(wsRoot) || dir.equals(projRoot)) {
                     File tgt = previewTargetFile;
-                    return tgt != null && candFile.equals(tgt);
+                    if (tgt != null && candFile.equals(tgt)) return true;
+                    return false;
+                }
+                if (isNavigation && !TextUtils.isEmpty(uri.getFragment()) && previewTargetFile != null && candFile.equals(previewTargetFile)) {
+                    return true;
                 }
                 String base = dir.getCanonicalPath();
                 return cand.equals(base) || cand.startsWith(base.endsWith(File.separator) ? base : (base + File.separator));
@@ -771,8 +786,14 @@ public class AuraPreviewActivity extends BaseFragment {
             if (hm.find()) {
                 html = hm.replaceFirst(java.util.regex.Matcher.quoteReplacement(hm.group(0) + shimHead));
             } else {
-                html = shimHead + html;
+                java.util.regex.Matcher dm = java.util.regex.Pattern.compile("(?is)^\\s*<!doctype[^>]*>").matcher(html);
+                if (dm.find()) {
+                    html = html.substring(0, dm.end()) + shimHead + html.substring(dm.end());
+                } else {
+                    html = shimHead + html;
+                }
             }
+            lastLoadedModifiedMs = f.lastModified();
             String baseUrl = Uri.fromFile(f.getParentFile()).toString() + "/";
             webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null);
             if (sourceMode) {
@@ -793,9 +814,16 @@ public class AuraPreviewActivity extends BaseFragment {
                 + "  initData: '', initDataUnsafe: { user: { id: 1, first_name: 'AuraGram', username: 'auragram_preview' } },"
                 + "  version: '9.6', platform: 'android', colorScheme: '" + (dark ? "dark" : "light") + "', isExpanded: true,"
                 + "  themeParams: " + themeParams + ","
-                + "  MainButton: { text:'CONTINUE', isVisible:false, setText:function(t){this.text=t;}, show:function(){this.isVisible=true;}, hide:function(){this.isVisible=false;}, onClick:function(fn){this._cb=fn;} },"
-                + "  BackButton: { isVisible:false, show:function(){this.isVisible=true;}, hide:function(){this.isVisible=false;}, onClick:function(fn){this._cb=fn;} },"
+                + "  MainButton: { text:'CONTINUE', isVisible:false, isActive:true, color:'#229af0', textColor:'#ffffff', setText:function(t){this.text=t;}, setParams:function(p){if(p){if(p.text)this.text=p.text;if(p.color)this.color=p.color;if(p.text_color)this.textColor=p.text_color;if(typeof p.is_visible==='boolean')this.isVisible=p.is_visible;if(typeof p.is_active==='boolean')this.isActive=p.is_active;}}, show:function(){this.isVisible=true;}, hide:function(){this.isVisible=false;}, enable:function(){this.isActive=true;}, disable:function(){this.isActive=false;}, showProgress:function(){}, hideProgress:function(){}, onClick:function(fn){this._cb=fn;}, offClick:function(){this._cb=null;} },"
+                + "  BackButton: { isVisible:false, show:function(){this.isVisible=true;}, hide:function(){this.isVisible=false;}, onClick:function(fn){this._cb=fn;}, offClick:function(){this._cb=null;} },"
+                + "  CloudStorage: { setItem:function(k,v,cb){try{localStorage.setItem('tg_cs_'+k,String(v));if(cb)cb(null,true);}catch(e){if(cb)cb(e);}}, getItem:function(k,cb){try{if(cb)cb(null,localStorage.getItem('tg_cs_'+k)||'');}catch(e){if(cb)cb(e);}}, removeItem:function(k,cb){try{localStorage.removeItem('tg_cs_'+k);if(cb)cb(null,true);}catch(e){if(cb)cb(e);}}, getKeys:function(cb){try{var ks=[];for(var i=0;i<localStorage.length;i++){var n=localStorage.key(i);if(n&&n.indexOf('tg_cs_')===0)ks.push(n.slice(6));}if(cb)cb(null,ks);}catch(e){if(cb)cb(e);}} },"
                 + "  HapticFeedback: { impactOccurred:function(){}, notificationOccurred:function(){}, selectionChanged:function(){} },"
+                + "  _events: {}, onEvent:function(ev,fn){(this._events[ev]=this._events[ev]||[]).push(fn);}, offEvent:function(ev,fn){if(!this._events[ev])return;this._events[ev]=this._events[ev].filter(function(f){return f!==fn;});},"
+                + "  setHeaderColor:function(c){this.headerColor=c;}, setBackgroundColor:function(c){this.backgroundColor=c;},"
+                + "  sendData:function(d){console.log('[Telegram.WebApp] sendData:', d);},"
+                + "  openLink:function(u){try{window.open(u,'_blank');}catch(e){console.log('[openLink]',u);}},"
+                + "  openTelegramLink:function(u){console.log('[Telegram.WebApp] openTelegramLink:', u);},"
+                + "  showPopup:function(params,cb){var m=(params&&params.message)||'';var ok=confirm(m);if(cb)cb(ok?'ok':'cancel');},"
                 + "  ready: function(){ console.log('[Telegram.WebApp] ready()'); },"
                 + "  expand: function(){ this.isExpanded = true; },"
                 + "  close: function(){ console.log('[Telegram.WebApp] close()'); },"
@@ -1004,31 +1032,82 @@ public class AuraPreviewActivity extends BaseFragment {
         return out;
     }
 
+    private void showInlineSourceEditor(Context ctx) {
+        String current = readResolvedPreviewText(ctx);
+        EditText et = AuraUiHelper.createStyledInput(ctx, "HTML / SVG source", current, true);
+        et.setTypeface(Typeface.MONOSPACE);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        et.setMinLines(10);
+        et.setMaxLines(18);
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Edit " + relPath);
+        b.setView(AuraUiHelper.wrapDialogField(ctx, et));
+        b.setPositiveButton("Save & Reload", (d, w) -> {
+            AuraAiWorkspace.EditResult er = AuraAiWorkspace.writeFile(ctx, relPath, et.getText().toString());
+            if (!er.ok) {
+                AuraUiHelper.showErrorBulletin(this, er.message);
+                return;
+            }
+            AuraUiHelper.showSuccessBulletin(this, "Saved " + relPath);
+            loadPreview(ctx);
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
+    }
+
     private void exportHtml(Context ctx) {
-        try {
-            File out = writeExportFile(ctx);
-            AuraUiHelper.showSuccessBulletin(this, "Exported to " + out.getName());
-        } catch (Throwable e) {
-            AuraUiHelper.showErrorBulletin(this, "Export failed: " + e.getMessage());
-        }
+        final Context app = ctx.getApplicationContext();
+        new Thread(() -> {
+            try {
+                File out = writeExportFile(app);
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (!isFinished && getParentActivity() != null) {
+                        AuraUiHelper.showSuccessBulletin(this, "Exported to " + out.getName());
+                    }
+                });
+            } catch (Throwable e) {
+                final String msg = e.getMessage();
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (!isFinished && getParentActivity() != null) {
+                        AuraUiHelper.showErrorBulletin(this, "Export failed: " + msg);
+                    }
+                });
+            }
+        }, "AuraPreviewExport").start();
     }
 
     private void shareHtml(Context ctx) {
-        try {
-            File out = writeExportFile(ctx);
-            Uri uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", out);
-            Intent i = new Intent(Intent.ACTION_SEND);
-            String shareMime = isRasterImageName(out.getName())
-                    ? guessImageMime(out.getName())
-                    : (out.getName().toLowerCase(Locale.US).endsWith(".svg") ? "image/svg+xml" : "text/html");
-            i.setType(shareMime);
-            i.putExtra(Intent.EXTRA_STREAM, uri);
-            i.putExtra(Intent.EXTRA_SUBJECT, out.getName());
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            ctx.startActivity(Intent.createChooser(i, "Share " + out.getName()));
-        } catch (Throwable e) {
-            AuraUiHelper.showErrorBulletin(this, "Share failed: " + e.getMessage());
-        }
+        final Context app = ctx.getApplicationContext();
+        new Thread(() -> {
+            try {
+                File out = writeExportFile(app);
+                AndroidUtilities.runOnUIThread(() -> {
+                    Context act = getParentActivity();
+                    if (isFinished || act == null) return;
+                    try {
+                        Uri uri = FileProvider.getUriForFile(act, ApplicationLoader.getApplicationId() + ".provider", out);
+                        Intent i = new Intent(Intent.ACTION_SEND);
+                        String shareMime = isRasterImageName(out.getName())
+                                ? guessImageMime(out.getName())
+                                : (out.getName().toLowerCase(Locale.US).endsWith(".svg") ? "image/svg+xml" : "text/html");
+                        i.setType(shareMime);
+                        i.putExtra(Intent.EXTRA_STREAM, uri);
+                        i.putExtra(Intent.EXTRA_SUBJECT, out.getName());
+                        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        act.startActivity(Intent.createChooser(i, "Share " + out.getName()));
+                    } catch (Throwable se) {
+                        AuraUiHelper.showErrorBulletin(this, "Share failed: " + se.getMessage());
+                    }
+                });
+            } catch (Throwable e) {
+                final String msg = e.getMessage();
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (!isFinished && getParentActivity() != null) {
+                        AuraUiHelper.showErrorBulletin(this, "Share failed: " + msg);
+                    }
+                });
+            }
+        }, "AuraPreviewShare").start();
     }
 
     private void promptPublishLive(final Context ctx) {
@@ -1154,6 +1233,16 @@ public class AuraPreviewActivity extends BaseFragment {
         super.onResume();
         if (webView != null) {
             try { webView.onResume(); } catch (Throwable ignore) {}
+        }
+        Context act = getParentActivity();
+        if (act != null && lastLoadedModifiedMs > 0L) {
+            try {
+                File f = resolvePreviewFile(act);
+                if (f.exists() && f.lastModified() != lastLoadedModifiedMs) {
+                    loadPreview(act);
+                }
+            } catch (Throwable ignore) {
+            }
         }
     }
 

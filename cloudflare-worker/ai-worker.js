@@ -1,5 +1,5 @@
 /**
- * AuraGram Dedicated Free AI Gateway Worker (v42.3.0)
+ * AuraGram Dedicated Free AI Gateway Worker (v42.4.0)
  *
  * Strictly isolated from Telegram / Remote MCP relay (zero D1 binding, zero MCP tools):
  *   - Built-in Free Cloudflare Workers AI:
@@ -301,7 +301,7 @@ export default {
         ok: true,
         service: "auragram-ai",
         role: "ai-gateway",
-        version: "42.3.0",
+        version: "42.4.0",
         workersAiReady: Boolean(env.AI),
         capabilities: {
           chat: true,
@@ -528,12 +528,12 @@ export default {
       if (!parsed.ok) return parsed.resp;
       const body = parsed.body;
       const rawIn = body.input;
+      if (Array.isArray(rawIn) && rawIn.length > 16) {
+        return jsonResp({ error: { message: "Maximum 16 inputs per embeddings request" } }, 400);
+      }
       const texts = Array.isArray(rawIn) ? rawIn.map(x => String(x || "").slice(0, 8192)) : (rawIn != null ? [String(rawIn).slice(0, 8192)] : []);
       if (texts.length === 0 || texts.every(t => !t.trim())) {
         return jsonResp({ error: { message: "Missing input text(s)" } }, 400);
-      }
-      if (texts.length > 16) {
-        return jsonResp({ error: { message: "Maximum 16 inputs per embeddings request" } }, 400);
       }
 
       const rl = checkRateLimit("embed", tokenHash, ipHash, MAX_EMBED_PER_MIN);

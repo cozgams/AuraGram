@@ -4,6 +4,7 @@ import android.app.ActivityManager;
 import android.content.Context;
 import android.os.StatFs;
 import android.text.TextUtils;
+import android.util.LruCache;
 
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.UserConfig;
@@ -16,15 +17,18 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Full AuraGram Self-Awareness & Personal Knowledge Base Engine (v38):
  * - Gives Aura AI and Remote Antigravity a live snapshot of AuraGram's exact build,
  *   active account, 100+ Vault, phone RAM/storage, Daily Bot Routine, AI modes,
- *   24 providers + OpenCode Free + Pollinations Free + 15 Cloudflare models, scheduled /loop & 24/7 Cloud crons, and 126 tools. (v42.1)
+ *   24 providers + OpenCode Free + Pollinations Free + 15 Cloudflare models, scheduled /loop & 24/7 Cloud crons, and 127 tools. (v42.4)
  * - Recursively searches personal notes/docs/chat exports inside aura_workspace/knowledge/.
  */
 public final class AuraAppKnowledge {
+
+    private static final LruCache<String, float[]> DOC_EMB_CACHE = new LruCache<>(64);
 
     private AuraAppKnowledge() {
     }
@@ -106,7 +110,7 @@ public final class AuraAppKnowledge {
                 .append(mcpTools).append(" MCP tools, ").append(storePlugins).append(" enabled plugins | ")
                 .append(AuraAiKeyRouter.getEnabledCount(ctx)).append(" external key(s) across ")
                 .append(AuraAiKeyRouter.PRESETS.length).append(" live providers (+ OpenCode Free, Pollinations Free & 15 Cloudflare models: Gemma 4 Vision, Qwen 3.8, Flux 1/2, Deepgram Aura-2 TTS, toMarkdown, BGE-M3, Whisper)\n");
-        sb.append("Knowledge: You control 126 native/Telegram/MiniApp/Vault/Browser/VPS/ComputeNode/Phone tools (including tg_send_file). Full official Telegram 13.4.6 parity unlocked: Telegram Wallet (@wallet + native GramWallet when server-enabled), Passkeys (Privacy & Security MTProto management + 3rd-party credential managers), Telegram Stars, Send a Gift / Collectible Gifts, Telegram Business, AI Compose, News Feed (for eligible/Premium accounts), Attach Camera, Trending Stickers, and Stories. AuraGram features include: 100+ Account Vault, :swap, Auto Monitor, Keep-Alive Queue, Auto-Clean Firewall protecting aura_workspace/, Firebase + Saved Messages AES-256 Sync/Backup, Cloud Browser (Built-In persistent Agent Browser with Take over / Hand back + Zero-Key Cloudflare screenshot/pdf/scrape/links/json/markdown + optional Kernel/Steel.dev/Hyperbrowser Cloud Chrome), Live Terminal (Local Phone sh + Cloud Compute Nodes for Google Colab GPU/Cloud Shell/Kaggle/Codespaces + Encrypted VPS/Instabox SSH2 & SFTP), Opt-In Android Phone Control (official AccessibilityService with floating Approve/Deny banner on sensitive screens), Brave/Tavily/DuckDuckGo web_search, Jina Reader web_fetch, Flux 1/2 images, Groq/Cloudflare Whisper audio transcription, Deepgram Aura-2 TTS, Cloudflare toMarkdown document reader, Live HTTPS Site Publisher & 24/7 Cloud Crons (auragram-hub), ntfy.sh push alerts, Modal/E2B/OnlineCompiler cloud sandboxes, Currency/Wikipedia/QuickChart/Offline QR zero-key plugins, MCP Resources/Prompts, Nagram Chat Tools, Ghost Read, Anti-Delete, Mini App DOM Inspect/Interact, Live Preview Studio (Image Studio + HTML Preview/Source), Daily Bot Routine, Instant WebSocket MCP, Hybrid Lexical + BGE-M3 Semantic Knowledge Search, and Background /loop Automations.\n");
+        sb.append("Knowledge: You control 127 native/Telegram/MiniApp/Vault/Browser/VPS/ComputeNode/Phone tools (including tg_send_file, file_grep). Full official Telegram 13.4.6 parity unlocked: Telegram Wallet (@wallet + native GramWallet when server-enabled), Passkeys (Privacy & Security MTProto management + 3rd-party credential managers), Telegram Stars, Send a Gift / Collectible Gifts, Telegram Business, AI Compose, News Feed (for eligible/Premium accounts), Attach Camera, Trending Stickers, and Stories. AuraGram features include: 100+ Account Vault, :swap, Auto Monitor, Keep-Alive Queue, Auto-Clean Firewall protecting aura_workspace/, Firebase + Saved Messages AES-256 Sync/Backup, Cloud Browser (Built-In persistent Agent Browser with Take over / Hand back + Zero-Key Cloudflare screenshot/pdf/scrape/links/json/markdown + optional Kernel/Steel.dev/Hyperbrowser Cloud Chrome), Live Terminal (Local Phone sh + Cloud Compute Nodes for Google Colab GPU/Cloud Shell/Kaggle/Codespaces + Encrypted VPS/Instabox SSH2 & SFTP), Opt-In Android Phone Control (official AccessibilityService with floating Approve/Deny banner on sensitive screens), Brave/Tavily/DuckDuckGo web_search, Jina Reader web_fetch, Flux 1/2 images, Groq/Cloudflare Whisper audio transcription, Deepgram Aura-2 TTS, Cloudflare toMarkdown document reader, Live HTTPS Site Publisher & 24/7 Cloud Crons (auragram-hub), ntfy.sh push alerts, Modal/E2B/OnlineCompiler cloud sandboxes, Currency/Wikipedia/QuickChart/Offline QR zero-key plugins, MCP Resources/Prompts, Nagram Chat Tools, Ghost Read, Anti-Delete, Mini App DOM Inspect/Interact, Live Preview Studio (Image Studio + HTML Preview/Source), Daily Bot Routine, Instant WebSocket MCP, Hybrid Lexical + BGE-M3 Semantic Knowledge Search, and Background /loop Automations.\n");
         AuraCloudBrowserEngine.SessionState bst = AuraCloudBrowserEngine.getState();
         List<AuraVpsManager.VpsProfile> vpsList = AuraVpsManager.loadProfiles(ctx);
         sb.append("Workstation State: CloudBrowser=").append(bst.active ? ("Active (" + bst.statusText + " · " + bst.currentUrl + ")") : "Idle")
@@ -180,6 +184,10 @@ public final class AuraAppKnowledge {
     }
 
     public static String searchKnowledge(Context ctx, String query) {
+        return searchKnowledge(ctx, query, null);
+    }
+
+    public static String searchKnowledge(Context ctx, String query, AtomicBoolean cancelled) {
         if (TextUtils.isEmpty(query)) return "Provide a search keyword.";
         ctx = resolveCtx(ctx);
         List<File> files = new ArrayList<>();
@@ -194,12 +202,14 @@ public final class AuraAppKnowledge {
         String rootPrefix = root.getAbsolutePath() + "/";
 
         List<String> candRel = new ArrayList<>();
+        List<String> candCacheKey = new ArrayList<>();
         List<String> candSnippet = new ArrayList<>();
         List<String> candEmbDocs = new ArrayList<>();
         List<Integer> candLexScore = new ArrayList<>();
 
         int maxScanFiles = Math.min(80, files.size());
         for (int fi = 0; fi < maxScanFiles; fi++) {
+            if (cancelled != null && cancelled.get()) return "Search cancelled.";
             File f = files.get(fi);
             if (f.length() > 512_000L) continue;
             String txt = AuraAiWorkspace.readTextRaw(f, 49_152);
@@ -226,6 +236,7 @@ public final class AuraAppKnowledge {
             int sEnd = firstHit >= 0 ? Math.min(txt.length(), firstHit + 240) : Math.min(220, txt.length());
             String boundedSnippet = txt.substring(sStart, sEnd).replace('\n', ' ').trim();
             candRel.add(rel);
+            candCacheKey.add(rel + ":" + f.lastModified() + ":" + f.length());
             candSnippet.add(boundedSnippet);
             candEmbDocs.add(rel + "\n" + (txt.length() > 1600 ? txt.substring(0, 1600) : txt));
             candLexScore.add(matchedTokens > 0 ? score : 0);
@@ -235,24 +246,43 @@ public final class AuraAppKnowledge {
             return "No searchable text files in aura_workspace/knowledge/ yet.";
         }
 
-        // Hybrid Lexical + BGE-M3 Semantic Ranking (up to 30 most recent files; graceful offline fallback)
+        // Hybrid Lexical + BGE-M3 Semantic Ranking (up to 30 most recent files; LRU-cached & graceful offline fallback)
         float[] semanticCos = new float[candRel.size()];
-        if (ctx != null) {
+        if (ctx != null && (cancelled == null || !cancelled.get())) {
             int maxToEmbed = Math.min(30, candRel.size());
-            for (int offset = 0; offset < maxToEmbed; offset += 15) {
-                int end = Math.min(maxToEmbed, offset + 15);
-                List<String> batch = new ArrayList<>();
-                batch.add(query.trim());
-                for (int i = offset; i < end; i++) {
-                    batch.add(candEmbDocs.get(i));
+            List<Integer> uncachedIdx = new ArrayList<>();
+            float[] queryVec = null;
+            for (int i = 0; i < maxToEmbed; i++) {
+                float[] hit = DOC_EMB_CACHE.get(candCacheKey.get(i));
+                if (hit == null) uncachedIdx.add(i);
+            }
+            if (!uncachedIdx.isEmpty()) {
+                for (int offset = 0; offset < uncachedIdx.size(); offset += 15) {
+                    if (cancelled != null && cancelled.get()) break;
+                    int end = Math.min(uncachedIdx.size(), offset + 15);
+                    List<String> batch = new ArrayList<>();
+                    if (queryVec == null) batch.add(query.trim());
+                    for (int k = offset; k < end; k++) batch.add(candEmbDocs.get(uncachedIdx.get(k)));
+                    float[][] vecs = AuraAiKeyRouter.computeEmbeddingsSync(ctx, batch);
+                    if (vecs == null || vecs.length != batch.size()) break;
+                    int startDoc = 0;
+                    if (queryVec == null) {
+                        queryVec = vecs[0];
+                        startDoc = 1;
+                    }
+                    for (int k = offset; k < end; k++) {
+                        int docIdx = uncachedIdx.get(k);
+                        DOC_EMB_CACHE.put(candCacheKey.get(docIdx), vecs[startDoc + (k - offset)]);
+                    }
                 }
-                float[][] vecs = AuraAiKeyRouter.computeEmbeddingsSync(ctx, batch);
-                if (vecs == null || vecs.length != batch.size()) {
-                    break;
-                }
-                float[] qVec = vecs[0];
-                for (int i = offset; i < end; i++) {
-                    semanticCos[i] = cosineSimilarity(qVec, vecs[1 + (i - offset)]);
+            } else if (maxToEmbed > 0 && (cancelled == null || !cancelled.get())) {
+                float[][] qv = AuraAiKeyRouter.computeEmbeddingsSync(ctx, Collections.singletonList(query.trim()));
+                if (qv != null && qv.length == 1) queryVec = qv[0];
+            }
+            if (queryVec != null) {
+                for (int i = 0; i < maxToEmbed; i++) {
+                    float[] dv = DOC_EMB_CACHE.get(candCacheKey.get(i));
+                    if (dv != null) semanticCos[i] = cosineSimilarity(queryVec, dv);
                 }
             }
         }

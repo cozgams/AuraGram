@@ -49,18 +49,19 @@ public final class AuraAiMarkdown {
     private static final Pattern NUMBERED_RE = Pattern.compile("^(\\d+\\.)\\s+(.*)$");
     private static final Pattern HR_RE = Pattern.compile("^([-*_])(?:\\s*\\1){2,}\\s*$");
     private static final Pattern TABLE_SEP_RE = Pattern.compile("^\\|?(?:\\s*:?-{2,}:?\\s*\\|)+\\s*:?-{2,}:?\\s*\\|?\\s*$");
+    // Numbered capture groups (1..5) for API 23-25 compatibility (Matcher.group(String) requires API 26+)!
     private static final Pattern CODE_TOKEN_SLASH_RE = Pattern.compile(
-            "(?<comment>//[^\\n]*|/\\*[\\s\\S]*?\\*/)"
-                    + "|(?<str>\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`(?:\\\\.|[^`\\\\\\n])*`)"
-                    + "|(?<tag></?[A-Za-z][A-Za-z0-9:-]*)"
-                    + "|(?<kw>\\b(?:const|let|var|function|return|if|else|for|while|import|export|from|class|public|private|static|void|new|true|false|null|undefined|async|await|def|try|catch|final|int|boolean|String)\\b)"
-                    + "|(?<num>\\b\\d+(?:\\.\\d+)?\\b)");
+            "((?<![:'\"\\w])//[^\\n]*|/\\*[\\s\\S]*?\\*/)"
+                    + "|(\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`(?:\\\\.|[^`\\\\\\n])*`)"
+                    + "|(</?[A-Za-z][A-Za-z0-9:-]*)"
+                    + "|(\\b(?:const|let|var|function|return|if|else|for|while|import|export|from|class|public|private|static|void|new|true|false|null|undefined|async|await|def|try|catch|final|int|boolean|String)\\b)"
+                    + "|(\\b\\d+(?:\\.\\d+)?\\b)");
     private static final Pattern CODE_TOKEN_HASH_RE = Pattern.compile(
-            "(?<comment>#[^\\n]*)"
-                    + "|(?<str>\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`(?:\\\\.|[^`\\\\\\n])*`)"
-                    + "|(?<tag></?[A-Za-z][A-Za-z0-9:-]*)"
-                    + "|(?<kw>\\b(?:const|let|var|function|return|if|else|for|while|import|export|from|class|public|private|static|void|new|true|false|null|undefined|async|await|def|try|catch|final|int|boolean|String|elif|None|True|False|lambda|with|as|pass|yield)\\b)"
-                    + "|(?<num>\\b\\d+(?:\\.\\d+)?\\b)");
+            "((?<![&'\"\\w])#[^\\n]*)"
+                    + "|(\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`(?:\\\\.|[^`\\\\\\n])*`)"
+                    + "|(</?[A-Za-z][A-Za-z0-9:-]*)"
+                    + "|(\\b(?:const|let|var|function|return|if|else|for|while|import|export|from|class|public|private|static|void|new|true|false|null|undefined|async|await|def|try|catch|final|int|boolean|String|elif|None|True|False|lambda|with|as|pass|yield)\\b)"
+                    + "|(\\b\\d+(?:\\.\\d+)?\\b)");
 
     public interface CodePreviewCallback {
         void onPreviewCode(String langHeader, String code);
@@ -421,15 +422,15 @@ public final class AuraAiMarkdown {
             Matcher m = tokPat.matcher(code);
             while (m.find()) {
                 int color = 0;
-                if (m.group("comment") != null) {
+                if (m.group(1) != null) {
                     color = 0xFF64748B;
-                } else if (m.group("str") != null) {
+                } else if (m.group(2) != null) {
                     color = 0xFF86EFAC;
-                } else if (m.group("tag") != null) {
+                } else if (m.group(3) != null) {
                     color = 0xFFF472B6;
-                } else if (m.group("kw") != null) {
+                } else if (m.group(4) != null) {
                     color = 0xFF93C5FD;
-                } else if (m.group("num") != null) {
+                } else if (m.group(5) != null) {
                     color = 0xFFFDBA74;
                 }
                 if (color != 0) {
@@ -470,7 +471,7 @@ public final class AuraAiMarkdown {
             // Heading (#, ##, ###)
             if (trimmed.startsWith("#")) {
                 int lvl = 0;
-                while (lvl < trimmed.length() && lvl < 4 && trimmed.charAt(lvl) == '#') lvl++;
+                while (lvl < trimmed.length() && lvl < 6 && trimmed.charAt(lvl) == '#') lvl++;
                 if (lvl > 0 && lvl < trimmed.length() && trimmed.charAt(lvl) == ' ') {
                     int start = out.length();
                     appendInlineFormatted(out, trimmed.substring(lvl + 1).trim(), hasLinks);

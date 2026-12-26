@@ -9,10 +9,7 @@ import android.app.job.JobScheduler;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.SharedPreferences;
-import android.net.ConnectivityManager;
-import android.os.BatteryManager;
 import android.os.Build;
 import android.text.TextUtils;
 
@@ -220,27 +217,33 @@ public final class AuraVaultMonitor {
      * skips recursive media/database size traversal so 100+ accounts evaluate in <3 ms.
      */
     private static volatile VaultSummary CACHED_LIGHT_SUMMARY = null;
+    private static volatile long CACHED_LIGHT_AT_MS = 0L;
     private static final java.util.concurrent.atomic.AtomicBoolean LIGHT_REFRESHING = new java.util.concurrent.atomic.AtomicBoolean(false);
 
     /**
      * Zero-disk-syscall helper for synchronous UI thread callers (Settings Accounts card).
      * Returns the latest cached summary (or a fast in-memory idle estimate on cold start)
-     * while scheduling an async refresh.
+     * while scheduling an async refresh when stale (>60s) or account count changed.
      */
     public static VaultSummary getCachedLightSummary(Context ctx, List<AuraVaultManager.AccountRecord> preloaded) {
         VaultSummary cached = CACHED_LIGHT_SUMMARY;
-        if (cached != null) return cached;
-        VaultSummary fast = new VaultSummary();
-        if (ctx != null && LIGHT_REFRESHING.compareAndSet(false, true)) {
+        long now = System.currentTimeMillis();
+        boolean stale = cached == null
+                || (now - CACHED_LIGHT_AT_MS) > 60_000L
+                || (preloaded != null && cached.totalCount != preloaded.size());
+        if (stale && ctx != null && LIGHT_REFRESHING.compareAndSet(false, true)) {
             final Context app = ctx.getApplicationContext();
             new Thread(() -> {
                 try {
                     scanLightSync(app, null);
+                    CACHED_LIGHT_AT_MS = System.currentTimeMillis();
                 } finally {
                     LIGHT_REFRESHING.set(false);
                 }
             }, "AuraVaultLightScan").start();
         }
+        if (cached != null) return cached;
+        VaultSummary fast = new VaultSummary();
         if (preloaded != null) {
             fast.totalCount = preloaded.size();
             for (AuraVaultManager.AccountRecord r : preloaded) {
@@ -390,6 +393,7 @@ public final class AuraVaultMonitor {
                 autoFreed += AuraCacheManager.trimSleepingChatDatabases(app);
             }
             if (autoFreed > 0) {
+                AuraConfig.recordCleanup(app, autoFreed);
                 s = scanAllSync(app);
             }
         }
@@ -410,35 +414,7 @@ public final class AuraVaultMonitor {
         if (isAutoMonitorEnabled(app)) {
             maybePostGroupedAlertSync(app, s);
         }
-        if (AuraFirebaseCloud.isAutoVaultBackupEnabled(app) && AuraFirebaseCloud.isSignedIn(app)
-                && (now - AuraFirebaseCloud.getLastVaultBackupMs(app)) > 20L * 3600L * 1000L) {
-            boolean unmetered = false;
-            try {
-                ConnectivityManager cm = (ConnectivityManager) app.getSystemService(Context.CONNECTIVITY_SERVICE);
-                if (cm != null) {
-                    unmetered = cm.getActiveNetwork() != null && !cm.isActiveNetworkMetered();
-                }
-            } catch (Throwable ignore) {
-            }
-            boolean chargingOk = true;
-            if (AuraFirebaseCloud.isAutoBackupChargingOnly(app)) {
-                try {
-                    Intent bat = app.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-                    int st = bat != null ? bat.getIntExtra(BatteryManager.EXTRA_STATUS, -1) : -1;
-                    chargingOk = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL;
-                } catch (Throwable ignore) {
-                    chargingOk = false;
-                }
-            }
-            if (unmetered && chargingOk && (cancelled == null || !cancelled.get())) {
-                try {
-                    String backupRes = AuraFirebaseCloud.syncAllToCloudSync(app, cancelled);
-                    appendLog(app, "Auto-Backup: " + backupRes);
-                } catch (Throwable e) {
-                    appendLog(app, "Auto-Backup error: " + e.getMessage());
-                }
-            }
-        }
+        // Auto Vault Backup is managed exclusively by AuraAutoBackupJobService.
         return s;
     }
 

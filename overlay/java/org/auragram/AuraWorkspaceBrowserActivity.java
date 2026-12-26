@@ -307,17 +307,25 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
 
         try {
             File dir = AuraAiWorkspace.resolveSafe(ctx, currentRelDir);
-            File[] kids = dir.listFiles();
-            if (kids != null) {
-                Arrays.sort(kids, (a, b) -> {
+            String qLow = searchQuery != null ? searchQuery.trim().toLowerCase(Locale.US) : "";
+            if (!qLow.isEmpty()) {
+                File root = AuraAiWorkspace.getRoot(ctx).getCanonicalFile();
+                searchRecursive(root, dir, qLow, entries, 100);
+                entries.sort((a, b) -> {
                     if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
-                    return a.getName().compareToIgnoreCase(b.getName());
+                    return a.getPath().compareToIgnoreCase(b.getPath());
                 });
-                String qLow = searchQuery != null ? searchQuery.trim().toLowerCase(Locale.US) : "";
-                for (File f : kids) {
-                    if (f.getName().startsWith(".")) continue;
-                    if (!qLow.isEmpty() && !f.getName().toLowerCase(Locale.US).contains(qLow)) continue;
-                    entries.add(f);
+            } else {
+                File[] kids = dir.listFiles();
+                if (kids != null) {
+                    Arrays.sort(kids, (a, b) -> {
+                        if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
+                        return a.getName().compareToIgnoreCase(b.getName());
+                    });
+                    for (File f : kids) {
+                        if (f.getName().startsWith(".")) continue;
+                        entries.add(f);
+                    }
                 }
             }
         } catch (Throwable ignore) {
@@ -326,13 +334,52 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         if (entries.isEmpty()) {
             items.add(UItem.asShadow(TextUtils.isEmpty(searchQuery) ? "This folder is empty. Tap + above to create a file or folder." : ("No files matching \"" + searchQuery + "\".")));
         } else {
+            File rootDir = AuraAiWorkspace.getRoot(ctx);
+            boolean searching = !TextUtils.isEmpty(searchQuery);
             for (int i = 0; i < entries.size(); i++) {
                 File f = entries.get(i);
+                String label = searching ? relToDir(rootDir, f) : f.getName();
                 String right = f.isDirectory() ? "Folder" : AuraCacheManager.formatBytes(f.length());
-                items.add(AuraUiHelper.colorRow(ID_FILE_BASE + i, resolveEntryColor(f), resolveEntryIcon(f), f.getName(), right));
+                items.add(AuraUiHelper.colorRow(ID_FILE_BASE + i, resolveEntryColor(f), resolveEntryIcon(f), label, right));
             }
-            items.add(UItem.asShadow("Tap a folder to browse, or tap any file to edit, preview, rename, share, or delete."));
+            items.add(UItem.asShadow("Tap a folder to browse (long-press to rename/delete), or tap any file to edit, preview, rename, share, or delete."));
         }
+    }
+
+    private static void searchRecursive(File root, File dir, String qLow, List<File> out, int cap) {
+        if (dir == null || out.size() >= cap) return;
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File f : kids) {
+            if (out.size() >= cap) return;
+            String n = f.getName();
+            if (n.startsWith(".")) continue;
+            if (n.toLowerCase(Locale.US).contains(qLow)) {
+                out.add(f);
+            }
+            if (f.isDirectory()) {
+                searchRecursive(root, f, qLow, out, cap);
+            }
+        }
+    }
+
+    private static String relToDir(File base, File f) {
+        try {
+            String b = base.getCanonicalPath();
+            String p = f.getCanonicalPath();
+            if (p.startsWith(b + File.separator)) return p.substring(b.length() + 1).replace('\\', '/');
+        } catch (Throwable ignore) {
+        }
+        return f.getName();
+    }
+
+    private static boolean isProtectedRootDir(String rel) {
+        if (TextUtils.isEmpty(rel)) return true;
+        String clean = rel.replace('\\', '/');
+        while (clean.startsWith("/")) clean = clean.substring(1);
+        while (clean.endsWith("/")) clean = clean.substring(0, clean.length() - 1);
+        return "projects".equals(clean) || "skills".equals(clean) || "memory".equals(clean)
+                || "knowledge".equals(clean) || "sessions".equals(clean);
     }
 
     private static boolean isRasterImageFile(String name) {
@@ -354,7 +401,9 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         if (ctx == null) return;
         if (item.id >= ID_FILE_BASE && item.id < ID_FILE_BASE + entries.size()) {
             File f = entries.get(item.id - ID_FILE_BASE);
-            String childRel = TextUtils.isEmpty(currentRelDir) ? f.getName() : (currentRelDir + "/" + f.getName());
+            String childRel = !TextUtils.isEmpty(searchQuery)
+                    ? relToDir(AuraAiWorkspace.getRoot(ctx), f)
+                    : (TextUtils.isEmpty(currentRelDir) ? f.getName() : (currentRelDir + "/" + f.getName()));
             if (f.isDirectory()) {
                 navigateToRelDir(childRel);
             } else {
@@ -372,9 +421,16 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                     AuraUiHelper.showCopyBulletin(this, "Copied " + childRel);
                 });
                 o.add(R.drawable.msg_delete, "Delete File", true, () -> {
-                    AuraAiWorkspace.deleteFile(ctx, childRel);
-                    AuraUiHelper.showDeleteBulletin(this, "Deleted " + f.getName());
-                    listView.adapter.update(true);
+                    AlertDialog.Builder db = new AlertDialog.Builder(ctx);
+                    db.setTitle("Delete File");
+                    db.setMessage("Delete \"" + f.getName() + "\"?");
+                    db.setPositiveButton("Delete", (d, w) -> {
+                        AuraAiWorkspace.deleteFile(ctx, childRel);
+                        AuraUiHelper.showDeleteBulletin(this, "Deleted " + f.getName());
+                        listView.adapter.update(true);
+                    });
+                    db.setNegativeButton("Cancel", null);
+                    showDialog(db.create());
                 });
                 o.setGravity(Gravity.RIGHT).show();
             }
@@ -680,6 +736,34 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
 
     @Override
     protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
-        return false;
+        Context ctx = getParentActivity();
+        if (ctx == null || item.id < ID_FILE_BASE || item.id >= ID_FILE_BASE + entries.size()) {
+            return false;
+        }
+        File f = entries.get(item.id - ID_FILE_BASE);
+        if (!f.isDirectory()) return false;
+        String childRel = !TextUtils.isEmpty(searchQuery)
+                ? relToDir(AuraAiWorkspace.getRoot(ctx), f)
+                : (TextUtils.isEmpty(currentRelDir) ? f.getName() : (currentRelDir + "/" + f.getName()));
+        if (isProtectedRootDir(childRel)) {
+            AuraUiHelper.showInfoBulletin(this, "Protected workspace root folder");
+            return true;
+        }
+        ItemOptions o = ItemOptions.makeOptions(this, view);
+        o.add(R.drawable.msg_edit, "Rename Folder", () -> promptRenameFile(ctx, childRel, f.getName()));
+        o.add(R.drawable.msg_delete, "Delete Folder", true, () -> {
+            AlertDialog.Builder db = new AlertDialog.Builder(ctx);
+            db.setTitle("Delete Folder");
+            db.setMessage("Delete folder \"" + f.getName() + "\" and all files inside it?");
+            db.setPositiveButton("Delete", (d, w) -> {
+                String res = AuraAiWorkspace.deleteFile(ctx, childRel);
+                AuraUiHelper.showInfoBulletin(this, res);
+                if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            });
+            db.setNegativeButton("Cancel", null);
+            showDialog(db.create());
+        });
+        o.setGravity(Gravity.RIGHT).show();
+        return true;
     }
 }

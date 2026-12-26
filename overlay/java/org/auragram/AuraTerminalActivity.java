@@ -165,7 +165,9 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
         keysRow.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
 
         addQuickKey(context, keysRow, "Ctrl+C", true, () -> AuraVpsManager.killActiveCommand());
-        addQuickKey(context, keysRow, "↑ Prev", false, this::cycleHistory);
+        addQuickKey(context, keysRow, "↑ Prev", false, this::cycleHistoryPrev);
+        addQuickKey(context, keysRow, "↓ Next", false, this::cycleHistoryNext);
+        addQuickKey(context, keysRow, "Clear", false, AuraVpsManager::clearTerminal);
         addQuickKey(context, keysRow, "ls -la", false, () -> executeCommand(context, "ls -la"));
         addQuickKey(context, keysRow, "pwd", false, () -> executeCommand(context, "pwd"));
         addQuickKey(context, keysRow, "uname -a", false, () -> executeCommand(context, "uname -a"));
@@ -286,13 +288,33 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
         cmdInput.getText().insert(pos, s);
     }
 
-    private void cycleHistory() {
+    private void cycleHistoryPrev() {
         List<String> hist = AuraVpsManager.getCommandHistory();
         if (hist.isEmpty() || cmdInput == null) return;
         historyCursor = (historyCursor <= 0 || historyCursor >= hist.size()) ? (hist.size() - 1) : (historyCursor - 1);
         String c = hist.get(historyCursor);
         cmdInput.setText(c);
         cmdInput.setSelection(c.length());
+    }
+
+    private void cycleHistoryNext() {
+        List<String> hist = AuraVpsManager.getCommandHistory();
+        if (hist.isEmpty() || cmdInput == null) return;
+        if (historyCursor < 0 || historyCursor >= hist.size() - 1) {
+            historyCursor = -1;
+            cmdInput.setText("");
+            return;
+        }
+        historyCursor++;
+        String c = hist.get(historyCursor);
+        cmdInput.setText(c);
+        cmdInput.setSelection(c.length());
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        renderSnapshot(AuraVpsManager.getTerminalSnapshot());
     }
 
     @Override

@@ -507,7 +507,13 @@ new_mc_edit = '''                if (org.auragram.AuraConfig.keepEditHistory && 
                     try {
                         TLRPC.Message auraPrev = getMessagesStorage().getMessage(message.dialog_id, message.id);
                         if (auraPrev != null && auraPrev.message != null && !auraPrev.message.isEmpty()
-                                && !auraPrev.message.equals(message.message) && !message.message.contains("[Previous]")) {
+                                && !message.message.contains("[Previous]")) {
+                            int prevSplit = auraPrev.message.indexOf("\\n\\n[Previous]\\n");
+                            String prevTop = prevSplit >= 0 ? auraPrev.message.substring(0, prevSplit) : auraPrev.message;
+                            if (prevTop.equals(message.message)) {
+                                // Non-text update (e.g. bot inline button/preview refresh): keep existing edit history without duplicating!
+                                message.message = auraPrev.message;
+                            } else {
                             String auraHist = auraPrev.message;
                             int auraCut = -1, auraCount = 0, auraSearch = 0;
                             while ((auraSearch = auraHist.indexOf("\\n\\n[Previous]\\n", auraSearch)) >= 0) {
@@ -530,6 +536,7 @@ new_mc_edit = '''                if (org.auragram.AuraConfig.keepEditHistory && 
                                     auraHist = auraHist.substring(0, maxHist - 3) + "...";
                                 }
                                 message.message = message.message + "\\n\\n[Previous]\\n" + auraHist;
+                            }
                             }
                         }
                     } catch (Throwable ignore) {
@@ -1166,6 +1173,8 @@ new_bws_menu = """                webViewContainer.reload();
                     org.auragram.AuraWebAppHelper.syncDocumentStartScripts(webViewContainer.getWebView());
                     if (next) {
                         webViewContainer.getWebView().evaluateJavascript(org.auragram.AuraWebAppHelper.ANTI_PAUSE_JS, null);
+                    } else {
+                        webViewContainer.getWebView().evaluateJavascript("window.__auraKeepAliveOn=false;", null);
                     }
                 }
                 android.widget.Toast.makeText(getContext(), next ? "Mini App Keep-Alive ON (ads keep counting in other apps)" : "Mini App Keep-Alive OFF", android.widget.Toast.LENGTH_SHORT).show();
@@ -1900,7 +1909,7 @@ na_s = na_s.replace("DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS", "(auraStand
 with open(na_p, "w", encoding="utf-8") as f:
     f.write(na_s)
 
-print("Applied AuraGram v42.3 (Deep Audit Security, Crash-Proof Vault, SHA-256 Updater, KeyStore Store & Streaming Fixes) cleanly!")
+print("Applied AuraGram v42.4 (Deep Audit Hardening, KeyStore Backup Safety, API 23 Regex Fix, DNS SSRF & 127-Tool Parity) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

@@ -306,7 +306,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
             final int v = values[i];
             o.addChecked(currentVal == v, labels[i], () -> {
                 AuraConfig.setInt(key, v);
-                listView.adapter.update(true);
+                safeUpdateList(true);
             });
         }
         o.setGravity(Gravity.RIGHT).show();

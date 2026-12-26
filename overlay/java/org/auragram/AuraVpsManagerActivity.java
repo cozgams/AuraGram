@@ -234,6 +234,39 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
             AndroidUtilities.addToClipboard(info);
             AuraUiHelper.showCopyBulletin(this, "Copied " + n.name + " info");
         });
+        o.add(R.drawable.aura_ic_monitor, "Node Details & Disconnect", () -> {
+            AlertDialog.Builder db = new AlertDialog.Builder(ctx);
+            db.setTitle(n.name + " (" + n.shortKindLabel() + ")");
+            db.setMessage("ID: " + n.nodeId
+                    + "\nHost: " + n.hostname
+                    + "\nOS: " + n.os + " (" + n.arch + ")"
+                    + "\nCPU: " + n.cpu + " core(s) · RAM: " + n.ramGb + " GB"
+                    + (TextUtils.isEmpty(n.gpu) ? "" : ("\nGPU: " + n.gpu))
+                    + "\nPython: " + n.python
+                    + "\nCWD: " + n.cwd
+                    + "\nStatus: " + (n.busy ? ("Busy: " + n.activeTask) : "Idle")
+                    + "\nHeartbeat age: " + n.ageSec + "s");
+            db.setPositiveButton("Close", null);
+            db.setNegativeButton("Disconnect Node", (dd, dw) -> {
+                AuraUiHelper.showInfoBulletin(this, "Disconnecting " + n.name + "...");
+                new Thread(() -> {
+                    String res = AuraComputeNodeManager.disconnectNodeSync(ctx.getApplicationContext(), n.nodeId);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (isFinished || getParentActivity() == null) return;
+                        if (res.startsWith("ERROR:")) AuraUiHelper.showErrorBulletin(this, res);
+                        else {
+                            AuraUiHelper.showSuccessBulletin(this, res);
+                            if (AuraComputeNodeManager.isNodeTarget(AuraVpsManager.getTerminalSnapshot().targetId)
+                                    && AuraVpsManager.getTerminalSnapshot().targetId.endsWith(n.nodeId)) {
+                                AuraVpsManager.setActiveTarget(ctx, AuraVpsManager.TARGET_LOCAL);
+                            }
+                            refreshLiveNodesAsync(ctx, false);
+                        }
+                    });
+                }, "AuraNodeDisc").start();
+            });
+            showDialog(db.create());
+        });
         o.setGravity(Gravity.RIGHT).show();
     }
 
@@ -289,7 +322,14 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
             cb.setTitle("Rotate Compute Node Token?");
             cb.setMessage("This immediately disconnects all currently linked Colab, Cloud Shell, and VPS nodes until you paste the new command.");
             cb.setPositiveButton("Rotate", (d, w) -> {
-                AuraComputeNodeManager.rotateNodeToken(ctx);
+                String newTok = AuraComputeNodeManager.rotateNodeToken(ctx);
+                if (TextUtils.isEmpty(newTok)) {
+                    AuraUiHelper.showErrorBulletin(this, "Secure storage temporarily locked — token was NOT rotated.");
+                    return;
+                }
+                if (AuraComputeNodeManager.isNodeTarget(AuraVpsManager.getTerminalSnapshot().targetId)) {
+                    AuraVpsManager.setActiveTarget(ctx, AuraVpsManager.TARGET_LOCAL);
+                }
                 colabCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "colab"));
                 shellCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "cloud_shell"));
                 kaggleCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "kaggle"));
@@ -298,7 +338,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                 AuraUiHelper.showSuccessBulletin(this, "Node token rotated · old links revoked");
             });
             cb.setNegativeButton("Cancel", null);
-            cb.show();
+            showDialog(cb.create());
         });
         footerRow.addView(rotateBtn, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 6, 0));
 
@@ -523,19 +563,67 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         body.addView(passEt, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
         body.addView(dirEt, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 4));
 
+        LinearLayout btnRow = new LinearLayout(ctx);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        TextView testBtn = new TextView(ctx);
+        testBtn.setText("Test Connection");
+        testBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        testBtn.setTypeface(AndroidUtilities.bold());
+        testBtn.setTextColor(AuraUiHelper.softBlueText());
+        testBtn.setGravity(Gravity.CENTER);
+        testBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12));
+        testBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 14));
+        btnRow.addView(testBtn, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 6, 0));
+
         TextView saveBtn = new TextView(ctx);
         saveBtn.setText("Save Server");
-        saveBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+        saveBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
         saveBtn.setTypeface(AndroidUtilities.bold());
         saveBtn.setTextColor(Color.WHITE);
         saveBtn.setGravity(Gravity.CENTER);
-        saveBtn.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(13), AndroidUtilities.dp(18), AndroidUtilities.dp(13));
+        saveBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(12));
         saveBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 14));
-        root.addView(saveBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        btnRow.addView(saveBtn, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 6, 0, 0, 0));
+        root.addView(btnRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         b.setCustomView(root);
         BottomSheet sheet = b.create();
         AuraUiHelper.configureScrollableSheet(sheet, sv, true);
+
+        testBtn.setOnClickListener(v -> {
+            String host = hostEt.getText().toString().trim();
+            if (TextUtils.isEmpty(host)) {
+                AuraUiHelper.showErrorBulletin(this, "Host / IP is required");
+                return;
+            }
+            AuraVpsManager.VpsProfile tmp = new AuraVpsManager.VpsProfile();
+            tmp.id = existing != null ? existing.id : ("tmp_" + System.currentTimeMillis());
+            tmp.name = nameEt.getText().toString().trim();
+            if (TextUtils.isEmpty(tmp.name)) tmp.name = host;
+            tmp.host = host;
+            int port = 22;
+            try { port = Integer.parseInt(portEt.getText().toString().trim()); } catch (Throwable ignore) {}
+            tmp.port = Math.max(1, Math.min(65535, port));
+            String u = userEt.getText().toString().trim();
+            tmp.username = TextUtils.isEmpty(u) ? "root" : u;
+            tmp.authType = useKey[0] ? "key" : "password";
+            tmp.secret = secretEt.getText().toString();
+            tmp.passphrase = useKey[0] ? passEt.getText().toString() : "";
+            tmp.defaultDir = dirEt.getText().toString().trim();
+            if (existing != null && host.equalsIgnoreCase(existing.host != null ? existing.host.trim() : "") && tmp.port == existing.port) {
+                tmp.hostKeyFingerprint = existing.hostKeyFingerprint;
+            }
+            AuraUiHelper.showInfoBulletin(this, "Testing SSH connection...");
+            new Thread(() -> {
+                String res = AuraVpsManager.testConnection(ctx.getApplicationContext(), tmp);
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (isFinished || getParentActivity() == null) return;
+                    if (res.startsWith("ERROR:")) AuraUiHelper.showErrorBulletin(this, res);
+                    else AuraUiHelper.showSuccessBulletin(this, res);
+                });
+            }, "AuraVpsTestInline").start();
+        });
 
         saveBtn.setOnClickListener(v -> {
             String host = hostEt.getText().toString().trim();
@@ -546,6 +634,8 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
             AuraVpsManager.VpsProfile p = existing != null ? existing : new AuraVpsManager.VpsProfile();
             String prevHost = existing != null && existing.host != null ? existing.host.trim() : "";
             int prevPort = existing != null ? existing.port : 22;
+            String prevUser = existing != null && existing.username != null ? existing.username.trim() : "";
+            String prevAuth = existing != null && existing.authType != null ? existing.authType : "";
             String nm = nameEt.getText().toString().trim();
             p.name = TextUtils.isEmpty(nm) ? host : nm;
             p.host = host;
@@ -561,10 +651,18 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
             String u = userEt.getText().toString().trim();
             p.username = TextUtils.isEmpty(u) ? "root" : u;
             p.authType = useKey[0] ? "key" : "password";
+            if (existing != null && (!host.equalsIgnoreCase(prevHost) || p.port != prevPort
+                    || !p.username.equals(prevUser) || !p.authType.equals(prevAuth))) {
+                p.lastStatus = "";
+                p.lastConnectedMs = 0L;
+            }
             p.secret = secretEt.getText().toString();
             p.passphrase = useKey[0] ? passEt.getText().toString() : "";
             p.defaultDir = dirEt.getText().toString().trim();
-            AuraVpsManager.upsertProfile(ctx, p);
+            if (!AuraVpsManager.upsertProfile(ctx, p)) {
+                AuraUiHelper.showErrorBulletin(this, "Secure storage locked — could not save VPS profile.");
+                return;
+            }
             sheet.dismiss();
             if (listView != null && listView.adapter != null) listView.adapter.update(true);
             AuraUiHelper.showSuccessBulletin(this, "Saved " + p.name);

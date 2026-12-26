@@ -279,9 +279,23 @@ public class AuraAiStoreActivity extends BaseFragment {
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         fragmentView = content;
+        AuraMcpClient.addServerChangeListener(mcpChangeListener);
         rebuildTabs(context);
         rebuildRows(context);
         return fragmentView;
+    }
+
+    private final AuraMcpClient.ServerChangeListener mcpChangeListener = () -> {
+        Activity act = getParentActivity();
+        if (!isFinished && act != null && !act.isFinishing()) {
+            rebuildRows(act);
+        }
+    };
+
+    @Override
+    public void onFragmentDestroy() {
+        AuraMcpClient.removeServerChangeListener(mcpChangeListener);
+        super.onFragmentDestroy();
     }
 
     @Override
@@ -1755,20 +1769,12 @@ public class AuraAiStoreActivity extends BaseFragment {
             showDialog(b.create());
         });
         o.add(R.drawable.aura_ic_general, cp.enabled ? "Pause" : "Enable", () -> {
-            List<AuraAiWorkspace.CustomPlugin> all = AuraAiWorkspace.loadCustomPlugins(ctx);
-            for (AuraAiWorkspace.CustomPlugin p : all) {
-                if (cp.id.equals(p.id)) p.enabled = !p.enabled;
-            }
-            AuraAiWorkspace.saveCustomPlugins(ctx, all);
+            AuraAiWorkspace.toggleCustomPlugin(ctx, cp.id);
             rebuildRows(ctx);
         });
         o.add(R.drawable.msg_edit, "Edit Plugin", () -> showCustomPluginDialog(ctx, cp));
         o.add(R.drawable.msg_delete, "Delete", true, () -> {
-            List<AuraAiWorkspace.CustomPlugin> all = AuraAiWorkspace.loadCustomPlugins(ctx);
-            for (int i = all.size() - 1; i >= 0; i--) {
-                if (cp.id.equals(all.get(i).id)) all.remove(i);
-            }
-            AuraAiWorkspace.saveCustomPlugins(ctx, all);
+            AuraAiWorkspace.deleteCustomPlugin(ctx, cp.id);
             rebuildRows(ctx);
         });
         o.setGravity(Gravity.RIGHT).show();
@@ -2113,28 +2119,16 @@ public class AuraAiStoreActivity extends BaseFragment {
                     return;
                 }
                 plDlg.dismiss();
-                List<AuraAiWorkspace.CustomPlugin> all = AuraAiWorkspace.loadCustomPlugins(ctx);
-                AuraAiWorkspace.CustomPlugin target = null;
-                if (existing != null) {
-                    for (AuraAiWorkspace.CustomPlugin p : all) {
-                        if (existing.id.equals(p.id)) {
-                            target = p;
-                            break;
-                        }
-                    }
-                }
-                if (target == null) {
-                    target = new AuraAiWorkspace.CustomPlugin();
-                    target.id = UUID.randomUUID().toString();
-                    all.add(target);
-                }
+                AuraAiWorkspace.CustomPlugin target = new AuraAiWorkspace.CustomPlugin();
+                target.id = existing != null && !TextUtils.isEmpty(existing.id) ? existing.id : UUID.randomUUID().toString();
+                target.enabled = existing == null || existing.enabled;
                 target.name = n;
                 target.description = descEt.getText().toString().trim();
                 target.url = u;
                 target.headersJson = hdrEt.getText().toString().trim();
                 target.bodyTemplate = bodyEt.getText().toString().trim();
                 target.method = method[0];
-                AuraAiWorkspace.saveCustomPlugins(ctx, all);
+                AuraAiWorkspace.upsertCustomPlugin(ctx, target);
                 rebuildRows(ctx);
             });
         }

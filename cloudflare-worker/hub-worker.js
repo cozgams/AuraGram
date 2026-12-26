@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Cloud Hub Worker (v42.3.0)
+ * AuraGram Cloud Hub Worker (v42.4.0)
  * 100% Free Tier (Workers + D1 + SQLite Durable Objects + Cron Triggers + Workers AI + Cloud Browser Rendering)
  *
  * Endpoints:
@@ -51,7 +51,7 @@ const NODE_BUSY_STALE_MS = 90_000;
 
 const AURA_NODE_SCRIPT = `#!/usr/bin/env python3
 """
-AuraGram Cloud Compute Node Agent (v42.3.0)
+AuraGram Cloud Compute Node Agent (v42.4.0)
 Zero-dependency Python 3 reverse-connect bridge for:
   - Google Colab (free T4 GPU / 12 GB RAM)
   - Google Cloud Shell (free 5 GB persistent $HOME)
@@ -128,7 +128,7 @@ def http_json(hub, token, method, path, payload=None, timeout=30):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {
         "Authorization": "Bearer " + token,
-        "User-Agent": "AuraNode/41.0.0",
+        "User-Agent": "AuraNode/42.4.0",
         "Accept": "application/json"
     }
     if data is not None:
@@ -349,6 +349,14 @@ def main():
                     jtype = job.get("type", "exec")
                     preview = str(job.get("command") or job.get("remotePath") or jtype)[:70].replace("\\n", " ")
                     print(f"[AuraNode] Running {jtype} ({jid}): {preview}", flush=True)
+                    if jtype == "stop":
+                        try:
+                            http_json(args.hub, token, "POST", "/nodes/result", {"jobId": jid, "nodeId": node_id, "ok": True, "stdout": "disconnecting"}, timeout=8)
+                        except Exception:
+                            pass
+                        print("[AuraNode] Disconnect requested by AuraGram. Exiting cleanly.", flush=True)
+                        STOP_EVENT.set()
+                        break
                     out = run_job(job, workdir)
                     out["jobId"] = jid
                     out["nodeId"] = node_id
@@ -673,6 +681,27 @@ export class ComputeNodeDO extends DurableObject {
         this.evictNode(nid, "Compute node went offline during job");
       }
       return jsonResp({ ok: true, offline: true });
+    }
+
+    if (p === "/disconnect" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const nid = String((body && body.nodeId) || "").slice(0, 64);
+      if (!nid) return jsonResp({ ok: false, error: "nodeId required" }, 400);
+      const node = this.nodes.get(nid);
+      if (!node) return jsonResp({ ok: false, error: "Node not found or already offline" }, 404);
+      const stopJob = { id: "stop_" + Date.now(), type: "stop" };
+      const pw = this.pollWaiters.get(nid);
+      if (pw) {
+        clearTimeout(pw.timer);
+        this.pollWaiters.delete(nid);
+        pw.resolve(stopJob);
+      } else {
+        const q = this.jobQueues.get(nid) || [];
+        q.unshift(stopJob);
+        this.jobQueues.set(nid, q.slice(0, 12));
+      }
+      this.evictNode(nid, "Disconnected by user");
+      return jsonResp({ ok: true, nodeId: nid, disconnected: true });
     }
 
     if (p === "/list" && request.method === "GET") {
@@ -1000,7 +1029,7 @@ function isPublicHttpUrl(rawUrl) {
           || /^::ffff:/i.test(host)
           || /^64:ff9b:/i.test(host)
           || /^100::/i.test(host)
-          || /^fe[89abcf][0-9a-f]{0,2}:/i.test(host)
+          || /^fe[89abcdef][0-9a-f]{0,2}:/i.test(host)
           || /^f[cd][0-9a-f]{0,2}:/i.test(host)
           || /^ff[0-9a-f]{2}:/i.test(host)) {
         return false;
@@ -1035,7 +1064,7 @@ async function safeFetchText(rawUrl, maxBytes = 128_000, timeoutMs = 10_000) {
     const res = await fetch(current, {
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { "User-Agent": "AuraGram-Hub/42.3.0" }
+      headers: { "User-Agent": "AuraGram-Hub/42.4.0" }
     });
     if (res.status >= 300 && res.status < 400) {
       try { await res.body?.cancel(); } catch (_) {}
@@ -1117,7 +1146,7 @@ async function sendNtfy(topic, title, message, priority = 3) {
       signal: AbortSignal.timeout(8000),
       headers: {
         "Content-Type": "application/json; charset=utf-8",
-        "User-Agent": "AuraGram-Hub/42.3.0"
+        "User-Agent": "AuraGram-Hub/42.4.0"
       },
       body: JSON.stringify({
         topic: topic.trim(),
@@ -1152,7 +1181,7 @@ async function executeCronJob(env, job, force = false) {
       const cgUrl = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=usd&include_24hr_change=true`;
       const res = await fetch(cgUrl, {
         signal: AbortSignal.timeout(10000),
-        headers: { "User-Agent": "AuraGram-Hub/42.3.0" }
+        headers: { "User-Agent": "AuraGram-Hub/42.4.0" }
       });
       if (!res.ok) throw new Error("CoinGecko HTTP " + res.status);
       const data = await res.json();
@@ -1271,7 +1300,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-hub",
-        version: "42.3.0",
+        version: "42.4.0",
         d1Ready: Boolean(env.DB),
         aiReady: Boolean(env.AI),
         browserRenderingReady: Boolean(env.CF_BR_TOKEN && env.CF_ACCOUNT_ID),
@@ -1399,6 +1428,18 @@ export default {
         });
       }
 
+      if (sub === "disconnect" && request.method === "POST") {
+        const waitSec = checkRate("node_disc", ownerHash, 30, ipHash);
+        if (waitSec > 0) return jsonResp({ ok: false, error: `Rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
+        const parsed = await readJsonObject(request, 4_096);
+        if (!parsed.ok) return parsed.resp;
+        return await stub.fetch("https://do/disconnect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(parsed.body)
+        });
+      }
+
       if (sub === "list" && request.method === "GET") {
         const waitSec = checkRate("node_list", ownerHash, 60, ipHash);
         if (waitSec > 0) return jsonResp({ ok: false, error: `Rate limit reached. Retry in ${waitSec}s.` }, 429, { "Retry-After": String(waitSec) });
@@ -1498,24 +1539,51 @@ export default {
       const targetUrl = String(body.url || "").trim();
       const rawHtml = typeof body.html === "string" ? body.html.slice(0, 220_000) : "";
       const hasHtmlInput = typeof body.html === "string" && body.html.trim().length > 0;
-      const sanitizedPdfBody = hasHtmlInput
-        ? rawHtml
+      let sanitizedPdfBody = hasHtmlInput ? rawHtml : "";
+      if (hasHtmlInput) {
+        // Fixed-point loop defeats nested reconstruction (e.g. <scr<script>ipt>) and HTML5 slash/adjacent-quote handlers
+        for (let pass = 0; pass < 6; pass++) {
+          const prev = sanitizedPdfBody;
+          sanitizedPdfBody = sanitizedPdfBody
             .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "")
-            .replace(/<script\b[^>]*>/gi, "")
-            .replace(/<meta\b[^>]*>/gi, "")
+            .replace(/<\/?script\b[^>]*>/gi, "")
             .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe\s*>/gi, "")
-            .replace(/<iframe\b[^>]*>/gi, "")
+            .replace(/<\/?iframe\b[^>]*>/gi, "")
+            .replace(/<frame\b[^>]*>[\s\S]*?<\/frame\s*>/gi, "")
+            .replace(/<\/?frame\b[^>]*>/gi, "")
+            .replace(/<frameset\b[^>]*>[\s\S]*?<\/frameset\s*>/gi, "")
+            .replace(/<\/?frameset\b[^>]*>/gi, "")
             .replace(/<object\b[^>]*>[\s\S]*?<\/object\s*>/gi, "")
-            .replace(/<object\b[^>]*>/gi, "")
-            .replace(/<embed\b[^>]*>/gi, "")
-            .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-            .trim()
-        : "";
+            .replace(/<\/?object\b[^>]*>/gi, "")
+            .replace(/<svg\b[^>]*>[\s\S]*?<\/svg\s*>/gi, "")
+            .replace(/<\/?svg\b[^>]*>/gi, "")
+            .replace(/<\/?(?:meta|embed|link|base)\b[^>]*>/gi, "")
+            .replace(/(?:[\s/"'`])on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+            .replace(/(?:[\s/"'`])(?:xlink:)?(?:src|href|formaction|action|poster|data)\s*=\s*(?:"(?!data:)[^"]*"|'(?!data:)[^']*'|(?!(?:"|')?data:)[^\s>]+)/gi, "");
+          if (sanitizedPdfBody === prev) break;
+        }
+        sanitizedPdfBody = sanitizedPdfBody.trim();
+      }
+      const meaningfulPdfText = sanitizedPdfBody
+        .replace(/<!--[\s\S]*?-->/g, "")
+        .replace(/<[^>]*>/g, "")
+        .replace(/&nbsp;|&#160;/gi, " ")
+        .trim();
+      const hasDataImg = /<img\b[^>]*\ssrc\s*=\s*["']?data:image\//i.test(sanitizedPdfBody);
       const pdfCspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;">`;
-      const safePdfHtml = sanitizedPdfBody ? (pdfCspMeta + "\n" + sanitizedPdfBody) : "";
+      let safePdfHtml = "";
+      if (sanitizedPdfBody && (meaningfulPdfText.length > 0 || hasDataImg)) {
+        if (/<head(?:\s[^>]*)?>/i.test(sanitizedPdfBody)) {
+          safePdfHtml = sanitizedPdfBody.replace(/<head(?:\s[^>]*)?>/i, (m) => m + "\n" + pdfCspMeta);
+        } else if (/^\s*<!doctype\b/i.test(sanitizedPdfBody)) {
+          safePdfHtml = sanitizedPdfBody.replace(/^\s*<!doctype[^>]*>/i, (m) => m + "\n<head>" + pdfCspMeta + "</head>");
+        } else {
+          safePdfHtml = `<!DOCTYPE html><html><head>${pdfCspMeta}</head><body>\n${sanitizedPdfBody}\n</body></html>`;
+        }
+      }
 
       if (sub === "pdf" && hasHtmlInput) {
-        if (!sanitizedPdfBody) {
+        if (!safePdfHtml) {
           return jsonResp({ ok: false, error: "PDF html content is empty after sanitization" }, 400);
         }
       } else {
@@ -1586,7 +1654,7 @@ export default {
             ? {
                 html: safePdfHtml,
                 pdfOptions: { printBackground: true, landscape: Boolean(body.landscape) },
-                rejectRequestPattern: ["^https?://", "^file://", "^ftp://"]
+                rejectRequestPattern: ["^(?!data:|about:blank)"]
               }
             : { url: targetUrl, pdfOptions: { printBackground: true, landscape: Boolean(body.landscape) }, gotoOptions: { waitUntil: "networkidle2", timeout: 14000 } };
           const cfResp = await fetch(`${cfBase}/pdf`, {
@@ -1901,7 +1969,7 @@ export default {
     for (let i = 0; i < jobs.length; i += 4) {
       const chunk = jobs.slice(i, i + 4);
       await Promise.allSettled(chunk.map(async job => {
-        const outcome = await executeCronJob(env, job, true);
+        const outcome = await executeCronJob(env, job, false);
         const finishMs = Date.now();
         await env.DB.prepare(
           `UPDATE crons SET last_state = ?, last_status = ?, last_run_ms = ? WHERE id = ?`

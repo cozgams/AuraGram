@@ -464,11 +464,12 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         CharSequence[] opts = new CharSequence[]{
                 task.enabled ? "Pause (Turn OFF)" : "Resume (Turn ON)",
                 "Run Now",
+                "Edit Automation",
                 "View Last Result",
                 "Delete Automation"
         };
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-        b.setTitle("every " + task.intervalMinutes + "m · " + task.id);
+        b.setTitle("every " + task.intervalMinutes + "m · " + (!TextUtils.isEmpty(task.name) ? task.name : task.id));
         b.setItems(opts, (d, which) -> {
             if (which == 0) {
                 AuraAiWorkspace.LoopTask toggled = AuraAiWorkspace.toggleLoopEnabled(ctx, loopId);
@@ -493,6 +494,8 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     });
                 }).start();
             } else if (which == 2) {
+                promptEditLoopDialog(ctx, task.id);
+            } else if (which == 3) {
                 String msg = "Status: " + (TextUtils.isEmpty(task.lastRunStatus) ? "Not run yet" : task.lastRunStatus)
                         + "\nRuns: " + task.runCount
                         + (task.lastRunMs > 0 ? ("\nLast run: " + AuraVaultMonitor.formatRelativeTime(task.lastRunMs)) : "")
@@ -502,7 +505,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 rb.setMessage(msg);
                 rb.setPositiveButton("Close", null);
                 showDialog(rb.create());
-            } else if (which == 3) {
+            } else if (which == 4) {
                 AuraAiWorkspace.deleteLoop(ctx, loopId);
                 Toast.makeText(ctx, "Deleted automation", Toast.LENGTH_SHORT).show();
                 if (listView != null && listView.adapter != null) listView.adapter.update(true);
@@ -510,6 +513,60 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             }
         });
         b.setNegativeButton("Back", (d, w) -> showLoopsManagerDialog(ctx));
+        showDialog(b.create());
+    }
+
+    private void promptEditLoopDialog(Context ctx, String loopId) {
+        List<AuraAiWorkspace.LoopTask> loops = AuraAiWorkspace.loadLoops(ctx);
+        AuraAiWorkspace.LoopTask found = null;
+        for (AuraAiWorkspace.LoopTask t : loops) {
+            if (loopId.equals(t.id)) {
+                found = t;
+                break;
+            }
+        }
+        if (found == null) return;
+        final AuraAiWorkspace.LoopTask task = found;
+        EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Name (optional)", task.name != null ? task.name : "", false);
+        EditText promptEt = AuraUiHelper.createStyledInput(ctx, "Task prompt", task.prompt != null ? task.prompt : "", true);
+        EditText intervalEt = AuraUiHelper.createStyledInput(ctx, "Interval minutes (min 5)", String.valueOf(Math.max(5, task.intervalMinutes)), false);
+        intervalEt.setInputType(InputType.TYPE_CLASS_NUMBER);
+        android.widget.CheckBox notifyCb = new android.widget.CheckBox(ctx);
+        notifyCb.setText("Notify on completion");
+        notifyCb.setChecked(task.notifyOnComplete);
+        notifyCb.setTextColor(AuraUiHelper.textPrimary());
+        LinearLayout body = AuraUiHelper.wrapDialogField(ctx, nameEt, promptEt, intervalEt);
+        body.addView(notifyCb);
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Edit Automation");
+        b.setView(body);
+        b.setPositiveButton("Save", (d, w) -> {
+            String p = promptEt.getText().toString().trim();
+            if (TextUtils.isEmpty(p)) {
+                Toast.makeText(ctx, "Prompt cannot be empty", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            int mins = Math.max(5, task.intervalMinutes);
+            try {
+                mins = Math.max(5, Integer.parseInt(intervalEt.getText().toString().trim()));
+            } catch (Throwable ignore) {
+            }
+            List<AuraAiWorkspace.LoopTask> latest = AuraAiWorkspace.loadLoops(ctx);
+            for (AuraAiWorkspace.LoopTask t : latest) {
+                if (loopId.equals(t.id)) {
+                    t.name = nameEt.getText().toString().trim();
+                    t.prompt = p;
+                    t.intervalMinutes = mins;
+                    t.notifyOnComplete = notifyCb.isChecked();
+                    break;
+                }
+            }
+            AuraAiWorkspace.saveLoops(ctx, latest);
+            Toast.makeText(ctx, "Updated automation", Toast.LENGTH_SHORT).show();
+            if (listView != null && listView.adapter != null) listView.adapter.update(true);
+            showLoopsManagerDialog(ctx);
+        });
+        b.setNegativeButton("Cancel", null);
         showDialog(b.create());
     }
 

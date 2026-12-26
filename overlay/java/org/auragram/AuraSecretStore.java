@@ -35,6 +35,16 @@ public final class AuraSecretStore {
         return stored != null && stored.startsWith(PREFIX_V2);
     }
 
+    /**
+     * Returns true iff a v2: secret is stored in SharedPreferences and AndroidKeyStore
+     * is transiently locked/unavailable right now (decryptV2 returns null).
+     */
+    public static boolean isSecretUnreadable(SharedPreferences prefs, String key, String alias) {
+        if (prefs == null || TextUtils.isEmpty(key)) return false;
+        String stored = prefs.getString(key, "");
+        return isEncryptedV2(stored) && decryptV2(alias, stored) == null;
+    }
+
     public static synchronized SecretKey getOrCreateKey(String alias) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || TextUtils.isEmpty(alias)) {
             return null;

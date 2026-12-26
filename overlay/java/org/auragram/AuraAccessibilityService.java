@@ -446,7 +446,7 @@ public class AuraAccessibilityService extends AccessibilityService {
                     needsConfirm = true;
                 } else {
                     String sample = sampleScreenTextQuiet(root);
-                    needsConfirm = isSensitiveContext(pkg, text, sample);
+                    needsConfirm = hasSensitiveNode(root, new int[]{400}) || isSensitiveContext(pkg, text, sample);
                 }
             }
             if (needsConfirm) {
@@ -540,6 +540,9 @@ public class AuraAccessibilityService extends AccessibilityService {
                     if (target == null) target = findFirstEditable(root);
                     if (target == null) return "NOT_FOUND: Input field closed after approval.";
                 }
+                if (!target.isFocused()) {
+                    target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                }
                 Bundle args = new Bundle();
                 args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text != null ? text : "");
                 boolean ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
@@ -600,9 +603,9 @@ public class AuraAccessibilityService extends AccessibilityService {
         int dur = Math.max(80, Math.min(1200, durationMs > 0 ? durationMs : 280));
         GestureDescription.Builder gb = new GestureDescription.Builder();
         gb.addStroke(new GestureDescription.StrokeDescription(path, 0, dur));
-        boolean ok = svc.dispatchGesture(gb.build(), null, null);
+        boolean ok = dispatchGestureAndAwait(svc, gb.build());
         logAction("Swipe (" + x1 + "," + y1 + ")->(" + x2 + "," + y2 + ")");
-        return ok ? "Swiped (" + x1 + "," + y1 + ") -> (" + x2 + "," + y2 + ")." : "ERROR: Swipe gesture rejected.";
+        return ok ? "Swiped (" + x1 + "," + y1 + ") -> (" + x2 + "," + y2 + ")." : "ERROR: Swipe gesture rejected or cancelled.";
     }
 
     public static String globalKey(Context ctx, String key) {
@@ -714,15 +717,41 @@ public class AuraAccessibilityService extends AccessibilityService {
         }
     }
 
+    private static boolean dispatchGestureAndAwait(AuraAccessibilityService svc, GestureDescription gd) {
+        if (Build.VERSION.SDK_INT < 24 || svc == null || gd == null) return false;
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        final boolean[] completed = new boolean[]{false};
+        boolean dispatched = svc.dispatchGesture(gd, new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription gestureDescription) {
+                completed[0] = true;
+                latch.countDown();
+            }
+
+            @Override
+            public void onCancelled(GestureDescription gestureDescription) {
+                completed[0] = false;
+                latch.countDown();
+            }
+        }, null);
+        if (!dispatched) return false;
+        try {
+            latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
+        return completed[0];
+    }
+
     private static String dispatchTapGesture(AuraAccessibilityService svc, int x, int y, String okMsg) {
         if (Build.VERSION.SDK_INT < 24) return "ERROR: Coordinate tap requires Android 7+.";
         Path p = new Path();
         p.moveTo(x, y);
         GestureDescription.Builder gb = new GestureDescription.Builder();
         gb.addStroke(new GestureDescription.StrokeDescription(p, 0, 60));
-        boolean ok = svc.dispatchGesture(gb.build(), null, null);
+        boolean ok = dispatchGestureAndAwait(svc, gb.build());
         logAction(okMsg);
-        return ok ? okMsg + "." : "ERROR: Tap gesture rejected.";
+        return ok ? okMsg + "." : "ERROR: Tap gesture rejected or cancelled.";
     }
 
     private static boolean clickNodeOrParent(AccessibilityNodeInfo node) {
@@ -753,9 +782,17 @@ public class AuraAccessibilityService extends AccessibilityService {
         List<AccessibilityNodeInfo> list = root.findAccessibilityNodeInfosByText(target);
         if (list != null && !list.isEmpty()) {
             AccessibilityNodeInfo chosen = null;
+            int bestRank = -1;
+            Rect r = new Rect();
             for (AccessibilityNodeInfo n : list) {
                 String t = n.getText() != null ? n.getText().toString().trim().toLowerCase(Locale.US) : "";
-                if (chosen == null && t.equals(q)) {
+                boolean exact = t.equals(q);
+                boolean vis = n.isVisibleToUser();
+                n.getBoundsInScreen(r);
+                boolean onscreen = r.width() > 0 && r.height() > 0;
+                int rank = (exact ? 4 : 0) + (vis ? 2 : 0) + (onscreen ? 1 : 0);
+                if (rank > bestRank) {
+                    bestRank = rank;
                     chosen = n;
                 }
             }
@@ -771,7 +808,10 @@ public class AuraAccessibilityService extends AccessibilityService {
     private static AccessibilityNodeInfo findNodeByDescRecursive(AccessibilityNodeInfo node, String q) {
         if (node == null) return null;
         String desc = node.getContentDescription() != null ? node.getContentDescription().toString().toLowerCase(Locale.US) : "";
-        if (!TextUtils.isEmpty(desc) && desc.contains(q)) return node;
+        Rect r = new Rect();
+        node.getBoundsInScreen(r);
+        boolean visOnscreen = node.isVisibleToUser() && r.width() > 0 && r.height() > 0;
+        if (!TextUtils.isEmpty(desc) && desc.contains(q) && visOnscreen) return node;
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo c = node.getChild(i);
             if (c == null) continue;
@@ -782,6 +822,7 @@ public class AuraAccessibilityService extends AccessibilityService {
             }
             safeRecycle(c);
         }
+        if (!TextUtils.isEmpty(desc) && desc.contains(q)) return node;
         return null;
     }
 

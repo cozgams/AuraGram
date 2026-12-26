@@ -179,6 +179,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
         items.add(AuraUiHelper.colorRow(ID_AI_SETTINGS, IconBackgroundColors.PURPLE, R.drawable.aura_ic_ai, "Aura AI", aiKeys > 0 ? (aiKeys + " key(s)") : "Free AI"));
         items.add(AuraUiHelper.colorRow(ID_VAULT, IconBackgroundColors.CYAN, R.drawable.aura_ic_vault, "Account Vault", totalAccounts == 1 ? "1 account" : (totalAccounts + " accounts")));
         items.add(AuraUiHelper.colorRow(ID_CACHE, IconBackgroundColors.ORANGE, R.drawable.msg_clear, "Cache & Auto-Clean", AuraConfig.globalCacheLimitMb > 0 ? AuraConfig.globalCacheLimitMb + " MB" : "Off"));
+        items.add(AuraUiHelper.colorRow(9055, IconBackgroundColors.BLUE_LIGHT, R.drawable.aura_ic_globe, "Mini App Hub", "Keep-Alive"));
         items.add(AuraUiHelper.colorRow(ID_PRIVACY_PERF, IconBackgroundColors.GREEN, R.drawable.msg_secret, "Privacy & Performance"));
         items.add(UItem.asShadow(null));
 
@@ -209,6 +210,9 @@ public class AuraSettingsActivity extends AuraBaseFragment {
                 break;
             case ID_CACHE:
                 presentFragment(new AuraCacheManagerActivity());
+                break;
+            case 9055:
+                presentFragment(new AuraMiniAppsActivity());
                 break;
             case ID_PRIVACY_PERF:
                 presentFragment(new AuraPrivacyPerfActivity());
@@ -310,13 +314,17 @@ public class AuraSettingsActivity extends AuraBaseFragment {
             } else {
                 final File targetZip = backups.get(idx - 1);
                 final Context app = ctx.getApplicationContext();
-                Toast.makeText(ctx, "Importing backup...", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(this, "Importing backup...");
                 IO_EXEC.execute(() -> {
                     int count = AuraVaultManager.importVaultBackup(app, targetZip);
                     AndroidUtilities.runOnUIThread(() -> {
                         Activity act = getParentActivity();
                         if (isFinished || act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
-                        Toast.makeText(act, "Imported " + count + " account session(s)", Toast.LENGTH_LONG).show();
+                        if (count > 0) {
+                            AuraUiHelper.showSuccessBulletin(AuraSettingsActivity.this, "Imported " + count + " account session(s)");
+                        } else {
+                            AuraUiHelper.showErrorBulletin(AuraSettingsActivity.this, "No new accounts imported (empty, duplicate, or invalid ZIP)");
+                        }
                         if (listView != null && listView.adapter != null) listView.adapter.update(true);
                     });
                 });

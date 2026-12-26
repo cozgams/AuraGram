@@ -452,35 +452,44 @@ public class AuraBrowserActivity extends BaseFragment {
             public void onDownloadStart(String url, String userAgent, String contentDisposition,
                                         String mimeType, long contentLength) {
                 if (TextUtils.isEmpty(url)) return;
-                String cleanUrl = url.trim();
-                String lowUrl = cleanUrl.toLowerCase(Locale.US);
+                final String cleanUrl = url.trim();
+                final String lowUrl = cleanUrl.toLowerCase(Locale.US);
                 if ((!lowUrl.startsWith("http://") && !lowUrl.startsWith("https://"))
-                        || Uri.parse(cleanUrl).getPort() == 8765
-                        || !AuraCloudBrowserEngine.isSafePublicUrl(cleanUrl)) {
+                        || Uri.parse(cleanUrl).getPort() == 8765) {
                     AuraUiHelper.showErrorBulletin(AuraBrowserActivity.this, "Blocked unsafe download URL");
                     return;
                 }
-                try {
-                    DownloadManager.Request req = new DownloadManager.Request(Uri.parse(cleanUrl));
-                    req.setMimeType(mimeType);
-                    String fileName = URLUtil.guessFileName(cleanUrl, contentDisposition, mimeType);
-                    fileName = fileName != null ? fileName.replaceAll("[\\\\/]+", "_").replace("..", "_").trim() : "";
-                    if (TextUtils.isEmpty(fileName)) fileName = "download";
-                    req.setTitle(fileName);
-                    req.setDescription("Downloaded from AuraGram Browser");
-                    req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                    req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
-                    if (!TextUtils.isEmpty(userAgent)) req.addRequestHeader("User-Agent", userAgent);
-                    String cookies = CookieManager.getInstance().getCookie(cleanUrl);
-                    if (!TextUtils.isEmpty(cookies)) req.addRequestHeader("Cookie", cookies);
-                    DownloadManager dm = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
-                    if (dm != null) {
-                        dm.enqueue(req);
-                        AuraUiHelper.showInfoBulletin(AuraBrowserActivity.this, "Downloading " + fileName);
-                    }
-                } catch (Throwable e) {
-                    AuraUiHelper.showErrorBulletin(AuraBrowserActivity.this, "Download failed: " + e.getMessage());
-                }
+                new Thread(() -> {
+                    boolean safe = AuraCloudBrowserEngine.isSafePublicUrlResolved(cleanUrl);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (isFinished || getParentActivity() == null) return;
+                        if (!safe) {
+                            AuraUiHelper.showErrorBulletin(AuraBrowserActivity.this, "Blocked unsafe download URL");
+                            return;
+                        }
+                        try {
+                            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(cleanUrl));
+                            req.setMimeType(mimeType);
+                            String fileName = URLUtil.guessFileName(cleanUrl, contentDisposition, mimeType);
+                            fileName = fileName != null ? fileName.replaceAll("[\\\\/]+", "_").replace("..", "_").trim() : "";
+                            if (TextUtils.isEmpty(fileName)) fileName = "download";
+                            req.setTitle(fileName);
+                            req.setDescription("Downloaded from AuraGram Browser");
+                            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
+                            if (!TextUtils.isEmpty(userAgent)) req.addRequestHeader("User-Agent", userAgent);
+                            String cookies = CookieManager.getInstance().getCookie(cleanUrl);
+                            if (!TextUtils.isEmpty(cookies)) req.addRequestHeader("Cookie", cookies);
+                            DownloadManager dm = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
+                            if (dm != null) {
+                                dm.enqueue(req);
+                                AuraUiHelper.showInfoBulletin(AuraBrowserActivity.this, "Downloading " + fileName);
+                            }
+                        } catch (Throwable e) {
+                            AuraUiHelper.showErrorBulletin(AuraBrowserActivity.this, "Download failed: " + e.getMessage());
+                        }
+                    });
+                }, "AuraDlCheck").start();
             }
         });
 
@@ -488,45 +497,14 @@ public class AuraBrowserActivity extends BaseFragment {
         webWrap.addView(webView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // Top status pill (Muse-style browser task header)
-        LinearLayout statusChip = new LinearLayout(context);
-        statusChip.setOrientation(LinearLayout.VERTICAL);
-        statusChip.setGravity(Gravity.CENTER);
-        statusChip.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 18));
-        statusChip.setElevation(AndroidUtilities.dp(3));
-        statusChip.setClickable(false);
-        statusChip.setFocusable(false);
-        statusChip.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(6), AndroidUtilities.dp(16), AndroidUtilities.dp(6));
-
-        TextView statusTitle = new TextView(context);
-        statusTitle.setText("Aura Browser");
-        statusTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
-        statusTitle.setTypeface(AndroidUtilities.bold());
-        statusTitle.setTextColor(AuraUiHelper.textPrimary());
-        statusTitle.setSingleLine(true);
-        statusChip.addView(statusTitle, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
-
-        statusSubtitle = new TextView(context);
-        statusSubtitle.setText("Starting browser...");
-        statusSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
-        statusSubtitle.setTextColor(AuraUiHelper.textSecondary());
-        statusSubtitle.setSingleLine(true);
-        statusSubtitle.setEllipsize(TextUtils.TruncateAt.END);
-        statusSubtitle.setMaxWidth(AndroidUtilities.dp(240));
-        statusChip.addView(statusSubtitle, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
-
-        FrameLayout.LayoutParams chipLp = LayoutHelper.createFrame(
-                LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT,
-                Gravity.TOP | Gravity.CENTER_HORIZONTAL, 12, 10, 12, 0);
-        webWrap.addView(statusChip, chipLp);
-
-        // Bottom takeover / hand-back control bar (Muse-style)
+        // Bottom takeover / hand-back control bar docked cleanly below WebView (never overlaps page content!)
         LinearLayout controlBar = new LinearLayout(context);
         controlBar.setOrientation(LinearLayout.HORIZONTAL);
         controlBar.setGravity(Gravity.CENTER_VERTICAL);
-        controlBar.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 26));
-        controlBar.setElevation(AndroidUtilities.dp(6));
-        controlBar.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
+        controlBar.setBackgroundColor(AuraUiHelper.cardBg());
+        controlBar.setElevation(AndroidUtilities.dp(4));
+        controlBar.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12),
+                AndroidUtilities.dp(8) + AndroidUtilities.navigationBarHeight);
 
         TextView avatar = new TextView(context);
         avatar.setText("A");
@@ -558,13 +536,11 @@ public class AuraBrowserActivity extends BaseFragment {
         controlButton.setOnClickListener(v -> toggleControl());
         controlBar.addView(controlButton, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
 
-        FrameLayout.LayoutParams barLp = LayoutHelper.createFrame(
-                LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
-                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 12, 0, 12, 12);
-        barLp.bottomMargin = AndroidUtilities.dp(12) + AndroidUtilities.navigationBarHeight;
-        webWrap.addView(controlBar, barLp);
-
         root.addView(webWrap, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        View barDiv = new View(context);
+        barDiv.setBackgroundColor(AuraUiHelper.dividerCol());
+        root.addView(barDiv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        root.addView(controlBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         updateControlUi();
         AuraWebAppHelper.setActiveWebView(webView);
@@ -740,7 +716,7 @@ public class AuraBrowserActivity extends BaseFragment {
     private void loadUrl(String url) {
         if (webView == null) return;
         String target = normalizeUrl(url);
-        if (!target.startsWith("about:") && !AuraCloudBrowserEngine.isSafePublicUrl(target)) {
+        if (!"about:blank".equalsIgnoreCase(target) && !AuraCloudBrowserEngine.isSafePublicUrl(target)) {
             AuraUiHelper.showErrorBulletin(this, "Blocked private or unsafe URL");
             return;
         }
@@ -752,9 +728,8 @@ public class AuraBrowserActivity extends BaseFragment {
         String s = raw != null ? raw.trim() : "";
         if (s.isEmpty()) return HOME_URL;
         String l = s.toLowerCase(Locale.US);
-        if (l.startsWith("http://") || l.startsWith("https://") || l.startsWith("about:")) return s;
-        if (l.startsWith("www.") || l.matches("^[a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+)+(/.*)?$")
-                || l.startsWith("localhost:")) {
+        if (l.startsWith("http://") || l.startsWith("https://") || "about:blank".equals(l)) return s;
+        if (l.startsWith("www.") || l.matches("^[a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+)+(/.*)?$")) {
             return "https://" + s;
         }
         try {
@@ -810,18 +785,28 @@ public class AuraBrowserActivity extends BaseFragment {
     private void openCurrentExternal() {
         String url = currentUrl();
         if (TextUtils.isEmpty(url)) return;
-        String clean = url.trim();
-        String low = clean.toLowerCase(Locale.US);
+        final String clean = url.trim();
+        final String low = clean.toLowerCase(Locale.US);
         if ((!low.startsWith("http://") && !low.startsWith("https://"))
-                || !AuraCloudBrowserEngine.isSafePublicUrl(clean)) {
+                || Uri.parse(clean).getPort() == 8765) {
             AuraUiHelper.showErrorBulletin(this, "Blocked unsafe external URL");
             return;
         }
-        try {
-            launchExternal(new Intent(Intent.ACTION_VIEW, Uri.parse(clean)));
-        } catch (Throwable ignore) {
-            AuraUiHelper.showErrorBulletin(this, "No browser available");
-        }
+        new Thread(() -> {
+            boolean safe = AuraCloudBrowserEngine.isSafePublicUrlResolved(clean);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (isFinished || getParentActivity() == null) return;
+                if (!safe) {
+                    AuraUiHelper.showErrorBulletin(this, "Blocked unsafe external URL");
+                    return;
+                }
+                try {
+                    launchExternal(new Intent(Intent.ACTION_VIEW, Uri.parse(clean)));
+                } catch (Throwable ignore) {
+                    AuraUiHelper.showErrorBulletin(this, "No browser available");
+                }
+            });
+        }, "AuraExtCheck").start();
     }
 
     private void launchExternal(Intent intent) {

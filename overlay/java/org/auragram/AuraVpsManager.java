@@ -4,8 +4,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.provider.Settings;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
 import android.text.TextUtils;
 import android.util.Base64;
 
@@ -30,7 +28,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
@@ -45,8 +42,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import javax.crypto.Cipher;
-import javax.crypto.KeyGenerator;
-import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -185,30 +180,6 @@ public final class AuraVpsManager {
         }
     }
 
-    private static SecretKey getOrCreateKeystoreKey() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null;
-        try {
-            KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
-            ks.load(null);
-            if (ks.containsAlias(KEYSTORE_ALIAS)) {
-                KeyStore.Entry e = ks.getEntry(KEYSTORE_ALIAS, null);
-                if (e instanceof KeyStore.SecretKeyEntry) {
-                    return ((KeyStore.SecretKeyEntry) e).getSecretKey();
-                }
-            }
-            KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-            kg.init(new KeyGenParameterSpec.Builder(KEYSTORE_ALIAS,
-                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .build());
-            return kg.generateKey();
-        } catch (Throwable ignore) {
-            return null;
-        }
-    }
-
     private static String encrypt(Context ctx, String plain) {
         if (TextUtils.isEmpty(plain)) return "";
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -277,18 +248,19 @@ public final class AuraVpsManager {
         return list != null ? list : new ArrayList<>();
     }
 
-    public static synchronized void saveProfiles(Context ctx, List<VpsProfile> list) {
+    public static synchronized boolean saveProfiles(Context ctx, List<VpsProfile> list) {
         try {
             if (list == null || list.isEmpty()) {
                 prefs(ctx).edit().putString(KEY_PROFILES_ENC, "").apply();
-                return;
+                return true;
             }
             JSONArray arr = new JSONArray();
             for (VpsProfile p : list) arr.put(p.toJson());
             String enc = encrypt(ctx, arr.toString());
-            if (TextUtils.isEmpty(enc)) return;
-            prefs(ctx).edit().putString(KEY_PROFILES_ENC, enc).apply();
+            if (TextUtils.isEmpty(enc)) return false;
+            return prefs(ctx).edit().putString(KEY_PROFILES_ENC, enc).commit();
         } catch (Throwable ignore) {
+            return false;
         }
     }
 
@@ -318,13 +290,13 @@ public final class AuraVpsManager {
         }
     }
 
-    public static synchronized void upsertProfile(Context ctx, VpsProfile profile) {
-        if (profile == null) return;
+    public static synchronized boolean upsertProfile(Context ctx, VpsProfile profile) {
+        if (profile == null) return false;
         if (TextUtils.isEmpty(profile.id)) {
             profile.id = "vm_" + UUID.randomUUID().toString().substring(0, 8);
         }
         List<VpsProfile> list = loadProfilesOrNull(ctx);
-        if (list == null) return;
+        if (list == null) return false;
         boolean replaced = false;
         for (int i = 0; i < list.size(); i++) {
             if (profile.id.equals(list.get(i).id)) {
@@ -334,10 +306,11 @@ public final class AuraVpsManager {
             }
         }
         if (!replaced) list.add(profile);
-        saveProfiles(ctx, list);
-        if (TextUtils.isEmpty(getDefaultProfileId(ctx))) {
+        boolean ok = saveProfiles(ctx, list);
+        if (ok && TextUtils.isEmpty(getDefaultProfileId(ctx))) {
             setDefaultProfileId(ctx, profile.id);
         }
+        return ok;
     }
 
     private static synchronized void updateProfileStatusById(Context ctx, String id, long connectedMs, String status) {
@@ -473,9 +446,13 @@ public final class AuraVpsManager {
         }
     }
 
+    private static final java.util.regex.Pattern ANSI_CSI_RE = java.util.regex.Pattern.compile("\\u001B\\[[0-9;?]*[ -/]*[@-~]");
+    private static final java.util.regex.Pattern ANSI_OSC_RE = java.util.regex.Pattern.compile("\\u001B\\][^\\u0007\\u001B]*(?:\\u0007|\\u001B\\\\)");
+
     public static void appendTerminalLine(String text, int kind) {
         if (text == null) return;
-        String clean = text.replace("\r", "");
+        String clean = ANSI_OSC_RE.matcher(text).replaceAll("");
+        clean = ANSI_CSI_RE.matcher(clean).replaceAll("").replace("\r", "");
         String[] parts = clean.split("\n", -1);
         synchronized (TERM_LOCK) {
             for (String p : parts) {
@@ -571,7 +548,7 @@ public final class AuraVpsManager {
 
     // ---- SSH2 Session Builder with Pre-Auth TOFU Host Key Pinning ----
 
-    private static Session openSshSession(Context ctx, VpsProfile p, int connectTimeoutMs) throws Exception {
+    private static Session openSshSession(Context ctx, VpsProfile p, int connectTimeoutMs, boolean trackAsActive) throws Exception {
         if (p == null || TextUtils.isEmpty(p.host)) {
             throw new Exception("VPS host is empty.");
         }
@@ -635,11 +612,11 @@ public final class AuraVpsManager {
                 : "password,keyboard-interactive,publickey");
         session.setConfig(cfg);
         session.setServerAliveInterval(15000);
-        ACTIVE_SSH_SESS.set(session);
+        if (trackAsActive) ACTIVE_SSH_SESS.set(session);
         try {
             session.connect(connectTimeoutMs);
         } catch (Exception e) {
-            ACTIVE_SSH_SESS.compareAndSet(session, null);
+            if (trackAsActive) ACTIVE_SSH_SESS.compareAndSet(session, null);
             if (!TextUtils.isEmpty(mismatchErr[0])) {
                 throw new Exception(mismatchErr[0]);
             }
@@ -809,21 +786,34 @@ public final class AuraVpsManager {
     public static String testConnection(Context ctx, String serverHint) {
         VpsProfile p = resolveProfile(ctx, serverHint);
         if (p == null) return "ERROR: No VPS / Instabox servers saved yet.";
+        return testConnection(ctx, p, true);
+    }
+
+    public static String testConnection(Context ctx, VpsProfile p) {
+        return testConnection(ctx, p, false);
+    }
+
+    private static String testConnection(Context ctx, VpsProfile p, boolean updateSavedStatus) {
+        if (p == null) return "ERROR: Invalid VPS profile.";
         long t0 = System.currentTimeMillis();
         Session sess = null;
         ChannelExec ch = null;
         try {
-            sess = openSshSession(ctx, p, 12000);
+            sess = openSshSession(ctx, p, 12000, false);
             ch = (ChannelExec) sess.openChannel("exec");
             ch.setCommand("uname -srm && whoami && pwd");
             InputStream is = ch.getInputStream();
             ch.connect(8000);
             String res = readBounded(is, 2048, 8000, ch);
             long ms = System.currentTimeMillis() - t0;
-            updateProfileStatusById(ctx, p.id, System.currentTimeMillis(), "Connected · " + ms + " ms");
+            if (updateSavedStatus) {
+                updateProfileStatusById(ctx, p.id, System.currentTimeMillis(), "Connected · " + ms + " ms");
+            }
             return "CONNECTED (" + ms + " ms) -> " + p.name + " (" + p.username + "@" + p.host + ":" + p.port + ")\n" + res.trim();
         } catch (Throwable t) {
-            updateProfileStatusById(ctx, p.id, 0L, "Error: " + t.getMessage());
+            if (updateSavedStatus) {
+                updateProfileStatusById(ctx, p.id, 0L, "Error: " + t.getMessage());
+            }
             return "ERROR: SSH connection failed for " + p.name + " — " + t.getMessage();
         } finally {
             if (ch != null) try { ch.disconnect(); } catch (Throwable ignore) {}
@@ -858,7 +848,7 @@ public final class AuraVpsManager {
             final AtomicBoolean userKilled = new AtomicBoolean(false);
             ACTIVE_USER_KILLED = userKilled;
             try {
-                sess = openSshSession(ctx, p, 14000);
+                sess = openSshSession(ctx, p, 14000, true);
                 ACTIVE_SSH_SESS.set(sess);
                 if (userKilled.get() || (cancelled != null && cancelled.get())) {
                     return "[SSH command cancelled]";
@@ -928,12 +918,19 @@ public final class AuraVpsManager {
                             if (out.length() < MAX_OUTPUT_CHARS) out.append(line).append('\n');
                         }
                     }
+                } catch (IOException ioe) {
+                    if (!wasCancelled.get() && !userKilled.get() && !timedOut.get()
+                            && (cancelled == null || !cancelled.get())) {
+                        throw ioe;
+                    }
                 }
                 try { errReader.join(1500); } catch (InterruptedException ignore) {}
                 killer.interrupt();
 
                 if (wasCancelled.get() || userKilled.get() || (cancelled != null && cancelled.get())) {
-                    appendTerminalLine("^C [SSH command cancelled]", 2);
+                    if (!userKilled.get()) {
+                        appendTerminalLine("^C [SSH command cancelled]", 2);
+                    }
                     return "[SSH command cancelled]";
                 }
                 if (timedOut.get()) {
@@ -1022,7 +1019,7 @@ public final class AuraVpsManager {
         Session sess = null;
         ChannelSftp sftp = null;
         try {
-            sess = openSshSession(ctx, p, 14000);
+            sess = openSshSession(ctx, p, 14000, false);
             sftp = (ChannelSftp) sess.openChannel("sftp");
             sftp.connect(10000);
             String resolvedRemote = expandRemotePath(sftp, remotePath);
@@ -1059,7 +1056,7 @@ public final class AuraVpsManager {
         if (parent != null && !parent.exists()) parent.mkdirs();
         File tmp = new File(parent != null ? parent : ctx.getCacheDir(), "sftp_" + System.currentTimeMillis() + ".tmp");
         try {
-            sess = openSshSession(ctx, p, 14000);
+            sess = openSshSession(ctx, p, 14000, false);
             sftp = (ChannelSftp) sess.openChannel("sftp");
             sftp.connect(10000);
             String resolvedRemote = expandRemotePath(sftp, remotePath);

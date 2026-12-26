@@ -54,7 +54,7 @@ jobs:
           tag_name: v13.4.6-auragram-ci-${{ github.run_number }}
           name: "AuraGram v13.4.6 (Build #${{ github.run_number }})"
           body: |
-            Automated signed build of **AuraGram v42.3 (KeyStore Secret Storage, Crash-Proof Vault, SHA-256 Updater, Streaming, SSRF & Relay Hardening)** based on official Telegram 13.4.6 (`4a0740dc2a`, versionCode `7421`).
+            Automated signed build of **AuraGram v42.4 (Deep Audit Hardening, KeyStore Backup Safety, API 23 Regex Fix, DNS SSRF & 127-Tool Parity)** based on official Telegram 13.4.6 (`4a0740dc2a`, versionCode `7421`).
             - Package ID: `com.auragram.messenger` (Firebase `aaa-aura`)
             - **What's New in `v42.3`:**
               - **KeyStore & Update Security:** Added shared `AuraSecretStore` (`AndroidKeyStore` AES-256-GCM `v2:` with transient-lock protection) across AI keys, MCP servers/OAuth, built-in plugin keys, Workspace secrets, Cloud Browser keys, VPS profiles, and Compute Node tokens; added HTTPS host allowlist + SHA-256 verification + internal storage in `AuraUpdateChecker`; hardened CI to refuse throwaway signing keystores

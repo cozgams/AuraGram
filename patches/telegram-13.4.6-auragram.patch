@@ -583,7 +583,7 @@ index ff1bbd6..25fd2d1 100644
 +            if (availableSlot != null) {
 +                presentFragment(new LoginActivity(availableSlot));
 +            } else {
-+                presentFragment(new org.auragram.AuraAccountVaultActivity());
++                presentFragment(new org.auragram.AuraAccountVaultActivity(true));
 +            }
 +        });
  
@@ -647,7 +647,7 @@ index 6c90195..4bf864a 100644
          subtitleView.setText(sb);
  
 -        versionView.setText(getVersionName());
-+        versionView.setText("AuraGram " + BuildVars.BUILD_VERSION_STRING + " · Personal Edition");
++        versionView.setText(org.auragram.AuraConfig.getVersionSummary());
      }
  
  

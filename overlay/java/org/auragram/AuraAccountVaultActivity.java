@@ -162,6 +162,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
     public View createView(Context context) {
         compactMode = uiPrefs(context).getBoolean(KEY_COMPACT_MODE, false);
         monitorCollapsed = uiPrefs(context).getBoolean(KEY_MONITOR_COLLAPSED, true);
+        sortMode = uiPrefs(context).getInt("sort_mode", SORT_DEFAULT);
 
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setAllowOverlayTitle(false);
@@ -1767,6 +1768,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
     }
 
     private void showSortDialog(Context ctx) {
+        sortMode = uiPrefs(ctx).getInt("sort_mode", SORT_DEFAULT);
         String[] items = new String[SORT_LABELS.length];
         for (int i = 0; i < SORT_LABELS.length; i++) {
             items[i] = (i == sortMode ? "\u25CF " : "   ") + SORT_LABELS[i];
@@ -1775,6 +1777,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
         b.setTitle("Sort Accounts");
         b.setItems(items, (d, which) -> {
             sortMode = which;
+            uiPrefs(ctx).edit().putInt("sort_mode", sortMode).apply();
             applyFiltersAndNotify();
         });
         b.setNegativeButton("Cancel", null);
@@ -1972,11 +1975,13 @@ public class AuraAccountVaultActivity extends BaseFragment {
         o.add(R.drawable.aura_ic_general, "Move Up in Custom Order", () -> {
             AuraVaultManager.moveAccountOrder(ctx, rec.id, true);
             sortMode = SORT_CUSTOM;
+            uiPrefs(ctx).edit().putInt("sort_mode", sortMode).apply();
             refreshVaultAsync(ctx);
         });
         o.add(R.drawable.aura_ic_general, "Move Down in Custom Order", () -> {
             AuraVaultManager.moveAccountOrder(ctx, rec.id, false);
             sortMode = SORT_CUSTOM;
+            uiPrefs(ctx).edit().putInt("sort_mode", sortMode).apply();
             refreshVaultAsync(ctx);
         });
         o.add(R.drawable.aura_ic_monitor, "Account Health Details", () -> {
@@ -2516,11 +2521,16 @@ public class AuraAccountVaultActivity extends BaseFragment {
         IO_EXEC.execute(() -> {
             int count = AuraVaultManager.importVaultBackup(app, zipFile);
             AndroidUtilities.runOnUIThread(() -> {
-                if (getParentActivity() != null) {
-                    AuraUiHelper.showSuccessBulletin(AuraAccountVaultActivity.this,
-                            "Imported " + count + " account session(s)");
+                if (!isFinished && getParentActivity() != null) {
+                    if (count > 0) {
+                        AuraUiHelper.showSuccessBulletin(AuraAccountVaultActivity.this,
+                                "Imported " + count + " account session(s)");
+                    } else {
+                        AuraUiHelper.showErrorBulletin(AuraAccountVaultActivity.this,
+                                "No new accounts imported (empty, duplicate, or invalid ZIP)");
+                    }
+                    refreshVaultAsync(app);
                 }
-                refreshVaultAsync(app);
             });
         });
     }

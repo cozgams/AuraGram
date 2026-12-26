@@ -235,7 +235,7 @@ public final class AuraLoginTools {
         pollTask[0] = new Runnable() {
             @Override
             public void run() {
-                if (dismissed[0] || act.isFinishing()) return;
+                if (dismissed[0] || isDead(fragment, act)) return;
                 TLRPC.TL_auth_exportLoginToken req = new TLRPC.TL_auth_exportLoginToken();
                 req.api_id = BuildVars.APP_ID;
                 req.api_hash = BuildVars.APP_HASH;
@@ -258,7 +258,8 @@ public final class AuraLoginTools {
                             show2faPasswordDialog(fragment, act, currentAccount, authCallback);
                         } else {
                             statusTv.setTextColor(AuraUiHelper.softRedText());
-                            statusTv.setText("Error: " + err.code + " " + err.text);
+                            statusTv.setText("Error: " + err.code + " " + err.text + "\nRetrying in 3s...");
+                            MAIN.postDelayed(this, 3000L);
                         }
                         return;
                     }
@@ -472,12 +473,30 @@ public final class AuraLoginTools {
     private static void show2faPasswordDialog(final BaseFragment fragment, final Activity act, final int currentAccount, final AuthCallback authCallback) {
         EditText pwEt = AuraUiHelper.createStyledInput(act, "Two-Step Verification Password", "", false);
         pwEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        android.widget.CheckBox showCb = new android.widget.CheckBox(act);
+        showCb.setText("Show password");
+        showCb.setTextColor(AuraUiHelper.textSecondary());
+        showCb.setTextSize(13f);
+        showCb.setOnCheckedChangeListener((btn, checked) -> {
+            int sel = pwEt.getSelectionEnd();
+            pwEt.setInputType(checked
+                    ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
+                    : (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD));
+            if (sel >= 0) pwEt.setSelection(Math.min(sel, pwEt.length()));
+        });
+        android.widget.LinearLayout body = AuraUiHelper.wrapDialogField(act, pwEt);
+        body.addView(showCb);
         AlertDialog.Builder b = new AlertDialog.Builder(act);
         b.setTitle("2FA Cloud Password");
         b.setMessage("This account has Two-Step Verification enabled. Enter your password to finish login.");
-        b.setView(AuraUiHelper.wrapDialogField(act, pwEt));
+        b.setView(body);
         b.setPositiveButton("Verify", (d, w) -> {
             final String pw = pwEt.getText().toString();
+            if (TextUtils.isEmpty(pw)) {
+                Toast.makeText(act, "Enter your 2FA password first", Toast.LENGTH_SHORT).show();
+                show2faPasswordDialog(fragment, act, currentAccount, authCallback);
+                return;
+            }
             Toast.makeText(act, "Verifying 2FA password...", Toast.LENGTH_SHORT).show();
             EXEC.execute(() -> {
                 java.util.concurrent.atomic.AtomicReference<String> errRef = new java.util.concurrent.atomic.AtomicReference<>("");
@@ -493,7 +512,12 @@ public final class AuraLoginTools {
                         }
                     } else {
                         String err = errRef.get();
-                        showErrorDialog(fragment, act, "2FA Failed", !TextUtils.isEmpty(err) ? err : "2FA verification failed");
+                        AlertDialog.Builder eb = new AlertDialog.Builder(act);
+                        eb.setTitle("2FA Failed");
+                        eb.setMessage(!TextUtils.isEmpty(err) ? err : "2FA verification failed");
+                        eb.setPositiveButton("Try Again", (ed, ew) -> show2faPasswordDialog(fragment, act, currentAccount, authCallback));
+                        eb.setNegativeButton("Cancel", null);
+                        fragment.showDialog(eb.create());
                     }
                 });
             });

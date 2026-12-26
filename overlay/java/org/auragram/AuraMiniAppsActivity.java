@@ -379,7 +379,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                 if (AuraWebAppHelper.countRoutineDoneToday(ctx, accId) >= routineBots.size()) {
                     AuraVaultManager.setDoneToday(ctx, accId, true);
                 }
-                listView.adapter.update(true);
+                safeUpdateList(true);
             }
             Context host = LaunchActivity.instance != null ? LaunchActivity.instance : ctx;
             Browser.openUrl(host, rb.url);
@@ -392,6 +392,12 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                 }
                 safeUpdateList(true);
             });
+            o.add(R.drawable.msg_retry, "Reset Today's Routine", () -> {
+                AuraWebAppHelper.resetRoutineTodayForAccount(ctx, accId);
+                AuraVaultManager.setDoneToday(ctx, accId, false);
+                AuraUiHelper.showInfoBulletin(this, "Reset today's routine checks");
+                safeUpdateList(true);
+            });
         }
         if (idx > 0) {
             o.add(R.drawable.aura_ic_general, "Move Up", () -> {
@@ -402,6 +408,36 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                 safeUpdateList(true);
             });
         }
+        if (idx < routineBots.size() - 1) {
+            o.add(R.drawable.aura_ic_general, "Move Down", () -> {
+                List<AuraWebAppHelper.RoutineBot> copy = new ArrayList<>(routineBots);
+                AuraWebAppHelper.RoutineBot moved = copy.remove(idx);
+                copy.add(idx + 1, moved);
+                AuraWebAppHelper.saveRoutineBots(ctx, copy);
+                safeUpdateList(true);
+            });
+        }
+        o.add(R.drawable.msg_edit, "Edit Routine Bot", () -> {
+            EditText tEt = AuraUiHelper.createStyledInput(ctx, "Bot Name", rb.title, false);
+            EditText uEt = AuraUiHelper.createStyledInput(ctx, "https://t.me/bot/app", rb.url, false);
+            AlertDialog.Builder eb = new AlertDialog.Builder(ctx);
+            eb.setTitle("Edit Routine Bot");
+            eb.setView(AuraUiHelper.wrapDialogField(ctx, tEt, uEt));
+            eb.setPositiveButton("Save", (d, w) -> {
+                String nt = tEt.getText().toString().trim();
+                String nu = uEt.getText().toString().trim();
+                if (!nu.startsWith("http://") && !nu.startsWith("https://") && !nu.startsWith("tg://")) {
+                    AuraUiHelper.showErrorBulletin(this, "Enter a valid http(s):// or tg:// link");
+                    return;
+                }
+                List<AuraWebAppHelper.RoutineBot> copy = new ArrayList<>(routineBots);
+                copy.set(idx, new AuraWebAppHelper.RoutineBot(nt.isEmpty() ? rb.title : nt, nu));
+                AuraWebAppHelper.saveRoutineBots(ctx, copy);
+                safeUpdateList(true);
+            });
+            eb.setNegativeButton("Cancel", null);
+            showDialog(eb.create());
+        });
         o.add(R.drawable.msg_delete, "Remove from Routine", true, () -> {
             AuraWebAppHelper.removeRoutineBot(ctx, rb.url);
             safeUpdateList(true);

@@ -3,8 +3,6 @@ package org.auragram;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
 import android.text.TextUtils;
 import android.util.Base64;
 
@@ -20,7 +18,6 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyStore;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -31,8 +28,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
-import javax.crypto.KeyGenerator;
-import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 /**
@@ -48,7 +43,7 @@ public final class AuraComputeNodeManager {
     private static final String KEY_NODE_TOKEN = "node_token_v1";
     private static final String KEYSTORE_ALIAS = "auragram_node_aes_v2";
     private static final int MAX_FILE_BYTES = 6 * 1024 * 1024;
-    private static final String USER_AGENT = "AuraGram/42.3";
+    private static final String USER_AGENT = "AuraGram/42.4";
 
     public static final String TARGET_PREFIX = "node:";
 
@@ -149,6 +144,25 @@ public final class AuraComputeNodeManager {
                     try { conn.disconnect(); } catch (Throwable ignore) {}
                 }, "AuraNodeCancel").start();
             }
+        }
+        if (!ACTIVE_CALLS.isEmpty()) {
+            AuraVpsManager.appendTerminalLine("^C [Node command stopped]", 2);
+        }
+    }
+
+    public static String disconnectNodeSync(Context ctx, String nodeId) {
+        if (TextUtils.isEmpty(nodeId)) return "ERROR: nodeId is required.";
+        try {
+            JSONObject req = new JSONObject();
+            req.put("nodeId", nodeId.trim());
+            JSONObject res = httpJson(ctx, "POST", "/nodes/disconnect", req, 12000, false, null);
+            if (res.optBoolean("ok", false)) {
+                fetchNodesSync(ctx);
+                return "Disconnected node " + nodeId;
+            }
+            return "ERROR: " + res.optString("error", "Disconnect failed");
+        } catch (Throwable t) {
+            return "ERROR: Disconnect failed — " + t.getMessage();
         }
     }
 
@@ -562,7 +576,7 @@ public final class AuraComputeNodeManager {
             req.put("node", TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim());
             req.put("remotePath", remotePath.trim());
             req.put("base64", Base64.encodeToString(raw, Base64.NO_WRAP));
-            JSONObject res = httpJson(ctx, "POST", "/nodes/upload", req, 48000, true, new AtomicBoolean(false));
+            JSONObject res = httpJson(ctx, "POST", "/nodes/upload", req, 48000, false, new AtomicBoolean(false));
             if (!res.optBoolean("ok", false)) {
                 return "ERROR: " + res.optString("error", "Compute node upload failed");
             }
@@ -591,7 +605,7 @@ public final class AuraComputeNodeManager {
             JSONObject req = new JSONObject();
             req.put("node", TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim());
             req.put("remotePath", remotePath.trim());
-            JSONObject res = httpJson(ctx, "POST", "/nodes/download", req, 48000, true, new AtomicBoolean(false));
+            JSONObject res = httpJson(ctx, "POST", "/nodes/download", req, 48000, false, new AtomicBoolean(false));
             if (!res.optBoolean("ok", false)) {
                 return "ERROR: " + res.optString("error", "Compute node download failed");
             }

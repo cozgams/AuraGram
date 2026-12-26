@@ -234,7 +234,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                             if (!isFinished && listView != null && listView.adapter != null) listView.adapter.update(true);
                         });
                     }
-                });
+                }, "AuraDiagTrim").start();
                 break;
             }
             case ID_RUN_PROBE:
@@ -251,6 +251,24 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
             case ID_COPY_REPORT:
                 AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Diagnostics", buildRedactedReport(ctx));
                 AuraUiHelper.showCopyBulletin(this, "Copied redacted diagnostic report");
+                break;
+            case 9400:
+                presentFragment(new AuraAiKeysActivity());
+                break;
+            case 9405:
+                presentFragment(new AuraVpsManagerActivity());
+                break;
+            case 9401:
+                presentFragment(new AuraRemoteControlActivity());
+                break;
+            case 9402:
+                presentFragment(new AuraAiStoreActivity());
+                break;
+            case 9403:
+                presentFragment(new AuraGeneralSettingsActivity());
+                break;
+            case 9404:
+                presentFragment(new AuraCloudActivity());
                 break;
         }
     }
@@ -459,7 +477,14 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
             conn.setRequestProperty("User-Agent", "AuraGram/" + BuildVars.BUILD_VERSION_STRING);
             int code = conn.getResponseCode();
             long ms = Math.max(1L, System.currentTimeMillis() - t0);
-            return code == 200 ? ("Online · " + ms + " ms") : ("HTTP " + code + " (" + ms + " ms)");
+            if (code == 200) {
+                if (showBodyLen) {
+                    int cl = conn.getContentLength();
+                    return "Online · " + ms + " ms" + (cl > 0 ? (" · " + cl + " B") : "");
+                }
+                return "Online · " + ms + " ms";
+            }
+            return "HTTP " + code + " (" + ms + " ms)";
         } catch (Throwable e) {
             return "Offline";
         } finally {

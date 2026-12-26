@@ -71,7 +71,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "42.3.0";
+    public static final String SERVER_VERSION = "42.4.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -198,7 +198,7 @@ public final class AuraRemoteControl {
                 boolean ai = o.optBoolean("workersAiReady", false);
                 boolean wsReady = o.optBoolean("wsRelayReady", false);
                 return "Cloudflare OK (" + ms + " ms)\n"
-                        + "Phone Relay: " + (online ? ("Online (" + transport + ")") : "Turn Master ON to connect") + "\n"
+                        + "Phone Relay: " + (online ? ("Online (" + transport + ")") : "Standby (turn Master ON to connect)") + "\n"
                         + "Instant WebSocket: " + (wsReady ? "Ready" : "Off") + "\n"
                         + "MCP Tools: " + tools + " ready\n"
                         + "Built-in Free AI: " + (ai ? "Ready (Gemma 4 + Aura-2 + Flux 2)" : "Off");
@@ -653,6 +653,8 @@ public final class AuraRemoteControl {
                 || out.startsWith("Fetch failed:")
                 || out.startsWith("Transcription failed:")
                 || out.startsWith("Push failed")
+                || out.endsWith("[Command stopped]")
+                || out.endsWith("[Timed out]")
                 || out.startsWith("Sandbox failed")
                 || out.startsWith("Saved backup failed:")
                 || out.startsWith("Remote bridge ")
@@ -1033,7 +1035,8 @@ public final class AuraRemoteControl {
             {"workspace_switch", "Switch active Aura AI project workspace", "name:string", "name"},
             {"shell_exec", "Run shell command in AuraGram workspace or Colab bridge", "cmd:string,remote:boolean", "cmd"},
             {"file_list", "List files in AuraGram workspace", "path:string", ""},
-            {"file_read", "Read a file in AuraGram workspace", "path:string", "path"},
+            {"file_read", "Read a file in AuraGram workspace (supports optional line range)", "path:string,startLine:integer,endLine:integer", "path"},
+            {"file_grep", "Search text across workspace files", "query:string,path:string,maxResults:integer", "query"},
             {"file_write", "Write a file in AuraGram workspace", "path:string,content:string", "path,content"},
             {"file_edit", "Edit text in a workspace file (records 1-tap Undo)", "path:string,target:string,replacement:string", "path,target,replacement"},
             {"file_delete", "Delete a file in AuraGram workspace", "path:string", "path"},
@@ -1067,7 +1070,7 @@ public final class AuraRemoteControl {
             {"aura_workspace_backup", "Export AI Workspace ZIP or sync Workspace Cloud backup", "action:string", "action"},
             {"aura_transcribe_audio", "Transcribe a workspace audio/voice file via Groq or free Cloudflare Whisper", "path:string,language:string", "path"},
             {"aura_notify_push", "Send a free instant push notification to all devices via ntfy.sh", "message:string,title:string,topic:string,priority:string", "message"},
-            {"cloud_sandbox_run", "Execute Python/shell code in a free cloud sandbox (Modal, E2B, OnlineCompiler, or Bridge)", "code:string,language:string,provider:string", "code"},
+            {"cloud_sandbox_run", "Execute Python/shell code in a free cloud sandbox (node/colab/cloud_shell, Modal, E2B, OnlineCompiler, or Bridge)", "code:string,language:string,provider:string", "code"},
             {"aura_saved_backup", "Encrypt and back up or restore AI keys, MCPs & skills to Telegram Saved Messages", "action:string,passphrase:string", "action"},
             {"doc_to_markdown", "Extract clean Markdown text from PDF, Word, Excel, PPTX, CSV, HTML or image files via Cloudflare AI", "path:string", "path"},
             {"aura_text_to_speech", "Convert text to natural MP3 AI voice via Cloudflare Deepgram Aura-2", "text:string,voice:string,lang:string", "text"},
@@ -1166,6 +1169,7 @@ public final class AuraRemoteControl {
             case 404: statusText = "Not Found"; break;
             case 405: statusText = "Method Not Allowed"; break;
             case 413: statusText = "Payload Too Large"; break;
+            case 429: statusText = "Too Many Requests"; break;
             case 431: statusText = "Request Header Fields Too Large"; break;
             case 500: statusText = "Internal Server Error"; break;
             default: statusText = "Error"; break;

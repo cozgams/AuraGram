@@ -379,26 +379,35 @@ public final class AuraFirebaseCloud {
         });
     }
 
+    private static final String FB_AUTH_KEY_ALIAS = "auragram_fb_auth_v2";
+
     private static void saveAuthSession(Context app, JSONObject obj) {
         long expiresIn = obj.optLong("expiresIn", 3600L);
-        prefs(app).edit()
+        SharedPreferences p = prefs(app);
+        p.edit()
                 .putString(KEY_UID, obj.optString("localId", ""))
                 .putString(KEY_EMAIL, obj.optString("email", ""))
-                .putString(KEY_ID_TOKEN, obj.optString("idToken", ""))
-                .putString(KEY_REFRESH_TOKEN, obj.optString("refreshToken", ""))
                 .putLong(KEY_TOKEN_EXPIRY, System.currentTimeMillis() + (expiresIn - 120L) * 1000L)
                 .apply();
+        AuraSecretStore.writePrefSecret(p, KEY_ID_TOKEN, FB_AUTH_KEY_ALIAS, obj.optString("idToken", ""));
+        AuraSecretStore.writePrefSecret(p, KEY_REFRESH_TOKEN, FB_AUTH_KEY_ALIAS, obj.optString("refreshToken", ""));
         scheduleAutoBackupJob(app);
     }
 
     private static synchronized String ensureFreshIdToken(Context app) throws Exception {
         SharedPreferences p = prefs(app);
-        String idToken = p.getString(KEY_ID_TOKEN, "");
+        String idToken = AuraSecretStore.readPrefSecret(p, KEY_ID_TOKEN, FB_AUTH_KEY_ALIAS);
+        if (idToken == null) {
+            throw new IllegalStateException("Secure storage temporarily locked. Please retry shortly.");
+        }
         long expiry = p.getLong(KEY_TOKEN_EXPIRY, 0L);
         if (!TextUtils.isEmpty(idToken) && System.currentTimeMillis() < expiry) {
             return idToken;
         }
-        String refresh = p.getString(KEY_REFRESH_TOKEN, "");
+        String refresh = AuraSecretStore.readPrefSecret(p, KEY_REFRESH_TOKEN, FB_AUTH_KEY_ALIAS);
+        if (refresh == null) {
+            throw new IllegalStateException("Secure storage temporarily locked. Please retry shortly.");
+        }
         String apiKey = getFirebaseApiKey(app);
         if (TextUtils.isEmpty(refresh) || TextUtils.isEmpty(apiKey)) {
             throw new IllegalStateException("Please sign in to AuraGram Cloud first.");
@@ -436,11 +445,9 @@ public final class AuraFirebaseCloud {
         } catch (Throwable ignore) {
         }
         String nextRefresh = o.isNull("refresh_token") ? "" : o.optString("refresh_token", "");
-        p.edit()
-                .putString(KEY_ID_TOKEN, newToken)
-                .putString(KEY_REFRESH_TOKEN, TextUtils.isEmpty(nextRefresh) ? refresh : nextRefresh)
-                .putLong(KEY_TOKEN_EXPIRY, System.currentTimeMillis() + Math.max(60L, expiresIn - 120L) * 1000L)
-                .apply();
+        AuraSecretStore.writePrefSecret(p, KEY_ID_TOKEN, FB_AUTH_KEY_ALIAS, newToken);
+        AuraSecretStore.writePrefSecret(p, KEY_REFRESH_TOKEN, FB_AUTH_KEY_ALIAS, TextUtils.isEmpty(nextRefresh) ? refresh : nextRefresh);
+        p.edit().putLong(KEY_TOKEN_EXPIRY, System.currentTimeMillis() + Math.max(60L, expiresIn - 120L) * 1000L).apply();
         return newToken;
     }
 
@@ -482,6 +489,7 @@ public final class AuraFirebaseCloud {
             List<AuraVaultManager.AccountRecord> accounts = AuraVaultManager.loadAccounts(app);
             int synced = 0;
             int failed = 0;
+            String firstSyncErr = null;
             Set<String> syncedIds = new HashSet<>();
             long nowMs = System.currentTimeMillis();
 
@@ -531,6 +539,9 @@ public final class AuraFirebaseCloud {
                     syncedIds.add(rec.id);
                 } else {
                     failed++;
+                    if (firstSyncErr == null) {
+                        firstSyncErr = parseFirebaseError(res.body, "HTTP " + res.code);
+                    }
                 }
             }
             if (!syncedIds.isEmpty()) {
@@ -551,6 +562,9 @@ public final class AuraFirebaseCloud {
                 syncAiBackupInternal(app, token, uid, projectId);
             } catch (Throwable aiErr) {
                 aiNote = " (AI sync note: " + aiErr.getMessage() + ")";
+            }
+            if (failed > 0 && firstSyncErr != null) {
+                aiNote += " (first account error: " + firstSyncErr + ")";
             }
             SharedPreferences.Editor ed = prefs(app).edit()
                     .putLong(KEY_LAST_SYNC_MS, nowMs)
@@ -746,6 +760,34 @@ public final class AuraFirebaseCloud {
     }
 
     private static JSONObject buildAiBackupBundleJson(Context app) throws Exception {
+        // Guard against uploading blank data to Firestore if AndroidKeyStore is transiently locked!
+        SharedPreferences aiP = app.getSharedPreferences("auragram_ai_keys", Context.MODE_PRIVATE);
+        SharedPreferences mcpP = app.getSharedPreferences("auragram_mcp_servers", Context.MODE_PRIVATE);
+        SharedPreferences wsP = app.getSharedPreferences("auragram_ai_workspace", Context.MODE_PRIVATE);
+        SharedPreferences plugP = app.getSharedPreferences("auragram_builtin_plugins", Context.MODE_PRIVATE);
+        SharedPreferences vpsP = app.getSharedPreferences("auragram_vps_ssh", Context.MODE_PRIVATE);
+        SharedPreferences cbP = app.getSharedPreferences("auragram_cloud_browser", Context.MODE_PRIVATE);
+        SharedPreferences cnP = app.getSharedPreferences("auragram_compute_nodes", Context.MODE_PRIVATE);
+        if (AuraSecretStore.isSecretUnreadable(aiP, "entries_json_v1", "auragram_ai_aes_v2")
+                || AuraSecretStore.isSecretUnreadable(aiP, "ai_gateway_token", "auragram_ai_aes_v2")
+                || AuraSecretStore.isSecretUnreadable(mcpP, "servers_v1", "auragram_mcp_aes_v2")
+                || AuraSecretStore.isSecretUnreadable(wsP, "custom_plugins_v1", "auragram_ws_aes_v2")
+                || AuraSecretStore.isSecretUnreadable(wsP, "remote_bridge_token", "auragram_ws_aes_v2")
+                || AuraSecretStore.isSecretUnreadable(wsP, "e2b_api_key", "auragram_ws_aes_v2")
+                || AuraSecretStore.isSecretUnreadable(wsP, "modal_sandbox_token", "auragram_ws_aes_v2")
+                || AuraSecretStore.isSecretUnreadable(plugP, "github_optional_pat", "auragram_plug_aes_v2")
+                || AuraSecretStore.isSecretUnreadable(plugP, "tavily_api_key", "auragram_plug_aes_v2")
+                || AuraSecretStore.isSecretUnreadable(plugP, "jina_api_key", "auragram_plug_aes_v2")
+                || AuraSecretStore.isSecretUnreadable(plugP, "brave_api_key", "auragram_plug_aes_v2")
+                || AuraSecretStore.isSecretUnreadable(plugP, "onlinecompiler_api_key", "auragram_plug_aes_v2")
+                || AuraSecretStore.isSecretUnreadable(vpsP, "profiles_enc_v1", "auragram_vps_aes_v2")
+                || AuraSecretStore.isSecretUnreadable(cbP, "enc_kernel_key", "auragram_cb_aes_v2")
+                || AuraSecretStore.isSecretUnreadable(cbP, "enc_steel_key", "auragram_cb_aes_v2")
+                || AuraSecretStore.isSecretUnreadable(cbP, "enc_hyper_key", "auragram_cb_aes_v2")
+                || AuraSecretStore.isSecretUnreadable(cnP, "node_token_v1", "auragram_cn_aes_v2")) {
+            throw new IllegalStateException("Secure storage temporarily locked — skipped AI backup to protect cloud data.");
+        }
+
         JSONObject bundle = new JSONObject();
         // 1. API Keys & Routing Mode
         JSONArray keysArr = new JSONArray();
@@ -798,6 +840,27 @@ public final class AuraFirebaseCloud {
         bundle.put("monitorAutoClean", AuraVaultMonitor.isAutoCleanSleepingCacheEnabled(app));
         bundle.put("vaultLockSlotOne", AuraVaultManager.isSlotOneLocked(app));
         bundle.put("vaultDailyResetUtc", AuraVaultManager.isDailyResetUtc(app));
+        // VPS profiles, Cloud Browser config/keys, and Compute Node token (keeps remoteMcpToken isolated per device!)
+        JSONArray vpsArr = new JSONArray();
+        for (AuraVpsManager.VpsProfile vp : AuraVpsManager.loadProfiles(app)) {
+            JSONObject vo = vp.toJson();
+            if (vo.optString("secret", "").length() > 8192) vo.put("secret", "");
+            vpsArr.put(vo);
+        }
+        bundle.put("vpsProfiles", vpsArr);
+        bundle.put("vpsDefaultId", AuraVpsManager.getDefaultProfileId(app));
+        JSONObject cbObj = new JSONObject();
+        cbObj.put("engineMode", AuraCloudBrowserEngine.getEngineMode(app));
+        cbObj.put("desktopMode", AuraCloudBrowserEngine.isDesktopMode(app));
+        cbObj.put("selfSteelUrl", AuraCloudBrowserEngine.getSelfHostedSteelUrl(app));
+        cbObj.put("kernelKey", AuraCloudBrowserEngine.getProviderKey(app, AuraCloudBrowserEngine.ENGINE_KERNEL));
+        cbObj.put("steelKey", AuraCloudBrowserEngine.getProviderKey(app, AuraCloudBrowserEngine.ENGINE_STEEL));
+        cbObj.put("hyperKey", AuraCloudBrowserEngine.getProviderKey(app, AuraCloudBrowserEngine.ENGINE_HYPERBROWSER));
+        bundle.put("cloudBrowser", cbObj);
+        String nodeTok = AuraComputeNodeManager.getOrCreateNodeToken(app);
+        if (!TextUtils.isEmpty(nodeTok)) {
+            bundle.put("computeNodeToken", nodeTok);
+        }
         JSONArray bmArr = new JSONArray();
         for (AuraWebAppHelper.BookmarkEntry b : AuraWebAppHelper.loadBookmarks(app)) {
             bmArr.put(new JSONObject().put("title", b.title).put("url", b.url));
@@ -919,6 +982,31 @@ public final class AuraFirebaseCloud {
         if (bundle.has("monitorAutoClean")) AuraVaultMonitor.setAutoCleanSleepingCacheEnabled(app, bundle.optBoolean("monitorAutoClean", true));
         if (bundle.has("vaultLockSlotOne")) AuraVaultManager.setSlotOneLocked(app, bundle.optBoolean("vaultLockSlotOne", false));
         if (bundle.has("vaultDailyResetUtc")) AuraVaultManager.setDailyResetUtc(app, bundle.optBoolean("vaultDailyResetUtc", false));
+        JSONArray vpsArr = bundle.optJSONArray("vpsProfiles");
+        if (vpsArr != null) {
+            for (int i = 0; i < vpsArr.length(); i++) {
+                JSONObject vo = vpsArr.optJSONObject(i);
+                if (vo != null) AuraVpsManager.upsertProfile(app, AuraVpsManager.VpsProfile.fromJson(vo));
+            }
+        }
+        if (bundle.has("vpsDefaultId")) {
+            AuraVpsManager.setDefaultProfileId(app, bundle.optString("vpsDefaultId", ""));
+        }
+        JSONObject cbObj = bundle.optJSONObject("cloudBrowser");
+        if (cbObj != null) {
+            if (cbObj.has("engineMode")) AuraCloudBrowserEngine.setEngineMode(app, cbObj.optInt("engineMode", 0));
+            if (cbObj.has("desktopMode")) AuraCloudBrowserEngine.setDesktopMode(app, cbObj.optBoolean("desktopMode", true));
+            if (cbObj.has("selfSteelUrl")) AuraCloudBrowserEngine.setSelfHostedSteelUrl(app, cbObj.optString("selfSteelUrl", ""));
+            if (!TextUtils.isEmpty(cbObj.optString("kernelKey", ""))) AuraCloudBrowserEngine.setProviderKey(app, AuraCloudBrowserEngine.ENGINE_KERNEL, cbObj.optString("kernelKey", ""));
+            if (!TextUtils.isEmpty(cbObj.optString("steelKey", ""))) AuraCloudBrowserEngine.setProviderKey(app, AuraCloudBrowserEngine.ENGINE_STEEL, cbObj.optString("steelKey", ""));
+            if (!TextUtils.isEmpty(cbObj.optString("hyperKey", ""))) AuraCloudBrowserEngine.setProviderKey(app, AuraCloudBrowserEngine.ENGINE_HYPERBROWSER, cbObj.optString("hyperKey", ""));
+        }
+        String restoreNodeTok = bundle.optString("computeNodeToken", "").trim();
+        if (restoreNodeTok.length() >= 16) {
+            AuraSecretStore.writePrefSecret(
+                    app.getSharedPreferences("auragram_compute_nodes", Context.MODE_PRIVATE),
+                    "node_token_v1", "auragram_cn_aes_v2", restoreNodeTok);
+        }
         JSONObject ac = bundle.optJSONObject("auraConfig");
         if (ac != null) applyAuraConfigJson(ac);
         JSONArray bmArr = bundle.optJSONArray("miniAppBookmarks");
@@ -1752,21 +1840,20 @@ public final class AuraFirebaseCloud {
         }
     }
 
-    private static void restoreSettingsInternal(Context app, String token, String uid, String projectId) {
-        try {
-            String url = "https://firestore.googleapis.com/v1/projects/" + projectId
-                    + "/databases/(default)/documents/users/" + uid + "/settings/auragram";
-            HttpResult res = httpJsonAuthRetry(app, "GET", url, token, null);
-            if (res.code >= 200 && res.code < 300) {
-                JSONObject fields = new JSONObject(res.body).optJSONObject("fields");
-                if (fields != null) {
-                    String pStr = readFsString(fields, "payload");
-                    if (!TextUtils.isEmpty(pStr)) {
-                        applyAuraConfigJson(new JSONObject(pStr));
-                    }
-                }
+    private static void restoreSettingsInternal(Context app, String token, String uid, String projectId) throws Exception {
+        String url = "https://firestore.googleapis.com/v1/projects/" + projectId
+                + "/databases/(default)/documents/users/" + uid + "/settings/auragram";
+        HttpResult res = httpJsonAuthRetry(app, "GET", url, token, null);
+        if (res.code == 404) return;
+        if (res.code < 200 || res.code >= 300) {
+            throw new IllegalStateException(parseFirebaseError(res.body, "Settings restore failed (HTTP " + res.code + ")"));
+        }
+        JSONObject fields = new JSONObject(res.body).optJSONObject("fields");
+        if (fields != null) {
+            String pStr = readFsString(fields, "payload");
+            if (!TextUtils.isEmpty(pStr)) {
+                applyAuraConfigJson(new JSONObject(pStr));
             }
-        } catch (Throwable ignore) {
         }
     }
 

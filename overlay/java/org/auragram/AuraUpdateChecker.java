@@ -104,6 +104,7 @@ public final class AuraUpdateChecker {
                 String htmlUrl = rel.optString("html_url", "https://github.com/cozgams/AuraGram/releases");
                 String apkUrl = "";
                 long apkSize = 0L;
+                String assetSha = "";
 
                 JSONArray assets = rel.optJSONArray("assets");
                 if (assets != null) {
@@ -114,6 +115,9 @@ public final class AuraUpdateChecker {
                             if (!TextUtils.isEmpty(dl)) {
                                 apkUrl = dl;
                                 apkSize = a.optLong("size", 0L);
+                                String dig = a.optString("digest", "").trim().toLowerCase(Locale.US);
+                                if (dig.startsWith("sha256:")) dig = dig.substring(7);
+                                if (dig.matches("^[0-9a-f]{64}$")) assetSha = dig;
                                 break;
                             }
                         }
@@ -125,7 +129,8 @@ public final class AuraUpdateChecker {
                 if (apkSize <= 0) {
                     apkSize = rel.optLong("size", 0L);
                 }
-                final String finalSha256 = rel.optString("sha256", "").trim().toLowerCase(Locale.US);
+                String topSha = rel.optString("sha256", "").trim().toLowerCase(Locale.US);
+                final String finalSha256 = topSha.matches("^[0-9a-f]{64}$") ? topSha : assetSha;
 
                 final int remoteBuild = parseCiBuild(tag);
                 final boolean isUpToDate = AuraConfig.BUILD_NUMBER > 0 && remoteBuild > 0 && remoteBuild <= AuraConfig.BUILD_NUMBER;
@@ -502,7 +507,16 @@ public final class AuraUpdateChecker {
                 } catch (Throwable e) {
                     showToast(activity, "Enable Install unknown apps in Android Settings");
                 }
+                if (!activity.isFinishing() && (Build.VERSION.SDK_INT < 17 || !activity.isDestroyed())) {
+                    AlertDialog.Builder retry = new AlertDialog.Builder(activity);
+                    retry.setTitle("Ready to Install");
+                    retry.setMessage("After enabling 'Allow from this source', tap Install Now.");
+                    retry.setPositiveButton("Install Now", (rd, rw) -> launchApkInstaller(activity, apkFile));
+                    retry.setNegativeButton("Later", null);
+                    retry.show();
+                }
             });
+            perm.setNeutralButton("Retry Install", (d, w) -> launchApkInstaller(activity, apkFile));
             perm.setNegativeButton("Cancel", null);
             perm.show();
             return;

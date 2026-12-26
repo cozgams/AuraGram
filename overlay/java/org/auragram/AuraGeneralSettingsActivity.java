@@ -193,12 +193,12 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 o.addChecked(AuraConfig.nameOrder != 2, "First Last", () -> {
                     AuraConfig.setInt(AuraConfig.KEY_NAME_ORDER, 1);
                     LocaleController.nameDisplayOrder = 1;
-                    listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 o.addChecked(AuraConfig.nameOrder == 2, "Last First", () -> {
                     AuraConfig.setInt(AuraConfig.KEY_NAME_ORDER, 2);
                     LocaleController.nameDisplayOrder = 2;
-                    listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 o.setGravity(Gravity.RIGHT).show();
                 break;
@@ -207,15 +207,15 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 ItemOptions o = ItemOptions.makeOptions(this, view);
                 o.addChecked(AuraConfig.chatIdDisplayMode == 0, "Off", () -> {
                     AuraConfig.setInt(AuraConfig.KEY_CHAT_ID_MODE, 0);
-                    listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 o.addChecked(AuraConfig.chatIdDisplayMode == 1, "Telegram API", () -> {
                     AuraConfig.setInt(AuraConfig.KEY_CHAT_ID_MODE, 1);
-                    listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 o.addChecked(AuraConfig.chatIdDisplayMode == 2, "Bot API (-100)", () -> {
                     AuraConfig.setInt(AuraConfig.KEY_CHAT_ID_MODE, 2);
-                    listView.adapter.update(true);
+                    safeUpdateList(true);
                 });
                 o.setGravity(Gravity.RIGHT).show();
                 break;

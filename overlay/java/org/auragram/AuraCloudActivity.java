@@ -91,9 +91,9 @@ public class AuraCloudActivity extends AuraBaseFragment {
                     "Back up 100+ Telegram sessions, settings & AI keys."
             )));
             items.add(UItem.asHeader("Sign In"));
-            items.add(AuraUiHelper.colorRow(ID_EMAIL_SIGNIN, IconBackgroundColors.BLUE, R.drawable.aura_ic_email, "Sign in with Email").accent());
-            items.add(AuraUiHelper.colorRow(ID_EMAIL_SIGNUP, IconBackgroundColors.GREEN, R.drawable.msg_add, "Create Account with Email"));
-            items.add(AuraUiHelper.colorRow(ID_GOOGLE_SIGNIN, IconBackgroundColors.RED, R.drawable.aura_ic_google, "Continue with Google"));
+            items.add(AuraUiHelper.colorRow(ID_EMAIL_SIGNIN, IconBackgroundColors.BLUE, R.drawable.aura_ic_email, busyActionId == ID_EMAIL_SIGNIN ? "Signing in..." : "Sign in with Email").accent());
+            items.add(AuraUiHelper.colorRow(ID_EMAIL_SIGNUP, IconBackgroundColors.GREEN, R.drawable.msg_add, busyActionId == ID_EMAIL_SIGNUP ? "Creating account..." : "Create Account with Email"));
+            items.add(AuraUiHelper.colorRow(ID_GOOGLE_SIGNIN, IconBackgroundColors.RED, R.drawable.aura_ic_google, busyActionId == ID_GOOGLE_SIGNIN ? "Signing in..." : "Continue with Google"));
             items.add(AuraUiHelper.colorRow(ID_FORGOT_PW, IconBackgroundColors.ORANGE, R.drawable.msg_retry, "Forgot Password? Reset by Email"));
             items.add(UItem.asShadow(null));
             items.add(UItem.asHeader("Unlimited Free Backup (Saved Messages)"));
@@ -125,6 +125,8 @@ public class AuraCloudActivity extends AuraBaseFragment {
             items.add(UItem.asHeader("Encrypted Vault Sync"));
             items.add(AuraUiHelper.colorRow(ID_SYNC_NOW, IconBackgroundColors.BLUE, R.drawable.aura_ic_cloud_upload, busyActionId == ID_SYNC_NOW ? "Syncing..." : "Sync Accounts to Cloud").accent());
             items.add(AuraUiHelper.colorRow(ID_RESTORE_NOW, IconBackgroundColors.GREEN, R.drawable.aura_ic_cloud_download, busyActionId == ID_RESTORE_NOW ? "Restoring..." : "Restore Accounts from Cloud"));
+            items.add(AuraUiHelper.colorRow(9010, IconBackgroundColors.PURPLE, R.drawable.msg_folders, busyActionId == 9010 ? "Backing up workspace..." : "Backup Workspace Files"));
+            items.add(AuraUiHelper.colorRow(9011, IconBackgroundColors.ORANGE, R.drawable.msg_download, busyActionId == 9011 ? "Restoring workspace..." : "Restore Workspace Files"));
             items.add(AuraUiHelper.colorRow(ID_OPEN_VAULT, IconBackgroundColors.CYAN, R.drawable.aura_ic_vault, "Open Account Vault"));
             items.add(UItem.asShadow("Sessions are AES-256 encrypted before upload and load into Account Vault at 0 MB RAM."));
 
@@ -204,15 +206,41 @@ public class AuraCloudActivity extends AuraBaseFragment {
             case ID_SAVED_RESTORE:
                 showSavedBackupDialog(ctx, true);
                 break;
-            case ID_SIGN_OUT:
-                AuraFirebaseCloud.signOut(ctx);
-                try {
-                    GoogleSignIn.getClient(ctx, GoogleSignInOptions.DEFAULT_SIGN_IN).signOut();
-                } catch (Throwable ignore) {
-                }
-                AuraUiHelper.showInfoBulletin(this, "Signed out of AuraGram Cloud");
+            case 9010:
+                busyActionId = 9010;
                 safeUpdateList();
+                AuraFirebaseCloud.syncWorkspaceFilesToCloud(ctx, (ok, msg) -> {
+                    busyActionId = 0;
+                    showToastSafe(ok, msg);
+                    safeUpdateList();
+                });
                 break;
+            case 9011:
+                busyActionId = 9011;
+                safeUpdateList();
+                AuraFirebaseCloud.restoreWorkspaceFilesFromCloud(ctx, (ok, msg) -> {
+                    busyActionId = 0;
+                    showToastSafe(ok, msg);
+                    safeUpdateList();
+                });
+                break;
+            case ID_SIGN_OUT: {
+                AlertDialog.Builder sb = new AlertDialog.Builder(ctx);
+                sb.setTitle("Sign Out of AuraGram Cloud?");
+                sb.setMessage("Your cloud backups remain safe. Auto-backup will pause until you sign in again.");
+                sb.setPositiveButton("Sign Out", (d, w) -> {
+                    AuraFirebaseCloud.signOut(ctx);
+                    try {
+                        GoogleSignIn.getClient(ctx, GoogleSignInOptions.DEFAULT_SIGN_IN).signOut();
+                    } catch (Throwable ignore) {
+                    }
+                    AuraUiHelper.showInfoBulletin(this, "Signed out of AuraGram Cloud");
+                    safeUpdateList();
+                });
+                sb.setNegativeButton("Cancel", null);
+                showDialog(sb.create());
+                break;
+            }
         }
     }
 

@@ -83,6 +83,33 @@ public final class AuraMcpClient {
     private static final ConcurrentHashMap<String, CachedSession> SESSION_CACHE = new ConcurrentHashMap<>();
     private static final AtomicInteger RPC_ID = new AtomicInteger(1);
 
+    public interface ServerChangeListener {
+        void onServersChanged();
+    }
+
+    private static final java.util.Set<ServerChangeListener> CHANGE_LISTENERS =
+            java.util.Collections.newSetFromMap(new ConcurrentHashMap<>());
+
+    public static void addServerChangeListener(ServerChangeListener l) {
+        if (l != null) CHANGE_LISTENERS.add(l);
+    }
+
+    public static void removeServerChangeListener(ServerChangeListener l) {
+        if (l != null) CHANGE_LISTENERS.remove(l);
+    }
+
+    private static void notifyServersChanged() {
+        if (CHANGE_LISTENERS.isEmpty()) return;
+        MAIN.post(() -> {
+            for (ServerChangeListener l : new ArrayList<>(CHANGE_LISTENERS)) {
+                try {
+                    l.onServersChanged();
+                } catch (Throwable ignore) {
+                }
+            }
+        });
+    }
+
     private static String optJsonStr(JSONObject o, String key, String def) {
         if (o == null || !o.has(key) || o.isNull(key)) return def;
         String v = o.optString(key, def);
@@ -387,6 +414,7 @@ public final class AuraMcpClient {
         }
         if (!replaced) list.add(server);
         saveServers(ctx, list, false);
+        notifyServersChanged();
     }
 
     /** Updates an existing server entry only if it has not been deleted while an async test was in flight. */
@@ -422,6 +450,7 @@ public final class AuraMcpClient {
                 if (resources != null) cur.resources = new ArrayList<>(resources);
                 if (prompts != null) cur.prompts = new ArrayList<>(prompts);
                 saveServers(ctx, list, false);
+                notifyServersChanged();
                 return;
             }
         }
@@ -454,6 +483,7 @@ public final class AuraMcpClient {
             }
         }
         saveServers(ctx, list, false);
+        notifyServersChanged();
     }
 
     public static McpServer findByUrl(Context ctx, String url) {

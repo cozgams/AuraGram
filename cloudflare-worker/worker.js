@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v42.3.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v42.4.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -72,7 +72,8 @@ const TOOLS = [
   { name: "image_generate", description: "Generate a free AI image via Cloudflare Flux 1 Schnell or Pollinations Flux fallback and save to workspace", inputSchema: { type: "object", properties: { prompt: { type: "string" }, provider: { type: "string" } }, required: ["prompt"] } },
   { name: "shell_exec", description: "Run shell command in AuraGram workspace (or remote Colab/Cloud Shell bridge)", inputSchema: { type: "object", properties: { cmd: { type: "string" }, remote: { type: "boolean" } }, required: ["cmd"] } },
   { name: "file_list", description: "List files in AuraGram AI workspace", inputSchema: { type: "object", properties: { path: { type: "string" } } } },
-  { name: "file_read", description: "Read a file inside AuraGram AI workspace", inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
+  { name: "file_read", description: "Read a file inside AuraGram AI workspace (optional startLine/endLine)", inputSchema: { type: "object", properties: { path: { type: "string" }, startLine: { type: "integer" }, endLine: { type: "integer" } }, required: ["path"] } },
+  { name: "file_grep", description: "Search text across files in AuraGram AI workspace (skips binary and hidden files)", inputSchema: { type: "object", properties: { query: { type: "string" }, path: { type: "string" }, maxResults: { type: "integer" } }, required: ["query"] } },
   { name: "file_write", description: "Create or overwrite a file in AuraGram AI workspace", inputSchema: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } },
   { name: "file_edit", description: "Replace target text inside a workspace file (records 1-tap Undo snapshot)", inputSchema: { type: "object", properties: { path: { type: "string" }, target: { type: "string" }, replacement: { type: "string" } }, required: ["path", "target", "replacement"] } },
   { name: "file_delete", description: "Delete a file in AuraGram AI workspace", inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
@@ -106,7 +107,7 @@ const TOOLS = [
   { name: "aura_workspace_backup", description: "Export AI Workspace ZIP or run encrypted Workspace Cloud Backup/Restore", inputSchema: { type: "object", properties: { action: { type: "string" } }, required: ["action"] } },
   { name: "aura_transcribe_audio", description: "Transcribe a workspace audio/voice file to text via Groq Whisper or built-in free Cloudflare Whisper", inputSchema: { type: "object", properties: { path: { type: "string" }, language: { type: "string" } }, required: ["path"] } },
   { name: "aura_notify_push", description: "Send a free instant push notification to all subscribed devices via ntfy.sh", inputSchema: { type: "object", properties: { message: { type: "string" }, title: { type: "string" }, topic: { type: "string" }, priority: { type: "string" } }, required: ["message"] } },
-  { name: "cloud_sandbox_run", description: "Execute Python or shell code in a free cloud sandbox (Modal, E2B, OnlineCompiler, or Bridge)", inputSchema: { type: "object", properties: { code: { type: "string" }, language: { type: "string" }, provider: { type: "string" } }, required: ["code"] } },
+  { name: "cloud_sandbox_run", description: "Execute Python or shell code in a free cloud sandbox (auto, node, colab, cloud_shell, modal, e2b, onlinecompiler, or bridge)", inputSchema: { type: "object", properties: { code: { type: "string" }, language: { type: "string" }, provider: { type: "string" } }, required: ["code"] } },
   { name: "aura_saved_backup", description: "Encrypt and back up (or restore) AI keys, MCPs, skills, memory, and settings to/from Telegram Saved Messages", inputSchema: { type: "object", properties: { action: { type: "string" }, passphrase: { type: "string" } }, required: ["action"] } },
   { name: "doc_to_markdown", description: "Extract clean Markdown text from PDF, Word (.docx), Excel (.xlsx), PPTX, CSV, HTML, or image files via Cloudflare AI", inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
   { name: "aura_text_to_speech", description: "Convert text to natural MP3 AI voice via Cloudflare Deepgram Aura-2 and save to workspace", inputSchema: { type: "object", properties: { text: { type: "string" }, voice: { type: "string" }, lang: { type: "string" } }, required: ["text"] } },
@@ -579,7 +580,13 @@ export class McpRelayDO extends DurableObject {
           if (att && att.connectedAt && att.connectedAt > connectedBeforeMs) continue;
         }
         try { ws.close(1000, "Phone went offline"); } catch (_) {}
-        this.rejectPendingForSocket(ws, "AuraGram phone went offline.");
+        this.rejectPendingForSocket(ws, "AuraGram phone went offline.", sessionId);
+      }
+      // Also cancel already-graced (ws === null) pending requests belonging to this offline session!
+      for (const [id, entry] of this.pending.entries()) {
+        if (entry.ws === null && (!sessionId || !entry.sessionId || entry.sessionId === sessionId)) {
+          entry.reject("AuraGram phone went offline.");
+        }
       }
       return jsonResp({ ok: true });
     }
@@ -655,8 +662,14 @@ export class McpRelayDO extends DurableObject {
           resolve(jsonResp({ handled: true, result: "Timed out waiting for AuraGram phone response (55s)." }));
         }, 55000);
 
+        let chosenSessionId = "";
+        try {
+          const att = chosenWs.deserializeAttachment();
+          if (att && att.sessionId) chosenSessionId = String(att.sessionId);
+        } catch (_) {}
         const entry = {
           ws: chosenWs,
+          sessionId: chosenSessionId,
           delivered: true,
           timer,
           resolve: (outText) => {
@@ -696,9 +709,11 @@ export class McpRelayDO extends DurableObject {
     return new Response("Not found", { status: 404 });
   }
 
-  rejectPendingForSocket(targetWs, reason) {
+  rejectPendingForSocket(targetWs, reason, sessionId = "") {
     for (const [id, entry] of this.pending.entries()) {
-      if (targetWs && entry.ws !== targetWs) continue;
+      if (targetWs && entry.ws !== targetWs) {
+        if (!(entry.ws === null && sessionId && entry.sessionId === sessionId)) continue;
+      }
       entry.reject(reason);
     }
   }
@@ -776,7 +791,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "42.3.0",
+        version: "42.4.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -1305,7 +1320,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "42.3.0" }
+        serverInfo: { name: "auragram-mcp", version: "42.4.0" }
       }
     };
   }

@@ -110,6 +110,11 @@ public final class AuraAiTeam {
         }
         String lower = userText.toLowerCase(Locale.US).trim();
         if (lower.startsWith("/")) return false;
+        if (userText.contains("[Attached File:")) return false;
+        String[] questionPrefixes = new String[]{"why ", "how ", "what ", "explain ", "fix ", "debug ", "tell me "};
+        for (String qp : questionPrefixes) {
+            if (lower.startsWith(qp)) return false;
+        }
         // Never hijack Telegram, App Control, MCP, Vault, Loop, or Workspace tool workflows into tool-less Team mode!
         String[] toolKeywords = new String[]{
                 "telegram", "chat", "message", "unread", "vault", "account", "slot", "switch ", "setting",
@@ -128,14 +133,19 @@ public final class AuraAiTeam {
         }
         if (tm == TEAM_ALWAYS) return true;
         if (lower.length() < 18) return false;
-        String[] complexTriggers = new String[]{
-                "build a ", "build an ", "create a ", "create an ", "make a ", "make an ",
+        if (lower.contains("council") || lower.contains("models talk")
+                || lower.contains("multi-model") || lower.contains("ai team")) {
+            return true;
+        }
+        boolean hasBuildVerb = lower.matches(".*\\b(build|create|make|design|generate|code|develop|write)\\b.*");
+        String[] buildNouns = new String[]{
                 "mini app", "miniapp", "website", "web app", "landing page", "dashboard",
-                "game", "calculator", "tracker", "app for", "html",
-                "council", "models talk", "multi-model", "ai team"
+                "game", "calculator", "tracker", "app for", "html"
         };
-        for (String kw : complexTriggers) {
-            if (lower.contains(kw)) return true;
+        if (hasBuildVerb) {
+            for (String kw : buildNouns) {
+                if (lower.contains(kw)) return true;
+            }
         }
         return false;
     }
@@ -240,6 +250,33 @@ public final class AuraAiTeam {
         String activeWs = AuraAiWorkspace.getActiveWorkspace(ctx);
         boolean isBuildTask = isAppBuildRequest(userTask);
 
+        StringBuilder priorCtx = new StringBuilder();
+        try {
+            List<AuraAiAgent.UiMessage> hist = AuraAiAgent.loadMessages(ctx, activeWs, AuraAiAgent.getActiveSessionId(ctx));
+            int start = Math.max(0, hist.size() - 4);
+            for (int i = start; i < hist.size(); i++) {
+                AuraAiAgent.UiMessage hm = hist.get(i);
+                if (hm == null || TextUtils.isEmpty(hm.text)) continue;
+                String line = ("user".equals(hm.role) ? "User: " : "Assistant: ") + clip(hm.text.replace('\n', ' '), 300);
+                if (priorCtx.length() + line.length() > 1450) break;
+                priorCtx.append(line).append("\n");
+            }
+        } catch (Throwable ignore) {
+        }
+        String existingHtmlHead = "";
+        if (isBuildTask) {
+            try {
+                java.io.File existing = AuraAiWorkspace.resolveSafe(ctx, "projects/" + activeWs + "/index.html");
+                if (existing.exists() && existing.isFile()) {
+                    String rawHtml = AuraAiWorkspace.readTextRaw(existing, 3000);
+                    if (!TextUtils.isEmpty(rawHtml)) existingHtmlHead = rawHtml;
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+        final String ctxSummary = priorCtx.toString().trim();
+        final String currentHtmlSnippet = existingHtmlHead;
+
         AuraAiKeyRouter.KeyEntry builderKey = pickSpecialist(ctx, "builder", null);
         String avoidForArch = (builderKey.id != null ? builderKey.id : "") + "|" + (builderKey.model != null ? builderKey.model : "");
         AuraAiKeyRouter.KeyEntry archKey = pickSpecialist(ctx, "architect", avoidForArch);
@@ -265,7 +302,9 @@ public final class AuraAiTeam {
                     "You are the Lead Architect on AuraGram's multi-model AI Team.\n" + appContext
                             + "Give a crisp, actionable implementation plan (max 10 bullet points). "
                             + (isBuildTask ? "Specify exact filename projects/" + activeWs + "/index.html, light professional Telegram UI (no dark default, no emojis), and Telegram.WebApp SDK hooks." : "Focus on key facts, steps, and edge cases.")));
-            archMsgs.add(new AuraAiKeyRouter.ChatMsg("user", userTask));
+            archMsgs.add(new AuraAiKeyRouter.ChatMsg("user", userTask
+                    + (TextUtils.isEmpty(ctxSummary) ? "" : ("\n\nRecent conversation context:\n" + ctxSummary))
+                    + (TextUtils.isEmpty(currentHtmlSnippet) ? "" : ("\n\nExisting projects/" + activeWs + "/index.html (head):\n" + currentHtmlSnippet))));
 
             final AtomicBoolean archCancel = new AtomicBoolean(cancelled != null && cancelled.get());
             Callable<AuraAiKeyRouter.CompletionResult> archCall = () -> {
@@ -330,6 +369,8 @@ public final class AuraAiTeam {
                             : "Give a clear, thorough, plain-language final response.")));
             buildMsgs.add(new AuraAiKeyRouter.ChatMsg("user",
                     "User Goal: " + userTask
+                            + (TextUtils.isEmpty(ctxSummary) ? "" : ("\n\nRecent context:\n" + ctxSummary))
+                            + (TextUtils.isEmpty(currentHtmlSnippet) ? "" : ("\n\nExisting projects/" + activeWs + "/index.html (head):\n" + currentHtmlSnippet))
                             + (TextUtils.isEmpty(plan) ? "" : ("\n\nArchitect Plan:\n" + plan))
                             + (TextUtils.isEmpty(research) ? "" : ("\n\nContext/Research:\n" + clip(research, 1200)))));
 

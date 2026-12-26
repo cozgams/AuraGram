@@ -11,13 +11,12 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Looper;
 import android.provider.Settings;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
 import android.text.TextUtils;
 import android.util.Base64;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -45,7 +44,6 @@ import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -60,8 +58,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import javax.crypto.Cipher;
-import javax.crypto.KeyGenerator;
-import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -115,6 +111,8 @@ public final class AuraCloudBrowserEngine {
         public boolean userTookOver;
         public boolean waitingForHuman;
         public boolean pageLoading;
+        public int loadProgress = 0;
+        public String lastError = "";
         public String humanPrompt = "";
         public String currentUrl = "";
         public String pageTitle = "";
@@ -133,6 +131,8 @@ public final class AuraCloudBrowserEngine {
             s.userTookOver = userTookOver;
             s.waitingForHuman = waitingForHuman;
             s.pageLoading = pageLoading;
+            s.loadProgress = loadProgress;
+            s.lastError = lastError;
             s.humanPrompt = humanPrompt;
             s.currentUrl = currentUrl;
             s.pageTitle = pageTitle;
@@ -167,9 +167,20 @@ public final class AuraCloudBrowserEngine {
     private static WaitSlot HAND_BACK_SLOT = null;
     private static final String KEYSTORE_ALIAS = "auragram_cb_aes_v2";
     private static final ConcurrentHashMap<String, long[]> HOST_DNS_CACHE = new ConcurrentHashMap<>();
-    private static final long HOST_DNS_TTL_MS = 10_000L;
+    private static final long HOST_DNS_POS_TTL_MS = 1_000L;
+    private static final long HOST_DNS_NEG_TTL_MS = 10_000L;
     private static final List<TabInfo> TABS = new ArrayList<>();
     private static volatile int ACTIVE_TAB_INDEX = 0;
+
+    public interface FileChooserBridge {
+        boolean onShowFileChooser(ValueCallback<Uri[]> filePathCallback, WebChromeClient.FileChooserParams params);
+    }
+
+    private static volatile FileChooserBridge FILE_CHOOSER_BRIDGE = null;
+
+    public static void setFileChooserBridge(FileChooserBridge bridge) {
+        FILE_CHOOSER_BRIDGE = bridge;
+    }
 
     private AuraCloudBrowserEngine() {
     }
@@ -194,30 +205,6 @@ public final class AuraCloudBrowserEngine {
             byte[] fallback = new byte[32];
             for (int i = 0; i < 32; i++) fallback[i] = (byte) (i * 19 + 7);
             return fallback;
-        }
-    }
-
-    private static synchronized SecretKey getOrCreateKeystoreKey() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null;
-        try {
-            KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
-            ks.load(null);
-            if (ks.containsAlias(KEYSTORE_ALIAS)) {
-                KeyStore.Entry e = ks.getEntry(KEYSTORE_ALIAS, null);
-                if (e instanceof KeyStore.SecretKeyEntry) {
-                    return ((KeyStore.SecretKeyEntry) e).getSecretKey();
-                }
-            }
-            KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-            kg.init(new KeyGenParameterSpec.Builder(KEYSTORE_ALIAS,
-                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .build());
-            return kg.generateKey();
-        } catch (Throwable ignore) {
-            return null;
         }
     }
 
@@ -462,6 +449,8 @@ public final class AuraCloudBrowserEngine {
                 if (view != PERSISTENT_WEBVIEW) return;
                 synchronized (STATE_LOCK) {
                     STATE.pageLoading = true;
+                    STATE.loadProgress = 10;
+                    STATE.lastError = "";
                 }
                 updatePageMeta(url, view.getTitle());
             }
@@ -472,10 +461,60 @@ public final class AuraCloudBrowserEngine {
                 if (view != PERSISTENT_WEBVIEW) return;
                 synchronized (STATE_LOCK) {
                     STATE.pageLoading = false;
+                    STATE.loadProgress = 100;
                 }
                 updatePageMeta(url, view.getTitle());
                 captureActiveWebViewThumbnailAsync(app);
             }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (view != PERSISTENT_WEBVIEW || request == null || !request.isForMainFrame()) return;
+                String msg = (Build.VERSION.SDK_INT >= 23 && error != null && error.getDescription() != null)
+                        ? error.getDescription().toString() : "Page load error";
+                synchronized (STATE_LOCK) {
+                    STATE.pageLoading = false;
+                    STATE.lastError = msg;
+                    STATE.statusText = "Load error: " + msg;
+                    STATE.lastUpdatedMs = System.currentTimeMillis();
+                }
+                notifyListeners();
+            }
+        });
+        wv.setDownloadListener((dlUrl, userAgent, contentDisposition, mimeType, contentLength) -> {
+            if (TextUtils.isEmpty(dlUrl)) return;
+            final String cleanUrl = dlUrl.trim();
+            final String low = cleanUrl.toLowerCase(Locale.US);
+            if ((!low.startsWith("http://") && !low.startsWith("https://")) || Uri.parse(cleanUrl).getPort() == 8765) {
+                setAiIdle("Blocked unsafe download");
+                return;
+            }
+            new Thread(() -> {
+                if (!isSafePublicUrlResolved(cleanUrl)) {
+                    setAiIdle("Blocked unsafe download");
+                    return;
+                }
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        android.app.DownloadManager.Request req = new android.app.DownloadManager.Request(Uri.parse(cleanUrl));
+                        req.setMimeType(mimeType);
+                        String fn = android.webkit.URLUtil.guessFileName(cleanUrl, contentDisposition, mimeType);
+                        fn = fn != null ? fn.replaceAll("[\\\\/]+", "_").replace("..", "_").trim() : "download";
+                        if (TextUtils.isEmpty(fn)) fn = "download";
+                        req.setTitle(fn);
+                        req.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                        req.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, fn);
+                        if (!TextUtils.isEmpty(userAgent)) req.addRequestHeader("User-Agent", userAgent);
+                        String ck = CookieManager.getInstance().getCookie(cleanUrl);
+                        if (!TextUtils.isEmpty(ck)) req.addRequestHeader("Cookie", ck);
+                        android.app.DownloadManager dm = (android.app.DownloadManager) app.getSystemService(Context.DOWNLOAD_SERVICE);
+                        if (dm != null) dm.enqueue(req);
+                        setAiIdle("Downloading " + fn);
+                    } catch (Throwable ignore) {
+                    }
+                });
+            }, "AuraCbDlCheck").start();
         });
         wv.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -483,6 +522,26 @@ public final class AuraCloudBrowserEngine {
                 super.onReceivedTitle(view, title);
                 if (view != PERSISTENT_WEBVIEW) return;
                 updatePageMeta(view.getUrl(), title);
+            }
+
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                super.onProgressChanged(view, newProgress);
+                if (view != PERSISTENT_WEBVIEW) return;
+                synchronized (STATE_LOCK) {
+                    STATE.loadProgress = Math.max(0, Math.min(100, newProgress));
+                    STATE.pageLoading = newProgress < 100;
+                }
+                notifyListeners();
+            }
+
+            @Override
+            public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
+                FileChooserBridge b = FILE_CHOOSER_BRIDGE;
+                if (b != null) {
+                    return b.onShowFileChooser(filePathCallback, fileChooserParams);
+                }
+                return super.onShowFileChooser(webView, filePathCallback, fileChooserParams);
             }
         });
         // Give offscreen WebView valid layout bounds so headless rendering & screenshots work even when closed back to chat
@@ -744,7 +803,7 @@ public final class AuraCloudBrowserEngine {
         if (TextUtils.isEmpty(url) && TextUtils.isEmpty(title)) return;
         synchronized (STATE_LOCK) {
             if (!STATE.active && PERSISTENT_WEBVIEW == null) return;
-            if (!TextUtils.isEmpty(url)) STATE.currentUrl = url;
+            if (!TextUtils.isEmpty(url) && TextUtils.isEmpty(STATE.remoteLiveUrl)) STATE.currentUrl = url;
             if (!TextUtils.isEmpty(title)) STATE.pageTitle = title;
             STATE.active = true;
             STATE.lastUpdatedMs = System.currentTimeMillis();
@@ -988,6 +1047,14 @@ public final class AuraCloudBrowserEngine {
                     return !isPrivateIpv4Octets(b[12] & 0xFF, b[13] & 0xFF);
                 }
             }
+            // SIIT IPv4-translated ::ffff:0:0:0/96
+            boolean siit = true;
+            for (int i = 0; i < 8; i++) {
+                if (b[i] != 0) { siit = false; break; }
+            }
+            if (siit && (b[8] & 0xFF) == 0xFF && (b[9] & 0xFF) == 0xFF && b[10] == 0 && b[11] == 0) {
+                return !isPrivateIpv4Octets(b[12] & 0xFF, b[13] & 0xFF);
+            }
         }
         return true;
     }
@@ -1068,16 +1135,16 @@ public final class AuraCloudBrowserEngine {
             }
             InetAddress[] addrs = InetAddress.getAllByName(h);
             if (addrs == null || addrs.length == 0) {
-                HOST_DNS_CACHE.put(h, new long[]{0L, now + HOST_DNS_TTL_MS});
+                HOST_DNS_CACHE.put(h, new long[]{0L, now + HOST_DNS_NEG_TTL_MS});
                 return false;
             }
             for (InetAddress a : addrs) {
                 if (!isPublicInetAddress(a)) {
-                    HOST_DNS_CACHE.put(h, new long[]{0L, now + HOST_DNS_TTL_MS});
+                    HOST_DNS_CACHE.put(h, new long[]{0L, now + HOST_DNS_NEG_TTL_MS});
                     return false;
                 }
             }
-            HOST_DNS_CACHE.put(h, new long[]{1L, now + HOST_DNS_TTL_MS});
+            HOST_DNS_CACHE.put(h, new long[]{1L, now + HOST_DNS_POS_TTL_MS});
             return true;
         } catch (Throwable ignore) {
             return false;
@@ -1320,18 +1387,42 @@ public final class AuraCloudBrowserEngine {
                 AndroidUtilities.runOnUIThread(() -> captureActiveWebViewThumbnailAsync(ctx), 400);
                 return r;
             }
-            case "back":
+            case "back": {
+                final boolean[] moved = new boolean[]{false};
+                final CountDownLatch l = new CountDownLatch(1);
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        if (PERSISTENT_WEBVIEW != null && PERSISTENT_WEBVIEW.canGoBack()) {
+                            PERSISTENT_WEBVIEW.goBack();
+                            moved[0] = true;
+                        }
+                    } finally {
+                        l.countDown();
+                    }
+                });
+                try { l.await(2, TimeUnit.SECONDS); } catch (InterruptedException ignore) { Thread.currentThread().interrupt(); }
+                if (!moved[0]) return "No previous page in browser history.";
                 setAiWorking("Going back...", null);
-                AndroidUtilities.runOnUIThread(() -> {
-                    if (PERSISTENT_WEBVIEW != null && PERSISTENT_WEBVIEW.canGoBack()) PERSISTENT_WEBVIEW.goBack();
-                });
                 return "Navigated back.";
-            case "reload":
-                setAiWorking("Reloading page...", null);
+            }
+            case "reload": {
+                final boolean[] didReload = new boolean[]{false};
+                final CountDownLatch l = new CountDownLatch(1);
                 AndroidUtilities.runOnUIThread(() -> {
-                    if (PERSISTENT_WEBVIEW != null) PERSISTENT_WEBVIEW.reload();
+                    try {
+                        if (PERSISTENT_WEBVIEW != null && !TextUtils.isEmpty(PERSISTENT_WEBVIEW.getUrl())) {
+                            PERSISTENT_WEBVIEW.reload();
+                            didReload[0] = true;
+                        }
+                    } finally {
+                        l.countDown();
+                    }
                 });
+                try { l.await(2, TimeUnit.SECONDS); } catch (InterruptedException ignore) { Thread.currentThread().interrupt(); }
+                if (!didReload[0]) return "No active page to reload.";
+                setAiWorking("Reloading page...", null);
                 return "Reloaded page.";
+            }
             case "eval_js":
                 if (TextUtils.isEmpty(script)) return "ERROR: script is required for eval_js.";
                 setAiWorking("Running page script...", null);
@@ -1398,7 +1489,7 @@ public final class AuraCloudBrowserEngine {
             return "ERROR: url is required when no active browser session is open.";
         }
         String cleanUrl = normalizeUrl(url);
-        if (!isSafePublicUrl(cleanUrl)) return "ERROR: URL blocked or invalid.";
+        if (!isSafePublicUrlResolved(cleanUrl)) return "ERROR: URL blocked or invalid.";
         setAiWorking("Capturing cloud screenshot...", cleanUrl);
         try {
             JSONObject payload = new JSONObject();
@@ -1445,7 +1536,7 @@ public final class AuraCloudBrowserEngine {
                 setAiWorking("Rendering HTML to PDF...", null);
             } else {
                 String cleanUrl = normalizeUrl(url);
-                if (!isSafePublicUrl(cleanUrl)) return "ERROR: Valid public url or html is required.";
+                if (!isSafePublicUrlResolved(cleanUrl)) return "ERROR: Valid public url or html is required.";
                 payload.put("url", cleanUrl);
                 setAiWorking("Rendering page to PDF...", cleanUrl);
             }
@@ -1471,7 +1562,7 @@ public final class AuraCloudBrowserEngine {
 
     public static String cloudExtract(Context ctx, String url, String mode, JSONArray selectors, String prompt) {
         String cleanUrl = normalizeUrl(url);
-        if (!isSafePublicUrl(cleanUrl)) return "ERROR: Invalid or blocked URL.";
+        if (!isSafePublicUrlResolved(cleanUrl)) return "ERROR: Invalid or blocked URL.";
         String m = TextUtils.isEmpty(mode) ? "markdown" : mode.trim().toLowerCase(Locale.US);
         setAiWorking("Extracting (" + m + ")...", cleanUrl);
         try {

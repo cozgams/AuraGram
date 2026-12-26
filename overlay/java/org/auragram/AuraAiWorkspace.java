@@ -123,6 +123,7 @@ public final class AuraAiWorkspace {
 
     public static final class LoopTask {
         public String id;
+        public String name = "";
         public String prompt;
         public int intervalMinutes;
         public long lastRunMs;
@@ -136,6 +137,7 @@ public final class AuraAiWorkspace {
         public JSONObject toJson() throws Exception {
             JSONObject o = new JSONObject();
             o.put("id", id);
+            o.put("name", name != null ? name : "");
             o.put("prompt", prompt != null ? prompt : "");
             o.put("intervalMinutes", intervalMinutes);
             o.put("lastRunMs", lastRunMs);
@@ -151,6 +153,7 @@ public final class AuraAiWorkspace {
         public static LoopTask fromJson(JSONObject o) {
             LoopTask t = new LoopTask();
             t.id = o.optString("id", UUID.randomUUID().toString());
+            t.name = o.optString("name", "");
             t.prompt = o.optString("prompt", "");
             t.intervalMinutes = Math.max(5, o.optInt("intervalMinutes", 60));
             t.lastRunMs = o.optLong("lastRunMs", 0L);
@@ -317,12 +320,26 @@ public final class AuraAiWorkspace {
                     return new EditResult(false, "File too large for in-place edit (>512 KB): " + relPath, "", relPath);
                 }
                 String oldText = readTextRaw(f, 524_288);
-                int idx = TextUtils.isEmpty(target) ? -1 : oldText.indexOf(target);
+                int idx = -1;
+                int matchLen = 0;
+                if (!TextUtils.isEmpty(target)) {
+                    idx = oldText.indexOf(target);
+                    if (idx >= 0) {
+                        matchLen = target.length();
+                    } else if (oldText.contains("\r\n")) {
+                        String normTarget = target.replace("\r\n", "\n").replace("\n", "\r\n");
+                        idx = oldText.indexOf(normTarget);
+                        if (idx >= 0) matchLen = normTarget.length();
+                    }
+                }
                 if (idx < 0) {
                     return new EditResult(false, "Target snippet not found in " + relPath, "", relPath);
                 }
                 String rep = replacement != null ? replacement : "";
-                String updated = oldText.substring(0, idx) + rep + oldText.substring(idx + target.length());
+                if (oldText.contains("\r\n") && rep.contains("\n") && !rep.contains("\r\n")) {
+                    rep = rep.replace("\n", "\r\n");
+                }
+                String updated = oldText.substring(0, idx) + rep + oldText.substring(idx + matchLen);
                 writeTextRawStrict(f, updated);
                 saveUndoSnapshot(ctx, relPath, oldText);
                 String diff = buildSimpleDiff(relPath, oldText, updated);
@@ -342,8 +359,11 @@ public final class AuraAiWorkspace {
                     return "Refused: cannot delete protected workspace root directory.";
                 }
                 if (!f.exists()) return "Not found: " + relPath;
-                if (f.isFile()) {
-                    saveUndoSnapshot(ctx, relPath, readTextRaw(f, 262_144));
+                if (f.isFile() && !isLikelyBinaryFile(f.getName()) && f.length() <= 524_288L) {
+                    String snap = readTextRaw(f, 262_144);
+                    if (snap.indexOf('\0') < 0) {
+                        saveUndoSnapshot(ctx, relPath, snap);
+                    }
                 }
                 deleteRecursive(f);
                 return "Deleted " + relPath;
@@ -406,6 +426,76 @@ public final class AuraAiWorkspace {
         }
     }
 
+    public static String readFileRange(Context ctx, String relPath, int startLine, int endLine) {
+        String full = readFile(ctx, relPath);
+        if (full.startsWith("File not found") || full.startsWith("Error:")) return full;
+        if (startLine <= 0 && endLine <= 0) return full;
+        String[] lines = full.split("\n", -1);
+        int s = Math.max(1, startLine > 0 ? startLine : 1);
+        int e = Math.min(lines.length, endLine > 0 ? endLine : lines.length);
+        if (s > lines.length) return "(empty range: file has " + lines.length + " lines)";
+        StringBuilder sb = new StringBuilder();
+        for (int i = s; i <= e; i++) {
+            sb.append(i).append(": ").append(lines[i - 1]);
+            if (i < e) sb.append('\n');
+        }
+        return sb.toString();
+    }
+
+    public static String fileGrep(Context ctx, String query, String relDir, int maxResults) {
+        if (TextUtils.isEmpty(query)) return "ERROR: Provide a non-empty search query.";
+        try {
+            File base = resolveSafe(ctx, relDir != null ? relDir : "");
+            if (!base.exists()) return "Directory or file not found: " + relDir;
+            File root = getRoot(ctx).getCanonicalFile();
+            int cap = Math.max(1, Math.min(100, maxResults > 0 ? maxResults : 40));
+            String qLow = query.toLowerCase(Locale.US);
+            StringBuilder sb = new StringBuilder();
+            int[] hits = new int[]{0};
+            grepWalk(root, base, qLow, sb, hits, cap);
+            if (hits[0] == 0) return "No matches for \"" + query + "\".";
+            if (hits[0] >= cap) sb.append("\n... [capped at ").append(cap).append(" matches]");
+            return sb.toString().trim();
+        } catch (Throwable e) {
+            return "ERROR: file_grep failed: " + e.getMessage();
+        }
+    }
+
+    private static void grepWalk(File root, File f, String qLow, StringBuilder out, int[] hits, int cap) {
+        if (hits[0] >= cap || f == null || !f.exists()) return;
+        String name = f.getName();
+        if (name.startsWith(".")) return;
+        if (f.isDirectory()) {
+            File[] kids = f.listFiles();
+            if (kids == null) return;
+            for (File k : kids) {
+                grepWalk(root, k, qLow, out, hits, cap);
+                if (hits[0] >= cap) return;
+            }
+            return;
+        }
+        if (isLikelyBinaryFile(name) || f.length() > 262_144L) return;
+        String txt = readTextRaw(f, 262_144);
+        if (txt.indexOf('\0') >= 0) return;
+        String rel;
+        try {
+            String cp = f.getCanonicalPath();
+            String rp = root.getPath();
+            rel = cp.startsWith(rp + File.separator) ? cp.substring(rp.length() + 1).replace('\\', '/') : name;
+        } catch (Throwable ignore) {
+            rel = name;
+        }
+        String[] lines = txt.split("\n", -1);
+        for (int i = 0; i < lines.length && hits[0] < cap; i++) {
+            if (lines[i].toLowerCase(Locale.US).contains(qLow)) {
+                String sn = lines[i].trim();
+                if (sn.length() > 140) sn = sn.substring(0, 140) + "...";
+                out.append(rel).append(':').append(i + 1).append(": ").append(sn).append('\n');
+                hits[0]++;
+            }
+        }
+    }
+
     public static String buildSimpleDiff(String relPath, String before, String after) {
         StringBuilder sb = new StringBuilder();
         sb.append("--- ").append(relPath).append("\n");
@@ -416,23 +506,26 @@ public final class AuraAiWorkspace {
             if (lines.length > limit) sb.append("+ ... (").append(lines.length - limit).append(" more lines)");
             return sb.toString().trim();
         }
-        String[] a = before.split("\n");
-        String[] b = after.split("\n");
-        int max = Math.max(a.length, b.length);
+        String[] a = before.split("\n", -1);
+        String[] b = after.split("\n", -1);
+        int pre = 0;
+        int minLen = Math.min(a.length, b.length);
+        while (pre < minLen && TextUtils.equals(a[pre], b[pre])) pre++;
+        int suf = 0;
+        while (suf < (minLen - pre) && TextUtils.equals(a[a.length - 1 - suf], b[b.length - 1 - suf])) suf++;
+        int aEnd = a.length - suf;
+        int bEnd = b.length - suf;
         int shown = 0;
-        for (int i = 0; i < max && shown < 20; i++) {
-            String la = i < a.length ? a[i] : null;
-            String lb = i < b.length ? b[i] : null;
-            if (!TextUtils.equals(la, lb)) {
-                if (la != null) {
-                    sb.append("- ").append(la).append("\n");
-                    shown++;
-                }
-                if (lb != null) {
-                    sb.append("+ ").append(lb).append("\n");
-                    shown++;
-                }
-            }
+        for (int i = pre; i < aEnd && shown < 16; i++) {
+            sb.append("- ").append(a[i]).append("\n");
+            shown++;
+        }
+        for (int i = pre; i < bEnd && shown < 24; i++) {
+            sb.append("+ ").append(b[i]).append("\n");
+            shown++;
+        }
+        if (aEnd - pre > 16 || bEnd - pre > 8) {
+            sb.append("... (trimmed)\n");
         }
         if (shown == 0) sb.append("(no line changes)");
         return sb.toString().trim();
@@ -1528,10 +1621,13 @@ public final class AuraAiWorkspace {
         return s.replaceAll("[ \\t\\r]+", " ").replaceAll("\\n{3,}", "\n\n").trim();
     }
 
-    public static synchronized List<CustomPlugin> loadCustomPlugins(Context ctx) {
+    public static synchronized List<CustomPlugin> loadCustomPluginsOrNull(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        if (p == null) return null;
+        String raw = AuraSecretStore.readPrefSecret(p, KEY_CUSTOM_PLUGINS, WS_KEY_ALIAS);
+        if (raw == null) return null;
         List<CustomPlugin> list = new ArrayList<>();
-        String raw = AuraSecretStore.readPrefSecret(prefs(ctx), KEY_CUSTOM_PLUGINS, WS_KEY_ALIAS);
-        if (TextUtils.isEmpty(raw)) return list;
+        if (raw.isEmpty()) return list;
         try {
             JSONArray arr = new JSONArray(raw);
             for (int i = 0; i < arr.length(); i++) list.add(CustomPlugin.fromJson(arr.getJSONObject(i)));
@@ -1540,15 +1636,61 @@ public final class AuraAiWorkspace {
         return list;
     }
 
-    public static synchronized void saveCustomPlugins(Context ctx, List<CustomPlugin> list) {
+    public static synchronized List<CustomPlugin> loadCustomPlugins(Context ctx) {
+        List<CustomPlugin> list = loadCustomPluginsOrNull(ctx);
+        return list != null ? list : new ArrayList<>();
+    }
+
+    public static synchronized boolean saveCustomPlugins(Context ctx, List<CustomPlugin> list) {
         SharedPreferences p = prefs(ctx);
-        if (p == null) return;
+        if (p == null) return false;
         try {
             JSONArray arr = new JSONArray();
             for (CustomPlugin cp : list) arr.put(cp.toJson());
-            AuraSecretStore.writePrefSecret(p, KEY_CUSTOM_PLUGINS, WS_KEY_ALIAS, arr.toString());
+            return AuraSecretStore.writePrefSecret(p, KEY_CUSTOM_PLUGINS, WS_KEY_ALIAS, arr.toString());
         } catch (Throwable ignore) {
+            return false;
         }
+    }
+
+    public static synchronized boolean upsertCustomPlugin(Context ctx, CustomPlugin cp) {
+        if (cp == null) return false;
+        List<CustomPlugin> list = loadCustomPluginsOrNull(ctx);
+        if (list == null) return false;
+        if (TextUtils.isEmpty(cp.id)) cp.id = UUID.randomUUID().toString();
+        boolean replaced = false;
+        for (int i = 0; i < list.size(); i++) {
+            if (cp.id.equals(list.get(i).id)) {
+                list.set(i, cp);
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) list.add(cp);
+        return saveCustomPlugins(ctx, list);
+    }
+
+    public static synchronized boolean deleteCustomPlugin(Context ctx, String id) {
+        if (TextUtils.isEmpty(id)) return false;
+        List<CustomPlugin> list = loadCustomPluginsOrNull(ctx);
+        if (list == null) return false;
+        for (int i = list.size() - 1; i >= 0; i--) {
+            if (id.equals(list.get(i).id)) list.remove(i);
+        }
+        return saveCustomPlugins(ctx, list);
+    }
+
+    public static synchronized boolean toggleCustomPlugin(Context ctx, String id) {
+        if (TextUtils.isEmpty(id)) return false;
+        List<CustomPlugin> list = loadCustomPluginsOrNull(ctx);
+        if (list == null) return false;
+        for (CustomPlugin cp : list) {
+            if (id.equals(cp.id)) {
+                cp.enabled = !cp.enabled;
+                return saveCustomPlugins(ctx, list);
+            }
+        }
+        return false;
     }
 
     public static CustomPlugin parseCurlToPlugin(String rawCurl) {
@@ -1881,9 +2023,14 @@ public final class AuraAiWorkspace {
     }
 
     public static synchronized LoopTask addLoop(Context ctx, String prompt, int intervalMinutes, String workspace, boolean notifyOnComplete) {
+        return addLoop(ctx, "", prompt, intervalMinutes, workspace, notifyOnComplete);
+    }
+
+    public static synchronized LoopTask addLoop(Context ctx, String name, String prompt, int intervalMinutes, String workspace, boolean notifyOnComplete) {
         List<LoopTask> loops = loadLoops(ctx);
         LoopTask t = new LoopTask();
         t.id = "loop_" + System.currentTimeMillis() + "_" + (1000 + RNG.nextInt(9000));
+        t.name = name != null ? name.trim() : "";
         t.prompt = prompt != null ? prompt.trim() : "";
         t.intervalMinutes = Math.max(5, intervalMinutes);
         t.workspace = !TextUtils.isEmpty(workspace) ? sanitizeWorkspaceName(workspace) : getActiveWorkspace(ctx);
@@ -1901,7 +2048,10 @@ public final class AuraAiWorkspace {
         int removed = 0;
         for (int i = loops.size() - 1; i >= 0; i--) {
             LoopTask lt = loops.get(i);
-            if (target.equalsIgnoreCase(lt.id) || (lt.prompt != null && lt.prompt.toLowerCase(Locale.US).startsWith(lower))) {
+            boolean matchId = target.equalsIgnoreCase(lt.id);
+            boolean matchName = !TextUtils.isEmpty(lt.name) && lt.name.equalsIgnoreCase(target);
+            boolean matchPrompt = lt.prompt != null && lt.prompt.toLowerCase(Locale.US).startsWith(lower);
+            if (matchId || matchName || matchPrompt) {
                 loops.remove(i);
                 removed++;
             }

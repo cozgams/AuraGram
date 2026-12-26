@@ -3,9 +3,11 @@ package org.auragram;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -14,11 +16,14 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.inputmethod.EditorInfo;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -40,12 +45,14 @@ import java.util.List;
  */
 public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudBrowserEngine.StateListener {
 
+    private static final int RC_FILE_CHOOSER = 9642;
     private final String initialUrl;
     private final boolean skipInitialLoad;
     private FrameLayout rootView;
     private FrameLayout webViewSlot;
     private WebView webView;
-    private View progressBar;
+    private ProgressBar progressBar;
+    private ValueCallback<Uri[]> pendingFileCallback;
     private View touchShield;
     private LinearLayout bottomDock;
     private ViewTreeObserver.OnGlobalLayoutListener kbListener;
@@ -103,11 +110,35 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             }
             kbListener = null;
         }
+        if (pendingFileCallback != null) {
+            try { pendingFileCallback.onReceiveValue(null); } catch (Throwable ignore) {}
+            pendingFileCallback = null;
+        }
+        AuraCloudBrowserEngine.setFileChooserBridge(null);
         AuraCloudBrowserEngine.removeListener(this);
         // Detach without destroying so AI keeps browsing seamlessly in background!
         AuraCloudBrowserEngine.detachHostContainer(this);
         webView = null;
         super.onFragmentDestroy();
+    }
+
+    @Override
+    public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        super.onActivityResultFragment(requestCode, resultCode, data);
+        if (requestCode == RC_FILE_CHOOSER && pendingFileCallback != null) {
+            Uri[] result = null;
+            if (resultCode == android.app.Activity.RESULT_OK && data != null) {
+                if (data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+                    int n = data.getClipData().getItemCount();
+                    result = new Uri[n];
+                    for (int i = 0; i < n; i++) result[i] = data.getClipData().getItemAt(i).getUri();
+                } else if (data.getData() != null) {
+                    result = new Uri[]{data.getData()};
+                }
+            }
+            try { pendingFileCallback.onReceiveValue(result); } catch (Throwable ignore) {}
+            pendingFileCallback = null;
+        }
     }
 
     @Override
@@ -144,12 +175,33 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         rootView.addView(webViewSlot, slotLp);
 
         webView = AuraCloudBrowserEngine.attachHostContainer(this, getParentActivity(), webViewSlot);
+        AuraCloudBrowserEngine.setFileChooserBridge((cb, params) -> {
+            if (pendingFileCallback != null) {
+                try { pendingFileCallback.onReceiveValue(null); } catch (Throwable ignore) {}
+                pendingFileCallback = null;
+            }
+            android.app.Activity act = getParentActivity();
+            if (act == null || isFinishing()) {
+                if (cb != null) cb.onReceiveValue(null);
+                return false;
+            }
+            pendingFileCallback = cb;
+            try {
+                Intent intent = params != null ? params.createIntent() : new Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
+                startActivityForResult(intent, RC_FILE_CHOOSER);
+                return true;
+            } catch (Throwable e) {
+                pendingFileCallback = null;
+                if (cb != null) cb.onReceiveValue(null);
+                return false;
+            }
+        });
 
-        // 2. Thin 2dp load progress indicator right above WebView
-        progressBar = new View(context);
-        progressBar.setBackgroundColor(AuraUiHelper.accentBlue());
+        // 2. Thin 2dp real load progress indicator right above WebView
+        progressBar = new ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100);
         progressBar.setVisibility(View.GONE);
-        FrameLayout.LayoutParams pbLp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(2), Gravity.TOP);
+        FrameLayout.LayoutParams pbLp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(3), Gravity.TOP);
         pbLp.topMargin = topClearancePx;
         rootView.addView(progressBar, pbLp);
 
@@ -268,20 +320,29 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         userToolsPill.setBackground(makeGlassPillDrawable(22));
         if (Build.VERSION.SDK_INT >= 21) userToolsPill.setElevation(AndroidUtilities.dp(4));
 
-        View touchBtn = makeToolIconBtn(context, R.drawable.msg_select, "Touch mode", true);
-        touchBtn.setOnClickListener(v -> {
-            AndroidUtilities.hideKeyboard(webView);
-            AuraUiHelper.showInfoBulletin(this, "Touch control active — tap, scroll, or type directly");
+        View backBtn = makeToolIconBtn(context, R.drawable.ic_ab_back, "Back", false);
+        backBtn.setOnClickListener(v -> {
+            if (webView != null && webView.canGoBack()) webView.goBack();
         });
-        userToolsPill.addView(touchBtn, LayoutHelper.createLinear(44, 34, 0, 0, 4, 0));
+        userToolsPill.addView(backBtn, LayoutHelper.createLinear(40, 34, 0, 0, 2, 0));
+
+        View fwdBtn = makeToolIconBtn(context, R.drawable.msg_arrow_forward, "Forward", false);
+        fwdBtn.setOnClickListener(v -> {
+            if (webView != null && webView.canGoForward()) webView.goForward();
+        });
+        userToolsPill.addView(fwdBtn, LayoutHelper.createLinear(40, 34, 2, 0, 2, 0));
+
+        View findBtn = makeToolIconBtn(context, R.drawable.msg_search, "Find in page", false);
+        findBtn.setOnClickListener(v -> showFindInPageDialog(context));
+        userToolsPill.addView(findBtn, LayoutHelper.createLinear(40, 34, 2, 0, 2, 0));
 
         View tabsBtn = makeToolIconBtn(context, R.drawable.msg_folders, "Tabs & URL", false);
         tabsBtn.setOnClickListener(v -> showUrlAndTabsSheet(context));
-        userToolsPill.addView(tabsBtn, LayoutHelper.createLinear(44, 34, 4, 0, 4, 0));
+        userToolsPill.addView(tabsBtn, LayoutHelper.createLinear(40, 34, 2, 0, 2, 0));
 
         View pasteBtn = makeToolIconBtn(context, R.drawable.msg_copy, "Paste clipboard", false);
         pasteBtn.setOnClickListener(v -> pasteClipboardIntoBrowser(context));
-        userToolsPill.addView(pasteBtn, LayoutHelper.createLinear(44, 34, 4, 0, 0, 0));
+        userToolsPill.addView(pasteBtn, LayoutHelper.createLinear(40, 34, 2, 0, 0, 0));
 
         bottomDock.addView(userToolsPill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 8, 0, 0));
         rootView.addView(bottomDock, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM));
@@ -295,7 +356,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             int keypadH = Math.max(0, screenH - r.bottom);
             boolean kb = keypadH > screenH * 0.15f;
             keyboardOpen = kb;
-            int padBottom = kb ? (keypadH + AndroidUtilities.dp(6)) : (navInset + AndroidUtilities.dp(8));
+            int padBottom = Math.max(0, kb ? (keypadH + AndroidUtilities.dp(6)) : (navInset + AndroidUtilities.dp(8)));
             bottomDock.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(6), AndroidUtilities.dp(14), padBottom);
             AuraCloudBrowserEngine.SessionState st = AuraCloudBrowserEngine.getState();
             userToolsPill.setVisibility((st.userTookOver && !kb) ? View.VISIBLE : View.GONE);
@@ -346,7 +407,8 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         boolean remote = !TextUtils.isEmpty(st.remoteLiveUrl);
 
         if (progressBar != null) {
-            progressBar.setVisibility(st.pageLoading ? View.VISIBLE : View.GONE);
+            progressBar.setProgress(st.loadProgress);
+            progressBar.setVisibility(st.pageLoading && st.loadProgress < 100 ? View.VISIBLE : View.GONE);
         }
 
         if ("Taking control...".equals(st.statusText)) {
@@ -419,6 +481,44 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         }
     }
 
+    private void showFindInPageDialog(Context ctx) {
+        if (webView == null) return;
+        EditText qEt = AuraUiHelper.createStyledInput(ctx, "Find text on page...", "", false);
+        org.telegram.ui.ActionBar.AlertDialog.Builder b = new org.telegram.ui.ActionBar.AlertDialog.Builder(ctx);
+        b.setTitle("Find in Page");
+        b.setView(AuraUiHelper.wrapDialogField(ctx, qEt));
+        b.setPositiveButton("Next", null);
+        b.setNeutralButton("Prev", null);
+        b.setNegativeButton("Done", (d, w) -> {
+            if (webView != null) webView.clearMatches();
+        });
+        org.telegram.ui.ActionBar.AlertDialog dlg = b.create();
+        showDialog(dlg);
+        final String[] lastQ = new String[]{""};
+        View pos = dlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (pos != null) pos.setOnClickListener(v -> {
+            String q = qEt.getText() != null ? qEt.getText().toString().trim() : "";
+            if (TextUtils.isEmpty(q) || webView == null) return;
+            if (!q.equals(lastQ[0])) {
+                lastQ[0] = q;
+                webView.findAllAsync(q);
+            } else {
+                webView.findNext(true);
+            }
+        });
+        View neu = dlg.getButton(android.content.DialogInterface.BUTTON_NEUTRAL);
+        if (neu != null) neu.setOnClickListener(v -> {
+            String q = qEt.getText() != null ? qEt.getText().toString().trim() : "";
+            if (TextUtils.isEmpty(q) || webView == null) return;
+            if (!q.equals(lastQ[0])) {
+                lastQ[0] = q;
+                webView.findAllAsync(q);
+            } else {
+                webView.findNext(false);
+            }
+        });
+    }
+
     private void showOverflowMenu(Context ctx, View anchor) {
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.msg_reset, "Reload Page", () -> {
@@ -443,6 +543,10 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         });
         o.add(R.drawable.aura_ic_cloud_download, "Export Page as PDF (Cloud)", () -> {
             String url = webView != null ? webView.getUrl() : AuraCloudBrowserEngine.getState().currentUrl;
+            if (TextUtils.isEmpty(url) || "about:blank".equalsIgnoreCase(url)) {
+                AuraUiHelper.showErrorBulletin(this, "Open a webpage before exporting PDF");
+                return;
+            }
             AuraUiHelper.showInfoBulletin(this, "Rendering PDF via Cloudflare Cloud Browser...");
             new Thread(() -> {
                 String res = AuraCloudBrowserEngine.cloudPdf(ctx.getApplicationContext(), url, null, false);
@@ -513,57 +617,62 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         BottomSheet sheet = b.create();
         AuraUiHelper.configureScrollableSheet(sheet, sv, true);
 
-        List<AuraCloudBrowserEngine.TabInfo> tabs = AuraCloudBrowserEngine.getTabsSnapshot();
-        int activeIdx = AuraCloudBrowserEngine.getActiveTabIndex();
-        for (int i = 0; i < tabs.size(); i++) {
-            final int idx = i;
-            AuraCloudBrowserEngine.TabInfo t = tabs.get(i);
-            LinearLayout row = new LinearLayout(ctx);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10));
-            row.setBackground(AuraUiHelper.makeRippleRoundedDrawable(
-                    idx == activeIdx ? AuraUiHelper.softBlueBg() : AuraUiHelper.surfaceAltBg(),
-                    idx == activeIdx ? AuraUiHelper.accentBlue() : AuraUiHelper.cardBorder(), 14));
+        Runnable[] renderTabsRef = new Runnable[1];
+        renderTabsRef[0] = () -> {
+            tabsBox.removeAllViews();
+            List<AuraCloudBrowserEngine.TabInfo> tabs = AuraCloudBrowserEngine.getTabsSnapshot();
+            int activeIdx = AuraCloudBrowserEngine.getActiveTabIndex();
+            for (int i = 0; i < tabs.size(); i++) {
+                final int idx = i;
+                AuraCloudBrowserEngine.TabInfo t = tabs.get(i);
+                LinearLayout row = new LinearLayout(ctx);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10));
+                row.setBackground(AuraUiHelper.makeRippleRoundedDrawable(
+                        idx == activeIdx ? AuraUiHelper.softBlueBg() : AuraUiHelper.surfaceAltBg(),
+                        idx == activeIdx ? AuraUiHelper.accentBlue() : AuraUiHelper.cardBorder(), 14));
 
-            LinearLayout col = new LinearLayout(ctx);
-            col.setOrientation(LinearLayout.VERTICAL);
-            TextView tt = new TextView(ctx);
-            tt.setText(TextUtils.isEmpty(t.title) ? "Tab " + (idx + 1) : t.title);
-            tt.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
-            tt.setTypeface(AndroidUtilities.bold());
-            tt.setTextColor(idx == activeIdx ? AuraUiHelper.softBlueText() : AuraUiHelper.textPrimary());
-            tt.setSingleLine(true);
-            tt.setEllipsize(TextUtils.TruncateAt.END);
-            col.addView(tt);
+                LinearLayout col = new LinearLayout(ctx);
+                col.setOrientation(LinearLayout.VERTICAL);
+                TextView tt = new TextView(ctx);
+                tt.setText(TextUtils.isEmpty(t.title) ? "Tab " + (idx + 1) : t.title);
+                tt.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+                tt.setTypeface(AndroidUtilities.bold());
+                tt.setTextColor(idx == activeIdx ? AuraUiHelper.softBlueText() : AuraUiHelper.textPrimary());
+                tt.setSingleLine(true);
+                tt.setEllipsize(TextUtils.TruncateAt.END);
+                col.addView(tt);
 
-            TextView tu = new TextView(ctx);
-            tu.setText(t.url);
-            tu.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
-            tu.setTextColor(AuraUiHelper.textSecondary());
-            tu.setSingleLine(true);
-            tu.setEllipsize(TextUtils.TruncateAt.END);
-            col.addView(tu);
+                TextView tu = new TextView(ctx);
+                tu.setText(t.url);
+                tu.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+                tu.setTextColor(AuraUiHelper.textSecondary());
+                tu.setSingleLine(true);
+                tu.setEllipsize(TextUtils.TruncateAt.END);
+                col.addView(tu);
 
-            row.addView(col, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
-            if (tabs.size() > 1) {
-                TextView xBtn = new TextView(ctx);
-                xBtn.setText("✕");
-                xBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
-                xBtn.setTextColor(AuraUiHelper.textSecondary());
-                xBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(6), AndroidUtilities.dp(10), AndroidUtilities.dp(6));
-                xBtn.setOnClickListener(v -> {
-                    AuraCloudBrowserEngine.closeTab(idx);
+                row.addView(col, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+                if (tabs.size() > 1) {
+                    TextView xBtn = new TextView(ctx);
+                    xBtn.setText("✕");
+                    xBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+                    xBtn.setTextColor(AuraUiHelper.textSecondary());
+                    xBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(6), AndroidUtilities.dp(10), AndroidUtilities.dp(6));
+                    xBtn.setOnClickListener(v -> {
+                        AuraCloudBrowserEngine.closeTab(idx);
+                        renderTabsRef[0].run();
+                    });
+                    row.addView(xBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+                }
+                row.setOnClickListener(v -> {
+                    AuraCloudBrowserEngine.setActiveTab(idx);
                     sheet.dismiss();
                 });
-                row.addView(xBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+                tabsBox.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
             }
-            row.setOnClickListener(v -> {
-                AuraCloudBrowserEngine.setActiveTab(idx);
-                sheet.dismiss();
-            });
-            tabsBox.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
-        }
+        };
+        renderTabsRef[0].run();
 
         Runnable doNavigate = () -> {
             String raw = urlEt.getText() != null ? urlEt.getText().toString().trim() : "";

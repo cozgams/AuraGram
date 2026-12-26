@@ -169,10 +169,11 @@ public final class AuraAiAgent {
         void onFinished(UiMessage reply);
     }
 
-    private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
+    private static final ExecutorService EXEC = Executors.newFixedThreadPool(2);
     private static final ExecutorService LOOP_EXEC = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Pattern TOOL_PATTERN = Pattern.compile("<tool_call>\\s*(?:```(?:json)?\\s*)?(\\{.*?\\})(?:\\s*```)?\\s*</tool_call>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+    private static final Pattern THINK_PATTERN = Pattern.compile("<think(?:ing)?>(.*?)</think(?:ing)?>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
     private static final Pattern FILE_MENTION_PATTERN = Pattern.compile("@([a-zA-Z0-9_./-]+\\.[a-zA-Z0-9]{1,8})");
     public static final int AUTO_COMPRESS_TOKEN_THRESHOLD = 9000;
     private static final java.util.concurrent.locks.ReentrantLock LOOP_LOCK = new java.util.concurrent.locks.ReentrantLock();
@@ -640,9 +641,16 @@ public final class AuraAiAgent {
                     lastKeyUsed = res.usedKeyLabel;
                     lastModelUsed = res.usedModel;
                     String raw = res.text != null ? res.text : "";
+                    String[] thinkSplit = splitThinkBlocks(raw);
+                    if (!TextUtils.isEmpty(thinkSplit[0])) {
+                        String th = thinkSplit[0];
+                        if (th.length() > 600) th = th.substring(0, 600) + "...";
+                        traceBuf.append("Reasoning: ").append(th.replace('\n', ' ')).append("\n");
+                    }
+                    String rawForTools = thinkSplit[1];
 
                     // Check if model requested 1..4 tool calls (skip in pure Chat mode)
-                    Matcher m = (mode == MODE_CHAT) ? null : TOOL_PATTERN.matcher(raw);
+                    Matcher m = (mode == MODE_CHAT) ? null : TOOL_PATTERN.matcher(rawForTools);
                     List<JSONObject> calls = new ArrayList<>();
                     Throwable firstParseErr = null;
                     if (m != null) {
@@ -794,20 +802,55 @@ public final class AuraAiAgent {
         return cancelled;
     }
 
-    private static String visibleStreamingPrefix(String acc) {
-        if (acc == null) return "";
-        String lower = acc.toLowerCase(Locale.US);
-        int tagIdx = lower.indexOf("<tool_call");
-        if (tagIdx == 0) return "";
-        if (tagIdx > 0) return acc.substring(0, tagIdx).trim();
-        int lastLt = acc.lastIndexOf('<');
-        if (lastLt >= 0) {
-            String tail = lower.substring(lastLt);
-            if ("<tool_call>".startsWith(tail)) {
-                return lastLt == 0 ? "" : acc.substring(0, lastLt).trim();
+    private static String[] splitThinkBlocks(String raw) {
+        if (raw == null || raw.isEmpty()) return new String[]{"", ""};
+        Matcher tm = THINK_PATTERN.matcher(raw);
+        StringBuilder thought = new StringBuilder();
+        while (tm.find()) {
+            String g = tm.group(1);
+            if (!TextUtils.isEmpty(g)) {
+                if (thought.length() > 0) thought.append("\n");
+                thought.append(g.trim());
             }
         }
-        return acc;
+        String stripped = tm.replaceAll("");
+        String low = stripped.toLowerCase(Locale.US);
+        int unclosed = low.indexOf("<think");
+        if (unclosed >= 0) {
+            int gt = stripped.indexOf('>', unclosed);
+            if (gt >= 0 && gt + 1 < stripped.length()) {
+                String tail = stripped.substring(gt + 1).trim();
+                if (!tail.isEmpty()) {
+                    if (thought.length() > 0) thought.append("\n");
+                    thought.append(tail);
+                }
+            }
+            stripped = stripped.substring(0, unclosed);
+        }
+        return new String[]{thought.toString().trim(), stripped.trim()};
+    }
+
+    private static String visibleStreamingPrefix(String acc) {
+        if (acc == null) return "";
+        String cleaned = THINK_PATTERN.matcher(acc).replaceAll("");
+        String lower = cleaned.toLowerCase(Locale.US);
+        int openThink = lower.indexOf("<think");
+        if (openThink == 0) return "";
+        if (openThink > 0) {
+            cleaned = cleaned.substring(0, openThink).trim();
+            lower = cleaned.toLowerCase(Locale.US);
+        }
+        int tagIdx = lower.indexOf("<tool_call");
+        if (tagIdx == 0) return "";
+        if (tagIdx > 0) return cleaned.substring(0, tagIdx).trim();
+        int lastLt = cleaned.lastIndexOf('<');
+        if (lastLt >= 0) {
+            String tail = lower.substring(lastLt);
+            if ("<tool_call>".startsWith(tail) || "<think>".startsWith(tail) || "<thinking>".startsWith(tail)) {
+                return lastLt == 0 ? "" : cleaned.substring(0, lastLt).trim();
+            }
+        }
+        return cleaned;
     }
 
     /**
@@ -937,7 +980,7 @@ public final class AuraAiAgent {
             sb.append("- aura_routine_list {accountId?:string}, aura_routine_manage {action:\"add\"|\"remove\"|\"mark_done\"|\"reset_today\", title?:string, url?:string, accountId?:string}, aura_routine_run {accountId?:string, url?:string, resetToday?:boolean}\n");
             sb.append("- aura_workspace_backup {action:\"export_zip\"|\"cloud_backup\"|\"cloud_restore\"}\n");
             sb.append("- knowledge_search {query:string}, image_generate {prompt:string, provider?:\"auto\"|\"cloudflare\"|\"pollinations\"}, workspace_switch {name:string}, shell_exec {cmd:string, remote?:boolean}\n");
-            sb.append("- file_list {path?:string}, file_read {path:string}, file_write {path:string, content:string}, file_edit {path:string, target:string, replacement:string}, file_delete {path:string}, file_undo {}, preview_open {path:string}\n");
+            sb.append("- file_list {path?:string}, file_read {path:string, startLine?:number, endLine?:number}, file_grep {query:string, path?:string, maxResults?:number}, file_write {path:string, content:string}, file_edit {path:string, target:string, replacement:string}, file_delete {path:string}, file_undo {}, preview_open {path:string}\n");
             sb.append("- web_search {query:string}").append(AuraAiWorkspace.isWebSearchEnabled(ctx) ? "" : " (disabled in Store)").append("\n");
             sb.append("- web_fetch {url:string, reader?:boolean}").append(AuraAiWorkspace.isWebFetchEnabled(ctx) ? "" : " (disabled in Store)").append("\n");
             sb.append("- youtube_research {urlOrQuery:string}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_YOUTUBE) ? "" : " (disabled in Store)").append("\n");
@@ -1016,7 +1059,31 @@ public final class AuraAiAgent {
         AuraVaultManager.ensureUserConfigsLoaded();
         AuraConfig.ensureLoaded();
         int activeAcc = UserConfig.selectedAccount;
-        ToolOutcome out = executeTool(ctx, activeAcc, name, args != null ? args : new JSONObject());
+        final AtomicBoolean deadlineCancel = new AtomicBoolean(false);
+        final long deadlineAt = System.currentTimeMillis() + 58_000L;
+        final Thread watch = new Thread(() -> {
+            while (!deadlineCancel.get()) {
+                long rem = deadlineAt - System.currentTimeMillis();
+                if (rem <= 0) {
+                    deadlineCancel.set(true);
+                    return;
+                }
+                try {
+                    Thread.sleep(Math.min(500L, rem));
+                } catch (InterruptedException ie) {
+                    return;
+                }
+            }
+        }, "AuraRemoteDeadline");
+        watch.setDaemon(true);
+        watch.start();
+        ToolOutcome out;
+        try {
+            out = executeTool(ctx, activeAcc, name, args != null ? args : new JSONObject(), deadlineCancel);
+        } finally {
+            deadlineCancel.set(true);
+            watch.interrupt();
+        }
         String txt = out.output;
         if (!TextUtils.isEmpty(out.diff)) {
             txt = txt + "\n" + out.diff;
@@ -1183,7 +1250,7 @@ public final class AuraAiAgent {
             return "Manage Cloud Browser session: " + optStr(args, "action", "status");
         }
         if ("tg_open_webapp".equals(name)) {
-            return "Open Telegram Mini App: " + optStr(args, "url", "");
+            return "Open Telegram Mini App: " + optStr(args, "botUsernameOrUrl", optStr(args, "url", ""));
         }
         if ("app_open".equals(name)) {
             return "Open external app / link: " + optStr(args, "target", "url") + " " + optStr(args, "queryOrUrl", "");
@@ -1449,8 +1516,16 @@ public final class AuraAiAgent {
                 }
                 case "file_list":
                     return new ToolOutcome(AuraAiWorkspace.listFiles(ctx, optStr(args, "path", "")), "", "");
-                case "file_read":
-                    return new ToolOutcome(AuraAiWorkspace.readFile(ctx, optStr(args, "path", "")), "", "");
+                case "file_read": {
+                    int sLine = args.optInt("startLine", 0);
+                    int eLine = args.optInt("endLine", 0);
+                    String fr = (sLine > 0 || eLine > 0)
+                            ? AuraAiWorkspace.readFileRange(ctx, optStr(args, "path", ""), sLine, eLine)
+                            : AuraAiWorkspace.readFile(ctx, optStr(args, "path", ""));
+                    return new ToolOutcome(fr, "", "");
+                }
+                case "file_grep":
+                    return new ToolOutcome(AuraAiWorkspace.fileGrep(ctx, optStr(args, "query", ""), optStr(args, "path", ""), args.optInt("maxResults", 40)), "", "");
                 case "file_write": {
                     String p = optStr(args, "path", "");
                     AuraAiWorkspace.EditResult r = AuraAiWorkspace.writeFile(ctx, p, optStr(args, "content", ""));
@@ -1737,7 +1812,9 @@ public final class AuraAiAgent {
                 case "cloud_browser_open": {
                     String rawUrl = optStr(args, "url", "https://www.google.com");
                     String normUrl = AuraCloudBrowserEngine.normalizeUrl(rawUrl);
-                    if (!AuraCloudBrowserEngine.isSafePublicUrl(normUrl)) {
+                    android.net.Uri parsedNav = null;
+                    try { parsedNav = android.net.Uri.parse(normUrl); } catch (Throwable ignore) {}
+                    if (!AuraCloudBrowserEngine.isSafePublicUrlResolved(normUrl) || (parsedNav != null && parsedNav.getPort() == 8765)) {
                         return new ToolOutcome("Blocked: Only public internet http(s) URLs are allowed in Cloud Browser.", "", "");
                     }
                     String engReq = optStr(args, "engine", "");
@@ -3072,6 +3149,20 @@ public final class AuraAiAgent {
             if (resolvedChatId == 0) return !TextUtils.isEmpty(err[0]) ? err[0] : "ERROR: Provide dialogId or username for screen=chat.";
         }
         final long chatDid = resolvedChatId;
+        String preCheckedBrowserUrl = "";
+        if ("browser".equals(target) || "cloud_browser".equals(target)) {
+            String rawU = path != null ? path.trim() : "";
+            String u = TextUtils.isEmpty(rawU) ? "" : AuraCloudBrowserEngine.normalizeUrl(rawU);
+            if (!TextUtils.isEmpty(u)) {
+                android.net.Uri parsedNav = null;
+                try { parsedNav = android.net.Uri.parse(u); } catch (Throwable ignore) {}
+                if (!AuraCloudBrowserEngine.isSafePublicUrlResolved(u) || (parsedNav != null && parsedNav.getPort() == 8765)) {
+                    return "ERROR: Blocked unsafe or private browser URL: " + rawU;
+                }
+            }
+            preCheckedBrowserUrl = u;
+        }
+        final String checkedBrowserUrl = preCheckedBrowserUrl;
         AtomicReference<String> resRef = new AtomicReference<>("Timed out navigating UI.");
         runOnMainSync(() -> {
             try {
@@ -3230,25 +3321,13 @@ public final class AuraAiAgent {
                         break;
                     }
                     case "browser": {
-                        String rawU = path != null ? path.trim() : "";
-                        String u = TextUtils.isEmpty(rawU) ? "" : AuraCloudBrowserEngine.normalizeUrl(rawU);
-                        if (!TextUtils.isEmpty(u) && !AuraCloudBrowserEngine.isSafePublicUrl(u)) {
-                            resRef.set("ERROR: Blocked unsafe or private browser URL: " + rawU);
-                            break;
-                        }
-                        act.presentFragment(new AuraBrowserActivity(u, true));
-                        resRef.set("Opened Browser" + (TextUtils.isEmpty(u) ? "." : " at " + u + "."));
+                        act.presentFragment(new AuraBrowserActivity(checkedBrowserUrl, true));
+                        resRef.set("Opened Browser" + (TextUtils.isEmpty(checkedBrowserUrl) ? "." : " at " + checkedBrowserUrl + "."));
                         break;
                     }
                     case "cloud_browser": {
-                        String rawU = path != null ? path.trim() : "";
-                        String u = TextUtils.isEmpty(rawU) ? "" : AuraCloudBrowserEngine.normalizeUrl(rawU);
-                        if (!TextUtils.isEmpty(u) && !AuraCloudBrowserEngine.isSafePublicUrl(u)) {
-                            resRef.set("ERROR: Blocked unsafe or private browser URL: " + rawU);
-                            break;
-                        }
-                        AuraCloudBrowserEngine.openOrReuseBrowserOnMain(ctx, act, u, true);
-                        resRef.set("Opened Cloud Browser" + (TextUtils.isEmpty(u) ? "." : " at " + u + "."));
+                        AuraCloudBrowserEngine.openOrReuseBrowserOnMain(ctx, act, checkedBrowserUrl, true);
+                        resRef.set("Opened Cloud Browser" + (TextUtils.isEmpty(checkedBrowserUrl) ? "." : " at " + checkedBrowserUrl + "."));
                         break;
                     }
                     case "terminal": {
@@ -3467,14 +3546,15 @@ public final class AuraAiAgent {
                 AuraAiKeyRouter.CompletionResult res = AuraAiKeyRouter.complete(app, convo, AuraAiKeyRouter.TIER_ANY, false, null, cancelled);
                 if (!res.ok) return "ERROR: " + res.error;
                 String raw = res.text != null ? res.text : "";
+                String rawForTools = splitThinkBlocks(raw)[1];
 
-                Matcher m = TOOL_PATTERN.matcher(raw);
+                Matcher m = TOOL_PATTERN.matcher(rawForTools);
                 List<JSONObject> calls = new ArrayList<>();
                 while (m.find() && calls.size() < 4) {
                     try { calls.add(new JSONObject(m.group(1))); } catch (Throwable ignore) {}
                 }
                 if (calls.isEmpty()) {
-                    if (raw.toLowerCase(Locale.US).contains("<tool_call") && !retriedMalformed && step < maxSteps) {
+                    if (rawForTools.toLowerCase(Locale.US).contains("<tool_call") && !retriedMalformed && step < maxSteps) {
                         retriedMalformed = true;
                         convo.add(new AuraAiKeyRouter.ChatMsg("assistant", raw));
                         convo.add(new AuraAiKeyRouter.ChatMsg("user",
@@ -3655,7 +3735,8 @@ public final class AuraAiAgent {
             AuraAiWorkspace.LoopTask target = null;
             String q = loopId != null ? loopId.trim() : "";
             for (AuraAiWorkspace.LoopTask t : loops) {
-                if (q.isEmpty() || q.equalsIgnoreCase(t.id) || (t.prompt != null && t.prompt.toLowerCase(Locale.US).startsWith(q.toLowerCase(Locale.US)))) {
+                boolean matchName = !q.isEmpty() && !TextUtils.isEmpty(t.name) && q.equalsIgnoreCase(t.name);
+                if (q.isEmpty() || q.equalsIgnoreCase(t.id) || matchName || (t.prompt != null && t.prompt.toLowerCase(Locale.US).startsWith(q.toLowerCase(Locale.US)))) {
                     target = t;
                     break;
                 }
@@ -4352,6 +4433,11 @@ public final class AuraAiAgent {
                     + "/diff — show latest workspace file undo status\n"
                     + "/shell <cmd> — run local shell command\n"
                     + "/undo — undo last AI file edit\n"
+                    + "/mode <chat|plan|build|auto> — switch AI mode\n"
+                    + "/team <on|off> — toggle Multi-Agent Team mode\n"
+                    + "/ws <name> — switch active project workspace\n"
+                    + "/model — show active AI router & keys info\n"
+                    + "/new — start a fresh chat session\n"
                     + "/clear — clear current chat\n"
                     + "Tip: Type @projects/general/index.html to inject any workspace file!";
         }
@@ -4393,15 +4479,17 @@ public final class AuraAiAgent {
                     promptPart = parts[1].trim();
                 }
                 int bar = promptPart.indexOf('|');
+                String loopName = "";
                 if (bar > 0 && bar + 1 < promptPart.length()) {
                     String prefix = promptPart.substring(0, bar).trim();
                     if (!prefix.isEmpty() && !prefix.matches(".*\\s.*")) {
+                        loopName = prefix;
                         promptPart = promptPart.substring(bar + 1).trim();
                     }
                 }
                 if (TextUtils.isEmpty(promptPart)) return "Usage: /loop add <mins> <name> | <prompt>";
-                AuraAiWorkspace.LoopTask t = AuraAiWorkspace.addLoop(ctx, promptPart, mins, AuraAiWorkspace.getActiveWorkspace(ctx), true);
-                return "Scheduled " + t.id + " every " + t.intervalMinutes + " min (" + t.workspace + "): " + t.prompt;
+                AuraAiWorkspace.LoopTask t = AuraAiWorkspace.addLoop(ctx, loopName, promptPart, mins, AuraAiWorkspace.getActiveWorkspace(ctx), true);
+                return "Scheduled " + t.id + (!TextUtils.isEmpty(t.name) ? (" (" + t.name + ")") : "") + " every " + t.intervalMinutes + " min (" + t.workspace + "): " + t.prompt;
             }
             if (restLower.startsWith("run ")) {
                 return runSpecificLoopSync(ctx, rest.substring(4).trim(), cancelled);
@@ -4440,9 +4528,58 @@ public final class AuraAiAgent {
         if (lower.startsWith("/remember ")) return AuraAiWorkspace.appendWorkspaceMemory(ctx, AuraAiWorkspace.getActiveWorkspace(ctx), "MEMORY.md", cmd.substring(10).trim());
         if (lower.startsWith("/forget ")) return AuraAiWorkspace.forgetWorkspaceMemory(ctx, AuraAiWorkspace.getActiveWorkspace(ctx), cmd.substring(8).trim());
         if (lower.equals("/undo")) return AuraAiWorkspace.undoLastEdit(ctx);
-        if (lower.equals("/clear") || lower.equals("/new") || lower.equals("/reset")) {
+        if (lower.equals("/new")) {
+            String newId = createNewSession(ctx);
+            return "Started a new chat session (" + newId + ").";
+        }
+        if (lower.equals("/clear") || lower.equals("/reset")) {
             clearSession(ctx, sessionId);
             return "Conversation cleared. Saved Hermes memories and skills are kept.";
+        }
+        if (lower.startsWith("/mode")) {
+            String arg = cmd.length() > 5 ? cmd.substring(5).trim().toLowerCase(Locale.US) : "";
+            if (arg.isEmpty()) return "Current mode: " + MODE_NAMES[getMode(ctx)] + "\nUsage: /mode <chat|plan|build|auto>";
+            int nm = -1;
+            if ("chat".equals(arg)) nm = MODE_CHAT;
+            else if ("plan".equals(arg)) nm = MODE_PLAN;
+            else if ("build".equals(arg)) nm = MODE_BUILD;
+            else if ("auto".equals(arg)) nm = MODE_AUTO;
+            if (nm < 0) return "Unknown mode '" + arg + "'. Use: chat, plan, build, auto.";
+            setMode(ctx, nm);
+            return "AI Mode switched to " + MODE_NAMES[nm] + ".";
+        }
+        if (lower.startsWith("/team")) {
+            String arg = cmd.length() > 5 ? cmd.substring(5).trim().toLowerCase(Locale.US) : "";
+            if ("on".equals(arg) || "always".equals(arg) || "true".equals(arg) || "1".equals(arg)) {
+                AuraAiTeam.setTeamMode(ctx, "always".equals(arg) ? AuraAiTeam.TEAM_ALWAYS : AuraAiTeam.TEAM_AUTO);
+                return "Multi-Agent Team Mode set to " + AuraAiTeam.getModeLabel(ctx) + ".";
+            } else if ("off".equals(arg) || "single".equals(arg) || "false".equals(arg) || "0".equals(arg)) {
+                AuraAiTeam.setTeamMode(ctx, AuraAiTeam.TEAM_SINGLE);
+                return "Multi-Agent Team Mode set to Single Model Only.";
+            } else if ("auto".equals(arg)) {
+                AuraAiTeam.setTeamMode(ctx, AuraAiTeam.TEAM_AUTO);
+                return "Multi-Agent Team Mode set to Auto Team.";
+            }
+            return "Team Mode is currently " + AuraAiTeam.getModeLabel(ctx) + ". Usage: /team <auto|always|single>";
+        }
+        if (lower.startsWith("/ws")) {
+            String arg = cmd.length() > 3 ? cmd.substring(3).trim() : "";
+            if (arg.isEmpty()) return "Active workspace: " + AuraAiWorkspace.getActiveWorkspace(ctx) + "\nUsage: /ws <name>";
+            String clean = AuraAiWorkspace.sanitizeWorkspaceName(arg);
+            AuraAiWorkspace.setActiveWorkspace(ctx, clean);
+            return "Switched active workspace to '" + clean + "'.";
+        }
+        if (lower.equals("/model") || lower.equals("/models")) {
+            List<AuraAiKeyRouter.KeyEntry> ks = AuraAiKeyRouter.loadKeys(ctx);
+            int enabled = 0;
+            String firstLabel = "(none)";
+            for (AuraAiKeyRouter.KeyEntry ke : ks) {
+                if (ke.enabled) {
+                    if (enabled == 0) firstLabel = ke.label + " · " + AuraAiKeyRouter.prettyModelName(ke.model);
+                    enabled++;
+                }
+            }
+            return "Enabled AI keys: " + enabled + "/" + ks.size() + "\nPrimary: " + firstLabel + "\nMode: " + MODE_NAMES[getMode(ctx)];
         }
         if (lower.equals("/skills")) {
             StringBuilder sb = new StringBuilder("Hermes Skills:\n");
@@ -4466,7 +4603,8 @@ public final class AuraAiAgent {
 
     private static String stripToolTags(String text) {
         if (text == null) return "";
-        return TOOL_PATTERN.matcher(text).replaceAll("").trim();
+        String noThink = splitThinkBlocks(text)[1];
+        return TOOL_PATTERN.matcher(noThink).replaceAll("").trim();
     }
 
     private static void postStatus(RunCallback cb, String s) {

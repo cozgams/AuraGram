@@ -247,7 +247,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                         });
                     });
                 });
-                o.add(R.drawable.msg_delete, "Clear Cache & Cookies", "Signs out Mini Apps & Cloud Browser", true, () -> {
+                o.add(R.drawable.msg_delete, "Clear Cache & Cookies", true, () -> {
                     if (clearing) return;
                     clearing = true;
                     AuraUiHelper.showInfoBulletin(this, "Clearing WebView cache & cookies...");
@@ -269,6 +269,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
                         });
                     });
                 });
+                o.addText("Clear Cache & Cookies signs out Mini Apps and Cloud Browser.", 12);
                 o.setGravity(Gravity.RIGHT).show();
                 break;
             }

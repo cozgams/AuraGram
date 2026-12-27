@@ -625,7 +625,7 @@ public final class AuraVaultMonitor {
         try {
             JSONArray arr = new JSONArray(p.getString(KEY_KA_QUEUE, "[]"));
             int idx = p.getInt(KEY_KA_INDEX, 0);
-            if (idx >= 0 && idx < arr.length()) {
+            if (idx >= 0 && idx < arr.length() && !arr.isNull(idx)) {
                 return arr.optString(idx, "");
             }
         } catch (Throwable ignore) {
@@ -639,7 +639,7 @@ public final class AuraVaultMonitor {
         try {
             JSONArray arr = new JSONArray(p.getString(KEY_KA_QUEUE, "[]"));
             int idx = p.getInt(KEY_KA_INDEX, 0) + 1;
-            if (idx >= 0 && idx < arr.length()) {
+            if (idx >= 0 && idx < arr.length() && !arr.isNull(idx)) {
                 return arr.optString(idx, "");
             }
         } catch (Throwable ignore) {
@@ -658,7 +658,7 @@ public final class AuraVaultMonitor {
                 return "";
             }
             p.edit().putInt(KEY_KA_INDEX, nextIdx).commit();
-            return arr.optString(nextIdx, "");
+            return arr.isNull(nextIdx) ? "" : arr.optString(nextIdx, "");
         } catch (Throwable ignore) {
             stopKeepAliveQueue(ctx, "Keep-Alive Queue stopped");
             return "";

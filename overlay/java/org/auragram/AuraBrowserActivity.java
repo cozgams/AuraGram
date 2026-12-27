@@ -673,7 +673,11 @@ public class AuraBrowserActivity extends BaseFragment {
             JSONArray arr = new JSONArray(p.getString(key, "[]"));
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
-                if (o != null) out.add(new Page(o.optString("title", ""), o.optString("url", "")));
+                if (o != null) {
+                    String t = o.isNull("title") ? "" : o.optString("title", "");
+                    String u = o.isNull("url") ? "" : o.optString("url", "");
+                    out.add(new Page(t, u));
+                }
             }
         } catch (Throwable ignore) {
         }

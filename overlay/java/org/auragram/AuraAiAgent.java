@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v43.13)
+ * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v43.14)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -1025,21 +1025,28 @@ public final class AuraAiAgent {
             sb.append("- node_list {}, node_exec {command:string, node?:string, timeoutSeconds?:number}, node_python {code:string, node?:string, timeoutSeconds?:number}, node_upload {localPath:string, remotePath:string, node?:string}, node_download {remotePath:string, localPath:string, node?:string}\n");
             sb.append("- phone_ui_tree {maxNodes?:number}, phone_tap {text?:string, x?:number, y?:number}, phone_type {text:string, target?:string}, phone_swipe {direction?:\"up\"|\"down\"|\"left\"|\"right\", x1?:number, y1?:number, x2?:number, y2?:number, durationMs?:number}, phone_key {key:\"back\"|\"home\"|\"recents\"|\"notifications\"|\"quick_settings\"}, phone_open_app {app:string}\n");
 
-            // Dynamic MCP tools, resources & prompts
+            // Dynamic MCP tools, resources & prompts (respect Aura Store Permissions)
+            boolean inLoop = Boolean.TRUE.equals(IN_LOOP_EXEC.get());
             List<AuraMcpClient.McpServer> mcps = AuraMcpClient.loadServers(ctx);
             for (AuraMcpClient.McpServer s : mcps) {
-                if (!s.enabled || (s.tools.isEmpty() && s.resources.isEmpty() && s.prompts.isEmpty())) continue;
+                if (!s.enabled) continue;
+                if (inLoop && !s.allowBackground) continue;
+                List<AuraMcpClient.McpTool> allowedTools = new ArrayList<>();
+                for (AuraMcpClient.McpTool t : s.tools) {
+                    if (s.isToolAllowed(t.name)) allowedTools.add(t);
+                }
+                if (allowedTools.isEmpty() && s.resources.isEmpty() && s.prompts.isEmpty()) continue;
                 sb.append("MCP Server '").append(s.name).append("' (call via mcp_call {server:\"").append(s.name).append("\", tool:\"...\", args:{...}}): ");
-                for (int i = 0; i < Math.min(15, s.tools.size()); i++) {
+                for (int i = 0; i < Math.min(15, allowedTools.size()); i++) {
                     if (i > 0) sb.append(", ");
-                    AuraMcpClient.McpTool t = s.tools.get(i);
+                    AuraMcpClient.McpTool t = allowedTools.get(i);
                     sb.append(t.name);
                     if (!TextUtils.isEmpty(t.inputSchemaSummary)) {
                         sb.append("(").append(t.inputSchemaSummary).append(")");
                     }
                 }
-                if (s.tools.size() > 15) {
-                    sb.append(" (+").append(s.tools.size() - 15).append(" more; call mcp_list {server:\"").append(s.name).append("\"})");
+                if (allowedTools.size() > 15) {
+                    sb.append(" (+").append(allowedTools.size() - 15).append(" more; call mcp_list {server:\"").append(s.name).append("\"})");
                 }
                 if (!s.resources.isEmpty()) sb.append(" [").append(s.resources.size()).append(" resources]");
                 if (!s.prompts.isEmpty()) sb.append(" [").append(s.prompts.size()).append(" prompts]");
@@ -1671,11 +1678,9 @@ public final class AuraAiAgent {
                 }
                 case "mcp_call": {
                     String mcpServer = optStr(args, "server", "");
-                    if (Boolean.TRUE.equals(IN_LOOP_EXEC.get())) {
-                        AuraMcpClient.McpServer srv = AuraMcpClient.findEnabledServer(ctx, mcpServer);
-                        if (srv != null && !srv.allowBackground) {
-                            return new ToolOutcome("ERROR: Background automations are blocked for " + srv.name + " in Aura Store Permissions.", "", "");
-                        }
+                    String bgErr = checkMcpBackgroundBlocked(ctx, mcpServer);
+                    if (bgErr != null) {
+                        return new ToolOutcome(bgErr, "", "");
                     }
                     JSONObject ma = args.optJSONObject("args");
                     if (ma == null) ma = args.optJSONObject("arguments");
@@ -1846,16 +1851,31 @@ public final class AuraAiAgent {
                     if (qRes[0].startsWith("ERROR:")) return new ToolOutcome(qRes[0], "", "");
                     return new ToolOutcome("Generated offline QR PNG -> " + qRes[0], "", qRes[0]);
                 }
-                case "mcp_list_resources":
-                    return new ToolOutcome(AuraMcpClient.listResourcesSync(ctx, optStr(args, "server", "")), "", "");
-                case "mcp_read_resource":
-                    return new ToolOutcome(AuraMcpClient.readResourceSync(ctx, optStr(args, "server", ""), optStr(args, "uri", "")), "", "");
-                case "mcp_list_prompts":
-                    return new ToolOutcome(AuraMcpClient.listPromptsSync(ctx, optStr(args, "server", "")), "", "");
+                case "mcp_list_resources": {
+                    String mcpServer = optStr(args, "server", "");
+                    String bgErr = checkMcpBackgroundBlocked(ctx, mcpServer);
+                    if (bgErr != null) return new ToolOutcome(bgErr, "", "");
+                    return new ToolOutcome(AuraMcpClient.listResourcesSync(ctx, mcpServer), "", "");
+                }
+                case "mcp_read_resource": {
+                    String mcpServer = optStr(args, "server", "");
+                    String bgErr = checkMcpBackgroundBlocked(ctx, mcpServer);
+                    if (bgErr != null) return new ToolOutcome(bgErr, "", "");
+                    return new ToolOutcome(AuraMcpClient.readResourceSync(ctx, mcpServer, optStr(args, "uri", "")), "", "");
+                }
+                case "mcp_list_prompts": {
+                    String mcpServer = optStr(args, "server", "");
+                    String bgErr = checkMcpBackgroundBlocked(ctx, mcpServer);
+                    if (bgErr != null) return new ToolOutcome(bgErr, "", "");
+                    return new ToolOutcome(AuraMcpClient.listPromptsSync(ctx, mcpServer), "", "");
+                }
                 case "mcp_get_prompt": {
+                    String mcpServer = optStr(args, "server", "");
+                    String bgErr = checkMcpBackgroundBlocked(ctx, mcpServer);
+                    if (bgErr != null) return new ToolOutcome(bgErr, "", "");
                     JSONObject pa = args.optJSONObject("args");
                     if (pa == null) pa = args.optJSONObject("arguments");
-                    return new ToolOutcome(AuraMcpClient.getPromptSync(ctx, optStr(args, "server", ""), optStr(args, "name", ""), pa), "", "");
+                    return new ToolOutcome(AuraMcpClient.getPromptSync(ctx, mcpServer, optStr(args, "name", ""), pa), "", "");
                 }
                 case "mcp_list":
                     return new ToolOutcome(AuraMcpClient.formatServersSummary(ctx, optStr(args, "server", ""), optStr(args, "query", "")), "", "");
@@ -4657,6 +4677,15 @@ public final class AuraAiAgent {
                     .append(" to authenticate with Browser OAuth 2.1 or paste an API key.");
         }
         return out.toString();
+    }
+
+    private static String checkMcpBackgroundBlocked(Context ctx, String serverName) {
+        if (!Boolean.TRUE.equals(IN_LOOP_EXEC.get())) return null;
+        AuraMcpClient.McpServer srv = AuraMcpClient.findEnabledServer(ctx, serverName);
+        if (srv != null && !srv.allowBackground) {
+            return "ERROR: Background automations are blocked for " + srv.name + " in Aura Store Permissions.";
+        }
+        return null;
     }
 
     private static String toolMcpManage(Context ctx, String action, String serverRef) {

@@ -62,7 +62,11 @@ public final class AuraTranslator {
             "Persian", "Vietnamese", "Japanese", "Korean"
     };
 
-    private static final ExecutorService EXEC = Executors.newFixedThreadPool(2);
+    private static final ExecutorService EXEC = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "AuraTranslatorExec");
+        t.setDaemon(true);
+        return t;
+    });
     private static final LruCache<String, String> TRANSLATION_CACHE = new LruCache<>(256);
 
     /**
@@ -357,9 +361,11 @@ public final class AuraTranslator {
                 + "&sl=" + URLEncoder.encode(sl, "UTF-8")
                 + "&tl=" + URLEncoder.encode(toLng, "UTF-8")
                 + "&dt=t";
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        String body;
+        int code = -1;
+        String body = null;
+        HttpURLConnection conn = null;
         try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
@@ -371,25 +377,79 @@ public final class AuraTranslator {
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(post);
             }
-            int code = conn.getResponseCode();
-            if (code == 429) throw new RateLimitException();
-            if (code != 200) return null;
-            body = readAll(conn);
+            code = conn.getResponseCode();
+            if (code == 200) {
+                body = readAll(conn);
+            }
+        } catch (Throwable ignore) {
+            body = null;
         } finally {
-            conn.disconnect();
+            if (conn != null) conn.disconnect();
         }
-        JSONArray root = new JSONArray(body);
-        JSONArray sentences = root.optJSONArray(0);
-        if (sentences == null) return null;
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < sentences.length(); i++) {
-            JSONArray part = sentences.optJSONArray(i);
-            if (part != null && part.length() > 0 && !part.isNull(0)) {
-                String seg = part.optString(0, "");
-                if (!TextUtils.isEmpty(seg)) sb.append(seg);
+        if (!TextUtils.isEmpty(body)) {
+            JSONArray root = new JSONArray(body);
+            JSONArray sentences = root.optJSONArray(0);
+            if (sentences != null) {
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < sentences.length(); i++) {
+                    JSONArray part = sentences.optJSONArray(i);
+                    if (part != null && part.length() > 0 && !part.isNull(0)) {
+                        String seg = part.optString(0, "");
+                        if (!TextUtils.isEmpty(seg)) sb.append(seg);
+                    }
+                }
+                if (sb.length() > 0) return sb.toString();
             }
         }
-        return sb.toString();
+        // Fallback to clients5 Chrome extension endpoint when gtx returns 429 or fails
+        String c5 = translateGoogleClients5(text, fromLng, toLng);
+        if (!TextUtils.isEmpty(c5)) return c5;
+        if (code == 429) throw new RateLimitException();
+        return null;
+    }
+
+    private static String translateGoogleClients5(String text, String fromLng, String toLng) {
+        HttpURLConnection conn = null;
+        try {
+            String sl = isAutoLang(fromLng) ? "auto" : fromLng;
+            String urlStr = "https://clients5.google.com/translate_a/t?client=dict-chrome-ex"
+                    + "&sl=" + URLEncoder.encode(sl, "UTF-8")
+                    + "&tl=" + URLEncoder.encode(toLng, "UTF-8");
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36");
+            byte[] post = ("q=" + URLEncoder.encode(text, "UTF-8")).getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(post);
+            }
+            if (conn.getResponseCode() != 200) return null;
+            JSONArray root = new JSONArray(readAll(conn));
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < root.length(); i++) {
+                if (root.isNull(i)) continue;
+                Object el = root.opt(i);
+                if (el instanceof JSONArray) {
+                    JSONArray pair = (JSONArray) el;
+                    if (pair.length() > 0 && !pair.isNull(0)) {
+                        String seg = pair.optString(0, "");
+                        if (!TextUtils.isEmpty(seg)) sb.append(seg);
+                    }
+                } else if (el instanceof String) {
+                    String seg = (String) el;
+                    if (!TextUtils.isEmpty(seg)) sb.append(seg);
+                }
+            }
+            return sb.length() > 0 ? sb.toString() : null;
+        } catch (Throwable ignore) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private static String normalizeYandexLang(String lng) {
@@ -456,7 +516,7 @@ public final class AuraTranslator {
             conn.setReadTimeout(18000);
             conn.setRequestProperty("Authorization", "Bearer " + tok);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.13");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.14");
             JSONArray msgs = new JSONArray();
             msgs.put(new JSONObject()
                     .put("role", "system")
@@ -496,7 +556,7 @@ public final class AuraTranslator {
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(8000);
-            conn.setRequestProperty("User-Agent", "AuraGram/43.13");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.14");
             if (conn.getResponseCode() == 200) {
                 JSONObject j = new JSONObject(readAll(conn));
                 if (j.optBoolean("quotaFinished", false)) return null;

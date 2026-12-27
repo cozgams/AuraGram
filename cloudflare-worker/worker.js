@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v43.13.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v43.14.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -123,7 +123,7 @@ const TOOLS = [
   { name: "chart_generate", description: "Generate a clean PNG data chart (bar/line/pie/doughnut) into workspace + Live Preview", inputSchema: { type: "object", properties: { chartJson: { type: "object" }, type: { type: "string" }, title: { type: "string" }, labels: { type: "array", items: { type: "string" } }, values: { type: "array", items: { type: "number" } }, datasetLabel: { type: "string" } } } },
   { name: "qr_generate", description: "Generate a crisp offline PNG QR code into workspace + Live Preview", inputSchema: { type: "object", properties: { content: { type: "string" }, filename: { type: "string" }, size: { type: "integer" } }, required: ["content"] } },
   { name: "mcp_list", description: "List installed MCP connectors, or inspect all tools and schemas on a specific server", inputSchema: { type: "object", properties: { server: { type: "string" }, query: { type: "string" } } } },
-  { name: "mcp_search", description: "Search 47 curated official MCP connectors and the live Official MCP Registry (HTTP & SSE)", inputSchema: { type: "object", properties: { query: { type: "string" }, source: { type: "string" } } } },
+  { name: "mcp_search", description: "Search 48 curated official MCP connectors and the live Official MCP Registry (HTTP & SSE)", inputSchema: { type: "object", properties: { query: { type: "string" }, source: { type: "string" } } } },
   { name: "mcp_connect", description: "Connect an MCP server by URL, catalog name, or pasted mcpServers/VS Code/OpenCode JSON or CLI command", inputSchema: { type: "object", properties: { name: { type: "string" }, url: { type: "string" }, configJson: { type: "string" }, authToken: { type: "string" }, headerName: { type: "string" }, headers: { type: "object" }, transport: { type: "string" } } } },
   { name: "mcp_manage", description: "Enable, disable, refresh, or remove an installed MCP connector", inputSchema: { type: "object", properties: { action: { type: "string" }, server: { type: "string" } }, required: ["action", "server"] } },
   { name: "mcp_list_resources", description: "List available resources exposed by an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" } }, required: ["server"] } },
@@ -814,7 +814,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "43.13.0",
+        version: "43.14.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -1344,7 +1344,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "43.13.0" }
+        serverInfo: { name: "auragram-mcp", version: "43.14.0" }
       }
     };
   }

@@ -50,7 +50,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v43.13.0):
+ * AuraGram Remote AI Control Engine (v43.14.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -71,7 +71,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "43.13.0";
+    public static final String SERVER_VERSION = "43.14.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -1144,7 +1144,7 @@ public final class AuraRemoteControl {
             {"chart_generate", "Generate a clean PNG data chart (bar/line/pie/doughnut) into workspace + Live Preview", "chartJson:object,type:string,title:string,labels:array,values:array<number>,datasetLabel:string", ""},
             {"qr_generate", "Generate a crisp offline PNG QR code into workspace + Live Preview", "content:string,filename:string,size:integer", "content"},
             {"mcp_list", "List installed MCP connectors, or inspect all tools/schemas on a specific server", "server:string,query:string", ""},
-            {"mcp_search", "Search 47 curated official MCP connectors and the live Official MCP Registry (HTTP & SSE)", "query:string,source:string", ""},
+            {"mcp_search", "Search 48 curated official MCP connectors and the live Official MCP Registry (HTTP & SSE)", "query:string,source:string", ""},
             {"mcp_connect", "Connect an MCP server by URL, catalog name, or pasted mcpServers/VS Code/OpenCode JSON or CLI command", "name:string,url:string,configJson:string,authToken:string,headerName:string,headers:object,transport:string", ""},
             {"mcp_manage", "Enable, disable, refresh, or remove an installed MCP connector", "action:string,server:string", "action,server"},
             {"mcp_list_resources", "List resources exposed by an external MCP connector", "server:string", "server"},

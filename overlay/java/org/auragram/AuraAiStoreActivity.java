@@ -1684,6 +1684,7 @@ public class AuraAiStoreActivity extends BaseFragment {
                 s.name + " Tools",
                 s.tools.size() + " tool" + (s.tools.size() == 1 ? "" : "s") + " exposed · tap any tool to run live");
         ScrollView scroll = new ScrollView(ctx);
+        scroll.setVerticalScrollBarEnabled(false);
         LinearLayout list = new LinearLayout(ctx);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(4));
@@ -2058,6 +2059,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         row.addView(stateTv, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
 
         row.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
             cur[0] = !cur[0];
             renderState.run();
             if (onToggle != null) onToggle.run(cur[0]);
@@ -2076,6 +2078,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         AuraUiHelper.SheetRootLayout container = AuraUiHelper.createBottomSheetRoot(ctx, null, null);
         container.setBackgroundColor(AuraUiHelper.pageBg());
         ScrollView scroll = new ScrollView(ctx);
+        scroll.setVerticalScrollBarEnabled(false);
         LinearLayout body = new LinearLayout(ctx);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(6), AndroidUtilities.dp(4), AndroidUtilities.dp(8));
@@ -2639,6 +2642,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         box.addView(oauthBtn, oLp);
 
         ScrollView scroll = new ScrollView(ctx);
+        scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(box);
 
         final String origUrl = s.url != null ? s.url : "";
@@ -2837,6 +2841,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         box.addView(methodPill, mpLp);
 
         ScrollView scroll = new ScrollView(ctx);
+        scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(box);
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);

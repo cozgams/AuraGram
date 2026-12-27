@@ -274,7 +274,7 @@ public final class AuraBuiltInPlugins {
             conn.setReadTimeout(12000);
             conn.setInstanceFollowRedirects(false);
             conn.setDoOutput(true);
-            conn.setRequestProperty("User-Agent", "AuraGram/43.13");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.14");
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
 
             String cleanTitle = !TextUtils.isEmpty(title) ? title.replaceAll("[\\r\\n]+", " ").trim() : "AuraGram AI";
@@ -403,6 +403,13 @@ public final class AuraBuiltInPlugins {
     public static String youtubeResearch(String urlOrQuery) {
         if (TextUtils.isEmpty(urlOrQuery)) return "Provide a YouTube URL or search query.";
         String q = urlOrQuery.trim();
+        String qLow = q.toLowerCase(Locale.US);
+        if (qLow.startsWith("youtube.com/") || qLow.startsWith("www.youtube.com/")
+                || qLow.startsWith("m.youtube.com/") || qLow.startsWith("youtu.be/")
+                || qLow.startsWith("music.youtube.com/") || qLow.startsWith("youtube-nocookie.com/")
+                || qLow.startsWith("www.youtube-nocookie.com/")) {
+            q = "https://" + q;
+        }
         if (!q.startsWith("http://") && !q.startsWith("https://")) {
             // Native YouTube InnerTube search (zero API key!)
             try {
@@ -433,7 +440,8 @@ public final class AuraBuiltInPlugins {
             String host = ytUrl.getHost() != null ? ytUrl.getHost().toLowerCase(Locale.US) : "";
             if (!"youtube.com".equals(host) && !"www.youtube.com".equals(host)
                     && !"m.youtube.com".equals(host) && !"youtu.be".equals(host)
-                    && !"music.youtube.com".equals(host)) {
+                    && !"music.youtube.com".equals(host)
+                    && !"youtube-nocookie.com".equals(host) && !"www.youtube-nocookie.com".equals(host)) {
                 return "YouTube lookup failed: Provide a valid youtube.com or youtu.be URL.";
             }
             String videoId = extractYoutubeVideoId(q);
@@ -503,7 +511,7 @@ public final class AuraBuiltInPlugins {
 
     private static String extractYoutubeVideoId(String url) {
         if (TextUtils.isEmpty(url)) return "";
-        Matcher m = Pattern.compile("(?:v=|youtu\\.be/|/shorts/|/embed/|/live/)([A-Za-z0-9_-]{11})").matcher(url);
+        Matcher m = Pattern.compile("(?:[?&]v=|youtu\\.be/|/shorts/|/embed/|/live/)([A-Za-z0-9_-]{11})").matcher(url);
         return m.find() ? m.group(1) : "";
     }
 
@@ -604,10 +612,14 @@ public final class AuraBuiltInPlugins {
                         .replaceAll("<[^>]+>", " ")
                         .replace("&amp;", "&")
                         .replace("&#39;", "'")
+                        .replace("&#x27;", "'")
                         .replace("&apos;", "'")
                         .replace("&quot;", "\"")
                         .replace("&lt;", "<")
                         .replace("&gt;", ">")
+                        .replace("&nbsp;", " ")
+                        .replace("&#10;", " ")
+                        .replace("&#13;", " ")
                         .replaceAll("\\s+", " ")
                         .trim();
                 if (!seg.isEmpty()) {
@@ -636,7 +648,7 @@ public final class AuraBuiltInPlugins {
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
-            conn.setRequestProperty("User-Agent", !TextUtils.isEmpty(userAgent) ? userAgent : "AuraGram/43.13");
+            conn.setRequestProperty("User-Agent", !TextUtils.isEmpty(userAgent) ? userAgent : "AuraGram/43.14");
             byte[] payload = jsonBody.getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(payload);
@@ -682,7 +694,7 @@ public final class AuraBuiltInPlugins {
                 }
                 if (idx == 0) sb.append("(No arXiv matches)\n");
             } catch (Throwable e) {
-                sb.append("arXiv error: ").append(e.getMessage()).append("\n");
+                sb.append("arXiv error: ").append(AuraUiHelper.friendlyNetworkError(e, "unavailable")).append("\n");
             }
         }
 
@@ -696,26 +708,33 @@ public final class AuraBuiltInPlugins {
                 if (ids != null && ids.length() > 0) {
                     StringBuilder joined = new StringBuilder();
                     for (int i = 0; i < ids.length(); i++) {
-                        if (i > 0) joined.append(",");
-                        joined.append(ids.optString(i));
+                        if (ids.isNull(i)) continue;
+                        String idTok = ids.optString(i, "").trim();
+                        if (idTok.isEmpty()) continue;
+                        if (joined.length() > 0) joined.append(",");
+                        joined.append(idTok);
                     }
-                    String sumUrl = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id="
-                            + joined + "&retmode=json";
-                    JSONObject sumObj = new JSONObject(httpGet(sumUrl, 65_536, null)).optJSONObject("result");
-                    if (sb.length() > 0) sb.append("\n");
-                    sb.append("PubMed Literature:\n");
-                    for (int i = 0; i < ids.length(); i++) {
-                        String pid = ids.optString(i);
-                        JSONObject item = sumObj != null ? sumObj.optJSONObject(pid) : null;
-                        if (item == null) continue;
-                        sb.append(i + 1).append(". ").append(optJsonStr(item, "title", "Untitled"))
-                                .append(" (").append(optJsonStr(item, "source", "")).append(" ")
-                                .append(optJsonStr(item, "pubdate", "")).append(")")
-                                .append("\n   https://pubmed.ncbi.nlm.nih.gov/").append(pid).append("/\n");
+                    if (joined.length() > 0) {
+                        String sumUrl = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id="
+                                + joined + "&retmode=json";
+                        JSONObject sumObj = new JSONObject(httpGet(sumUrl, 65_536, null)).optJSONObject("result");
+                        if (sb.length() > 0) sb.append("\n");
+                        sb.append("PubMed Literature:\n");
+                        for (int i = 0; i < ids.length(); i++) {
+                            if (ids.isNull(i)) continue;
+                            String pid = ids.optString(i, "").trim();
+                            if (pid.isEmpty()) continue;
+                            JSONObject item = sumObj != null ? sumObj.optJSONObject(pid) : null;
+                            if (item == null) continue;
+                            sb.append(i + 1).append(". ").append(optJsonStr(item, "title", "Untitled"))
+                                    .append(" (").append(optJsonStr(item, "source", "")).append(" ")
+                                    .append(optJsonStr(item, "pubdate", "")).append(")")
+                                    .append("\n   https://pubmed.ncbi.nlm.nih.gov/").append(pid).append("/\n");
+                        }
                     }
                 }
             } catch (Throwable e) {
-                sb.append("PubMed error: ").append(e.getMessage()).append("\n");
+                sb.append("PubMed error: ").append(AuraUiHelper.friendlyNetworkError(e, "unavailable")).append("\n");
             }
         }
         String res = sb.toString().trim();
@@ -801,7 +820,9 @@ public final class AuraBuiltInPlugins {
                         double lo = lows.optDouble(i, Double.NaN);
                         double hi = highs.optDouble(i, Double.NaN);
                         double pr = rain != null ? rain.optDouble(i, 0.0) : 0.0;
-                        sb.append("- ").append(dates.optString(i)).append(": ")
+                        String dStr = dates.isNull(i) ? "" : dates.optString(i, "");
+                        if (TextUtils.isEmpty(dStr)) continue;
+                        sb.append("- ").append(dStr).append(": ")
                                 .append(Double.isNaN(lo) ? "?" : lo).append("..").append(Double.isNaN(hi) ? "?" : hi)
                                 .append(" C · Rain ").append(String.format(Locale.US, "%.1f", Double.isNaN(pr) ? 0.0 : pr)).append(" mm\n");
                     }
@@ -1025,7 +1046,7 @@ public final class AuraBuiltInPlugins {
             conn.setReadTimeout(20000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.13");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.14");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(req.toString().getBytes(StandardCharsets.UTF_8));
             }
@@ -1160,7 +1181,7 @@ public final class AuraBuiltInPlugins {
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
                 conn.setInstanceFollowRedirects(false);
-                conn.setRequestProperty("User-Agent", "AuraGram/43.13");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.14");
                 int tPort = targetUrl.getPort() != -1 ? targetUrl.getPort() : targetUrl.getDefaultPort();
                 if (!TextUtils.isEmpty(bearerPat)
                         && "https".equals(tScheme)

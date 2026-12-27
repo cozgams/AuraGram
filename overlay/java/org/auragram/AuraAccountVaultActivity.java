@@ -5,13 +5,16 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -19,6 +22,7 @@ import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -160,6 +164,32 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
     private AuraUiHelper.FrostedHeaderScrim headerScrim;
     private LinearLayout topControlsBar;
+    private LinearLayout vaultSearchWrap;
+    private LinearLayout vaultSearchPill;
+    private EditText vaultSearchEdit;
+
+    private void setVaultSearchOpen(boolean open) {
+        searchExpanded = open;
+        if (vaultSearchWrap != null) {
+            vaultSearchWrap.setVisibility(open ? View.VISIBLE : View.GONE);
+        }
+        if (open) {
+            if (vaultSearchEdit != null) {
+                vaultSearchEdit.requestFocus();
+                AndroidUtilities.showKeyboard(vaultSearchEdit);
+            }
+        } else {
+            if (vaultSearchEdit != null) {
+                vaultSearchEdit.setText("");
+                vaultSearchEdit.clearFocus();
+                AndroidUtilities.hideKeyboard(vaultSearchEdit);
+            }
+            if (!TextUtils.isEmpty(searchQuery)) {
+                searchQuery = "";
+                applyFiltersAndNotify();
+            }
+        }
+    }
 
     @Override
     protected boolean useFadeDrawableForActionBar() {
@@ -182,12 +212,15 @@ public class AuraAccountVaultActivity extends BaseFragment {
         if (headerScrim != null) headerScrim.refresh();
         if (fragmentView != null) fragmentView.setBackgroundColor(AuraUiHelper.pageBg());
         if (topControlsBar != null) topControlsBar.setBackgroundColor(AuraUiHelper.pageBg());
+        if (vaultSearchPill != null) vaultSearchPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 22));
+        if (vaultSearchEdit != null) {
+            vaultSearchEdit.setTextColor(AuraUiHelper.textPrimary());
+            vaultSearchEdit.setHintTextColor(AuraUiHelper.textSecondary());
+        }
         if (actionBar != null) {
             actionBar.setTitleColor(AuraUiHelper.textPrimary());
             actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
             actionBar.setItemsColor(AuraUiHelper.textPrimary(), false);
-            actionBar.setSearchTextColor(AuraUiHelper.textPrimary(), false);
-            actionBar.setSearchTextColor(AuraUiHelper.textSecondary(), true);
         }
         Activity act = getParentActivity();
         if (act != null) rebuildGroupTabs(act);
@@ -225,29 +258,8 @@ public class AuraAccountVaultActivity extends BaseFragment {
         actionBar.setSubtitle("Scanning accounts...");
 
         ActionBarMenu menu = actionBar.createMenu();
-        ActionBarMenuItem searchItem = menu.addItem(MENU_SEARCH, R.drawable.msg_search)
-                .setIsSearchField(true)
-                .setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
-                    @Override
-                    public void onSearchExpand() {
-                        searchExpanded = true;
-                    }
-
-                    @Override
-                    public void onSearchCollapse() {
-                        searchExpanded = false;
-                        searchQuery = "";
-                        applyFiltersAndNotify();
-                    }
-
-                    @Override
-                    public void onTextChanged(EditText editText) {
-                        searchQuery = editText != null && editText.getText() != null
-                                ? editText.getText().toString().trim() : "";
-                        applyFiltersAndNotify();
-                    }
-                });
-        searchItem.setSearchFieldHint("Search name, @user, phone, group...");
+        View searchBtn = menu.addItem(MENU_SEARCH, R.drawable.msg_search);
+        if (searchBtn != null) searchBtn.setContentDescription("Search accounts");
         menu.addItem(MENU_ADD, R.drawable.msg_add);
         ActionBarMenuItem more = menu.addItem(0, R.drawable.ic_ab_other);
         final org.telegram.ui.ActionBar.ActionBarMenuSubItem densitySubItem = more.addSubItem(
@@ -269,8 +281,8 @@ public class AuraAccountVaultActivity extends BaseFragment {
             public void onItemClick(int id) {
                 Context act = getParentActivity();
                 if (id == -1) {
-                    if (searchExpanded || (actionBar != null && actionBar.isSearchFieldVisible())) {
-                        actionBar.closeSearchField(true);
+                    if (searchExpanded) {
+                        setVaultSearchOpen(false);
                         return;
                     }
                     if (batchMode) {
@@ -282,6 +294,9 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 }
                 if (act == null) return;
                 switch (id) {
+                    case MENU_SEARCH:
+                        setVaultSearchOpen(!searchExpanded);
+                        break;
                     case MENU_DENSITY:
                         compactMode = !compactMode;
                         uiPrefs(act).edit().putBoolean(KEY_COMPACT_MODE, compactMode).apply();
@@ -387,8 +402,8 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
     @Override
     public boolean onBackPressed(boolean invoked) {
-        if (searchExpanded || (actionBar != null && actionBar.isSearchFieldVisible())) {
-            if (invoked && actionBar != null) actionBar.closeSearchField(true);
+        if (searchExpanded) {
+            if (invoked) setVaultSearchOpen(false);
             return false;
         }
         if (batchMode) {
@@ -434,6 +449,70 @@ public class AuraAccountVaultActivity extends BaseFragment {
         LinearLayout bar = new LinearLayout(ctx);
         bar.setOrientation(LinearLayout.VERTICAL);
         bar.setBackgroundColor(AuraUiHelper.pageBg());
+
+        // Toggleable Floating White Search Capsule (matches Telegram Search Chats & Aura Store)
+        vaultSearchWrap = new LinearLayout(ctx);
+        vaultSearchWrap.setOrientation(LinearLayout.VERTICAL);
+        vaultSearchWrap.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(2), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
+        vaultSearchWrap.setVisibility(View.GONE);
+
+        vaultSearchPill = new LinearLayout(ctx);
+        vaultSearchPill.setOrientation(LinearLayout.HORIZONTAL);
+        vaultSearchPill.setGravity(Gravity.CENTER_VERTICAL);
+        vaultSearchPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 22));
+        vaultSearchPill.setElevation(AndroidUtilities.dp(2));
+        vaultSearchPill.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(2), AndroidUtilities.dp(8), AndroidUtilities.dp(2));
+
+        ImageView sIv = new ImageView(ctx);
+        sIv.setImageResource(R.drawable.msg_search);
+        sIv.setColorFilter(AuraUiHelper.textSecondary(), PorterDuff.Mode.SRC_IN);
+        vaultSearchPill.addView(sIv, LayoutHelper.createLinear(18, 18, Gravity.CENTER_VERTICAL));
+
+        vaultSearchEdit = new EditText(ctx);
+        vaultSearchEdit.setHint("Search name, @user, phone, group...");
+        vaultSearchEdit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+        vaultSearchEdit.setTextColor(AuraUiHelper.textPrimary());
+        vaultSearchEdit.setHintTextColor(AuraUiHelper.textSecondary());
+        vaultSearchEdit.setBackground(null);
+        vaultSearchEdit.setSingleLine(true);
+        vaultSearchEdit.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        vaultSearchEdit.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8));
+        vaultSearchEdit.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                AndroidUtilities.hideKeyboard(vaultSearchEdit);
+                vaultSearchEdit.clearFocus();
+                return true;
+            }
+            return false;
+        });
+        vaultSearchEdit.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                searchQuery = s != null ? s.toString().trim() : "";
+                applyFiltersAndNotify();
+            }
+        });
+        vaultSearchPill.addView(vaultSearchEdit, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView closeSearchBtn = new TextView(ctx);
+        closeSearchBtn.setText("\u2715");
+        closeSearchBtn.setContentDescription("Close search");
+        closeSearchBtn.setGravity(Gravity.CENTER);
+        closeSearchBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+        closeSearchBtn.setTextColor(AuraUiHelper.textSecondary());
+        closeSearchBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(Color.TRANSPARENT, 0, 18));
+        closeSearchBtn.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
+            if (!TextUtils.isEmpty(searchQuery) && vaultSearchEdit != null) {
+                vaultSearchEdit.setText("");
+            } else {
+                setVaultSearchOpen(false);
+            }
+        });
+        vaultSearchPill.addView(closeSearchBtn, LayoutHelper.createLinear(36, 36, Gravity.CENTER_VERTICAL));
+        vaultSearchWrap.addView(vaultSearchPill, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        bar.addView(vaultSearchWrap, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         // Clean floating filter pills directly on page background (Telegram 13.4.6 style)
         HorizontalScrollView tabsScroll = new HorizontalScrollView(ctx);

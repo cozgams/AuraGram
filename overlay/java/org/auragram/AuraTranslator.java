@@ -446,7 +446,7 @@ public final class AuraTranslator {
             conn.setReadTimeout(18000);
             conn.setRequestProperty("Authorization", "Bearer " + tok);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.5");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.6");
             JSONArray msgs = new JSONArray();
             msgs.put(new JSONObject()
                     .put("role", "system")
@@ -488,7 +488,7 @@ public final class AuraTranslator {
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(8000);
-                conn.setRequestProperty("User-Agent", "AuraGram/43.5");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.6");
                 if (conn.getResponseCode() == 200) {
                     JSONObject j = new JSONObject(readAll(conn));
                     String out = !j.isNull("translation") ? j.optString("translation", "") : "";
@@ -515,7 +515,7 @@ public final class AuraTranslator {
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(8000);
-            conn.setRequestProperty("User-Agent", "AuraGram/43.5");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.6");
             if (conn.getResponseCode() == 200) {
                 JSONObject j = new JSONObject(readAll(conn));
                 String out = !j.isNull("translated_text") ? j.optString("translated_text", "") : "";

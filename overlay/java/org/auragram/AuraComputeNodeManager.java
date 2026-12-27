@@ -43,7 +43,7 @@ public final class AuraComputeNodeManager {
     private static final String KEY_NODE_TOKEN = "node_token_v1";
     private static final String KEYSTORE_ALIAS = "auragram_node_aes_v2";
     private static final int MAX_FILE_BYTES = 6 * 1024 * 1024;
-    private static final String USER_AGENT = "AuraGram/43.10";
+    private static final String USER_AGENT = "AuraGram/43.11";
 
     private static String optJsonStr(JSONObject o, String key, String fallback) {
         if (o == null || o.isNull(key)) return fallback;
@@ -99,23 +99,24 @@ public final class AuraComputeNodeManager {
 
         public static NodeInfo fromJson(JSONObject o) {
             NodeInfo n = new NodeInfo();
-            n.nodeId = o.optString("nodeId", "");
-            n.name = o.optString("name", n.nodeId);
-            n.kind = o.optString("kind", "vps");
-            n.hostname = o.optString("hostname", "");
-            n.os = o.optString("os", "");
-            n.arch = o.optString("arch", "");
+            n.nodeId = optJsonStr(o, "nodeId", "");
+            n.name = optJsonStr(o, "name", n.nodeId);
+            n.kind = optJsonStr(o, "kind", "vps");
+            n.hostname = optJsonStr(o, "hostname", "");
+            n.os = optJsonStr(o, "os", "");
+            n.arch = optJsonStr(o, "arch", "");
             n.cpu = Math.max(1, o.optInt("cpu", 1));
             n.ramGb = Math.max(0.0, o.optDouble("ramGb", 0.0));
-            n.gpu = o.optString("gpu", "");
-            n.python = o.optString("python", "");
-            n.cwd = o.optString("cwd", "");
+            n.gpu = optJsonStr(o, "gpu", "");
+            n.python = optJsonStr(o, "python", "");
+            n.cwd = optJsonStr(o, "cwd", "");
             n.busy = o.optBoolean("busy", false);
-            n.activeTask = o.optString("activeTask", "");
+            n.activeTask = optJsonStr(o, "activeTask", "");
             n.ageSec = Math.max(0, o.optInt("ageSec", 0));
             JSONArray caps = o.optJSONArray("capabilities");
             if (caps != null) {
                 for (int i = 0; i < caps.length(); i++) {
+                    if (caps.isNull(i)) continue;
                     String c = caps.optString(i, "");
                     if (!TextUtils.isEmpty(c)) n.capabilities.add(c);
                 }
@@ -663,8 +664,8 @@ public final class AuraComputeNodeManager {
                     fos.flush();
                 }
             }
-            String nodeName = res.optString("nodeName", "CloudNode");
-            String resolved = res.optString("path", remotePath);
+            String nodeName = optJsonStr(res, "nodeName", "CloudNode");
+            String resolved = optJsonStr(res, "path", remotePath);
             AuraVpsManager.appendTerminalLine("[Node ↓ " + nodeName + "] " + resolved + " -> " + localRelPath, 3);
             return "Downloaded " + nodeName + ":" + resolved + " (" + AuraCacheManager.formatBytes(data.length) + ") -> " + localRelPath;
         } catch (Throwable t) {

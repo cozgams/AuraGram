@@ -1,5 +1,5 @@
 /**
- * AuraGram Dedicated Free AI Gateway Worker (v43.10.0)
+ * AuraGram Dedicated Free AI Gateway Worker (v43.11.0)
  *
  * Strictly isolated from Telegram / Remote MCP relay (zero D1 binding, zero MCP tools):
  *   - Built-in Free Cloudflare Workers AI:
@@ -56,6 +56,14 @@ const VISION_MODELS = new Set([
   "@cf/qwen/qwen3.8-27b",
   "@cf/meta/llama-4-scout-17b-16e-instruct",
   "@cf/mistralai/mistral-small-3.1-24b-instruct"
+]);
+
+const REASONING_MODELS = new Set([
+  "@cf/google/gemma-4-26b-a4b-it",
+  "@cf/qwen/qwen3.8-27b",
+  "@cf/openai/gpt-oss-120b",
+  "@cf/zai-org/glm-4.7-flash",
+  "@cf/openai/gpt-oss-20b"
 ]);
 
 const ALLOWED_IMAGE_MODELS = new Set([
@@ -299,7 +307,7 @@ export default {
         ok: true,
         service: "auragram-ai",
         role: "ai-gateway",
-        version: "43.10.0",
+        version: "43.11.0",
         workersAiReady: Boolean(env.AI),
         capabilities: {
           chat: true,
@@ -671,7 +679,7 @@ export default {
             if (m.tool_call_id !== undefined) outMsg.tool_call_id = m.tool_call_id;
             return outMsg;
           }),
-          max_tokens: Math.trunc(Math.min(Math.max(Number(body.max_tokens) || 2400, 1), 4096))
+          max_tokens: Math.trunc(Math.min(Math.max(Number(body.max_tokens) || (REASONING_MODELS.has(effectiveModel) ? 3600 : 2400), 1), 4096))
         };
         if (Array.isArray(body.tools) && body.tools.length > 0) {
           aiReq.tools = body.tools;
@@ -750,11 +758,17 @@ export default {
           }
           const res = cfStream;
           const m0 = res && res.choices && res.choices[0] && res.choices[0].message;
+          const contentText = (m0 && typeof m0.content === "string" && m0.content.trim()) ? m0.content : "";
+          const reasoningText = (m0 && typeof m0.reasoning_content === "string" && m0.reasoning_content.trim())
+            ? m0.reasoning_content
+            : ((m0 && typeof m0.reasoning === "string" && m0.reasoning.trim()) ? m0.reasoning : "");
           const text = typeof res === "string"
             ? res
-            : (res && res.response != null
-              ? (typeof res.response === "string" ? res.response : JSON.stringify(res.response))
-              : (m0 ? (m0.content || m0.reasoning_content || m0.reasoning || "") : ""));
+            : (contentText
+              ? contentText
+              : (res && res.response != null
+                ? (typeof res.response === "string" ? res.response : JSON.stringify(res.response))
+                : reasoningText));
           const sseObj = {
             id: "cf-" + crypto.randomUUID().slice(0, 12),
             object: "chat.completion.chunk",
@@ -771,12 +785,19 @@ export default {
         const res = await env.AI.run(effectiveModel, aiReq);
         const c0 = res && res.choices && res.choices[0];
         const m0 = c0 && c0.message;
+        const contentText = (m0 && typeof m0.content === "string" && m0.content.trim()) ? m0.content : "";
+        const reasoningText = (m0 && typeof m0.reasoning_content === "string" && m0.reasoning_content.trim())
+          ? m0.reasoning_content
+          : ((m0 && typeof m0.reasoning === "string" && m0.reasoning.trim()) ? m0.reasoning : "");
         const text = typeof res === "string"
           ? res
-          : (res && res.response != null
-            ? (typeof res.response === "string" ? res.response : JSON.stringify(res.response))
-            : (m0 ? (m0.content || m0.reasoning_content || m0.reasoning || "") : ""));
+          : (contentText
+            ? contentText
+            : (res && res.response != null
+              ? (typeof res.response === "string" ? res.response : JSON.stringify(res.response))
+              : reasoningText));
         const msg = { role: "assistant", content: text || "" };
+        if (reasoningText) msg.reasoning_content = reasoningText;
         const rawToolCalls = (res && Array.isArray(res.tool_calls) && res.tool_calls.length > 0)
           ? res.tool_calls
           : (m0 && Array.isArray(m0.tool_calls) && m0.tool_calls.length > 0 ? m0.tool_calls : null);

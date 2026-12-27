@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Universal JSON-RPC 2.0 MCP Client for Aura AI (v43.10):
+ * Universal JSON-RPC 2.0 MCP Client for Aura AI (v43.11):
  * - Supports Streamable-HTTP (2025-03-26, MCP-Protocol-Version header) AND Legacy HTTP+SSE (2024-11-05) with automatic fallback & atomic trailing-slash 404 recovery
  * - Supports keyless, Bearer API Key, Custom HTTP Header, multi-header JSON, and OAuth 2.1 + PKCE (RFC 9728 resource + CIMD fallback)
  * - Imports Claude/Cursor/Antigravity mcpServers JSON, VS Code servers JSON, OpenCode mcp JSON, CLI & URLs
@@ -86,7 +86,11 @@ public final class AuraMcpClient {
         }
     }
 
-    private static final ExecutorService EXEC = Executors.newFixedThreadPool(3);
+    private static final ExecutorService EXEC = Executors.newFixedThreadPool(3, r -> {
+        Thread t = new Thread(r, "AuraMcpExec");
+        t.setDaemon(true);
+        return t;
+    });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ConcurrentHashMap<String, CachedSession> SESSION_CACHE = new ConcurrentHashMap<>();
     private static final AtomicInteger RPC_ID = new AtomicInteger(1);
@@ -1116,7 +1120,7 @@ public final class AuraMcpClient {
         JSONArray reqArr = schema.optJSONArray("required");
         if (reqArr != null) {
             for (int i = 0; i < reqArr.length(); i++) {
-                req.add(reqArr.optString(i, ""));
+                if (!reqArr.isNull(i)) req.add(reqArr.optString(i, ""));
             }
         }
         StringBuilder sb = new StringBuilder();
@@ -1125,7 +1129,7 @@ public final class AuraMcpClient {
         while (keys.hasNext() && count < 6) {
             String k = keys.next();
             JSONObject def = props.optJSONObject(k);
-            String type = def != null ? def.optString("type", "any") : "any";
+            String type = def != null ? optJsonStr(def, "type", "any") : "any";
             if (sb.length() > 0) sb.append(", ");
             sb.append(k).append(req.contains(k) ? "*" : "").append(":").append(type);
             count++;
@@ -1140,7 +1144,7 @@ public final class AuraMcpClient {
         for (int i = 0; i < Math.min(5, args.length()); i++) {
             JSONObject a = args.optJSONObject(i);
             if (a == null) continue;
-            String n = a.optString("name", "");
+            String n = optJsonStr(a, "name", "");
             if (n.isEmpty()) continue;
             if (sb.length() > 0) sb.append(", ");
             sb.append(n);
@@ -1514,7 +1518,7 @@ public final class AuraMcpClient {
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
-            conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
             int code = conn.getResponseCode();
             String body = readBody(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
             if (code < 200 || code >= 300) {
@@ -1537,8 +1541,8 @@ public final class AuraMcpClient {
                     for (int r = 0; r < remotes.length(); r++) {
                         JSONObject rm = remotes.optJSONObject(r);
                         if (rm == null) continue;
-                        String type = rm.optString("type", "").toLowerCase(Locale.US);
-                        String rUrl = rm.optString("url", "").trim();
+                        String type = optJsonStr(rm, "type", "").toLowerCase(Locale.US);
+                        String rUrl = optJsonStr(rm, "url", "").trim();
                         if (!rUrl.startsWith("https://") || !AuraCloudBrowserEngine.isSafePublicUrl(rUrl) || isBlockedSelfMcpUrl(rUrl)) {
                             continue;
                         }
@@ -1738,7 +1742,7 @@ public final class AuraMcpClient {
             JSONArray hArr = obj.optJSONArray("headers");
             if (hArr != null) {
                 for (int i = 0; i < hArr.length(); i++) {
-                    addHeaderLine(parsedHeaders, hArr.optString(i, ""));
+                    if (!hArr.isNull(i)) addHeaderLine(parsedHeaders, hArr.optString(i, ""));
                 }
             }
         }
@@ -1967,11 +1971,11 @@ public final class AuraMcpClient {
                         app.startActivity(intent);
                         if (cb != null) cb.onLaunchedBrowser();
                     } catch (Throwable err) {
-                        if (cb != null) cb.onNeedsManualKey("Could not open browser: " + err.getMessage());
+                        if (cb != null) cb.onNeedsManualKey(AuraUiHelper.friendlyNetworkError(err, "Could not open browser"));
                     }
                 });
             } catch (Throwable e) {
-                if (cb != null) MAIN.post(() -> cb.onNeedsManualKey("Use API key / Bearer token (" + e.getMessage() + ")"));
+                if (cb != null) MAIN.post(() -> cb.onNeedsManualKey("Use API key / Bearer token (" + AuraUiHelper.friendlyNetworkError(e, "OAuth unavailable") + ")"));
             }
         });
     }
@@ -1991,7 +1995,7 @@ public final class AuraMcpClient {
                     if (!TextUtils.isEmpty(rawPending) && !TextUtils.isEmpty(state)) {
                         try {
                             JSONObject pendErr = new JSONObject(rawPending);
-                            if (state.equals(pendErr.optString("state", "")) && p != null) {
+                            if (state.equals(optJsonStr(pendErr, "state", "")) && p != null) {
                                 p.edit().remove(KEY_PENDING_OAUTH).apply();
                             }
                         } catch (Throwable ignore) {
@@ -2011,7 +2015,7 @@ public final class AuraMcpClient {
                     if (p != null) p.edit().remove(KEY_PENDING_OAUTH).apply();
                     throw new Exception("OAuth session expired. Please retry Connect.");
                 }
-                if (!state.equals(pending.optString("state", ""))) {
+                if (!state.equals(optJsonStr(pending, "state", ""))) {
                     throw new Exception("OAuth state mismatch");
                 }
 
@@ -2052,7 +2056,7 @@ public final class AuraMcpClient {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
                 conn.setRequestProperty("Accept", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.11");
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(form.toString().getBytes(StandardCharsets.UTF_8));
                 }
@@ -2137,7 +2141,7 @@ public final class AuraMcpClient {
             postConn.setDoOutput(true);
             postConn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             postConn.setRequestProperty("Accept", "application/json, text/event-stream");
-            postConn.setRequestProperty("User-Agent", "AuraGram/43.10");
+            postConn.setRequestProperty("User-Agent", "AuraGram/43.11");
             try (OutputStream os = postConn.getOutputStream()) {
                 os.write(initBody);
             }
@@ -2159,7 +2163,7 @@ public final class AuraMcpClient {
             conn.setReadTimeout(5000);
             conn.setInstanceFollowRedirects(false);
             conn.setRequestProperty("Accept", "application/json, text/event-stream");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
             if (conn.getResponseCode() == 401) {
                 ProbeAuthResult res = parseWwwAuthenticate(serverUrl, conn.getHeaderField("WWW-Authenticate"));
                 if (!TextUtils.isEmpty(res.resourceMetadataUrl)) return res;
@@ -2213,7 +2217,7 @@ public final class AuraMcpClient {
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(8000);
                 conn.setRequestProperty("Accept", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.11");
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = conn.getHeaderField("Location");
@@ -2246,7 +2250,7 @@ public final class AuraMcpClient {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("Accept", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
             }
@@ -2269,6 +2273,7 @@ public final class AuraMcpClient {
         if (arr == null || arr.length() == 0) return "";
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < Math.min(8, arr.length()); i++) {
+            if (arr.isNull(i)) continue;
             String s = arr.optString(i, "").trim();
             if (!s.isEmpty()) {
                 if (sb.length() > 0) sb.append(" ");
@@ -2322,7 +2327,7 @@ public final class AuraMcpClient {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
                 conn.setRequestProperty("Accept", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.11");
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(form.toString().getBytes(StandardCharsets.UTF_8));
                 }
@@ -2615,7 +2620,7 @@ public final class AuraMcpClient {
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
         conn.setRequestProperty("Accept", "application/json, text/event-stream");
-        conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+        conn.setRequestProperty("User-Agent", "AuraGram/43.11");
         applyAuthAndExtraHeaders(conn, server, sendAuth);
         return conn;
     }
@@ -2680,7 +2685,7 @@ public final class AuraMcpClient {
                 conn.setReadTimeout(25000);
                 conn.setRequestProperty("Accept", "text/event-stream");
                 conn.setRequestProperty("Cache-Control", "no-cache");
-                conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.11");
                 applyAuthAndExtraHeaders(conn, server, sameOrigin);
                 int code = conn.getResponseCode();
                 if (attempt < 2 && (code == 301 || code == 302 || code == 307 || code == 308)) {

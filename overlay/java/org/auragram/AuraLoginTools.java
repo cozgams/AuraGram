@@ -57,7 +57,11 @@ import java.util.concurrent.Executors;
  */
 public final class AuraLoginTools {
 
-    private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
+    private static final ExecutorService EXEC = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "AuraLoginTools");
+        t.setDaemon(true);
+        return t;
+    });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     public interface AuthCallback {
@@ -373,7 +377,7 @@ public final class AuraLoginTools {
                 }
             }));
         } catch (Throwable e) {
-            showErrorDialog(fragment, act, "Passkey Error", e.getMessage());
+            showErrorDialog(fragment, act, "Passkey Error", AuraUiHelper.friendlyNetworkError(e, "Could not open Passkey sign-in. Try QR Login instead."));
         }
     }
 

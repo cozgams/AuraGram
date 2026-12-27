@@ -52,7 +52,11 @@ public final class AuraUpdateChecker {
 
     private static final String CDN_MANIFEST_URL = "https://auragram-dl.pages.dev/latest.json";
     private static final String LATEST_RELEASE_API = "https://api.github.com/repos/cozgams/AuraGram/releases/latest";
-    private static final ExecutorService EXEC = Executors.newFixedThreadPool(2);
+    private static final ExecutorService EXEC = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "AuraUpdater");
+        t.setDaemon(true);
+        return t;
+    });
     private static final AtomicBoolean CHECKING = new AtomicBoolean(false);
     private static final AtomicBoolean DOWNLOADING = new AtomicBoolean(false);
     private static final Pattern CI_NUM_RE = Pattern.compile("-ci-(\\d+)");
@@ -210,7 +214,7 @@ public final class AuraUpdateChecker {
             String txt = sb.toString().trim();
             if (txt.isEmpty()) return null;
             JSONObject probe = new JSONObject(txt);
-            return !TextUtils.isEmpty(probe.optString("tag_name", "")) ? txt : null;
+            return !TextUtils.isEmpty(optJsonStr(probe, "tag_name", "")) ? txt : null;
         } catch (Throwable ignore) {
             return null;
         } finally {

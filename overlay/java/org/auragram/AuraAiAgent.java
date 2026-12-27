@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v43.10)
+ * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v43.11)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -169,8 +169,16 @@ public final class AuraAiAgent {
         void onFinished(UiMessage reply);
     }
 
-    private static final ExecutorService EXEC = Executors.newFixedThreadPool(2);
-    private static final ExecutorService LOOP_EXEC = Executors.newSingleThreadExecutor();
+    private static final ExecutorService EXEC = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "AuraAgentExec");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final ExecutorService LOOP_EXEC = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "AuraLoopExec");
+        t.setDaemon(true);
+        return t;
+    });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Pattern TOOL_PATTERN = Pattern.compile("<tool_call>\\s*(?:```(?:json)?\\s*)?(\\{.*?\\})(?:\\s*```)?\\s*</tool_call>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
     private static final Pattern THINK_PATTERN = Pattern.compile("<think(?:ing)?>(.*?)</think(?:ing)?>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
@@ -680,7 +688,7 @@ public final class AuraAiAgent {
                                 break;
                             }
                             JSONObject callObj = calls.get(ci);
-                            String toolName = callObj.optString("name", "").trim();
+                            String toolName = optStr(callObj, "name", "").trim();
                             JSONObject toolArgs = callObj.optJSONObject("args");
                             if (toolArgs == null) toolArgs = callObj.optJSONObject("arguments");
                             if (toolArgs == null) toolArgs = new JSONObject();
@@ -803,7 +811,7 @@ public final class AuraAiAgent {
                 reply.meta = AuraAiKeyRouter.prettyModelName(lastModelUsed) + " · " + toolCount + " tools";
                 finish(cb, reply);
             } catch (Throwable e) {
-                reply.text = "Agent error: " + e.getMessage();
+                reply.text = AuraUiHelper.friendlyNetworkError(e, "Aura AI hit an unexpected error");
                 reply.meta = "Error";
                 finish(cb, reply);
             }
@@ -871,7 +879,7 @@ public final class AuraAiAgent {
             reply.role = "assistant";
             try {
                 JSONObject call = new JSONObject(actionJson);
-                String name = call.optString("name", "");
+                String name = optStr(call, "name", "");
                 JSONObject args = call.optJSONObject("args");
                 if (args == null) args = call.optJSONObject("arguments");
                 if (args == null) args = new JSONObject();
@@ -881,7 +889,7 @@ public final class AuraAiAgent {
                 reply.trace = "Confirmed action: " + name + (TextUtils.isEmpty(out.diff) ? "" : ("\n" + out.diff));
                 reply.meta = "Confirmed · Executed";
             } catch (Throwable e) {
-                reply.text = "Failed to execute action: " + e.getMessage();
+                reply.text = AuraUiHelper.friendlyNetworkError(e, "Could not complete that action");
                 reply.meta = "Error";
             }
             finish(cb, reply);
@@ -3618,7 +3626,7 @@ public final class AuraAiAgent {
                 StringBuilder batchResults = new StringBuilder();
                 for (JSONObject callObj : calls) {
                     if (cancelled != null && cancelled.get()) return "Cancelled.";
-                    String toolName = callObj.optString("name", "").trim();
+                    String toolName = optStr(callObj, "name", "").trim();
                     JSONObject toolArgs = callObj.optJSONObject("args");
                     if (toolArgs == null) toolArgs = callObj.optJSONObject("arguments");
                     if (toolArgs == null) toolArgs = new JSONObject();
@@ -4426,6 +4434,7 @@ public final class AuraAiAgent {
         if (idsArr == null || idsArr.length() == 0) return "Provide non-empty accountIds array.";
         java.util.Set<String> ids = new java.util.HashSet<>();
         for (int i = 0; i < idsArr.length(); i++) {
+            if (idsArr.isNull(i)) continue;
             String s = idsArr.optString(i, "").trim();
             if (!s.isEmpty()) ids.add(s);
         }

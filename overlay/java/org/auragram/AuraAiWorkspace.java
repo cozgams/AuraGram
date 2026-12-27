@@ -109,13 +109,13 @@ public final class AuraAiWorkspace {
 
         public static CustomPlugin fromJson(JSONObject o) {
             CustomPlugin p = new CustomPlugin();
-            p.id = o.optString("id", UUID.randomUUID().toString());
-            p.name = o.optString("name", "plugin");
-            p.description = o.optString("description", "");
-            p.url = o.optString("url", "");
-            p.method = o.optString("method", "GET");
-            p.headersJson = o.optString("headersJson", "");
-            p.bodyTemplate = o.optString("bodyTemplate", "");
+            p.id = optJsonStr(o, "id", UUID.randomUUID().toString());
+            p.name = optJsonStr(o, "name", "plugin");
+            p.description = optJsonStr(o, "description", "");
+            p.url = optJsonStr(o, "url", "");
+            p.method = optJsonStr(o, "method", "GET");
+            p.headersJson = optJsonStr(o, "headersJson", "");
+            p.bodyTemplate = optJsonStr(o, "bodyTemplate", "");
             p.enabled = o.optBoolean("enabled", true);
             return p;
         }
@@ -152,17 +152,17 @@ public final class AuraAiWorkspace {
 
         public static LoopTask fromJson(JSONObject o) {
             LoopTask t = new LoopTask();
-            t.id = o.optString("id", UUID.randomUUID().toString());
-            t.name = o.optString("name", "");
-            t.prompt = o.optString("prompt", "");
+            t.id = optJsonStr(o, "id", UUID.randomUUID().toString());
+            t.name = optJsonStr(o, "name", "");
+            t.prompt = optJsonStr(o, "prompt", "");
             t.intervalMinutes = Math.max(5, o.optInt("intervalMinutes", 60));
             t.lastRunMs = o.optLong("lastRunMs", 0L);
             t.enabled = o.optBoolean("enabled", true);
-            t.lastRunStatus = o.optString("lastRunStatus", "");
-            t.lastRunOutput = o.optString("lastRunOutput", "");
+            t.lastRunStatus = optJsonStr(o, "lastRunStatus", "");
+            t.lastRunOutput = optJsonStr(o, "lastRunOutput", "");
             t.runCount = o.optInt("runCount", 0);
             t.notifyOnComplete = o.optBoolean("notifyOnComplete", true);
-            t.workspace = o.optString("workspace", "");
+            t.workspace = optJsonStr(o, "workspace", "");
             return t;
         }
     }
@@ -712,7 +712,7 @@ public final class AuraAiWorkspace {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 conn.setRequestProperty("Authorization", apiKey.trim());
-                conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.11");
 
                 JSONObject body = new JSONObject()
                         .put("compiler", compiler)
@@ -802,7 +802,7 @@ public final class AuraAiWorkspace {
                 createConn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 createConn.setRequestProperty("X-API-Key", apiKey.trim());
                 createConn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
-                createConn.setRequestProperty("User-Agent", "AuraGram/43.10");
+                createConn.setRequestProperty("User-Agent", "AuraGram/43.11");
                 try (OutputStream os = createConn.getOutputStream()) {
                     os.write("{\"templateID\":\"base\"}".getBytes(StandardCharsets.UTF_8));
                 }
@@ -838,7 +838,7 @@ public final class AuraAiWorkspace {
                 runConn.setRequestProperty("Connect-Protocol-Version", "1");
                 runConn.setRequestProperty("E2b-Sandbox-Port", "49983");
                 runConn.setRequestProperty("E2b-Sandbox-Id", sandboxId);
-                runConn.setRequestProperty("User-Agent", "AuraGram/43.10");
+                runConn.setRequestProperty("User-Agent", "AuraGram/43.11");
                 if (!TextUtils.isEmpty(envdToken)) {
                     runConn.setRequestProperty("X-Access-Token", envdToken);
                 }
@@ -916,11 +916,11 @@ public final class AuraAiWorkspace {
                         if (ev == null) continue;
                         JSONObject data = ev.optJSONObject("data");
                         if (data != null) {
-                            String outB64 = data.optString("stdout", "");
+                            String outB64 = optJsonStr(data, "stdout", "");
                             if (!TextUtils.isEmpty(outB64) && outBuf.length() < 65_536) {
                                 outBuf.append(new String(Base64.decode(outB64, Base64.DEFAULT), StandardCharsets.UTF_8));
                             }
-                            String errB64 = data.optString("stderr", "");
+                            String errB64 = optJsonStr(data, "stderr", "");
                             if (!TextUtils.isEmpty(errB64) && errBuf.length() < 32_768) {
                                 errBuf.append(new String(Base64.decode(errB64, Base64.DEFAULT), StandardCharsets.UTF_8));
                             }
@@ -960,7 +960,7 @@ public final class AuraAiWorkspace {
                     delConn.setReadTimeout(8000);
                     delConn.setRequestProperty("X-API-Key", apiKey.trim());
                     delConn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
-                    delConn.setRequestProperty("User-Agent", "AuraGram/43.10");
+                    delConn.setRequestProperty("User-Agent", "AuraGram/43.11");
                     delConn.getResponseCode();
                 } catch (Throwable ignore) {
                 } finally {
@@ -1052,7 +1052,7 @@ public final class AuraAiWorkspace {
             conn.setReadTimeout(45000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
             if (!TextUtils.isEmpty(token)) {
                 conn.setRequestProperty("Authorization", token.startsWith("Bearer ") ? token : ("Bearer " + token));
             }
@@ -1068,7 +1068,7 @@ public final class AuraAiWorkspace {
             if (code >= 200 && code < 300) {
                 try {
                     JSONObject j = new JSONObject(resp);
-                    return "[Remote Compute exit=" + j.optInt("exitCode", 0) + "]\n" + j.optString("output", resp);
+                    return "[Remote Compute exit=" + j.optInt("exitCode", 0) + "]\n" + optJsonStr(j, "output", resp);
                 } catch (Throwable ignore) {
                     return "[Remote Compute]\n" + resp;
                 }
@@ -1111,7 +1111,8 @@ public final class AuraAiWorkspace {
                     }
                 } catch (Throwable ignore) {
                 }
-            });
+            }, "AuraLocalShellReader");
+            reader.setDaemon(true);
             reader.start();
             long deadline = System.currentTimeMillis() + 15_000L;
             boolean finished = false;
@@ -1365,7 +1366,7 @@ public final class AuraAiWorkspace {
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(8000);
-                conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.11");
                 if (conn.getResponseCode() == 200) {
                     JSONObject obj = new JSONObject(readStream(conn.getInputStream(), 65_536));
                     String abs = !obj.isNull("AbstractText") ? obj.optString("AbstractText", "").trim() : "";
@@ -1424,7 +1425,7 @@ public final class AuraAiWorkspace {
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(8000);
-                conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.11");
                 if (conn.getResponseCode() == 200) {
                     JSONObject root = new JSONObject(readStream(conn.getInputStream(), 65_536));
                     JSONObject qObj = root.optJSONObject("query");
@@ -1433,7 +1434,7 @@ public final class AuraAiWorkspace {
                         for (int i = 0; i < items.length() && i < 5; i++) {
                             JSONObject it = items.optJSONObject(i);
                             if (it == null || it.isNull("title")) continue;
-                            String title = it.optString("title", "").trim();
+                            String title = optJsonStr(it, "title", "").trim();
                             if (title.isEmpty()) continue;
                             String snippet = !it.isNull("snippet") ? stripHtml(it.optString("snippet", "")).trim() : "";
                             String link = "https://en.wikipedia.org/wiki/" + URLEncoder.encode(title.replace(' ', '_'), "UTF-8").replace("+", "%20");
@@ -1458,13 +1459,17 @@ public final class AuraAiWorkspace {
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(10000);
-                conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.11");
                 JSONArray arr = new JSONArray(readStream(conn.getInputStream(), 32_768));
                 JSONArray titles = arr.optJSONArray(1);
                 JSONArray urls = arr.optJSONArray(3);
                 if (titles != null && urls != null) {
                     for (int i = 0; i < titles.length(); i++) {
-                        out.append(i + 1).append(". ").append(titles.optString(i)).append("\n   ").append(urls.optString(i)).append("\n");
+                        if (titles.isNull(i)) continue;
+                        String t = titles.optString(i, "").trim();
+                        if (t.isEmpty()) continue;
+                        String u = (i < urls.length() && !urls.isNull(i)) ? urls.optString(i, "").trim() : "";
+                        out.append(i + 1).append(". ").append(t).append("\n   ").append(u).append("\n");
                     }
                 }
             } catch (Throwable e) {
@@ -1486,7 +1491,7 @@ public final class AuraAiWorkspace {
             conn.setReadTimeout(14000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
             JSONObject body = new JSONObject();
             body.put("api_key", apiKey.trim());
             body.put("query", query);
@@ -1509,9 +1514,9 @@ public final class AuraAiWorkspace {
                 for (int i = 0; i < Math.min(6, results.length()); i++) {
                     JSONObject r = results.optJSONObject(i);
                     if (r == null) continue;
-                    String title = r.optString("title", "Result");
-                    String url = r.optString("url", "");
-                    String snippet = r.optString("content", "").replaceAll("\\s+", " ").trim();
+                    String title = optJsonStr(r, "title", "Result");
+                    String url = optJsonStr(r, "url", "");
+                    String snippet = optJsonStr(r, "content", "").replaceAll("\\s+", " ").trim();
                     if (snippet.length() > 220) snippet = snippet.substring(0, 220) + "...";
                     sb.append(addedResults + 1).append(". ").append(title).append("\n   ").append(url);
                     if (!TextUtils.isEmpty(snippet)) sb.append("\n   ").append(snippet);
@@ -1542,7 +1547,7 @@ public final class AuraAiWorkspace {
             conn.setReadTimeout(12000);
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("X-Subscription-Token", apiKey.trim());
-            conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) return "";
             JSONObject root = new JSONObject(readStream(conn.getInputStream(), 65_536));
@@ -1553,9 +1558,9 @@ public final class AuraAiWorkspace {
             for (int i = 0; i < Math.min(6, results.length()); i++) {
                 JSONObject r = results.optJSONObject(i);
                 if (r == null) continue;
-                String title = r.optString("title", "Result");
-                String url = r.optString("url", "");
-                String desc = r.optString("description", "").replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+                String title = optJsonStr(r, "title", "Result");
+                String url = optJsonStr(r, "url", "");
+                String desc = optJsonStr(r, "description", "").replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
                 if (desc.length() > 200) desc = desc.substring(0, 200) + "...";
                 sb.append(i + 1).append(". ").append(title).append("\n   ").append(url);
                 if (!TextUtils.isEmpty(desc)) sb.append("\n   ").append(desc);
@@ -1717,7 +1722,7 @@ public final class AuraAiWorkspace {
             conn.setReadTimeout(20000);
             conn.setRequestProperty("Accept", "text/plain");
             conn.setRequestProperty("X-Return-Format", "markdown");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
             String jinaKey = ctx != null ? AuraBuiltInPlugins.getJinaApiKey(ctx) : "";
             if (!TextUtils.isEmpty(jinaKey)) {
                 conn.setRequestProperty("Authorization", "Bearer " + jinaKey.trim());
@@ -1907,7 +1912,7 @@ public final class AuraAiWorkspace {
                     conn.setInstanceFollowRedirects(false);
                     conn.setConnectTimeout(10000);
                     conn.setReadTimeout(20000);
-                    conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+                    conn.setRequestProperty("User-Agent", "AuraGram/43.11");
                     boolean hasContentType = false;
                     if (!TextUtils.isEmpty(cp.headersJson)) {
                         try {

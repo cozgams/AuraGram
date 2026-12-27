@@ -154,7 +154,17 @@ public final class AuraCloudBrowserEngine {
     private static final Object STATE_LOCK = new Object();
     private static final SessionState STATE = new SessionState();
     private static final CopyOnWriteArrayList<StateListener> LISTENERS = new CopyOnWriteArrayList<>();
-    private static final ExecutorService THUMB_EXEC = Executors.newSingleThreadExecutor();
+    private static final ExecutorService THUMB_EXEC = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "AuraCbThumb");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private static String optJsonStr(JSONObject o, String key, String def) {
+        if (o == null || !o.has(key) || o.isNull(key)) return def;
+        String v = o.optString(key, def);
+        return v != null ? v : def;
+    }
     private static volatile WebView PERSISTENT_WEBVIEW = null;
     private static volatile MutableContextWrapper WEBVIEW_CTX = null;
     private static final class WaitSlot {
@@ -1472,7 +1482,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -1482,7 +1492,7 @@ public final class AuraCloudBrowserEngine {
             String respText = readStream(is, 7_500_000);
             JSONObject obj = new JSONObject(TextUtils.isEmpty(respText) ? "{}" : respText);
             if (code < 200 || code >= 300 || !obj.optBoolean("ok", false)) {
-                throw new Exception(obj.optString("error", "Cloud Browser HTTP " + code));
+                throw new Exception(optJsonStr(obj, "error", "Cloud Browser HTTP " + code));
             }
             return obj;
         } finally {
@@ -1506,7 +1516,7 @@ public final class AuraCloudBrowserEngine {
             if (width > 0) payload.put("width", width);
             if (height > 0) payload.put("height", height);
             JSONObject res = callHubBrowser(ctx, "screenshot", payload, 28000);
-            String b64 = res.optString("base64", "");
+            String b64 = optJsonStr(res, "base64", "");
             if (TextUtils.isEmpty(b64)) return "ERROR: Empty screenshot returned.";
             byte[] png = Base64.decode(b64, Base64.DEFAULT);
             String rel = "projects/browser/cf_shot_" + System.currentTimeMillis() + ".png";
@@ -1549,7 +1559,7 @@ public final class AuraCloudBrowserEngine {
                 setAiWorking("Rendering page to PDF...", cleanUrl);
             }
             JSONObject res = callHubBrowser(ctx, "pdf", payload, 30000);
-            String b64 = res.optString("base64", "");
+            String b64 = optJsonStr(res, "base64", "");
             if (TextUtils.isEmpty(b64)) return "ERROR: Empty PDF returned.";
             byte[] pdfBytes = Base64.decode(b64, Base64.DEFAULT);
             String rel = "projects/browser/doc_" + System.currentTimeMillis() + ".pdf";
@@ -1589,9 +1599,9 @@ public final class AuraCloudBrowserEngine {
 
             JSONObject res = callHubBrowser(ctx, sub, payload, 28000);
             setAiIdle("Extraction complete");
-            if ("render".equals(sub)) return res.optString("markdown", "");
+            if ("render".equals(sub)) return optJsonStr(res, "markdown", "");
             if ("content".equals(sub)) {
-                String h = res.optString("html", "");
+                String h = optJsonStr(res, "html", "");
                 return h.length() > 12000 ? h.substring(0, 12000) + "\n...[truncated]" : h;
             }
             if ("links".equals(sub)) {
@@ -1599,7 +1609,9 @@ public final class AuraCloudBrowserEngine {
                 StringBuilder sb = new StringBuilder();
                 int n = arr != null ? arr.length() : 0;
                 sb.append("Extracted ").append(n).append(" link(s) from ").append(cleanUrl).append(":\n");
-                for (int i = 0; i < Math.min(n, 80); i++) sb.append("- ").append(arr.optString(i)).append('\n');
+                for (int i = 0; i < Math.min(n, 80); i++) {
+                    if (!arr.isNull(i)) sb.append("- ").append(arr.optString(i, "")).append('\n');
+                }
                 return sb.toString();
             }
             Object resultObj = res.opt("result");
@@ -1669,7 +1681,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.11");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -1771,7 +1783,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/43.10");
+                c.setRequestProperty("User-Agent", "AuraGram/43.11");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}

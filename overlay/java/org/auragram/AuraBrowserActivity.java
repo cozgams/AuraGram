@@ -526,7 +526,7 @@ public class AuraBrowserActivity extends BaseFragment {
                     AuraUiHelper.showErrorBulletin(AuraBrowserActivity.this, "Blocked unsafe download URL");
                     return;
                 }
-                new Thread(() -> {
+                Thread dlCheck = new Thread(() -> {
                     boolean safe = AuraCloudBrowserEngine.isSafePublicUrlResolved(cleanUrl);
                     AndroidUtilities.runOnUIThread(() -> {
                         if (isFinished || getParentActivity() == null) return;
@@ -560,7 +560,9 @@ public class AuraBrowserActivity extends BaseFragment {
                             AuraUiHelper.showErrorBulletin(AuraBrowserActivity.this, AuraUiHelper.friendlyNetworkError(e, "Download failed"));
                         }
                     });
-                }, "AuraDlCheck").start();
+                }, "AuraDlCheck");
+                dlCheck.setDaemon(true);
+                dlCheck.start();
             }
         });
 
@@ -884,7 +886,7 @@ public class AuraBrowserActivity extends BaseFragment {
             AuraUiHelper.showErrorBulletin(this, "Blocked unsafe external URL");
             return;
         }
-        new Thread(() -> {
+        Thread extCheck = new Thread(() -> {
             boolean safe = AuraCloudBrowserEngine.isSafePublicUrlResolved(clean);
             AndroidUtilities.runOnUIThread(() -> {
                 if (isFinished || getParentActivity() == null) return;
@@ -898,7 +900,9 @@ public class AuraBrowserActivity extends BaseFragment {
                     AuraUiHelper.showErrorBulletin(this, "No browser available");
                 }
             });
-        }, "AuraExtCheck").start();
+        }, "AuraExtCheck");
+        extCheck.setDaemon(true);
+        extCheck.start();
     }
 
     private void launchExternal(Intent intent) {

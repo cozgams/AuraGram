@@ -98,21 +98,27 @@ public final class AuraVpsManager {
             return o;
         }
 
+        private static String optJsonStr(JSONObject o, String key, String def) {
+            if (o == null || !o.has(key) || o.isNull(key)) return def;
+            String v = o.optString(key, def);
+            return v != null ? v : def;
+        }
+
         public static VpsProfile fromJson(JSONObject o) {
             VpsProfile p = new VpsProfile();
-            p.id = o.optString("id", UUID.randomUUID().toString().substring(0, 8));
-            p.name = o.optString("name", "Linux VM");
-            p.host = o.optString("host", "");
+            p.id = optJsonStr(o, "id", UUID.randomUUID().toString().substring(0, 8));
+            p.name = optJsonStr(o, "name", "Linux VM");
+            p.host = optJsonStr(o, "host", "");
             p.port = Math.max(1, Math.min(65535, o.optInt("port", 22)));
-            p.username = o.optString("username", "root");
-            p.authType = "key".equalsIgnoreCase(o.optString("authType", "password")) ? "key" : "password";
-            p.secret = o.optString("secret", "");
-            p.passphrase = o.optString("passphrase", "");
-            p.defaultDir = o.optString("defaultDir", "");
-            p.notes = o.optString("notes", "");
-            p.hostKeyFingerprint = o.optString("hostKeyFingerprint", "");
+            p.username = optJsonStr(o, "username", "root");
+            p.authType = "key".equalsIgnoreCase(optJsonStr(o, "authType", "password")) ? "key" : "password";
+            p.secret = optJsonStr(o, "secret", "");
+            p.passphrase = optJsonStr(o, "passphrase", "");
+            p.defaultDir = optJsonStr(o, "defaultDir", "");
+            p.notes = optJsonStr(o, "notes", "");
+            p.hostKeyFingerprint = optJsonStr(o, "hostKeyFingerprint", "");
             p.lastConnectedMs = o.optLong("lastConnectedMs", 0L);
-            p.lastStatus = o.optString("lastStatus", "");
+            p.lastStatus = optJsonStr(o, "lastStatus", "");
             return p;
         }
     }

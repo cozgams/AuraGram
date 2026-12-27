@@ -514,14 +514,16 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
                 AuraUiHelper.showInfoBulletin(this, "Clipboard is empty");
                 return;
             }
-            new Thread(() -> {
+            Thread pasteThread = new Thread(() -> {
                 String res = AuraCloudBrowserEngine.runBuiltInAction(ctx.getApplicationContext(), "paste", "", txt, "", "", false);
                 AndroidUtilities.runOnUIThread(() -> {
                     if (isFinishing() || getParentActivity() == null) return;
                     if ("PASTED".equals(res)) AuraUiHelper.showSuccessBulletin(this, "Pasted clipboard into browser");
                     else AuraUiHelper.showInfoBulletin(this, "Tap an input box first, then press Paste");
                 });
-            }, "AuraCbPaste").start();
+            }, "AuraCbPaste");
+            pasteThread.setDaemon(true);
+            pasteThread.start();
         } catch (Throwable t) {
             AuraUiHelper.showErrorBulletin(this, "Paste failed");
         }
@@ -591,14 +593,16 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             AuraUiHelper.showInfoBulletin(this, next ? "Desktop view enabled" : "Mobile view enabled");
         });
         o.add(R.drawable.aura_ic_preview, "Screenshot -> Image Studio", () -> {
-            new Thread(() -> {
+            Thread shotThread = new Thread(() -> {
                 String saved = AuraCloudBrowserEngine.captureActiveWebViewScreenshotSync(ctx.getApplicationContext());
                 AndroidUtilities.runOnUIThread(() -> {
                     if (isFinishing() || getParentActivity() == null) return;
                     if (!TextUtils.isEmpty(saved)) presentFragment(new AuraPreviewActivity(saved));
                     else AuraUiHelper.showErrorBulletin(this, "Could not capture screenshot");
                 });
-            }, "AuraCbShot").start();
+            }, "AuraCbShot");
+            shotThread.setDaemon(true);
+            shotThread.start();
         });
         o.add(R.drawable.aura_ic_cloud_download, "Export Page as PDF (Cloud)", () -> {
             String url = webView != null ? webView.getUrl() : AuraCloudBrowserEngine.getState().currentUrl;
@@ -607,14 +611,16 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
                 return;
             }
             AuraUiHelper.showInfoBulletin(this, "Rendering PDF via Cloudflare Cloud Browser...");
-            new Thread(() -> {
+            Thread pdfThread = new Thread(() -> {
                 String res = AuraCloudBrowserEngine.cloudPdf(ctx.getApplicationContext(), url, null, false);
                 AndroidUtilities.runOnUIThread(() -> {
                     if (isFinishing() || getParentActivity() == null) return;
                     if (res.startsWith("ERROR:")) AuraUiHelper.showErrorBulletin(this, res);
                     else AuraUiHelper.showSuccessBulletin(this, res);
                 });
-            }, "AuraCbPdf").start();
+            }, "AuraCbPdf");
+            pdfThread.setDaemon(true);
+            pdfThread.start();
         });
         o.add(R.drawable.aura_ic_key, "Cloud Browser Providers", () -> showProvidersSheet(this, ctx));
         o.add(R.drawable.msg_copy, "Copy Current URL", () -> {

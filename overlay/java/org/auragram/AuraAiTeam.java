@@ -30,8 +30,8 @@ import java.util.regex.Pattern;
  *         3. Cross-Model Reviewer (a DIFFERENT model!) inspects and requests fixes automatically
  *         4. Clean unified final answer + collapsible "Team Discussion" trace + Live Preview button!
  * - Works out of the box with ZERO external API keys using your 3 built-in free Cloudflare
- *   specialists (Llama 3.3 70B + Qwen 2.5 Coder 32B + DeepSeek-R1 32B), and automatically
- *   promotes stronger user-added keys (GitHub GPT-4.1, Gemini 2.5 Pro, SambaNova DeepSeek-R1 671B, etc.).
+ *   specialists (GPT-OSS 120B / Gemma 4 26B / Qwen 3.8 27B), and automatically
+ *   promotes stronger user-added keys (Gemini 2.5 Pro, SambaNova DeepSeek-R1 671B, etc.).
  */
 public final class AuraAiTeam {
 
@@ -48,7 +48,11 @@ public final class AuraAiTeam {
             "Single Model Only"
     };
 
-    private static final ExecutorService TEAM_POOL = Executors.newFixedThreadPool(3);
+    private static final ExecutorService TEAM_POOL = Executors.newFixedThreadPool(3, r -> {
+        Thread t = new Thread(r, "AuraAiTeam");
+        t.setDaemon(true);
+        return t;
+    });
     private static final Pattern FILE_BLOCK_PATTERN = Pattern.compile(
             "```(?:html|htm|css|js|javascript|ts|svg|json|md|txt|py)?\\s*file=[\"']?([a-zA-Z0-9_./-]+)[\"']?\\s*\\r?\\n(.*?)^```\\s*$",
             Pattern.DOTALL | Pattern.CASE_INSENSITIVE | Pattern.MULTILINE
@@ -574,7 +578,7 @@ public final class AuraAiTeam {
             result.ok = buildRes.ok || !savedFiles.isEmpty();
             return result;
         } catch (Throwable e) {
-            result.finalAnswer = "AI Team error: " + e.getMessage();
+            result.finalAnswer = AuraUiHelper.friendlyNetworkError(e, "AI Team could not finish this request");
             result.teamTrace = trace.toString().trim();
             result.meta = "Team Error";
             result.ok = false;

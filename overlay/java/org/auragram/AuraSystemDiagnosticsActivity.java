@@ -43,7 +43,11 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
     private static final int ID_OPEN_VAULT = 4;
     private static final int ID_CLEAR_TR_CACHE = 5;
 
-    private static final ExecutorService EXEC = Executors.newFixedThreadPool(6);
+    private static final ExecutorService EXEC = Executors.newFixedThreadPool(6, r -> {
+        Thread t = new Thread(r, "AuraDiagProbe");
+        t.setDaemon(true);
+        return t;
+    });
 
     private volatile boolean trimming = false;
     private volatile boolean probing = false;
@@ -206,7 +210,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 trimming = true;
                 safeUpdateList(true);
                 final Context app = ctx.getApplicationContext();
-                new Thread(() -> {
+                Thread trimThread = new Thread(() -> {
                     try {
                         long freed = AuraCacheManager.cleanAllSleepingCaches(app);
                         long extraFreed = AuraCacheManager.cleanWebViewCacheDirs(app);
@@ -234,7 +238,9 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                             safeUpdateList(true);
                         });
                     }
-                }, "AuraDiagTrim").start();
+                }, "AuraDiagTrim");
+                trimThread.setDaemon(true);
+                trimThread.start();
                 break;
             }
             case ID_RUN_PROBE:
@@ -428,7 +434,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                     while ((line = br.readLine()) != null && sb.length() < 65_536) sb.append(line);
                 }
                 JSONObject o = new JSONObject(sb.toString());
-                String ver = o.optString("version", "");
+                String ver = o.isNull("version") ? "" : o.optString("version", "");
                 boolean ok = o.optBoolean("ok", true);
                 if (!ok) {
                     return new String[]{"Degraded · " + ms + " ms", ver};

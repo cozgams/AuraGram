@@ -73,7 +73,11 @@ public final class AuraBuiltInPlugins {
     private static final String KEY_NTFY_SERVER = "ntfy_server_url";
     private static final String KEY_NTFY_TOPIC = "ntfy_topic";
     public static final String DEFAULT_NTFY_SERVER = "https://ntfy.sh";
-    private static final ExecutorService EXEC = Executors.newFixedThreadPool(2);
+    private static final ExecutorService EXEC = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "AuraPluginExec");
+        t.setDaemon(true);
+        return t;
+    });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private static final Map<String, String> COIN_ALIASES = new HashMap<>();
@@ -268,7 +272,7 @@ public final class AuraBuiltInPlugins {
             conn.setReadTimeout(12000);
             conn.setInstanceFollowRedirects(false);
             conn.setDoOutput(true);
-            conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
 
             String cleanTitle = !TextUtils.isEmpty(title) ? title.replaceAll("[\\r\\n]+", " ").trim() : "AuraGram AI";
@@ -799,7 +803,7 @@ public final class AuraBuiltInPlugins {
             conn.setReadTimeout(20000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(req.toString().getBytes(StandardCharsets.UTF_8));
             }
@@ -891,7 +895,7 @@ public final class AuraBuiltInPlugins {
     }
 
     private static String extractXmlTag(String block, String tag) {
-        Matcher m = Pattern.compile("<" + tag + "[^>]*>([\\s\\S]*?)</" + tag + ">").matcher(block);
+        Matcher m = Pattern.compile("<" + Pattern.quote(tag) + "[^>]*>([\\s\\S]*?)</" + Pattern.quote(tag) + ">").matcher(block);
         if (!m.find()) return "";
         String s = m.group(1).trim();
         if (s.startsWith("<![CDATA[") && s.endsWith("]]>")) {
@@ -934,7 +938,7 @@ public final class AuraBuiltInPlugins {
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
                 conn.setInstanceFollowRedirects(false);
-                conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.11");
                 int tPort = targetUrl.getPort() != -1 ? targetUrl.getPort() : targetUrl.getDefaultPort();
                 if (!TextUtils.isEmpty(bearerPat)
                         && "https".equals(tScheme)

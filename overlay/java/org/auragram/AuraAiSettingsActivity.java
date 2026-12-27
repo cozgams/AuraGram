@@ -77,6 +77,12 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     private volatile boolean loadingWorkspaceSize = false;
     private static volatile boolean loadingCrons = false;
     private static volatile boolean loadingSites = false;
+    private static final java.util.concurrent.ExecutorService IO_EXEC =
+            java.util.concurrent.Executors.newFixedThreadPool(3, r -> {
+                Thread t = new Thread(r, "AuraAiSettingsIo");
+                t.setDaemon(true);
+                return t;
+            });
 
     private static Activity activeParent(BaseFragment frag) {
         if (frag == null) return null;
@@ -111,7 +117,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         Context app = act != null ? act.getApplicationContext() : ApplicationLoader.applicationContext;
         if (app == null) return;
         loadingWorkspaceSize = true;
-        new Thread(() -> {
+        IO_EXEC.execute(() -> {
             long sz = 0L;
             try {
                 sz = AuraAiWorkspace.computeWorkspaceSize(app);
@@ -125,7 +131,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     safeUpdateList(false);
                 }
             });
-        }, "AuraWsSize").start();
+        });
     }
 
     @Override
@@ -494,7 +500,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 showLoopsManagerDialog(ctx);
             } else if (which == 1) {
                 AuraUiHelper.showInfoBulletin(this, "Running automation " + task.id + "...");
-                new Thread(() -> {
+                IO_EXEC.execute(() -> {
                     String runRes = AuraAiAgent.runSpecificLoopSync(ctx.getApplicationContext(), task.id);
                     AndroidUtilities.runOnUIThread(() -> {
                         Context act = activeParent(AuraAiSettingsActivity.this);
@@ -507,7 +513,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                         }
                         safeUpdateList(true);
                     });
-                }).start();
+                });
             } else if (which == 2) {
                 promptEditLoopDialog(ctx, task.id);
             } else if (which == 3) {
@@ -621,7 +627,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     private void exportWorkspaceZipAsync(Context ctx) {
         final Context app = ctx.getApplicationContext();
         AuraUiHelper.showInfoBulletin(this, "Exporting AI workspace ZIP...");
-        new Thread(() -> {
+        IO_EXEC.execute(() -> {
             try {
                 File zip = AuraAiWorkspace.exportWorkspaceZip(app);
                 AndroidUtilities.runOnUIThread(() -> {
@@ -645,7 +651,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     if (act != null) AuraUiHelper.showErrorBulletin(AuraAiSettingsActivity.this, "Export failed: " + AuraUiHelper.friendlyNetworkError(e, "Please try again."));
                 });
             }
-        }).start();
+        });
     }
 
     @Override
@@ -656,7 +662,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             final Context app = ctx.getApplicationContext();
             final Uri uri = data.getData();
             AuraUiHelper.showInfoBulletin(this, "Importing workspace ZIP...");
-            new Thread(() -> {
+            IO_EXEC.execute(() -> {
                 try (InputStream in = app.getContentResolver().openInputStream(uri)) {
                     int count = AuraAiWorkspace.importWorkspaceZip(app, in);
                     AndroidUtilities.runOnUIThread(() -> {
@@ -674,7 +680,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                         if (act != null) AuraUiHelper.showErrorBulletin(AuraAiSettingsActivity.this, "Import failed: " + AuraUiHelper.friendlyNetworkError(e, "Please try again."));
                     });
                 }
-            }).start();
+            });
         }
     }
 
@@ -755,7 +761,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     if (onUpdated != null) onUpdated.run();
                     AuraUiHelper.showInfoBulletin(frag, "Sending test push...");
                     final Context app = ctx.getApplicationContext();
-                    new Thread(() -> {
+                    IO_EXEC.execute(() -> {
                         String res = AuraBuiltInPlugins.sendNtfyPush(app, top, "AuraGram AI Test", "Cross-device ntfy push alerts active!", "default");
                         AndroidUtilities.runOnUIThread(() -> {
                             Activity act = activeParent(frag);
@@ -764,7 +770,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                                 else AuraUiHelper.showSuccessBulletin(frag, res);
                             }
                         });
-                    }, "AuraNtfyTest").start();
+                    });
                 });
             }
         }
@@ -834,7 +840,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         loadingCrons = true;
         AuraUiHelper.showInfoBulletin(frag, "Loading 24/7 Cloud Automations...");
         final Context app = ctx.getApplicationContext();
-        new Thread(() -> {
+        IO_EXEC.execute(() -> {
             org.json.JSONArray arr = null;
             String err = "";
             try {
@@ -886,7 +892,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                         ab.setItems(acts, (d2, w2) -> {
                             if (w2 == 0) {
                                 AuraUiHelper.showInfoBulletin(frag, "Running " + cname + "...");
-                                new Thread(() -> {
+                                IO_EXEC.execute(() -> {
                                     String res = AuraAiKeyRouter.runCloudCronSync(app, cid);
                                     AndroidUtilities.runOnUIThread(() -> {
                                         Activity a2 = activeParent(frag);
@@ -897,13 +903,13 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                                         rb.setPositiveButton("OK", null);
                                         frag.showDialog(rb.create());
                                     });
-                                }, "AuraCloudCronRun").start();
+                                });
                             } else {
                                 AlertDialog.Builder cb = new AlertDialog.Builder(act);
                                 cb.setTitle("Delete Trigger?");
                                 cb.setMessage("Remove 24/7 cloud automation \"" + cname + "\"?");
                                 cb.setPositiveButton("Delete", (d3, w3) -> {
-                                    new Thread(() -> {
+                                    IO_EXEC.execute(() -> {
                                         String res = AuraAiKeyRouter.deleteCloudCronSync(app, cid);
                                         AndroidUtilities.runOnUIThread(() -> {
                                             Activity a2 = activeParent(frag);
@@ -914,7 +920,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                                                 showCloudCronsManagerDialog(frag, a2);
                                             }
                                         });
-                                    }, "AuraCloudCronDel").start();
+                                    });
                                 });
                                 cb.setNegativeButton("Cancel", null);
                                 cb.makeRed(AlertDialog.BUTTON_POSITIVE);
@@ -929,7 +935,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 b.setNegativeButton("Close", null);
                 frag.showDialog(b.create());
             });
-        }, "AuraCloudCronsList").start();
+        });
     }
 
     private static void promptCreateCloudCronDialog(final BaseFragment frag, final Context ctx) {
@@ -1022,7 +1028,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 }
                 final Context app = ctx.getApplicationContext();
                 final int fMins = mins;
-                new Thread(() -> {
+                IO_EXEC.execute(() -> {
                     String res = AuraAiKeyRouter.createCloudCronSync(app, n, jType, tg, cd, tp, fMins);
                     AndroidUtilities.runOnUIThread(() -> {
                         Activity act = activeParent(frag);
@@ -1033,7 +1039,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                             showCloudCronsManagerDialog(frag, act);
                         }
                     });
-                }, "AuraCloudCronCreate").start();
+                });
             });
         }
     }
@@ -1043,7 +1049,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         loadingSites = true;
         AuraUiHelper.showInfoBulletin(frag, "Loading Published Sites...");
         final Context app = ctx.getApplicationContext();
-        new Thread(() -> {
+        IO_EXEC.execute(() -> {
             org.json.JSONArray arr = null;
             String err = "";
             try {
@@ -1103,7 +1109,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                                 cb.setTitle("Delete Published Site?");
                                 cb.setMessage("Unpublish \"" + title + "\" (" + slug + ") from Cloudflare Hub?");
                                 cb.setPositiveButton("Delete", (d3, w3) -> {
-                                    new Thread(() -> {
+                                    IO_EXEC.execute(() -> {
                                         String res = AuraAiKeyRouter.deleteSiteSync(app, slug);
                                         AndroidUtilities.runOnUIThread(() -> {
                                             Activity a2 = activeParent(frag);
@@ -1114,7 +1120,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                                                 showPublishedSitesManagerDialog(frag, a2);
                                             }
                                         });
-                                    }, "AuraSiteDelete").start();
+                                    });
                                 });
                                 cb.setNegativeButton("Cancel", null);
                                 cb.makeRed(AlertDialog.BUTTON_POSITIVE);
@@ -1128,7 +1134,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 b.setPositiveButton("Close", null);
                 frag.showDialog(b.create());
             });
-        }, "AuraSitesList").start();
+        });
     }
 
     private void showProjectsDialog(Context ctx) {

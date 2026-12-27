@@ -91,8 +91,22 @@ public final class AuraFirebaseCloud {
     private static final String KEY_LAST_VAULT_BACKUP_MS = "last_vault_backup_ms";
     public static final int JOB_ID_AUTO_BACKUP = 9429;
 
-    private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
-    private static final ExecutorService LIGHT_EXEC = Executors.newFixedThreadPool(2);
+    private static final ExecutorService EXEC = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "AuraCloudIo");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final ExecutorService LIGHT_EXEC = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "AuraCloudLight");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private static String optJsonStr(JSONObject o, String key, String def) {
+        if (o == null || !o.has(key) || o.isNull(key)) return def;
+        String v = o.optString(key, def);
+        return v != null ? v : def;
+    }
     private static final AtomicBoolean FULL_SYNC_IN_PROGRESS = new AtomicBoolean(false);
     private static Runnable pendingAutoSyncRunnable;
 
@@ -338,7 +352,7 @@ public final class AuraFirebaseCloud {
                 if (res.code >= 200 && res.code < 300) {
                     JSONObject obj = new JSONObject(res.body);
                     saveAuthSession(app, obj);
-                    post(cb, true, "Signed in as " + obj.optString("email", email));
+                    post(cb, true, "Signed in as " + optJsonStr(obj, "email", email));
                 } else {
                     post(cb, false, parseFirebaseError(res.body, "Authentication failed (" + res.code + ")"));
                 }
@@ -368,7 +382,7 @@ public final class AuraFirebaseCloud {
                 if (res.code >= 200 && res.code < 300) {
                     JSONObject obj = new JSONObject(res.body);
                     saveAuthSession(app, obj);
-                    post(cb, true, "Signed in with Google (" + obj.optString("email", "") + ")");
+                    post(cb, true, "Signed in with Google (" + optJsonStr(obj, "email", "") + ")");
                 } else {
                     post(cb, false, parseFirebaseError(res.body, "Google Sign-In failed (" + res.code + ")"));
                 }
@@ -385,12 +399,12 @@ public final class AuraFirebaseCloud {
         long expiresIn = obj.optLong("expiresIn", 3600L);
         SharedPreferences p = prefs(app);
         p.edit()
-                .putString(KEY_UID, obj.optString("localId", ""))
-                .putString(KEY_EMAIL, obj.optString("email", ""))
+                .putString(KEY_UID, optJsonStr(obj, "localId", ""))
+                .putString(KEY_EMAIL, optJsonStr(obj, "email", ""))
                 .putLong(KEY_TOKEN_EXPIRY, System.currentTimeMillis() + (expiresIn - 120L) * 1000L)
                 .apply();
-        AuraSecretStore.writePrefSecret(p, KEY_ID_TOKEN, FB_AUTH_KEY_ALIAS, obj.optString("idToken", ""));
-        AuraSecretStore.writePrefSecret(p, KEY_REFRESH_TOKEN, FB_AUTH_KEY_ALIAS, obj.optString("refreshToken", ""));
+        AuraSecretStore.writePrefSecret(p, KEY_ID_TOKEN, FB_AUTH_KEY_ALIAS, optJsonStr(obj, "idToken", ""));
+        AuraSecretStore.writePrefSecret(p, KEY_REFRESH_TOKEN, FB_AUTH_KEY_ALIAS, optJsonStr(obj, "refreshToken", ""));
         scheduleAutoBackupJob(app);
     }
 
@@ -424,7 +438,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(form.getBytes(StandardCharsets.UTF_8));
             }
@@ -443,7 +457,7 @@ public final class AuraFirebaseCloud {
         String newToken = o.getString("id_token");
         long expiresIn = 3600L;
         try {
-            expiresIn = Long.parseLong(o.optString("expires_in", "3600"));
+            expiresIn = Long.parseLong(optJsonStr(o, "expires_in", "3600"));
         } catch (Throwable ignore) {
         }
         String nextRefresh = o.isNull("refresh_token") ? "" : o.optString("refresh_token", "");
@@ -563,7 +577,7 @@ public final class AuraFirebaseCloud {
             try {
                 syncAiBackupInternal(app, token, uid, projectId);
             } catch (Throwable aiErr) {
-                aiNote = " (AI sync note: " + aiErr.getMessage() + ")";
+                aiNote = " (AI sync note: " + friendlyCloudError(aiErr, "AI sync paused") + ")";
             }
             if (failed > 0 && firstSyncErr != null) {
                 aiNote += " (first account error: " + firstSyncErr + ")";
@@ -701,7 +715,7 @@ public final class AuraFirebaseCloud {
                 try {
                     restoreAiBackupInternal(app, token, uid, projectId);
                 } catch (Throwable aiErr) {
-                    aiNote = " (AI restore note: " + aiErr.getMessage() + ")";
+                    aiNote = " (AI restore note: " + friendlyCloudError(aiErr, "AI restore skipped") + ")";
                 }
                 prefs(app).edit()
                         .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
@@ -872,7 +886,7 @@ public final class AuraFirebaseCloud {
         JSONArray vpsArr = new JSONArray();
         for (AuraVpsManager.VpsProfile vp : AuraVpsManager.loadProfiles(app)) {
             JSONObject vo = vp.toJson();
-            if (vo.optString("secret", "").length() > 8192) vo.put("secret", "");
+            if (optJsonStr(vo, "secret", "").length() > 8192) vo.put("secret", "");
             vpsArr.put(vo);
         }
         bundle.put("vpsProfiles", vpsArr);
@@ -971,32 +985,32 @@ public final class AuraFirebaseCloud {
             AuraAiWorkspace.syncLoopSchedule(app);
         }
         if (bundle.has("remoteBridgeUrl")) {
-            AuraAiWorkspace.setRemoteBridge(app, bundle.optString("remoteBridgeUrl", ""), bundle.optString("remoteBridgeToken", ""));
+            AuraAiWorkspace.setRemoteBridge(app, optJsonStr(bundle, "remoteBridgeUrl", ""), optJsonStr(bundle, "remoteBridgeToken", ""));
         }
         if (bundle.has("e2bApiKey")) {
-            AuraAiWorkspace.setE2bApiKey(app, bundle.optString("e2bApiKey", ""));
+            AuraAiWorkspace.setE2bApiKey(app, optJsonStr(bundle, "e2bApiKey", ""));
         }
         if (bundle.has("modalSandboxUrl")) {
-            AuraAiWorkspace.setModalSandbox(app, bundle.optString("modalSandboxUrl", ""), bundle.optString("modalSandboxToken", ""));
+            AuraAiWorkspace.setModalSandbox(app, optJsonStr(bundle, "modalSandboxUrl", ""), optJsonStr(bundle, "modalSandboxToken", ""));
         }
         if (bundle.has("remoteMcpCloudflareUrl")) {
-            AuraRemoteControl.setCloudflareUrl(app, bundle.optString("remoteMcpCloudflareUrl", ""));
+            AuraRemoteControl.setCloudflareUrl(app, optJsonStr(bundle, "remoteMcpCloudflareUrl", ""));
         }
         if (bundle.has("remoteFullControl")) AuraRemoteControl.setFullControl(app, bundle.optBoolean("remoteFullControl", true));
         if (bundle.has("remoteEnableLocal")) AuraRemoteControl.setLocalEnabled(app, bundle.optBoolean("remoteEnableLocal", true));
         if (bundle.has("remoteEnableCf")) AuraRemoteControl.setCloudflareEnabled(app, bundle.optBoolean("remoteEnableCf", true));
         if (bundle.has("remoteAutoOffMin")) AuraRemoteControl.setAutoOffMinutes(app, bundle.optInt("remoteAutoOffMin", 120));
         if (bundle.has("aiGatewayUrl")) {
-            AuraAiKeyRouter.setAiGatewayUrl(app, bundle.optString("aiGatewayUrl", ""));
+            AuraAiKeyRouter.setAiGatewayUrl(app, optJsonStr(bundle, "aiGatewayUrl", ""));
         }
         if (bundle.has("hubGatewayUrl")) {
-            AuraAiKeyRouter.setHubGatewayUrl(app, bundle.optString("hubGatewayUrl", ""));
+            AuraAiKeyRouter.setHubGatewayUrl(app, optJsonStr(bundle, "hubGatewayUrl", ""));
         }
         if (bundle.has("aiGatewayToken")) {
-            String gt = bundle.optString("aiGatewayToken", "");
+            String gt = optJsonStr(bundle, "aiGatewayToken", "");
             if (!TextUtils.isEmpty(gt)) AuraAiKeyRouter.setAiGatewayToken(app, gt);
         }
-        if (bundle.has("customPersona")) AuraAiAgent.setCustomPersona(app, bundle.optString("customPersona", ""));
+        if (bundle.has("customPersona")) AuraAiAgent.setCustomPersona(app, optJsonStr(bundle, "customPersona", ""));
         if (bundle.has("aiMode")) AuraAiAgent.setMode(app, bundle.optInt("aiMode", 0));
         if (bundle.has("fullAccess")) AuraAiAgent.setFullAccess(app, bundle.optBoolean("fullAccess", true));
         if (bundle.has("protectSecrets")) AuraAiAgent.setProtectSecrets(app, bundle.optBoolean("protectSecrets", true));
@@ -1031,18 +1045,18 @@ public final class AuraFirebaseCloud {
             }
         }
         if (bundle.has("vpsDefaultId")) {
-            AuraVpsManager.setDefaultProfileId(app, bundle.optString("vpsDefaultId", ""));
+            AuraVpsManager.setDefaultProfileId(app, optJsonStr(bundle, "vpsDefaultId", ""));
         }
         JSONObject cbObj = bundle.optJSONObject("cloudBrowser");
         if (cbObj != null) {
             if (cbObj.has("engineMode")) AuraCloudBrowserEngine.setEngineMode(app, cbObj.optInt("engineMode", 0));
             if (cbObj.has("desktopMode")) AuraCloudBrowserEngine.setDesktopMode(app, cbObj.optBoolean("desktopMode", true));
-            if (cbObj.has("selfSteelUrl")) AuraCloudBrowserEngine.setSelfHostedSteelUrl(app, cbObj.optString("selfSteelUrl", ""));
-            if (!TextUtils.isEmpty(cbObj.optString("kernelKey", ""))) AuraCloudBrowserEngine.setProviderKey(app, AuraCloudBrowserEngine.ENGINE_KERNEL, cbObj.optString("kernelKey", ""));
-            if (!TextUtils.isEmpty(cbObj.optString("steelKey", ""))) AuraCloudBrowserEngine.setProviderKey(app, AuraCloudBrowserEngine.ENGINE_STEEL, cbObj.optString("steelKey", ""));
-            if (!TextUtils.isEmpty(cbObj.optString("hyperKey", ""))) AuraCloudBrowserEngine.setProviderKey(app, AuraCloudBrowserEngine.ENGINE_HYPERBROWSER, cbObj.optString("hyperKey", ""));
+            if (cbObj.has("selfSteelUrl")) AuraCloudBrowserEngine.setSelfHostedSteelUrl(app, optJsonStr(cbObj, "selfSteelUrl", ""));
+            if (!TextUtils.isEmpty(optJsonStr(cbObj, "kernelKey", ""))) AuraCloudBrowserEngine.setProviderKey(app, AuraCloudBrowserEngine.ENGINE_KERNEL, optJsonStr(cbObj, "kernelKey", ""));
+            if (!TextUtils.isEmpty(optJsonStr(cbObj, "steelKey", ""))) AuraCloudBrowserEngine.setProviderKey(app, AuraCloudBrowserEngine.ENGINE_STEEL, optJsonStr(cbObj, "steelKey", ""));
+            if (!TextUtils.isEmpty(optJsonStr(cbObj, "hyperKey", ""))) AuraCloudBrowserEngine.setProviderKey(app, AuraCloudBrowserEngine.ENGINE_HYPERBROWSER, optJsonStr(cbObj, "hyperKey", ""));
         }
-        String restoreNodeTok = bundle.optString("computeNodeToken", "").trim();
+        String restoreNodeTok = optJsonStr(bundle, "computeNodeToken", "").trim();
         if (restoreNodeTok.length() >= 16) {
             AuraComputeNodeManager.setNodeToken(app, restoreNodeTok);
         }
@@ -1052,21 +1066,21 @@ public final class AuraFirebaseCloud {
         if (bmArr != null) {
             for (int i = bmArr.length() - 1; i >= 0; i--) {
                 JSONObject b = bmArr.optJSONObject(i);
-                if (b != null) AuraWebAppHelper.addBookmark(app, b.optString("title", "Mini App"), b.optString("url", ""));
+                if (b != null) AuraWebAppHelper.addBookmark(app, optJsonStr(b, "title", "Mini App"), optJsonStr(b, "url", ""));
             }
         }
         JSONArray rtArr = bundle.optJSONArray("routineBots");
         if (rtArr != null) {
             for (int i = 0; i < rtArr.length(); i++) {
                 JSONObject r = rtArr.optJSONObject(i);
-                if (r != null) AuraWebAppHelper.addRoutineBot(app, r.optString("title", "Bot Routine"), r.optString("url", ""));
+                if (r != null) AuraWebAppHelper.addRoutineBot(app, optJsonStr(r, "title", "Bot Routine"), optJsonStr(r, "url", ""));
             }
         }
 
         // 4. Restore Hermes Memory & Skills
-        String mem = bundle.optString("memoryMd", "");
+        String mem = optJsonStr(bundle, "memoryMd", "");
         if (!TextUtils.isEmpty(mem)) AuraAiWorkspace.writeFileInternal(app, "memory/MEMORY.md", mem, false);
-        String usr = bundle.optString("userMd", "");
+        String usr = optJsonStr(bundle, "userMd", "");
         if (!TextUtils.isEmpty(usr)) AuraAiWorkspace.writeFileInternal(app, "memory/USER.md", usr, false);
         JSONObject skillsObj = bundle.optJSONObject("skills");
         int sCount = 0;
@@ -1075,7 +1089,7 @@ public final class AuraFirebaseCloud {
             while (it.hasNext()) {
                 String k = it.next();
                 if (k != null && !k.contains("..") && k.matches("^[A-Za-z0-9._-]{1,80}\\.md$")) {
-                    AuraAiWorkspace.writeFileInternal(app, "skills/" + k, skillsObj.optString(k, ""), false);
+                    AuraAiWorkspace.writeFileInternal(app, "skills/" + k, optJsonStr(skillsObj, k, ""), false);
                     sCount++;
                 }
             }
@@ -1085,6 +1099,7 @@ public final class AuraFirebaseCloud {
             JSONArray disArr = bundle.optJSONArray("disabledSkills");
             if (disArr != null) {
                 for (int i = 0; i < disArr.length(); i++) {
+                    if (disArr.isNull(i)) continue;
                     String fn = disArr.optString(i, "");
                     if (!TextUtils.isEmpty(fn)) disabledSet.add(fn);
                 }
@@ -1651,7 +1666,7 @@ public final class AuraFirebaseCloud {
         JSONObject manifest = new JSONObject(manifestPayload);
         int chunks = Math.max(1, manifest.optInt("chunks", 1));
         String cipherB64;
-        if (chunks == 1 && !TextUtils.isEmpty(manifest.optString("c", ""))) {
+        if (chunks == 1 && !TextUtils.isEmpty(optJsonStr(manifest, "c", ""))) {
             cipherB64 = manifest.getString("c");
         } else {
             long gen = manifest.optLong("gen", 0L);
@@ -1808,7 +1823,7 @@ public final class AuraFirebaseCloud {
             }
             AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_PROVIDER, p.optInt("translatorProvider", 0));
             AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_WITH_ORIGINAL, p.optBoolean("translatorWithOriginal", true));
-            AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_TARGET_LANG, p.optString("translatorTargetLang", "app"));
+            AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_TARGET_LANG, optJsonStr(p, "translatorTargetLang", "app"));
             AuraConfig.setBoolean(AuraConfig.KEY_TRANSLATOR_AUTO, p.optBoolean("translatorAutoTranslate", true));
             AuraConfig.setInt(AuraConfig.KEY_CHAT_ID_MODE, p.optInt("chatIdDisplayMode", 1));
             AuraConfig.setBoolean(AuraConfig.KEY_HIDE_STORIES_BAR, p.optBoolean("hideStoriesBar", false));
@@ -1851,17 +1866,17 @@ public final class AuraFirebaseCloud {
             }
             if (p.has("skipUndoDelay")) AuraConfig.setBoolean(AuraConfig.KEY_SKIP_UNDO_DELAY, p.optBoolean("skipUndoDelay", false));
             if (p.has("translatorType")) AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_TYPE, p.optInt("translatorType", 0));
-            if (p.has("translatorDoNotTranslate")) AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_DO_NOT_TRANSLATE, p.optString("translatorDoNotTranslate", "en"));
+            if (p.has("translatorDoNotTranslate")) AuraConfig.setString(AuraConfig.KEY_TRANSLATOR_DO_NOT_TRANSLATE, optJsonStr(p, "translatorDoNotTranslate", "en"));
             if (p.has("preferIpv6")) AuraConfig.setBoolean(AuraConfig.KEY_PREFER_IPV6, p.optBoolean("preferIpv6", false));
             if (p.has("nameOrder")) AuraConfig.setInt(AuraConfig.KEY_NAME_ORDER, p.optInt("nameOrder", 1));
             if (p.has("disableHeavyAnimations")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_HEAVY_ANIMATIONS, p.optBoolean("disableHeavyAnimations", false));
-            if (p.has("chatSpamKeywords")) AuraConfig.setString(AuraConfig.KEY_CHAT_SPAM_KEYWORDS, p.optString("chatSpamKeywords", ""));
+            if (p.has("chatSpamKeywords")) AuraConfig.setString(AuraConfig.KEY_CHAT_SPAM_KEYWORDS, optJsonStr(p, "chatSpamKeywords", ""));
             if (p.has("disableAutoContactSync")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTO_CONTACT_SYNC, p.optBoolean("disableAutoContactSync", true));
             if (p.has("forceLightTheme")) AuraConfig.setBoolean(AuraConfig.KEY_FORCE_LIGHT_THEME, p.optBoolean("forceLightTheme", true));
             if (p.has("freeTranslation")) AuraConfig.setBoolean(AuraConfig.KEY_FREE_TRANSLATION, p.optBoolean("freeTranslation", true));
             if (p.has("hideKeyboardOnScroll")) AuraConfig.setBoolean(AuraConfig.KEY_HIDE_KEYBOARD_ON_SCROLL, p.optBoolean("hideKeyboardOnScroll", true));
             if (p.has("confirmSendSticker")) AuraConfig.setBoolean(AuraConfig.KEY_CONFIRM_SEND_STICKER, p.optBoolean("confirmSendSticker", false));
-            if (p.has("outgoingTranslateLang")) AuraConfig.setString(AuraConfig.KEY_OUTGOING_TRANSLATE_LANG, p.optString("outgoingTranslateLang", "en"));
+            if (p.has("outgoingTranslateLang")) AuraConfig.setString(AuraConfig.KEY_OUTGOING_TRANSLATE_LANG, optJsonStr(p, "outgoingTranslateLang", "en"));
         } finally {
             AuraConfig.setSuppressAutoSync(false);
         }
@@ -2003,7 +2018,7 @@ public final class AuraFirebaseCloud {
                         ms.write(buf, 0, n);
                     }
                     try {
-                        restoredNote = new JSONObject(ms.toString("UTF-8")).optString("note", "");
+                        restoredNote = optJsonStr(new JSONObject(ms.toString("UTF-8")), "note", "");
                     } catch (Throwable ignore) {
                     }
                     zis.closeEntry();
@@ -2151,14 +2166,14 @@ public final class AuraFirebaseCloud {
 
     private static String readFsString(JSONObject fields, String key) {
         JSONObject f = fields.optJSONObject(key);
-        return f != null ? f.optString("stringValue", "") : "";
+        return f != null ? optJsonStr(f, "stringValue", "") : "";
     }
 
     private static long readFsLong(JSONObject fields, String key) {
         JSONObject f = fields.optJSONObject(key);
         if (f == null) return 0L;
         try {
-            return Long.parseLong(f.optString("integerValue", "0"));
+            return Long.parseLong(optJsonStr(f, "integerValue", "0"));
         } catch (Exception e) {
             return 0L;
         }
@@ -2201,7 +2216,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.10");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
             if (!TextUtils.isEmpty(bearerToken)) {
                 conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
             }
@@ -2241,7 +2256,7 @@ public final class AuraFirebaseCloud {
             JSONObject o = new JSONObject(body);
             JSONObject err = o.optJSONObject("error");
             if (err != null) {
-                String msg = err.optString("message", "");
+                String msg = optJsonStr(err, "message", "");
                 if (!TextUtils.isEmpty(msg)) {
                     String up = msg.trim().toUpperCase(Locale.US);
                     if (up.startsWith("INVALID_LOGIN_CREDENTIALS") || up.startsWith("INVALID_PASSWORD")) {

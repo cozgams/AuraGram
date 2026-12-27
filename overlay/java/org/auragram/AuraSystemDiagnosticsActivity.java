@@ -102,7 +102,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 managedCacheBytes = managed;
                 workspaceBytes = ws;
                 if (!isFinished && listView != null && listView.adapter != null && getParentActivity() != null) {
-                    listView.adapter.update(false);
+                    safeUpdateList(false);
                 }
             });
         });
@@ -290,7 +290,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         final Context app = ctx.getApplicationContext();
         final Runnable postRefresh = () -> AndroidUtilities.runOnUIThread(() -> {
             if (probeGen.get() == gen && !isFinished && listView != null && listView.adapter != null && getParentActivity() != null) {
-                listView.adapter.update(false);
+                safeUpdateList(false);
             }
         });
         Thread coord = new Thread(() -> {

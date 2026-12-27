@@ -50,7 +50,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v42.10.0):
+ * AuraGram Remote AI Control Engine (v42.11.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -71,7 +71,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "42.10.0";
+    public static final String SERVER_VERSION = "42.11.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -230,7 +230,7 @@ public final class AuraRemoteControl {
     public static void setCloudflareUrl(Context ctx, String url) {
         SharedPreferences p = prefs(ctx);
         if (p != null) {
-            String clean = url != null ? url.trim() : "";
+            String clean = url != null ? url.replaceAll("\\s+", "") : "";
             if (!clean.isEmpty()) {
                 if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
                     clean = "https://" + clean;
@@ -468,10 +468,12 @@ public final class AuraRemoteControl {
 
         if (localOn) {
             localServerThread = new Thread(() -> runLocalServer(app, localGen), "AuraLocalMcp");
+            localServerThread.setDaemon(true);
             localServerThread.start();
         }
         if (cfOn) {
             cfPollerThread = new Thread(() -> runCloudflarePoller(app, pollGen, mySessionId), "AuraCloudflareMcp");
+            cfPollerThread.setDaemon(true);
             cfPollerThread.start();
         }
         syncQuickSettingsTile(app);
@@ -504,7 +506,7 @@ public final class AuraRemoteControl {
         activeSessionId = "";
         final boolean sendCfOffline = !TextUtils.isEmpty(offlineBase) && !TextUtils.isEmpty(offlineTok);
         if (pollConn != null || wsSock != null || ss != null || sendCfOffline) {
-            new Thread(() -> {
+            Thread stopThread = new Thread(() -> {
                 if (wsSock != null) {
                     try { wsSock.close(); } catch (Throwable ignore) {}
                 }
@@ -523,7 +525,9 @@ public final class AuraRemoteControl {
                         postCloudflareOffline(offlineBase, offlineTok, stopAtMs, offlineSessionId);
                     }
                 }
-            }, "AuraRemoteStop").start();
+            }, "AuraRemoteStop");
+            stopThread.setDaemon(true);
+            stopThread.start();
         }
         if (localServerThread != null) {
             localServerThread.interrupt();
@@ -1232,7 +1236,8 @@ public final class AuraRemoteControl {
         }
         hdr.append("Access-Control-Allow-Origin: *\r\n")
                 .append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
-                .append("Access-Control-Allow-Headers: Content-Type, Authorization, Accept, Mcp-Session-Id\r\n");
+                .append("Access-Control-Allow-Headers: Content-Type, Authorization, Accept, Mcp-Session-Id, MCP-Protocol-Version\r\n")
+                .append("Access-Control-Expose-Headers: Mcp-Session-Id, MCP-Protocol-Version\r\n");
         if (code != 204) {
             hdr.append("Content-Length: ").append(bytes.length).append("\r\n");
         }
@@ -1489,6 +1494,7 @@ public final class AuraRemoteControl {
                     }
                 }
             }, "AuraWsPing");
+            pingThread.setDaemon(true);
             pingThread.start();
 
             ByteArrayOutputStream fragBuf = new ByteArrayOutputStream();

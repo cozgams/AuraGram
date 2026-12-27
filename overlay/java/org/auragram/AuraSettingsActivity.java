@@ -88,7 +88,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
 
         headerView = buildBrandHeader(context);
         if (listView.adapter != null) {
-            listView.adapter.update(false);
+            safeUpdateList(false);
         }
         return v;
     }
@@ -425,7 +425,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
     public void onResume() {
         super.onResume();
         if (listView != null && listView.adapter != null) {
-            listView.adapter.update(false);
+            safeUpdateList(false);
         }
     }
 

@@ -122,7 +122,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             AndroidUtilities.runOnUIThread(() -> {
                 cachedWorkspaceSize = finalSz;
                 if (activeParent(this) != null && listView != null && listView.adapter != null) {
-                    listView.adapter.update(false);
+                    safeUpdateList(false);
                 }
             });
         }, "AuraWsSize").start();

@@ -70,7 +70,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
         super.onResume();
         AuraRemoteControl.addStatusListener(statusListener);
         if (listView != null && listView.adapter != null) {
-            listView.adapter.update(false);
+            safeUpdateList(false);
         }
     }
 

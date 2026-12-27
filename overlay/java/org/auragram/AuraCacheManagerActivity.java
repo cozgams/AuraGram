@@ -61,7 +61,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
             sleepingDbBytes = AuraCacheManager.getSleepingDbBytes(app);
             AndroidUtilities.runOnUIThread(() -> {
                 if (!isFinished && listView != null && listView.adapter != null && getParentActivity() != null) {
-                    listView.adapter.update(false);
+                    safeUpdateList(false);
                 }
             });
         });

@@ -444,7 +444,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
     public void onResume() {
         super.onResume();
         if (listView != null && listView.adapter != null) {
-            listView.adapter.update(false);
+            safeUpdateList(false);
         }
     }
 

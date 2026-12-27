@@ -80,7 +80,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
             AndroidUtilities.runOnUIThread(() -> {
                 webViewBytes = sz;
                 if (!isFinished && listView != null && listView.adapter != null && getParentActivity() != null) {
-                    listView.adapter.update(false);
+                    safeUpdateList(false);
                 }
             });
         });

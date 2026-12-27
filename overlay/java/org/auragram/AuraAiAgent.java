@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v42.10)
+ * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v42.11)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -134,14 +134,14 @@ public final class AuraAiAgent {
 
         public static UiMessage fromJson(JSONObject o) {
             UiMessage m = new UiMessage();
-            m.id = o.optString("id", UUID.randomUUID().toString());
-            m.role = o.optString("role", "assistant");
-            m.text = o.optString("text", "");
-            m.trace = o.optString("trace", "");
-            m.meta = o.optString("meta", "");
-            m.previewRelPath = o.optString("previewRelPath", "");
-            m.pendingActionJson = o.optString("pendingActionJson", "");
-            m.pendingActionSummary = o.optString("pendingActionSummary", "");
+            m.id = optStr(o, "id", UUID.randomUUID().toString());
+            m.role = optStr(o, "role", "assistant");
+            m.text = optStr(o, "text", "");
+            m.trace = optStr(o, "trace", "");
+            m.meta = optStr(o, "meta", "");
+            m.previewRelPath = optStr(o, "previewRelPath", "");
+            m.pendingActionJson = optStr(o, "pendingActionJson", "");
+            m.pendingActionSummary = optStr(o, "pendingActionSummary", "");
             m.pendingAccountUserId = o.optLong("pendingAccountUserId", 0);
             m.hasImage = o.optBoolean("hasImage", false);
             m.timestampMs = o.optLong("timestampMs", System.currentTimeMillis());

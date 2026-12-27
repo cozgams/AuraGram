@@ -114,6 +114,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         c.tokenEndpoint = s.tokenEndpoint;
         c.clientId = s.clientId;
         c.clientSecret = s.clientSecret;
+        c.oauthResource = s.oauthResource;
         c.description = s.description;
         c.category = s.category;
         c.accentColor = s.accentColor;
@@ -1343,7 +1344,23 @@ public class AuraAiStoreActivity extends BaseFragment {
                     showDialog(sb.create());
                     return;
                 }
+                List<AuraStoreCatalog.CatalogItem> catalogMcps = AuraStoreCatalog.searchMcpCatalog("");
                 for (AuraMcpClient.McpServer s : parsed.servers) {
+                    String normU = AuraMcpClient.normalizeServerUrl(s.url);
+                    for (AuraStoreCatalog.CatalogItem ci : catalogMcps) {
+                        if (normU.equals(AuraMcpClient.normalizeServerUrl(ci.endpointOrFile))) {
+                            if (TextUtils.isEmpty(s.description)) s.description = ci.description;
+                            if (TextUtils.isEmpty(s.category)) s.category = ci.category;
+                            s.accentColor = ci.accentColor;
+                            if (s.name != null && s.name.equalsIgnoreCase(AuraMcpClient.humanizeUrlName(s.url))) {
+                                s.name = ci.title;
+                            }
+                            if (s.url != null && !s.url.contains("?")) {
+                                s.url = ci.endpointOrFile;
+                            }
+                            break;
+                        }
+                    }
                     AuraMcpClient.upsertServer(ctx, s);
                 }
                 rebuildRows(ctx);
@@ -2282,6 +2299,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         ScrollView scroll = new ScrollView(ctx);
         scroll.addView(box);
 
+        final String origUrl = s.url != null ? s.url : "";
         final String origAuthType = s.authType;
         final String origToken = s.authToken != null ? s.authToken.trim() : "";
 
@@ -2298,6 +2316,13 @@ public class AuraAiStoreActivity extends BaseFragment {
                 return;
             }
             AuraMcpClient.McpServer oauthTarget = copyMcpServer(s);
+            if (!AuraMcpClient.normalizeServerUrl(origUrl).equals(AuraMcpClient.normalizeServerUrl(u))) {
+                oauthTarget.refreshToken = "";
+                oauthTarget.tokenEndpoint = "";
+                oauthTarget.clientId = "";
+                oauthTarget.clientSecret = "";
+                oauthTarget.oauthResource = "";
+            }
             oauthTarget.name = TextUtils.isEmpty(nameEt.getText().toString().trim()) ? "MCP Server" : nameEt.getText().toString().trim();
             oauthTarget.url = u;
             oauthTarget.transport = transportRef[0];
@@ -2359,7 +2384,9 @@ public class AuraAiStoreActivity extends BaseFragment {
                 String nextTok = tokEt.getText().toString().trim();
                 s.authToken = nextTok;
                 s.customHeaderName = hdrEt.getText().toString().trim();
+                boolean urlChanged = !AuraMcpClient.normalizeServerUrl(origUrl).equals(AuraMcpClient.normalizeServerUrl(u));
                 if ("oauth".equalsIgnoreCase(origAuthType)
+                        && !urlChanged
                         && TextUtils.equals(nextTok, origToken)
                         && TextUtils.isEmpty(s.customHeaderName)
                         && !TextUtils.isEmpty(nextTok)) {
@@ -2368,6 +2395,13 @@ public class AuraAiStoreActivity extends BaseFragment {
                     s.authType = TextUtils.isEmpty(s.authToken)
                             ? (parsedExtra.isEmpty() ? "none" : "header")
                             : (TextUtils.isEmpty(s.customHeaderName) ? "bearer" : "header");
+                }
+                if (urlChanged || !"oauth".equalsIgnoreCase(s.authType)) {
+                    s.refreshToken = "";
+                    s.tokenEndpoint = "";
+                    s.clientId = "";
+                    s.clientSecret = "";
+                    s.oauthResource = "";
                 }
                 s.enabled = true;
                 AuraMcpClient.upsertServer(ctx, s);

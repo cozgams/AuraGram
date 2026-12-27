@@ -421,7 +421,7 @@ public final class AuraWebAppHelper {
                     latch.countDown();
                 });
             } catch (Throwable e) {
-                out.set("JS_BRIDGE_ERR:" + e.getMessage());
+                out.set("JS_BRIDGE_ERR:" + AuraUiHelper.friendlyNetworkError(e, "WebApp JS bridge error"));
                 latch.countDown();
             }
         });
@@ -430,6 +430,7 @@ public final class AuraWebAppHelper {
                 return "TIMEOUT";
             }
         } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
             return "INTERRUPTED";
         }
         return out.get();
@@ -511,7 +512,7 @@ public final class AuraWebAppHelper {
             if (resObj.optBoolean("pending", false)) {
                 long deadline = System.currentTimeMillis() + 8000L;
                 while (System.currentTimeMillis() < deadline) {
-                    try { Thread.sleep(120); } catch (InterruptedException ie) { break; }
+                    try { Thread.sleep(120); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
                     String pollRaw = evalRawOnWebView(wv, "(function(){var k=" + JSONObject.quote(key) + ";var o=window[k];if(o){try{delete window[k];}catch(e){}return JSON.stringify(o);}return '';})()");
                     if ("TIMEOUT".equals(pollRaw) || "INTERRUPTED".equals(pollRaw)
                             || (pollRaw != null && pollRaw.startsWith("JS_BRIDGE_ERR:"))) {
@@ -643,7 +644,7 @@ public final class AuraWebAppHelper {
                     return "FOUND: '" + needle + "' appeared on page.";
                 }
                 if (check != null && check.startsWith("ERROR:")) return check;
-                try { Thread.sleep(250); } catch (InterruptedException ie) { break; }
+                try { Thread.sleep(250); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
             }
             return "TIMEOUT: Text '" + needle + "' did not appear.";
         }
@@ -1057,6 +1058,7 @@ public final class AuraWebAppHelper {
     public static long clearWebViewCacheAndCookies(Context ctx, boolean includeCookies) {
         long freed = 0L;
         if (includeCookies) {
+            AuraCloudBrowserEngine.clearActiveProfileSnapshot(ctx);
             Runnable clearTask = () -> {
                 try {
                     CookieManager cm = CookieManager.getInstance();

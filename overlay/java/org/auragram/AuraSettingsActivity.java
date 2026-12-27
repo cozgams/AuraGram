@@ -229,7 +229,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
                 presentFragment(new AuraSystemDiagnosticsActivity());
                 break;
             case ID_CHECK_UPDATES:
-                AuraUpdateChecker.checkForUpdates(getParentActivity());
+                AuraUpdateChecker.checkForUpdates(this);
                 break;
             case ID_SOURCE_CODE:
                 Browser.openUrl(ctx, "https://github.com/cozgams/AuraGram");

@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v44.1.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v44.2.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -10,7 +10,7 @@ import { DurableObject } from "cloudflare:workers";
  *   POST /phone/result         HTTP fallback tool result delivery
  *   POST /phone/offline        Immediate phone disconnect (closes WS sockets + clears D1 heartbeat)
  *   GET  /phone/status         Live phone status (checks WebSocket DO first, falls back to D1 heartbeat)
- *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (131 real tools)
+ *   POST /mcp                  Standard Streamable-HTTP JSON-RPC 2.0 MCP (134 real tools)
  *   POST /v1/chat/completions  OpenAI-compatible Free Cloudflare AI Gateway
  *   POST /v1/images/generations Free Cloudflare Flux Image Generator
  *   GET  /health               Public liveness & capability check
@@ -138,7 +138,7 @@ const TOOLS = [
   { name: "cloud_browser_session", description: "Manage real Cloud Chrome sessions (start, status, stop, providers) on Kernel, Steel.dev, or Hyperbrowser", inputSchema: { type: "object", properties: { action: { type: "string" }, provider: { type: "string" } }, required: ["action"] } },
   { name: "cloud_browser_profile", description: "Manage isolated Cloud Browser login profiles (list, create, switch, delete) for separate Google/Drive/site sessions", inputSchema: { type: "object", properties: { action: { type: "string" }, name: { type: "string" } }, required: ["action"] } },
   { name: "workflow_manage", description: "Manage 1-tap AI Workflow recipes (list, create, run, delete)", inputSchema: { type: "object", properties: { action: { type: "string" }, name: { type: "string" }, description: { type: "string" }, prompt: { type: "string" }, input: { type: "string" } }, required: ["action"] } },
-  { name: "trigger_manage", description: "Manage smart incoming Telegram message trigger rules (list, create, toggle, delete, logs)", inputSchema: { type: "object", properties: { action: { type: "string" }, name: { type: "string" }, chatFilter: { type: "string" }, keywordFilter: { type: "string" }, actionType: { type: "string" }, instruction: { type: "string" }, cooldownSec: { type: "integer" }, enabled: { type: "boolean" } }, required: ["action"] } },
+  { name: "trigger_manage", description: "Manage smart incoming Telegram message trigger rules (list, create, toggle, delete, logs, clear_logs)", inputSchema: { type: "object", properties: { action: { type: "string" }, name: { type: "string" }, chatFilter: { type: "string" }, keywordFilter: { type: "string" }, actionType: { type: "string" }, instruction: { type: "string" }, cooldownSec: { type: "integer" }, enabled: { type: "boolean" } }, required: ["action"] } },
   { name: "vps_list", description: "List saved VPS / Instabox SSH servers and default AI VM status", inputSchema: { type: "object", properties: {} } },
   { name: "vps_exec", description: "Execute a Linux command on a saved VPS / Instabox over SSH2 and stream output to Aura Terminal", inputSchema: { type: "object", properties: { command: { type: "string" }, server: { type: "string" }, timeoutSeconds: { type: "integer" } }, required: ["command"] } },
   { name: "vps_upload", description: "Upload a file from aura_workspace/ to a saved VPS / Instabox via SFTP", inputSchema: { type: "object", properties: { localPath: { type: "string" }, remotePath: { type: "string" }, server: { type: "string" } }, required: ["localPath", "remotePath"] } },
@@ -848,7 +848,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "44.1.0",
+        version: "44.2.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -1378,7 +1378,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "44.1.0" }
+        serverInfo: { name: "auragram-mcp", version: "44.2.0" }
       }
     };
   }

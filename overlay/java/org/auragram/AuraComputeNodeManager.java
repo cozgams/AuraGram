@@ -39,7 +39,7 @@ public final class AuraComputeNodeManager {
     private static final String KEY_NODE_TOKEN = "node_token_v1";
     private static final String KEYSTORE_ALIAS = "auragram_node_aes_v2";
     private static final int MAX_FILE_BYTES = 6 * 1024 * 1024;
-    private static final String USER_AGENT = "AuraGram/44.1";
+    private static final String USER_AGENT = "AuraGram/44.2";
 
     private static String optJsonStr(JSONObject o, String key, String fallback) {
         if (o == null || o.isNull(key)) return fallback;
@@ -337,7 +337,7 @@ public final class AuraComputeNodeManager {
                     if ((activeCall != null && activeCall.isCancelled()) || (externalCancel != null && externalCancel.get())) {
                         try { watched.disconnect(); } catch (Throwable ignore) {}
                     }
-                    try { Thread.sleep(150); } catch (InterruptedException ie) { break; }
+                    try { Thread.sleep(150); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
                 }
             }, "AuraNodeCancelWatch");
             cancelWatcher.setDaemon(true);

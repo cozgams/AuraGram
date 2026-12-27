@@ -66,6 +66,19 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
     }
 
     @Override
+    public java.util.ArrayList<org.telegram.ui.ActionBar.ThemeDescription> getThemeDescriptions() {
+        java.util.ArrayList<org.telegram.ui.ActionBar.ThemeDescription> list = super.getThemeDescriptions();
+        if (list == null) list = new java.util.ArrayList<>();
+        list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null, () -> {
+            if (!isFinished && runBtn != null) {
+                boolean running = AuraVpsManager.getTerminalSnapshot().running;
+                runBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(running ? 0xFFDC2626 : AuraUiHelper.accentBlue(), 0, 22));
+            }
+        }, org.telegram.ui.ActionBar.Theme.key_featuredStickers_addButton));
+        return list;
+    }
+
+    @Override
     public void onFragmentDestroy() {
         if (cmdInput != null) {
             try { AndroidUtilities.hideKeyboard(cmdInput); } catch (Throwable ignore) {}

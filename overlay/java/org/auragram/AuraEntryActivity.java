@@ -25,6 +25,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Lightweight trampoline Activity for:
@@ -46,21 +47,40 @@ public class AuraEntryActivity extends Activity {
     private static final long MAX_IMAGE_BYTES = 8L * 1024L * 1024L;
     private static final long MAX_FILE_BYTES = 4_500_000L;
     private static final long MAX_HANDOFF_AGE_MS = 60_000L;
+    private final AtomicBoolean handoffDone = new AtomicBoolean(false);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         handleIntent(getIntent());
-        finish();
-        overridePendingTransition(0, 0);
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        handoffDone.set(false);
         handleIntent(intent);
-        finish();
-        overridePendingTransition(0, 0);
+    }
+
+    private void finishTrampoline() {
+        if (handoffDone.compareAndSet(false, true)) {
+            finish();
+            overridePendingTransition(0, 0);
+        }
+    }
+
+    private void launchMainAndFinish(Context app) {
+        if (handoffDone.get() || isFinishing()) {
+            finishTrampoline();
+            return;
+        }
+        Intent launch = new Intent(app, LaunchActivity.class);
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        try {
+            startActivity(launch);
+        } catch (Throwable ignore) {
+        }
+        finishTrampoline();
     }
 
     private void handleIntent(Intent intent) {
@@ -117,42 +137,64 @@ public class AuraEntryActivity extends Activity {
                     }
                 }
             }
-            String savedPath = "";
-            String savedMime = mime;
-            String savedName = "";
-            String shareError = "";
-            if (streamUri != null) {
-                String[] errorOut = new String[1];
-                String[] meta = copySharedStreamToCache(app, streamUri, mime, errorOut);
-                if (meta != null) {
-                    savedPath = meta[0];
-                    savedMime = meta[1];
-                    savedName = meta[2];
-                } else if (!TextUtils.isEmpty(errorOut[0])) {
-                    shareError = errorOut[0];
-                }
+            final String finalText = text;
+            final Uri finalStreamUri = streamUri;
+            final String finalMime = mime;
+            if (finalStreamUri != null) {
+                // Keep trampoline alive off the UI thread so FLAG_GRANT_READ_URI_PERMISSION stays valid with zero ANR risk
+                Thread copyT = new Thread(() -> {
+                    String savedPath = "";
+                    String savedMime = finalMime;
+                    String savedName = "";
+                    String shareError = "";
+                    String[] errorOut = new String[1];
+                    String[] meta = copySharedStreamToCache(app, finalStreamUri, finalMime, errorOut);
+                    if (meta != null) {
+                        savedPath = meta[0];
+                        savedMime = meta[1];
+                        savedName = meta[2];
+                    } else if (!TextUtils.isEmpty(errorOut[0])) {
+                        shareError = errorOut[0];
+                    }
+                    final boolean okPayload = !TextUtils.isEmpty(finalText) || !TextUtils.isEmpty(savedPath) || !TextUtils.isEmpty(shareError);
+                    if (okPayload) {
+                        app.getSharedPreferences(PREFS, MODE_PRIVATE).edit().clear()
+                                .putString(KEY_TYPE, "share")
+                                .putString(KEY_TEXT, finalText)
+                                .putString(KEY_FILE, savedPath)
+                                .putString(KEY_MIME, savedMime)
+                                .putString(KEY_NAME, savedName)
+                                .putString(KEY_ERROR, shareError)
+                                .putLong(KEY_TS, System.currentTimeMillis())
+                                .commit();
+                    }
+                    runOnUiThread(() -> {
+                        if (okPayload) launchMainAndFinish(app);
+                        else finishTrampoline();
+                    });
+                }, "AuraShareCopy");
+                copyT.setDaemon(true);
+                copyT.start();
+                return;
             }
-            if (!TextUtils.isEmpty(text) || !TextUtils.isEmpty(savedPath) || !TextUtils.isEmpty(shareError)) {
+            if (!TextUtils.isEmpty(finalText)) {
                 ed.putString(KEY_TYPE, "share")
-                        .putString(KEY_TEXT, text)
-                        .putString(KEY_FILE, savedPath)
-                        .putString(KEY_MIME, savedMime)
-                        .putString(KEY_NAME, savedName)
-                        .putString(KEY_ERROR, shareError)
+                        .putString(KEY_TEXT, finalText)
+                        .putString(KEY_FILE, "")
+                        .putString(KEY_MIME, finalMime)
+                        .putString(KEY_NAME, "")
+                        .putString(KEY_ERROR, "")
                         .putLong(KEY_TS, System.currentTimeMillis());
                 hasPayload = true;
             }
         }
 
-        if (!hasPayload) return;
-        ed.commit();
-
-        Intent launch = new Intent(app, LaunchActivity.class);
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        try {
-            startActivity(launch);
-        } catch (Throwable ignore) {
+        if (!hasPayload) {
+            finishTrampoline();
+            return;
         }
+        ed.commit();
+        launchMainAndFinish(app);
     }
 
     private static void deleteCachedSharedFileQuietly(Context app, String path) {

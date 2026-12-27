@@ -990,20 +990,23 @@ public final class AuraCloudBrowserEngine {
         }
     }
 
-    public static void clearBrowserData(Context ctx) {
-        if (ctx != null) {
-            try {
-                Context app = ctx.getApplicationContext();
-                SharedPreferences p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-                String suf = profileKeySuffix(getActiveProfileName(app));
-                p.edit()
-                        .remove(KEY_PROFILE_COOKIES_PREFIX + suf)
-                        .remove(KEY_PROFILE_ORIGINS_PREFIX + suf)
-                        .remove(KEY_PROFILE_LAST_URL_PREFIX + suf)
-                        .apply();
-            } catch (Throwable ignore) {
-            }
+    public static void clearActiveProfileSnapshot(Context ctx) {
+        if (ctx == null) return;
+        try {
+            Context app = ctx.getApplicationContext();
+            SharedPreferences p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String suf = profileKeySuffix(getActiveProfileName(app));
+            p.edit()
+                    .remove(KEY_PROFILE_COOKIES_PREFIX + suf)
+                    .remove(KEY_PROFILE_ORIGINS_PREFIX + suf)
+                    .remove(KEY_PROFILE_LAST_URL_PREFIX + suf)
+                    .apply();
+        } catch (Throwable ignore) {
         }
+    }
+
+    public static void clearBrowserData(Context ctx) {
+        clearActiveProfileSnapshot(ctx);
         AndroidUtilities.runOnUIThread(() -> {
             try {
                 CookieManager cm = CookieManager.getInstance();
@@ -1507,7 +1510,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.1");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.2");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -1706,7 +1709,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/44.1");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.2");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -1808,7 +1811,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/44.1");
+                c.setRequestProperty("User-Agent", "AuraGram/44.2");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}

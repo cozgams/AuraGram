@@ -49,11 +49,11 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v44.1.0):
+ * AuraGram Remote AI Control Engine (v44.2.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
- *   1. Local MCP Server (HTTP JSON-RPC 2.0 on port 8765 over Wi-Fi / ADB / Tailscale, 131 tools)
+ *   1. Local MCP Server (HTTP JSON-RPC 2.0 on port 8765 over Wi-Fi / ADB / Tailscale, 134 tools)
  *   2. Cloudflare Worker Instant WebSocket Durable Object Relay (with automatic HTTP long-poll fallback)
  */
 public final class AuraRemoteControl {
@@ -70,7 +70,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "44.1.0";
+    public static final String SERVER_VERSION = "44.2.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -586,7 +586,7 @@ public final class AuraRemoteControl {
                 } catch (java.net.BindException be) {
                     try { candidate.close(); } catch (Throwable ignore) {}
                     if (bindAttempt == 3 || !running || myGen != LOCAL_GEN.get()) throw be;
-                    try { Thread.sleep(80); } catch (InterruptedException ie) { return; }
+                    try { Thread.sleep(80); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); return; }
                 }
             }
             if (ss == null || !running || myGen != LOCAL_GEN.get()) {
@@ -1190,7 +1190,7 @@ public final class AuraRemoteControl {
             {"cloud_browser_session", "Manage real Cloud Chrome sessions (start, status, stop, providers) on Kernel, Steel.dev, or Hyperbrowser", "action:string,provider:string", "action"},
             {"cloud_browser_profile", "Manage isolated Cloud Browser login profiles (list, create, switch, delete) for separate Google/Drive/site sessions", "action:string,name:string", "action"},
             {"workflow_manage", "Manage 1-tap AI Workflow recipes (list, create, run, delete)", "action:string,name:string,description:string,prompt:string,input:string", "action"},
-            {"trigger_manage", "Manage smart incoming Telegram message trigger rules (list, create, toggle, delete, logs)", "action:string,name:string,chatFilter:string,keywordFilter:string,actionType:string,instruction:string,cooldownSec:integer,enabled:boolean", "action"},
+            {"trigger_manage", "Manage smart incoming Telegram message trigger rules (list, create, toggle, delete, logs, clear_logs)", "action:string,name:string,chatFilter:string,keywordFilter:string,actionType:string,instruction:string,cooldownSec:integer,enabled:boolean", "action"},
             {"vps_list", "List saved VPS / Instabox SSH servers and default AI VM status", "", ""},
             {"vps_exec", "Execute a Linux command on a saved VPS / Instabox over SSH2 and stream output to Aura Terminal", "command:string,server:string,timeoutSeconds:integer", "command"},
             {"vps_upload", "Upload a file from aura_workspace/ to a saved VPS / Instabox via SFTP", "localPath:string,remotePath:string,server:string", "localPath,remotePath"},
@@ -1311,7 +1311,7 @@ public final class AuraRemoteControl {
                         long livedMs = System.currentTimeMillis() - connectedAt;
                         if (livedMs > 15_000L) {
                             shortDropStreak = 0;
-                            try { Thread.sleep(1500L); } catch (InterruptedException ie) { break; }
+                            try { Thread.sleep(1500L); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
                         } else {
                             shortDropStreak++;
                             if (shortDropStreak >= 3) {
@@ -1322,7 +1322,7 @@ public final class AuraRemoteControl {
                                 }
                             } else {
                                 long delay = Math.min(30_000L, 2000L << Math.min(4, shortDropStreak)) + (long) (Math.random() * 1000.0);
-                                try { Thread.sleep(delay); } catch (InterruptedException ie) { break; }
+                                try { Thread.sleep(delay); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
                             }
                         }
                         continue;
@@ -1384,7 +1384,7 @@ public final class AuraRemoteControl {
                                         addLog("Cloudflare", "tools/call -> " + tool);
                                         result = truncateToolResult(AuraAiAgent.executeRemoteTool(ctx, tool, args, isFullControl(ctx)));
                                     } catch (Throwable cmdErr) {
-                                        result = "ERROR: Command error (" + tool + "): " + cmdErr.getMessage();
+                                        result = "ERROR: Command error (" + tool + "): " + AuraUiHelper.friendlyNetworkError(cmdErr, "Command execution failed");
                                     }
                                     postCloudflareResult(baseUrl, tok, cmdId, result);
                                 });
@@ -1410,6 +1410,7 @@ public final class AuraRemoteControl {
             try {
                 Thread.sleep(delayMs);
             } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
                 break;
             }
         }
@@ -1525,6 +1526,7 @@ public final class AuraRemoteControl {
                     try {
                         Thread.sleep(20000L);
                     } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
                         break;
                     }
                     if (!running || myGen != POLLER_GEN.get() || activeWsSocket != liveSock || liveSock.isClosed()) break;
@@ -1677,7 +1679,7 @@ public final class AuraRemoteControl {
                         addLog("Cloudflare", "WS tools/call -> " + tool);
                         result = truncateToolResult(AuraAiAgent.executeRemoteTool(ctx, tool, args, isFullControl(ctx)));
                     } catch (Throwable cmdErr) {
-                        result = "ERROR: Command error (" + tool + "): " + cmdErr.getMessage();
+                        result = "ERROR: Command error (" + tool + "): " + AuraUiHelper.friendlyNetworkError(cmdErr, "Command execution failed");
                     }
                 }
                 boolean sentViaWs = false;
@@ -1818,7 +1820,7 @@ public final class AuraRemoteControl {
                 if (conn != null) conn.disconnect();
             }
             if (attempt == 0) {
-                try { Thread.sleep(1500L); } catch (InterruptedException ie) { return; }
+                try { Thread.sleep(1500L); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); return; }
             }
         }
     }

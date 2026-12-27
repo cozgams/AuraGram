@@ -438,6 +438,7 @@ public final class AuraRemoteLogin {
         try {
             uiDone = uiLatch.await(8, TimeUnit.SECONDS);
         } catch (InterruptedException ignore) {
+            Thread.currentThread().interrupt();
         }
         String name = ((user.first_name != null ? user.first_name : "") + " " + (user.last_name != null ? user.last_name : "")).trim();
         String out = "LOGIN_SUCCESS\n"

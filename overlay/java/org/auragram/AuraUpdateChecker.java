@@ -24,6 +24,7 @@ import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.BaseFragment;
 
 import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
@@ -81,13 +82,21 @@ public final class AuraUpdateChecker {
         return o.optString(key, def);
     }
 
+    public static void checkForUpdates(BaseFragment host) {
+        checkForUpdatesInternal(host != null ? host.getParentActivity() : null, host);
+    }
+
     public static void checkForUpdates(Activity activity) {
+        checkForUpdatesInternal(activity, null);
+    }
+
+    private static void checkForUpdatesInternal(Activity activity, BaseFragment host) {
         if (activity == null || activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) return;
         if (!CHECKING.compareAndSet(false, true)) {
-            Toast.makeText(activity, "Already checking for updates...", Toast.LENGTH_SHORT).show();
+            showNotice(activity, host, "Already checking for updates...", false);
             return;
         }
-        Toast.makeText(activity, "Checking for updates...", Toast.LENGTH_SHORT).show();
+        showNotice(activity, host, "Checking for updates...", false);
         EXEC.execute(() -> {
             try {
                 String jsonBody = fetchReleaseManifestJson(CDN_MANIFEST_URL, false);
@@ -95,7 +104,7 @@ public final class AuraUpdateChecker {
                     jsonBody = fetchReleaseManifestJson(LATEST_RELEASE_API, true);
                 }
                 if (TextUtils.isEmpty(jsonBody)) {
-                    showToast(activity, "Could not reach AuraGram release mirror or GitHub");
+                    showNotice(activity, host, "Could not reach AuraGram release mirror or GitHub", true);
                     return;
                 }
 
@@ -184,7 +193,7 @@ public final class AuraUpdateChecker {
                 });
             } catch (Throwable e) {
                 FileLog.e(e);
-                showToast(activity, AuraUiHelper.friendlyNetworkError(e, "Update check failed"));
+                showNotice(activity, host, AuraUiHelper.friendlyNetworkError(e, "Update check failed"), true);
             } finally {
                 CHECKING.set(false);
             }
@@ -549,6 +558,19 @@ public final class AuraUpdateChecker {
             FileLog.e(e);
             showToast(activity, "Could not open APK installer");
         }
+    }
+
+    private static void showNotice(Activity act, BaseFragment host, String msg, boolean isError) {
+        AndroidUtilities.runOnUIThread(() -> {
+            if (host != null && !host.isFinishing() && host.getParentActivity() != null) {
+                if (isError) AuraUiHelper.showErrorBulletin(host, msg);
+                else AuraUiHelper.showInfoBulletin(host, msg);
+                return;
+            }
+            if (act != null && !act.isFinishing() && (Build.VERSION.SDK_INT < 17 || !act.isDestroyed())) {
+                Toast.makeText(act, msg, isError ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     private static void showToast(Activity act, String msg) {

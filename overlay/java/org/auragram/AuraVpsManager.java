@@ -719,6 +719,7 @@ public final class AuraVpsManager {
                             killProcess(runningProc);
                         }
                     } catch (InterruptedException ignore) {
+                        Thread.currentThread().interrupt();
                     } catch (Throwable ignore) {
                     }
                 }, "AuraTermKill");
@@ -773,9 +774,10 @@ public final class AuraVpsManager {
                 String txt = out.toString().trim();
                 return (TextUtils.isEmpty(txt) ? "(no output)" : txt) + "\n[exit=" + code + "]";
             } catch (Throwable t) {
-                appendTerminalLine("ERROR: " + t.getMessage(), 2);
+                String errMsg = AuraUiHelper.friendlyNetworkError(t, "Command failed");
+                appendTerminalLine("ERROR: " + errMsg, 2);
                 String txt = out.toString().trim();
-                return (TextUtils.isEmpty(txt) ? "" : (txt + "\n")) + "ERROR: " + t.getMessage();
+                return (TextUtils.isEmpty(txt) ? "" : (txt + "\n")) + "ERROR: " + errMsg;
             } finally {
                 done.set(true);
                 if (killer != null) killer.interrupt();
@@ -898,6 +900,7 @@ public final class AuraVpsManager {
                             Thread.sleep(Math.min(200L, rem));
                         }
                     } catch (InterruptedException ignore) {
+                        Thread.currentThread().interrupt();
                     }
                 }, "AuraSshKill");
                 killer.setDaemon(true);
@@ -932,7 +935,7 @@ public final class AuraVpsManager {
                         throw ioe;
                     }
                 }
-                try { errReader.join(1500); } catch (InterruptedException ignore) {}
+                try { errReader.join(1500); } catch (InterruptedException ignore) { Thread.currentThread().interrupt(); }
                 killer.interrupt();
 
                 if (wasCancelled.get() || userKilled.get() || (cancelled != null && cancelled.get())) {
@@ -947,7 +950,7 @@ public final class AuraVpsManager {
                 } else {
                     long waitEnd = System.currentTimeMillis() + 2000L;
                     while (!ch.isClosed() && System.currentTimeMillis() < waitEnd) {
-                        try { Thread.sleep(25); } catch (InterruptedException ignore) { break; }
+                        try { Thread.sleep(25); } catch (InterruptedException ignore) { Thread.currentThread().interrupt(); break; }
                     }
                 }
                 int code = ch.getExitStatus();

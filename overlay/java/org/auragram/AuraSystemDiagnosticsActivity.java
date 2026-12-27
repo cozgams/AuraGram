@@ -379,6 +379,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 try {
                     allFinished = latch.await(16, TimeUnit.SECONDS);
                 } catch (InterruptedException ignore) {
+                    Thread.currentThread().interrupt();
                 }
                 if (!allFinished && probeGen.get() == gen) {
                     if ("Checking...".equals(aiGatewayStatus)) aiGatewayStatus = "Timeout";

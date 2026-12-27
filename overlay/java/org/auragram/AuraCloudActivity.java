@@ -54,10 +54,12 @@ public class AuraCloudActivity extends AuraBaseFragment {
     private int busyActionId = 0;
 
     private void safeUpdateList() {
+        if (isFinished || getParentActivity() == null) return;
         safeUpdateList(true);
     }
 
     private void showToastSafe(boolean ok, String msg) {
+        if (isFinished || getParentActivity() == null) return;
         if (!TextUtils.isEmpty(msg)) {
             if (ok) {
                 AuraUiHelper.showSuccessBulletin(this, msg);

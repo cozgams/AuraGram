@@ -1177,6 +1177,7 @@ public final class AuraVaultManager {
                 try {
                     latch.await(400, TimeUnit.MILLISECONDS);
                 } catch (InterruptedException ignore) {
+                    Thread.currentThread().interrupt();
                 }
             }
             AuraRemoteControl.markResumeAfterSwapIfRunning(activity);

@@ -157,6 +157,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private volatile boolean ttsReady = false;
     private volatile boolean ttsSpeaking = false;
     private volatile boolean aiVoicePlaying = false;
+    private final AtomicLong attachGen = new AtomicLong(0L);
     private final AtomicLong voiceGen = new AtomicLong(0L);
     private volatile File activeVoiceTempFile = null;
     private volatile String speakingMessageId = null;
@@ -1524,7 +1525,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         if (f == null || !f.exists() || f.length() < 256) {
             deleteFileQuietly(f);
             if (voiceTalkMode) {
-                updateVoiceTalkStatus("Tap Send or speak... (End to exit)", false);
+                updateVoiceTalkStatus("Tap Speak to try again (End to exit)", false);
             } else {
                 AuraUiHelper.showInfoBulletin(this, "Voice recording too short");
             }
@@ -1548,7 +1549,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 if (act == null) return;
                 if (TextUtils.isEmpty(out) || out.startsWith("ERROR:") || out.startsWith("[Audio transcription cancelled]")) {
                     if (voiceTalkMode) {
-                        updateVoiceTalkStatus("Didn't catch that · Tap Send to retry", false);
+                        updateVoiceTalkStatus("Didn't catch that · Tap Speak to retry", false);
                     } else {
                         AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this,
                                 TextUtils.isEmpty(out) ? "Could not transcribe audio" : out);
@@ -1572,6 +1573,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     private void startVoiceTalkMode(Context ctx) {
         if (ctx == null) return;
+        if (isRunning) cancelActiveTurnIfAny(ctx);
         stopAudioPlayback();
         voiceTalkMode = true;
         if (voiceTalkBanner != null) voiceTalkBanner.setVisibility(View.VISIBLE);
@@ -1854,6 +1856,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     }
 
     private void clearAttachment() {
+        attachGen.incrementAndGet();
         pendingImageBase64 = null;
         pendingImageMime = null;
         pendingFileText = null;
@@ -2053,6 +2056,12 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         final String resolvedName = !TextUtils.isEmpty(fileName) ? fileName : file.getName();
         final String lowerMime = mime != null ? mime.toLowerCase(Locale.US) : "";
         final String lowerName = resolvedName.toLowerCase(Locale.US);
+        final long myAttachGen = attachGen.incrementAndGet();
+        AndroidUtilities.runOnUIThread(() -> {
+            if (myAttachGen != attachGen.get() || resolveHostActivity() == null || attachChip == null) return;
+            attachChip.setText("Preparing " + resolvedName + "... \u00B7 \u00D7");
+            attachChip.setVisibility(View.VISIBLE);
+        });
         ATTACH_EXEC.execute(() -> {
             try {
                 boolean isSvg = "image/svg+xml".equals(lowerMime) || lowerName.endsWith(".svg");
@@ -2074,7 +2083,14 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     opts.inSampleSize = sample;
                     opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
                     Bitmap bmp = BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
-                    if (bmp == null) return;
+                    if (bmp == null) {
+                        AndroidUtilities.runOnUIThread(() -> {
+                            if (myAttachGen != attachGen.get() || resolveHostActivity() == null) return;
+                            if (attachChip != null) attachChip.setVisibility(View.GONE);
+                            AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Could not decode shared image");
+                        });
+                        return;
+                    }
                     int exifOrient = ExifInterface.ORIENTATION_NORMAL;
                     try {
                         exifOrient = new ExifInterface(file.getAbsolutePath()).getAttributeInt(
@@ -2107,7 +2123,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     bmp.recycle();
                     String b64 = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP);
                     AndroidUtilities.runOnUIThread(() -> {
-                        if (resolveHostActivity() == null || attachChip == null) return;
+                        if (myAttachGen != attachGen.get() || resolveHostActivity() == null || attachChip == null) return;
                         pendingImageBase64 = b64;
                         pendingImageMime = "image/jpeg";
                         pendingFileText = null;
@@ -2134,7 +2150,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                             : bos.toString("UTF-8");
                     if (rawContent.startsWith("ERROR:")) {
                         AndroidUtilities.runOnUIThread(() -> {
-                            if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, rawContent);
+                            if (myAttachGen != attachGen.get() || resolveHostActivity() == null) return;
+                            if (attachChip != null) attachChip.setVisibility(View.GONE);
+                            AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, rawContent);
                         });
                         return;
                     }
@@ -2142,7 +2160,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                             ? (rawContent.substring(0, 24_000) + "\n... [truncated to 24,000 chars]")
                             : rawContent;
                     AndroidUtilities.runOnUIThread(() -> {
-                        if (resolveHostActivity() == null || attachChip == null) return;
+                        if (myAttachGen != attachGen.get() || resolveHostActivity() == null || attachChip == null) return;
                         pendingFileText = content;
                         pendingImageBase64 = null;
                         pendingAttachLabel = resolvedName;
@@ -2153,7 +2171,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 }
             } catch (Throwable ignore) {
                 AndroidUtilities.runOnUIThread(() -> {
-                    if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Could not attach shared file");
+                    if (myAttachGen != attachGen.get() || resolveHostActivity() == null) return;
+                    if (attachChip != null) attachChip.setVisibility(View.GONE);
+                    AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Could not attach shared file");
                 });
             } finally {
                 deleteFileQuietly(file);
@@ -2319,7 +2339,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         aiVoicePlaying = true;
         speakingMessageId = msgId;
         if (adapter != null) adapter.notifyDataSetChanged();
-        AuraUiHelper.showInfoBulletin(this, "Synthesizing AI voice...");
+        if (!voiceTalkMode) AuraUiHelper.showInfoBulletin(this, "Synthesizing AI voice...");
         TTS_EXEC.execute(() -> {
             byte[] mp3 = AuraAiKeyRouter.synthesizeSpeechSync(appCtx, clean, "en");
             if (mp3 != null && mp3.length > 64 && gen == voiceGen.get() && aiVoicePlaying) {

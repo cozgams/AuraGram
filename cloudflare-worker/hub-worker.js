@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Cloud Hub Worker (v44.1.0)
+ * AuraGram Cloud Hub Worker (v44.2.0)
  * 100% Free Tier (Workers + D1 + SQLite Durable Objects + Cron Triggers + Workers AI + Cloud Browser Rendering)
  *
  * Endpoints:
@@ -51,7 +51,7 @@ const NODE_BUSY_STALE_MS = 90_000;
 
 const AURA_NODE_SCRIPT = `#!/usr/bin/env python3
 """
-AuraGram Cloud Compute Node Agent (v44.1.0)
+AuraGram Cloud Compute Node Agent (v44.2.0)
 Zero-dependency Python 3 reverse-connect bridge for:
   - Google Colab (free T4 GPU / 12 GB RAM)
   - Google Cloud Shell (free 5 GB persistent $HOME)
@@ -128,7 +128,7 @@ def http_json(hub, token, method, path, payload=None, timeout=30):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {
         "Authorization": "Bearer " + token,
-        "User-Agent": "AuraNode/44.1.0",
+        "User-Agent": "AuraNode/44.2.0",
         "Accept": "application/json"
     }
     if data is not None:
@@ -1082,7 +1082,7 @@ async function safeFetchText(rawUrl, maxBytes = 128_000, timeoutMs = 10_000) {
     const res = await fetch(current, {
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { "User-Agent": "AuraGram-Hub/44.1.0" }
+      headers: { "User-Agent": "AuraGram-Hub/44.2.0" }
     });
     if (res.status >= 300 && res.status < 400) {
       try { await res.body?.cancel(); } catch (_) {}
@@ -1164,7 +1164,7 @@ async function sendNtfy(topic, title, message, priority = 3) {
       signal: AbortSignal.timeout(8000),
       headers: {
         "Content-Type": "application/json; charset=utf-8",
-        "User-Agent": "AuraGram-Hub/44.1.0"
+        "User-Agent": "AuraGram-Hub/44.2.0"
       },
       body: JSON.stringify({
         topic: topic.trim(),
@@ -1199,7 +1199,7 @@ async function executeCronJob(env, job, force = false) {
       const cgUrl = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=usd&include_24hr_change=true`;
       const res = await fetch(cgUrl, {
         signal: AbortSignal.timeout(10000),
-        headers: { "User-Agent": "AuraGram-Hub/44.1.0" }
+        headers: { "User-Agent": "AuraGram-Hub/44.2.0" }
       });
       if (!res.ok) throw new Error("CoinGecko HTTP " + res.status);
       const data = await res.json();
@@ -1318,7 +1318,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-hub",
-        version: "44.1.0",
+        version: "44.2.0",
         d1Ready: Boolean(env.DB),
         aiReady: Boolean(env.AI),
         browserRenderingReady: Boolean(env.CF_BR_TOKEN && env.CF_ACCOUNT_ID),
@@ -1623,6 +1623,15 @@ export default {
         return btoa(bin);
       };
 
+      const browserUpstreamError = (cfResp, label, detail) => {
+        if (cfResp && cfResp.status === 429) {
+          return jsonResp({ ok: false, error: "Cloud Browser rate limit reached (free tier allows 6 requests/min) — wait 10s and retry." }, 429);
+        }
+        const suffix = cfResp ? ` (HTTP ${cfResp.status})` : "";
+        const det = detail ? `: ${String(detail).slice(0, 180)}` : "";
+        return jsonResp({ ok: false, error: label + suffix + det }, 503);
+      };
+
       try {
         if (sub === "render") {
           const cfResp = await fetch(`${cfBase}/markdown`, {
@@ -1633,7 +1642,7 @@ export default {
           });
           const raw = await cfResp.json().catch(() => null);
           if (!cfResp.ok || !raw || !raw.success || !raw.result) {
-            return jsonResp({ ok: false, error: "Browser Rendering unavailable or daily free quota exhausted" }, 503);
+            return browserUpstreamError(cfResp, "Browser Rendering unavailable or daily free quota exhausted");
           }
           return jsonResp({ ok: true, markdown: String(raw.result).slice(0, 60_000) });
         }
@@ -1656,7 +1665,7 @@ export default {
           });
           if (!cfResp.ok) {
             const errTxt = await cfResp.text().catch(() => "");
-            return jsonResp({ ok: false, error: "Cloud screenshot failed (HTTP " + cfResp.status + "): " + errTxt.slice(0, 180) }, 503);
+            return browserUpstreamError(cfResp, "Cloud screenshot failed", errTxt);
           }
           const cl = Number(cfResp.headers.get("Content-Length") || 0);
           if (cl > 8_000_000) return jsonResp({ ok: false, error: "Screenshot exceeds 8 MB cap" }, 502);
@@ -1683,7 +1692,7 @@ export default {
           });
           if (!cfResp.ok) {
             const errTxt = await cfResp.text().catch(() => "");
-            return jsonResp({ ok: false, error: "Cloud PDF failed (HTTP " + cfResp.status + "): " + errTxt.slice(0, 180) }, 503);
+            return browserUpstreamError(cfResp, "Cloud PDF failed", errTxt);
           }
           const cl = Number(cfResp.headers.get("Content-Length") || 0);
           if (cl > 8_000_000) return jsonResp({ ok: false, error: "PDF exceeds 8 MB cap" }, 502);
@@ -1707,7 +1716,7 @@ export default {
           });
           const raw = await cfResp.json().catch(() => null);
           if (!cfResp.ok || !raw || !raw.success) {
-            return jsonResp({ ok: false, error: "Cloud links extraction failed" }, 503);
+            return browserUpstreamError(cfResp, "Cloud links extraction failed");
           }
           const links = Array.isArray(raw.result) ? raw.result.slice(0, 150) : [];
           return jsonResp({ ok: true, count: links.length, links });
@@ -1725,7 +1734,7 @@ export default {
           });
           const raw = await cfResp.json().catch(() => null);
           if (!cfResp.ok || !raw || !raw.success) {
-            return jsonResp({ ok: false, error: "Cloud scrape failed" }, 503);
+            return browserUpstreamError(cfResp, "Cloud scrape failed");
           }
           const scrapeStr = JSON.stringify(raw.result ?? null);
           return jsonResp({ ok: true, result: scrapeStr.length > 262_144 ? (scrapeStr.slice(0, 262_144) + "...[truncated]") : raw.result });
@@ -1741,7 +1750,7 @@ export default {
           });
           const raw = await cfResp.json().catch(() => null);
           if (!cfResp.ok || !raw || !raw.success) {
-            return jsonResp({ ok: false, error: "Cloud JSON extraction failed" }, 503);
+            return browserUpstreamError(cfResp, "Cloud JSON extraction failed");
           }
           const jsonStr = JSON.stringify(raw.result ?? null);
           return jsonResp({ ok: true, result: jsonStr.length > 262_144 ? (jsonStr.slice(0, 262_144) + "...[truncated]") : raw.result });
@@ -1756,7 +1765,7 @@ export default {
           });
           const raw = await cfResp.json().catch(() => null);
           if (!cfResp.ok || !raw || !raw.success) {
-            return jsonResp({ ok: false, error: "Cloud HTML content failed" }, 503);
+            return browserUpstreamError(cfResp, "Cloud HTML content failed");
           }
           return jsonResp({ ok: true, html: String(raw.result || "").slice(0, 120_000) });
         }

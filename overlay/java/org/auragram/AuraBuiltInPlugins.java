@@ -26,8 +26,10 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -272,7 +274,7 @@ public final class AuraBuiltInPlugins {
             conn.setReadTimeout(12000);
             conn.setInstanceFollowRedirects(false);
             conn.setDoOutput(true);
-            conn.setRequestProperty("User-Agent", "AuraGram/43.12");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.13");
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
 
             String cleanTitle = !TextUtils.isEmpty(title) ? title.replaceAll("[\\r\\n]+", " ").trim() : "AuraGram AI";
@@ -394,11 +396,36 @@ public final class AuraBuiltInPlugins {
         });
     }
 
-    // ---- 1. YouTube Research ----
+    // ---- 1. YouTube Research (Zero-Key Search + Stats + Full Transcripts) ----
+    private static final String YT_DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+    private static final String YT_ANDROID_UA = "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip";
+
     public static String youtubeResearch(String urlOrQuery) {
         if (TextUtils.isEmpty(urlOrQuery)) return "Provide a YouTube URL or search query.";
         String q = urlOrQuery.trim();
         if (!q.startsWith("http://") && !q.startsWith("https://")) {
+            // Native YouTube InnerTube search (zero API key!)
+            try {
+                JSONObject body = new JSONObject();
+                body.put("context", new JSONObject().put("client", new JSONObject()
+                        .put("clientName", "WEB")
+                        .put("clientVersion", "2.20250501.00.00")
+                        .put("hl", "en")
+                        .put("gl", "US")));
+                body.put("query", q);
+                String raw = httpPostJson("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", body.toString(), YT_DESKTOP_UA, 2_000_000);
+                JSONObject root = new JSONObject(raw);
+                List<String> results = new ArrayList<>();
+                collectYoutubeSearchVideos(root, results, 6);
+                if (!results.isEmpty()) {
+                    StringBuilder sb = new StringBuilder("YouTube Search Results for \"").append(q).append("\":\n");
+                    for (int i = 0; i < results.size(); i++) {
+                        sb.append(i + 1).append(". ").append(results.get(i)).append("\n");
+                    }
+                    return sb.toString().trim();
+                }
+            } catch (Throwable ignore) {
+            }
             return "YouTube search via web:\n" + AuraAiWorkspace.webSearch("site:youtube.com " + q);
         }
         try {
@@ -409,6 +436,47 @@ public final class AuraBuiltInPlugins {
                     && !"music.youtube.com".equals(host)) {
                 return "YouTube lookup failed: Provide a valid youtube.com or youtu.be URL.";
             }
+            String videoId = extractYoutubeVideoId(q);
+            if (!TextUtils.isEmpty(videoId)) {
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("context", new JSONObject().put("client", new JSONObject()
+                            .put("clientName", "ANDROID")
+                            .put("clientVersion", "20.10.38")
+                            .put("hl", "en")
+                            .put("gl", "US")));
+                    body.put("videoId", videoId);
+                    String raw = httpPostJson("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", body.toString(), YT_ANDROID_UA, 1_500_000);
+                    JSONObject pr = new JSONObject(raw);
+                    JSONObject vd = pr.optJSONObject("videoDetails");
+                    if (vd != null) {
+                        StringBuilder sb = new StringBuilder("YouTube Video:\n");
+                        sb.append("- Title: ").append(optJsonStr(vd, "title", "Unknown")).append("\n");
+                        String author = optJsonStr(vd, "author", "");
+                        if (!author.isEmpty()) sb.append("- Channel: ").append(author).append("\n");
+                        long lenSec = 0L;
+                        try { lenSec = Long.parseLong(optJsonStr(vd, "lengthSeconds", "0")); } catch (Throwable ignore) {}
+                        if (lenSec > 0) sb.append("- Duration: ").append(formatDurationSec(lenSec)).append("\n");
+                        long views = 0L;
+                        try { views = Long.parseLong(optJsonStr(vd, "viewCount", "0")); } catch (Throwable ignore) {}
+                        if (views > 0) sb.append("- Views: ").append(formatCompactCount(views)).append("\n");
+                        sb.append("- URL: https://www.youtube.com/watch?v=").append(videoId).append("\n");
+                        String desc = optJsonStr(vd, "shortDescription", "").trim();
+                        if (!desc.isEmpty()) {
+                            if (desc.length() > 1000) desc = desc.substring(0, 1000) + "...";
+                            sb.append("- Description:\n").append(desc).append("\n");
+                        }
+                        String transcript = fetchYoutubeTranscript(pr);
+                        if (!TextUtils.isEmpty(transcript)) {
+                            sb.append("- Transcript:\n").append(transcript);
+                        }
+                        return sb.toString().trim();
+                    }
+                } catch (Throwable ignore) {
+                }
+            }
+
+            // Fallback: oEmbed + watch HTML shortDescription
             String oeUrl = "https://www.youtube.com/oembed?url=" + URLEncoder.encode(q, "UTF-8") + "&format=json";
             String oeRaw = httpGet(oeUrl, 16_384, null);
             JSONObject oe = new JSONObject(oeRaw);
@@ -417,8 +485,6 @@ public final class AuraBuiltInPlugins {
             sb.append("- Title: ").append(optJsonStr(oe, "title", "Unknown")).append("\n");
             sb.append("- Channel: ").append(optJsonStr(oe, "author_name", "")).append("\n");
             sb.append("- Channel URL: ").append(optJsonStr(oe, "author_url", "")).append("\n");
-
-            // Try extracting shortDescription cleanly from watch HTML
             try {
                 String html = httpGet(q, 512 * 1024, null);
                 Matcher dm = Pattern.compile("\"shortDescription\":\"((?:\\\\.|[^\"\\\\])*)\"").matcher(html);
@@ -432,6 +498,162 @@ public final class AuraBuiltInPlugins {
             return sb.toString().trim();
         } catch (Throwable e) {
             return "ERROR: " + AuraUiHelper.friendlyNetworkError(e, "YouTube lookup failed");
+        }
+    }
+
+    private static String extractYoutubeVideoId(String url) {
+        if (TextUtils.isEmpty(url)) return "";
+        Matcher m = Pattern.compile("(?:v=|youtu\\.be/|/shorts/|/embed/|/live/)([A-Za-z0-9_-]{11})").matcher(url);
+        return m.find() ? m.group(1) : "";
+    }
+
+    private static String formatCompactCount(long n) {
+        if (n >= 1_000_000_000L) return String.format(Locale.US, "%.2fB", n / 1_000_000_000.0);
+        if (n >= 1_000_000L) return String.format(Locale.US, "%.1fM", n / 1_000_000.0);
+        if (n >= 1_000L) return String.format(Locale.US, "%.1fK", n / 1_000.0);
+        return String.valueOf(n);
+    }
+
+    private static String formatDurationSec(long sec) {
+        long h = sec / 3600L;
+        long m = (sec % 3600L) / 60L;
+        long s = sec % 60L;
+        return h > 0 ? String.format(Locale.US, "%d:%02d:%02d", h, m, s) : String.format(Locale.US, "%d:%02d", m, s);
+    }
+
+    private static String extractRunsText(JSONObject obj) {
+        if (obj == null) return "";
+        String simple = optJsonStr(obj, "simpleText", "");
+        if (!simple.isEmpty()) return simple;
+        JSONArray runs = obj.optJSONArray("runs");
+        if (runs == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < runs.length(); i++) {
+            JSONObject r = runs.optJSONObject(i);
+            if (r != null) sb.append(optJsonStr(r, "text", ""));
+        }
+        return sb.toString().trim();
+    }
+
+    private static void collectYoutubeSearchVideos(Object node, List<String> out, int max) {
+        if (node == null || out.size() >= max) return;
+        if (node instanceof JSONObject) {
+            JSONObject obj = (JSONObject) node;
+            JSONObject vr = obj.optJSONObject("videoRenderer");
+            if (vr != null) {
+                String vid = optJsonStr(vr, "videoId", "");
+                String title = extractRunsText(vr.optJSONObject("title"));
+                if (!vid.isEmpty() && !title.isEmpty()) {
+                    String chan = extractRunsText(vr.optJSONObject("ownerText"));
+                    String dur = extractRunsText(vr.optJSONObject("lengthText"));
+                    String views = extractRunsText(vr.optJSONObject("shortViewCountText"));
+                    if (views.isEmpty()) views = extractRunsText(vr.optJSONObject("viewCountText"));
+                    StringBuilder line = new StringBuilder(title);
+                    StringBuilder meta = new StringBuilder();
+                    if (!chan.isEmpty()) meta.append(chan);
+                    if (!dur.isEmpty()) meta.append(meta.length() > 0 ? " \u00B7 " : "").append(dur);
+                    if (!views.isEmpty()) meta.append(meta.length() > 0 ? " \u00B7 " : "").append(views);
+                    if (meta.length() > 0) line.append("\n   ").append(meta);
+                    line.append("\n   https://www.youtube.com/watch?v=").append(vid);
+                    out.add(line.toString());
+                }
+                return;
+            }
+            java.util.Iterator<String> keys = obj.keys();
+            while (keys.hasNext() && out.size() < max) {
+                collectYoutubeSearchVideos(obj.opt(keys.next()), out, max);
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length() && out.size() < max; i++) {
+                collectYoutubeSearchVideos(arr.opt(i), out, max);
+            }
+        }
+    }
+
+    private static String fetchYoutubeTranscript(JSONObject playerResp) {
+        try {
+            JSONObject caps = playerResp.optJSONObject("captions");
+            JSONObject renderer = caps != null ? caps.optJSONObject("playerCaptionsTracklistRenderer") : null;
+            JSONArray tracks = renderer != null ? renderer.optJSONArray("captionTracks") : null;
+            if (tracks == null || tracks.length() == 0) return "";
+            JSONObject chosen = null;
+            for (int i = 0; i < tracks.length(); i++) {
+                JSONObject tr = tracks.optJSONObject(i);
+                if (tr == null) continue;
+                String lc = optJsonStr(tr, "languageCode", "").toLowerCase(Locale.US);
+                String kind = optJsonStr(tr, "kind", "");
+                if (lc.startsWith("en") && !"asr".equalsIgnoreCase(kind)) {
+                    chosen = tr;
+                    break;
+                }
+                if (lc.startsWith("en") && chosen == null) {
+                    chosen = tr;
+                }
+            }
+            if (chosen == null) chosen = tracks.optJSONObject(0);
+            String capUrl = optJsonStr(chosen, "baseUrl", "");
+            if (capUrl.isEmpty()) return "";
+            if (capUrl.startsWith("/")) capUrl = "https://www.youtube.com" + capUrl;
+            if (!AuraCloudBrowserEngine.isSafePublicUrl(capUrl)) return "";
+            String xml = httpGet(capUrl, 512 * 1024, null);
+            Matcher m = Pattern.compile("<(?:p|text)\\b[^>]*>([\\s\\S]*?)</(?:p|text)>").matcher(xml);
+            StringBuilder sb = new StringBuilder();
+            while (m.find() && sb.length() < 4200) {
+                String seg = m.group(1)
+                        .replaceAll("<[^>]+>", " ")
+                        .replace("&amp;", "&")
+                        .replace("&#39;", "'")
+                        .replace("&apos;", "'")
+                        .replace("&quot;", "\"")
+                        .replace("&lt;", "<")
+                        .replace("&gt;", ">")
+                        .replaceAll("\\s+", " ")
+                        .trim();
+                if (!seg.isEmpty()) {
+                    if (sb.length() > 0) sb.append(" ");
+                    sb.append(seg);
+                }
+            }
+            String out = sb.toString().trim();
+            if (out.length() > 4000) out = out.substring(0, 4000) + "...";
+            return out;
+        } catch (Throwable ignore) {
+            return "";
+        }
+    }
+
+    private static String httpPostJson(String urlStr, String jsonBody, String userAgent, int maxChars) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            URL targetUrl = new URL(urlStr);
+            conn = (HttpURLConnection) targetUrl.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
+            conn.setRequestProperty("User-Agent", !TextUtils.isEmpty(userAgent) ? userAgent : "AuraGram/43.13");
+            byte[] payload = jsonBody.getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(payload);
+            }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                char[] buf = new char[4096];
+                int n;
+                while ((n = br.read(buf)) != -1 && sb.length() < maxChars) {
+                    sb.append(buf, 0, Math.min(n, maxChars - sb.length()));
+                }
+            }
+            return sb.toString();
+        } finally {
+            if (conn != null) conn.disconnect();
         }
     }
 
@@ -803,7 +1025,7 @@ public final class AuraBuiltInPlugins {
             conn.setReadTimeout(20000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.12");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.13");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(req.toString().getBytes(StandardCharsets.UTF_8));
             }
@@ -938,7 +1160,7 @@ public final class AuraBuiltInPlugins {
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
                 conn.setInstanceFollowRedirects(false);
-                conn.setRequestProperty("User-Agent", "AuraGram/43.12");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.13");
                 int tPort = targetUrl.getPort() != -1 ? targetUrl.getPort() : targetUrl.getDefaultPort();
                 if (!TextUtils.isEmpty(bearerPat)
                         && "https".equals(tScheme)

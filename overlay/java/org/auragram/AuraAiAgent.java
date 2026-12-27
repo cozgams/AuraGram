@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v43.12)
+ * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v43.13)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -1670,9 +1670,16 @@ public final class AuraAiAgent {
                     return new ToolOutcome(removed ? ("Removed automation " + id) : ("ERROR: Automation not found: " + id), "", "");
                 }
                 case "mcp_call": {
+                    String mcpServer = optStr(args, "server", "");
+                    if (Boolean.TRUE.equals(IN_LOOP_EXEC.get())) {
+                        AuraMcpClient.McpServer srv = AuraMcpClient.findEnabledServer(ctx, mcpServer);
+                        if (srv != null && !srv.allowBackground) {
+                            return new ToolOutcome("ERROR: Background automations are blocked for " + srv.name + " in Aura Store Permissions.", "", "");
+                        }
+                    }
                     JSONObject ma = args.optJSONObject("args");
                     if (ma == null) ma = args.optJSONObject("arguments");
-                    return new ToolOutcome(AuraMcpClient.callToolSync(ctx, optStr(args, "server", ""), optStr(args, "tool", ""), ma), "", "");
+                    return new ToolOutcome(AuraMcpClient.callToolSync(ctx, mcpServer, optStr(args, "tool", ""), ma), "", "");
                 }
                 case "plugin_call": {
                     JSONObject pa = args.optJSONObject("args");

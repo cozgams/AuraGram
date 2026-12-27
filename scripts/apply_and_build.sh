@@ -2218,7 +2218,7 @@ caev_s = caev_s.replace(old_caev_gif, new_caev_gif, 1)
 with open(caev_p, "w", encoding="utf-8") as f:
     f.write(caev_s)
 
-print("Applied AuraGram v43.12 (Offline-First TinyASR, 1-Tap Voice Packs Manager & 16-Model Copy Fix) cleanly!")
+print("Applied AuraGram v43.13 (Muse-Style All-Auto Permissions, OpenTable MCP, YouTube Transcripts & Clean Voice Packs Label) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

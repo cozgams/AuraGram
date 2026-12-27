@@ -50,7 +50,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v43.12.0):
+ * AuraGram Remote AI Control Engine (v43.13.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -71,7 +71,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "43.12.0";
+    public static final String SERVER_VERSION = "43.13.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -1102,7 +1102,7 @@ public final class AuraRemoteControl {
             {"preview_open", "Prepare an HTML/SVG Mini App for Live Preview Studio", "path:string", "path"},
             {"web_search", "Free live web search", "query:string", "query"},
             {"web_fetch", "Fetch clean text or Markdown (Jina Reader) from URL", "url:string,reader:boolean", "url"},
-            {"youtube_research", "Lookup YouTube video metadata & description", "urlOrQuery:string", "urlOrQuery"},
+            {"youtube_research", "Search YouTube natively or inspect video stats, description & full transcript (zero API key)", "urlOrQuery:string", "urlOrQuery"},
             {"research_papers", "Search scientific papers on arXiv & PubMed", "query:string,source:string", "query"},
             {"crypto_prices", "Get live USD crypto & TON prices via CoinGecko", "coins:string", "coins"},
             {"weather_forecast", "Get weather & 3-day forecast via Open-Meteo", "city:string", "city"},

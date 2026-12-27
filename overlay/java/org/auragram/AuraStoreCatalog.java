@@ -246,6 +246,11 @@ public final class AuraStoreCatalog {
                 "Square", "Inspect Square catalog, orders, payments & customers",
                 CAT_PRODUCTIVITY, R.drawable.aura_ic_mcp, "OAuth / Key", 0xFF1F2937,
                 "https://mcp.squareup.com/mcp", "oauth", "Authorization", "https://developer.squareup.com", ""));
+        list.add(new CatalogItem(
+                KIND_MCP, "mcp_opentable",
+                "OpenTable", "Find restaurants and book reservations via OpenTable",
+                CAT_PRODUCTIVITY, R.drawable.aura_ic_globe, "OAuth / Key", 0xFFDA3743,
+                "https://cotlet.dev/mcp/v1/opentable/connect", "oauth", "Authorization", "https://www.opentable.com", ""));
 
         // ---- 3. DEVELOPER TOOLS ----
         list.add(new CatalogItem(
@@ -456,7 +461,7 @@ public final class AuraStoreCatalog {
                 "https://mcp.wix.com/mcp", "oauth", "Authorization", "https://dev.wix.com", ""));
         list.add(new CatalogItem(
                 KIND_PLUGIN, AuraBuiltInPlugins.ID_YOUTUBE,
-                "YouTube Research", "Inspect video title, channel & description without API key",
+                "YouTube Research", "Search YouTube, read video stats & transcripts — free",
                 CAT_CREATIVE, R.drawable.aura_ic_plugin, "Free", 0xFFDC2626,
                 AuraBuiltInPlugins.ID_YOUTUBE, "none", "", "", ""));
         list.add(new CatalogItem(

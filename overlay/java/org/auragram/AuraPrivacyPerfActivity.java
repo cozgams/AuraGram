@@ -64,7 +64,7 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
         } else {
             tinyAsrStatus = "Sign in";
         }
-        items.add(UItem.asButton(ID_TINYASR_PACKS, "Offline Voice Packs (TinyASR)", tinyAsrStatus));
+        items.add(UItem.asButton(ID_TINYASR_PACKS, "Offline Voice Packs", tinyAsrStatus));
         items.add(UItem.asButtonCheck(ID_ALLOW_RESTRICTED_MEDIA, "Save restricted media", "Copy & save protected posts.").setChecked(AuraConfig.allowSaveRestrictedMedia));
         items.add(UItem.asCheck(ID_LIGHT_THEME, "Always use light theme").setChecked(AuraConfig.forceLightTheme));
         items.add(UItem.asShadow(null));

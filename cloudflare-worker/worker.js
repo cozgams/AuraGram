@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v43.12.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v43.13.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -81,7 +81,7 @@ const TOOLS = [
   { name: "preview_open", description: "Verify and prepare a built HTML/SVG Mini App for Live Preview Studio", inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
   { name: "web_search", description: "Run free live web search from AuraGram", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
   { name: "web_fetch", description: "Fetch and extract clean text or Markdown (Jina Reader / Cloud Browser Rendering) from a URL", inputSchema: { type: "object", properties: { url: { type: "string" }, reader: { type: "boolean" } }, required: ["url"] } },
-  { name: "youtube_research", description: "Lookup YouTube video metadata, channel, and description", inputSchema: { type: "object", properties: { urlOrQuery: { type: "string" } }, required: ["urlOrQuery"] } },
+  { name: "youtube_research", description: "Search YouTube natively or inspect video stats, description & full transcript (zero API key)", inputSchema: { type: "object", properties: { urlOrQuery: { type: "string" } }, required: ["urlOrQuery"] } },
   { name: "research_papers", description: "Search scientific papers and abstracts on arXiv & PubMed", inputSchema: { type: "object", properties: { query: { type: "string" }, source: { type: "string" } }, required: ["query"] } },
   { name: "crypto_prices", description: "Get live USD crypto & TON prices with 24h change via CoinGecko", inputSchema: { type: "object", properties: { coins: { type: "string" } }, required: ["coins"] } },
   { name: "weather_forecast", description: "Get current weather and 3-day forecast via Open-Meteo", inputSchema: { type: "object", properties: { city: { type: "string" } }, required: ["city"] } },
@@ -814,7 +814,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "43.12.0",
+        version: "43.13.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -1344,7 +1344,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "43.12.0" }
+        serverInfo: { name: "auragram-mcp", version: "43.13.0" }
       }
     };
   }

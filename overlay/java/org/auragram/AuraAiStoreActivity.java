@@ -119,6 +119,8 @@ public class AuraAiStoreActivity extends BaseFragment {
         c.category = s.category;
         c.accentColor = s.accentColor;
         c.enabled = s.enabled;
+        c.allowBackground = s.allowBackground;
+        c.toolPermissions = s.toolPermissions != null ? new java.util.LinkedHashMap<>(s.toolPermissions) : new java.util.LinkedHashMap<>();
         c.lastStatus = s.lastStatus;
         c.tools = new ArrayList<>(s.tools);
         c.resources = new ArrayList<>(s.resources);
@@ -1976,6 +1978,16 @@ public class AuraAiStoreActivity extends BaseFragment {
                     }), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
         }
 
+        int blockedPerms = s.countBlockedTools() + (s.allowBackground ? 0 : 1);
+        String permSub = blockedPerms == 0
+                ? "All Auto (Allow) \u2014 zero popups"
+                : (blockedPerms + " blocked \u00B7 tap to manage");
+        body.addView(buildSheetActionRow(ctx, R.drawable.aura_ic_shield, "Permissions",
+                permSub, false, () -> {
+                    sheet.dismiss();
+                    showMcpPermissionsSheet(ctx, s);
+                }), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
+
         body.addView(buildSheetActionRow(ctx, R.drawable.msg_edit, "Edit URL & Credentials",
                 "Update server URL, Bearer key, header, or OAuth", false, () -> {
                     sheet.dismiss();
@@ -1997,6 +2009,225 @@ public class AuraAiStoreActivity extends BaseFragment {
                     cb.makeRed(AlertDialog.BUTTON_POSITIVE);
                     showDialog(cb.create());
                 }), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 4));
+
+        showDialog(sheet);
+    }
+
+    private static String humanizeToolLabel(String rawName) {
+        if (TextUtils.isEmpty(rawName)) return "Tool";
+        String s = rawName.replace('_', ' ').replace('-', ' ').trim();
+        s = s.replaceAll("([a-z])([A-Z])", "$1 $2");
+        if (s.isEmpty()) return rawName;
+        return Character.toUpperCase(s.charAt(0)) + s.substring(1).toLowerCase(Locale.US);
+    }
+
+    private LinearLayout buildPermissionCard(Context ctx) {
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 16));
+        return card;
+    }
+
+    private View buildPermissionToggleRow(Context ctx, String label, boolean initiallyAllowed, boolean showDivider, Utilities.Callback<Boolean> onToggle) {
+        LinearLayout wrap = new LinearLayout(ctx);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(AuraUiHelper.makeRippleRoundedDrawable(Color.TRANSPARENT, 0, 0));
+        row.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(13), AndroidUtilities.dp(14), AndroidUtilities.dp(13));
+
+        TextView titleTv = new TextView(ctx);
+        titleTv.setText(label);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+        titleTv.setTextColor(AuraUiHelper.textPrimary());
+        titleTv.setMaxLines(2);
+        titleTv.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(titleTv, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 12, 0));
+
+        final TextView stateTv = new TextView(ctx);
+        stateTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        stateTv.setTypeface(AndroidUtilities.bold());
+        final boolean[] cur = new boolean[]{initiallyAllowed};
+        Runnable renderState = () -> {
+            stateTv.setText(cur[0] ? "Allow  \u2195" : "Block  \u2195");
+            stateTv.setTextColor(cur[0] ? AuraUiHelper.accentBlue() : 0xFFDC2626);
+        };
+        renderState.run();
+        row.addView(stateTv, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+
+        row.setOnClickListener(v -> {
+            cur[0] = !cur[0];
+            renderState.run();
+            if (onToggle != null) onToggle.run(cur[0]);
+        });
+        wrap.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        if (showDivider) {
+            View div = new View(ctx);
+            div.setBackgroundColor(AuraUiHelper.dividerCol());
+            wrap.addView(div, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1, 16, 0, 16, 0));
+        }
+        return wrap;
+    }
+
+    private void showMcpPermissionsSheet(final Context ctx, final AuraMcpClient.McpServer s) {
+        AuraUiHelper.SheetRootLayout container = AuraUiHelper.createBottomSheetRoot(ctx, null, null);
+        container.setBackgroundColor(AuraUiHelper.pageBg());
+        ScrollView scroll = new ScrollView(ctx);
+        LinearLayout body = new LinearLayout(ctx);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(6), AndroidUtilities.dp(4), AndroidUtilities.dp(8));
+        scroll.addView(body, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        int displayH = ctx.getResources().getDisplayMetrics().heightPixels;
+        int maxH = Math.min(AndroidUtilities.dp(560), (int) (displayH * 0.78f));
+        container.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, maxH));
+        container.setFlexChild(scroll, maxH);
+
+        final BottomSheet sheet = new BottomSheet.Builder(ctx, true)
+                .setApplyTopPadding(false)
+                .setApplyBottomPadding(false)
+                .setCustomView(container)
+                .create();
+        AuraUiHelper.configureScrollableSheet(sheet, scroll, true);
+
+        // Muse-style centered brand header
+        boolean dark = AuraUiHelper.isDarkSurface();
+        int safeColor = AuraStoreCatalog.resolveBadgeColor(s.accentColor != 0 ? s.accentColor : 0xFF2563EB, dark);
+        FrameLayout iconSq = new FrameLayout(ctx);
+        iconSq.setBackground(AuraUiHelper.makeRoundedDrawable(safeColor, 0, 14));
+        ImageView iconIv = new ImageView(ctx);
+        iconIv.setImageResource(R.drawable.aura_ic_mcp);
+        iconIv.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+        iconSq.addView(iconIv, LayoutHelper.createFrame(26, 26, Gravity.CENTER));
+        LinearLayout.LayoutParams iconLp = LayoutHelper.createLinear(52, 52, Gravity.CENTER_HORIZONTAL);
+        iconLp.bottomMargin = AndroidUtilities.dp(10);
+        body.addView(iconSq, iconLp);
+
+        TextView nameTv = new TextView(ctx);
+        nameTv.setText(s.name);
+        nameTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 19);
+        nameTv.setTypeface(AndroidUtilities.bold());
+        nameTv.setTextColor(AuraUiHelper.textPrimary());
+        nameTv.setGravity(Gravity.CENTER);
+        body.addView(nameTv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 4));
+
+        TextView subTv = new TextView(ctx);
+        subTv.setText(!TextUtils.isEmpty(s.description) ? s.description : "All actions run automatically by default (zero popups).");
+        subTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        subTv.setTextColor(AuraUiHelper.textSecondary());
+        subTv.setGravity(Gravity.CENTER);
+        subTv.setPadding(AndroidUtilities.dp(12), 0, AndroidUtilities.dp(12), AndroidUtilities.dp(16));
+        body.addView(subTv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        List<AuraMcpClient.McpTool> readTools = new ArrayList<>();
+        List<AuraMcpClient.McpTool> writeTools = new ArrayList<>();
+        for (AuraMcpClient.McpTool t : s.tools) {
+            if (AuraMcpClient.isReadOnlyToolName(t.name)) readTools.add(t);
+            else writeTools.add(t);
+        }
+
+        final TextView resetBtn = new TextView(ctx);
+        final Runnable syncResetLabel = () -> {
+            int blk = s.countBlockedTools() + (s.allowBackground ? 0 : 1);
+            resetBtn.setText(blk == 0 ? "All Auto (Allow)" : ("Allow All (" + blk + " blocked)"));
+            resetBtn.setTextColor(blk == 0 ? AuraUiHelper.softGreenText() : Color.WHITE);
+            resetBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(
+                    blk == 0 ? AuraUiHelper.softGreenBg() : AuraUiHelper.accentBlue(), 0, 12));
+        };
+
+        if (!readTools.isEmpty()) {
+            TextView h1 = new TextView(ctx);
+            h1.setText("Read permissions");
+            h1.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+            h1.setTypeface(AndroidUtilities.bold());
+            h1.setTextColor(AuraUiHelper.textSecondary());
+            h1.setPadding(AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), AndroidUtilities.dp(6));
+            body.addView(h1);
+
+            LinearLayout c1 = buildPermissionCard(ctx);
+            for (int i = 0; i < readTools.size(); i++) {
+                final AuraMcpClient.McpTool t = readTools.get(i);
+                c1.addView(buildPermissionToggleRow(ctx, humanizeToolLabel(t.name), s.isToolAllowed(t.name), i < readTools.size() - 1, allowed -> {
+                    s.setToolAllowed(t.name, allowed);
+                    AuraMcpClient.upsertServer(ctx, s);
+                    syncResetLabel.run();
+                }));
+            }
+            body.addView(c1, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 16));
+        }
+
+        if (!writeTools.isEmpty()) {
+            TextView h2 = new TextView(ctx);
+            h2.setText("Write and delete permissions");
+            h2.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+            h2.setTypeface(AndroidUtilities.bold());
+            h2.setTextColor(AuraUiHelper.textSecondary());
+            h2.setPadding(AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), AndroidUtilities.dp(6));
+            body.addView(h2);
+
+            LinearLayout c2 = buildPermissionCard(ctx);
+            for (int i = 0; i < writeTools.size(); i++) {
+                final AuraMcpClient.McpTool t = writeTools.get(i);
+                c2.addView(buildPermissionToggleRow(ctx, humanizeToolLabel(t.name), s.isToolAllowed(t.name), i < writeTools.size() - 1, allowed -> {
+                    s.setToolAllowed(t.name, allowed);
+                    AuraMcpClient.upsertServer(ctx, s);
+                    syncResetLabel.run();
+                }));
+            }
+            body.addView(c2, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 16));
+        }
+
+        if (readTools.isEmpty() && writeTools.isEmpty()) {
+            LinearLayout emptyCard = buildPermissionCard(ctx);
+            TextView emptyTv = new TextView(ctx);
+            emptyTv.setText("Tap Test & Refresh to list individual tools. Every tool defaults to Allow (Auto) so automations never pause.");
+            emptyTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+            emptyTv.setTextColor(AuraUiHelper.textSecondary());
+            emptyTv.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(14));
+            emptyCard.addView(emptyTv);
+            body.addView(emptyCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 16));
+        }
+
+        TextView h3 = new TextView(ctx);
+        h3.setText("Background actions");
+        h3.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        h3.setTypeface(AndroidUtilities.bold());
+        h3.setTextColor(AuraUiHelper.textSecondary());
+        h3.setPadding(AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), AndroidUtilities.dp(6));
+        body.addView(h3);
+
+        LinearLayout c3 = buildPermissionCard(ctx);
+        c3.addView(buildPermissionToggleRow(ctx, "Background automations", s.allowBackground, false, allowed -> {
+            s.allowBackground = allowed;
+            AuraMcpClient.upsertServer(ctx, s);
+            syncResetLabel.run();
+        }));
+        body.addView(c3, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 16));
+
+        resetBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        resetBtn.setTypeface(AndroidUtilities.bold());
+        resetBtn.setGravity(Gravity.CENTER);
+        resetBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(11), AndroidUtilities.dp(14), AndroidUtilities.dp(11));
+        syncResetLabel.run();
+        resetBtn.setOnClickListener(v -> {
+            s.allowAllTools();
+            AuraMcpClient.upsertServer(ctx, s);
+            sheet.dismiss();
+            AuraUiHelper.showSuccessBulletin(AuraAiStoreActivity.this, "All " + s.name + " permissions set to Allow (Auto)");
+        });
+        body.addView(resetBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 6));
+
+        TextView footTv = new TextView(ctx);
+        footTv.setText("Everything defaults to Allow (Auto) so Aura AI never interrupts your automations. Switch any action to Block anytime.");
+        footTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        footTv.setTextColor(AuraUiHelper.textSecondary());
+        footTv.setGravity(Gravity.CENTER);
+        footTv.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(12), AndroidUtilities.dp(4));
+        body.addView(footTv);
 
         showDialog(sheet);
     }

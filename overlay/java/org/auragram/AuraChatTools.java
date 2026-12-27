@@ -1065,7 +1065,7 @@ public final class AuraChatTools {
         cLp.rightMargin = AndroidUtilities.dp(8);
         footer.addView(copyBtn, cLp);
         footer.addView(askBtn, new android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f));
-        root.addView(footer, new android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.MATCH_PARENT, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
+        root.addView(footer, new android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
 
         final org.telegram.ui.ActionBar.BottomSheet sheet = new org.telegram.ui.ActionBar.BottomSheet.Builder(act, true)
                 .setApplyTopPadding(false)

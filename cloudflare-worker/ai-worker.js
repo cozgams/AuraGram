@@ -1,5 +1,5 @@
 /**
- * AuraGram Dedicated Free AI Gateway Worker (v43.19.0)
+ * AuraGram Dedicated Free AI Gateway Worker (v43.20.0)
  *
  * Strictly isolated from Telegram / Remote MCP relay (zero D1 binding, zero MCP tools):
  *   - Built-in Free Cloudflare Workers AI:
@@ -307,7 +307,7 @@ export default {
         ok: true,
         service: "auragram-ai",
         role: "ai-gateway",
-        version: "43.19.0",
+        version: "43.20.0",
         workersAiReady: Boolean(env.AI),
         capabilities: {
           chat: true,

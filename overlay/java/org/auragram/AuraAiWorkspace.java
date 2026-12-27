@@ -716,7 +716,7 @@ public final class AuraAiWorkspace {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 conn.setRequestProperty("Authorization", apiKey.trim());
-                conn.setRequestProperty("User-Agent", "AuraGram/43.19");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.20");
 
                 JSONObject body = new JSONObject()
                         .put("compiler", compiler)
@@ -806,7 +806,7 @@ public final class AuraAiWorkspace {
                 createConn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 createConn.setRequestProperty("X-API-Key", apiKey.trim());
                 createConn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
-                createConn.setRequestProperty("User-Agent", "AuraGram/43.19");
+                createConn.setRequestProperty("User-Agent", "AuraGram/43.20");
                 try (OutputStream os = createConn.getOutputStream()) {
                     os.write("{\"templateID\":\"base\"}".getBytes(StandardCharsets.UTF_8));
                 }
@@ -842,7 +842,7 @@ public final class AuraAiWorkspace {
                 runConn.setRequestProperty("Connect-Protocol-Version", "1");
                 runConn.setRequestProperty("E2b-Sandbox-Port", "49983");
                 runConn.setRequestProperty("E2b-Sandbox-Id", sandboxId);
-                runConn.setRequestProperty("User-Agent", "AuraGram/43.19");
+                runConn.setRequestProperty("User-Agent", "AuraGram/43.20");
                 if (!TextUtils.isEmpty(envdToken)) {
                     runConn.setRequestProperty("X-Access-Token", envdToken);
                 }
@@ -964,7 +964,7 @@ public final class AuraAiWorkspace {
                     delConn.setReadTimeout(8000);
                     delConn.setRequestProperty("X-API-Key", apiKey.trim());
                     delConn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
-                    delConn.setRequestProperty("User-Agent", "AuraGram/43.19");
+                    delConn.setRequestProperty("User-Agent", "AuraGram/43.20");
                     delConn.getResponseCode();
                 } catch (Throwable ignore) {
                 } finally {
@@ -1056,7 +1056,7 @@ public final class AuraAiWorkspace {
             conn.setReadTimeout(45000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.19");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.20");
             if (!TextUtils.isEmpty(token)) {
                 conn.setRequestProperty("Authorization", token.startsWith("Bearer ") ? token : ("Bearer " + token));
             }
@@ -1370,7 +1370,7 @@ public final class AuraAiWorkspace {
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(8000);
-                conn.setRequestProperty("User-Agent", "AuraGram/43.19");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.20");
                 if (conn.getResponseCode() == 200) {
                     JSONObject obj = new JSONObject(readStream(conn.getInputStream(), 65_536));
                     String abs = !obj.isNull("AbstractText") ? obj.optString("AbstractText", "").trim() : "";
@@ -1429,7 +1429,7 @@ public final class AuraAiWorkspace {
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(8000);
-                conn.setRequestProperty("User-Agent", "AuraGram/43.19");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.20");
                 if (conn.getResponseCode() == 200) {
                     JSONObject root = new JSONObject(readStream(conn.getInputStream(), 65_536));
                     JSONObject qObj = root.optJSONObject("query");
@@ -1463,7 +1463,7 @@ public final class AuraAiWorkspace {
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(10000);
-                conn.setRequestProperty("User-Agent", "AuraGram/43.19");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.20");
                 JSONArray arr = new JSONArray(readStream(conn.getInputStream(), 32_768));
                 JSONArray titles = arr.optJSONArray(1);
                 JSONArray urls = arr.optJSONArray(3);
@@ -1495,7 +1495,7 @@ public final class AuraAiWorkspace {
             conn.setReadTimeout(14000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.19");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.20");
             JSONObject body = new JSONObject();
             body.put("api_key", apiKey.trim());
             body.put("query", query);
@@ -1551,7 +1551,7 @@ public final class AuraAiWorkspace {
             conn.setReadTimeout(12000);
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("X-Subscription-Token", apiKey.trim());
-            conn.setRequestProperty("User-Agent", "AuraGram/43.19");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.20");
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) return "";
             JSONObject root = new JSONObject(readStream(conn.getInputStream(), 65_536));
@@ -1578,29 +1578,41 @@ public final class AuraAiWorkspace {
         }
     }
 
-    private static boolean isPublicHttpUrl(String rawUrl) {
-        if (TextUtils.isEmpty(rawUrl)) return false;
-        if (!AuraCloudBrowserEngine.isSafePublicUrl(rawUrl)) return false;
+    private static final int URL_OK = 0;
+    private static final int URL_BLOCKED = 1;
+    private static final int URL_DNS_FAILED = 2;
+
+    private static int checkPublicHttpUrl(String rawUrl) {
+        if (TextUtils.isEmpty(rawUrl)) return URL_BLOCKED;
+        if (!AuraCloudBrowserEngine.isSafePublicUrl(rawUrl)) return URL_BLOCKED;
         try {
             URL u = new URL(rawUrl.trim());
             String sch = u.getProtocol() != null ? u.getProtocol().toLowerCase(Locale.US) : "";
-            if (!"http".equals(sch) && !"https".equals(sch)) return false;
-            if (!TextUtils.isEmpty(u.getUserInfo())) return false;
+            if (!"http".equals(sch) && !"https".equals(sch)) return URL_BLOCKED;
+            if (!TextUtils.isEmpty(u.getUserInfo())) return URL_BLOCKED;
             String host = u.getHost();
-            if (TextUtils.isEmpty(host)) return false;
+            if (TextUtils.isEmpty(host)) return URL_BLOCKED;
             while (host.endsWith(".")) host = host.substring(0, host.length() - 1);
-            if (TextUtils.isEmpty(host)) return false;
+            if (TextUtils.isEmpty(host)) return URL_BLOCKED;
             String lh = host.toLowerCase(Locale.US);
-            if ("localhost".equals(lh) || lh.endsWith(".localhost") || lh.endsWith(".local") || lh.endsWith(".internal")) return false;
-            InetAddress[] addrs = InetAddress.getAllByName(host);
-            if (addrs == null || addrs.length == 0) return false;
-            for (InetAddress a : addrs) {
-                if (!isPublicAddress(a)) return false;
+            if ("localhost".equals(lh) || lh.endsWith(".localhost") || lh.endsWith(".local") || lh.endsWith(".internal")) {
+                return URL_BLOCKED;
             }
-            return true;
+            InetAddress[] addrs = InetAddress.getAllByName(host);
+            if (addrs == null || addrs.length == 0) return URL_DNS_FAILED;
+            for (InetAddress a : addrs) {
+                if (!isPublicAddress(a)) return URL_BLOCKED;
+            }
+            return URL_OK;
+        } catch (java.net.UnknownHostException e) {
+            return URL_DNS_FAILED;
         } catch (Throwable e) {
-            return false;
+            return URL_BLOCKED;
         }
+    }
+
+    private static boolean isPublicHttpUrl(String rawUrl) {
+        return checkPublicHttpUrl(rawUrl) == URL_OK;
     }
 
     static boolean isPublicAddress(InetAddress a) {
@@ -1649,7 +1661,11 @@ public final class AuraAiWorkspace {
             if (curUrl.contains("://")) return "Fetch failed: Only http:// and https:// URLs are supported.";
             curUrl = "https://" + curUrl;
         }
-        if (!isPublicHttpUrl(curUrl)) {
+        int urlStatus = checkPublicHttpUrl(curUrl);
+        if (urlStatus == URL_DNS_FAILED) {
+            return "ERROR: Fetch failed — Could not find that website. Check the URL or your internet connection.";
+        }
+        if (urlStatus != URL_OK) {
             return "Blocked: Only public internet http(s) URLs are allowed (local/private network addresses blocked).";
         }
         if (preferReader) {
@@ -1662,7 +1678,11 @@ public final class AuraAiWorkspace {
             int code = 0;
             boolean reachedTarget = false;
             for (int hop = 0; hop < 4; hop++) {
-                if (!isPublicHttpUrl(curUrl)) {
+                int hopStatus = checkPublicHttpUrl(curUrl);
+                if (hopStatus == URL_DNS_FAILED) {
+                    return "ERROR: Fetch failed — Redirect website could not be found. Check the URL or your internet connection.";
+                }
+                if (hopStatus != URL_OK) {
                     return "Blocked: Redirect to private/local network address rejected.";
                 }
                 conn = (HttpURLConnection) new URL(curUrl).openConnection();
@@ -1726,7 +1746,7 @@ public final class AuraAiWorkspace {
             conn.setReadTimeout(20000);
             conn.setRequestProperty("Accept", "text/plain");
             conn.setRequestProperty("X-Return-Format", "markdown");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.19");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.20");
             String jinaKey = ctx != null ? AuraBuiltInPlugins.getJinaApiKey(ctx) : "";
             if (!TextUtils.isEmpty(jinaKey)) {
                 conn.setRequestProperty("Authorization", "Bearer " + jinaKey.trim());
@@ -1909,14 +1929,18 @@ public final class AuraAiWorkspace {
                     if (!lowerU.startsWith("http://") && !lowerU.startsWith("https://")) {
                         return "Blocked: Custom plugin URL must start with http:// or https://.";
                     }
-                    if (!isPublicHttpUrl(u)) {
+                    int urlStatus = checkPublicHttpUrl(u);
+                    if (urlStatus == URL_DNS_FAILED) {
+                        return "ERROR: Plugin host could not be found. Check the URL or your internet connection.";
+                    }
+                    if (urlStatus != URL_OK) {
                         return "Blocked: Custom plugin URL targets a private or local address.";
                     }
                     conn = (HttpURLConnection) new URL(u).openConnection();
                     conn.setInstanceFollowRedirects(false);
                     conn.setConnectTimeout(10000);
                     conn.setReadTimeout(20000);
-                    conn.setRequestProperty("User-Agent", "AuraGram/43.19");
+                    conn.setRequestProperty("User-Agent", "AuraGram/43.20");
                     boolean hasContentType = false;
                     if (!TextUtils.isEmpty(cp.headersJson)) {
                         try {

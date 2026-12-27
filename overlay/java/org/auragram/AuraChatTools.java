@@ -654,7 +654,7 @@ public final class AuraChatTools {
         req.add_offset = -1;
         req.limit = 1;
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-            if (chat.getParentActivity() == null || chat.isFinishing()) return;
+            if (chat.getParentActivity() == null || chat.getParentActivity().isFinishing()) return;
             int targetId = 1;
             if (res instanceof TLRPC.messages_Messages) {
                 ArrayList<TLRPC.Message> list = ((TLRPC.messages_Messages) res).messages;
@@ -725,7 +725,7 @@ public final class AuraChatTools {
         req.channel = MessagesController.getInputChannel(currentChat);
         req.participant = MessagesController.getInstance(currentAccount).getInputPeer(selfId);
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-            if (chat.getParentActivity() == null || chat.isFinishing()) return;
+            if (chat.getParentActivity() == null || chat.getParentActivity().isFinishing()) return;
             if (err == null && res instanceof TLRPC.TL_messages_affectedHistory) {
                 TLRPC.TL_messages_affectedHistory ah = (TLRPC.TL_messages_affectedHistory) res;
                 if (ah.offset > 0) {
@@ -883,7 +883,7 @@ public final class AuraChatTools {
             sheet.dismiss();
             Toast.makeText(ctx, "Translating to " + AuraTranslator.getLanguageDisplayName(targetCode) + "...", Toast.LENGTH_SHORT).show();
             AuraTranslator.translateOutgoing(sourceText, targetCode, (translated, err) -> {
-                if (chat.getParentActivity() == null || chat.isFinishing()) return;
+                if (chat.getParentActivity() == null || chat.getParentActivity().isFinishing()) return;
                 if (TextUtils.isEmpty(translated) || Boolean.TRUE.equals(err)) {
                     Toast.makeText(chat.getParentActivity(), "Translation failed — try another provider", Toast.LENGTH_SHORT).show();
                     return;
@@ -907,6 +907,8 @@ public final class AuraChatTools {
         });
         chat.showDialog(sheet);
     }
+
+    public static boolean confirmSendBypass = false;
 
     /**
      * Optional confirmation guardrail before sending a sticker or GIF (Cherrygram / Nekogram feature).

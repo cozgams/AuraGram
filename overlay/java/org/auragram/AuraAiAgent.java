@@ -4170,7 +4170,11 @@ public final class AuraAiAgent {
             case "skipMiniAppCloseConfirm": AuraConfig.setBoolean(AuraConfig.KEY_SKIP_MINIAPP_CLOSE_CONFIRM, b); return "skipMiniAppCloseConfirm set to " + b;
             case "hideKeyboardOnScroll": AuraConfig.setBoolean(AuraConfig.KEY_HIDE_KEYBOARD_ON_SCROLL, b); return "hideKeyboardOnScroll set to " + b;
             case "confirmSendSticker": AuraConfig.setBoolean(AuraConfig.KEY_CONFIRM_SEND_STICKER, b); return "confirmSendSticker set to " + b;
-            case "outgoingTranslateLang": AuraConfig.setString(AuraConfig.KEY_OUTGOING_TRANSLATE_LANG, val); return "outgoingTranslateLang set to " + val;
+            case "outgoingTranslateLang": {
+                String ol = val != null ? String.valueOf(val).trim() : "en";
+                AuraConfig.setString(AuraConfig.KEY_OUTGOING_TRANSLATE_LANG, ol);
+                return "outgoingTranslateLang set to " + ol;
+            }
             case "miniAppBackgroundKeepAlive":
                 AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, b);
                 if (b) {

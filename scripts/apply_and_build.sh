@@ -2124,17 +2124,15 @@ caev_s = caev_s.replace(old_caev_legacy, new_caev_legacy, 1)
 
 old_caev_sticker = """    public void onStickerSelected(TLRPC.Document sticker, String query, Object parent, MessageObject.SendAnimationData sendAnimationData, boolean clearsInputField, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
         if (isLiveComment) return;"""
-new_caev_sticker = """    private boolean auraConfirmSendBypass = false;
-
-    public void onStickerSelected(TLRPC.Document sticker, String query, Object parent, MessageObject.SendAnimationData sendAnimationData, boolean clearsInputField, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
+new_caev_sticker = """    public void onStickerSelected(TLRPC.Document sticker, String query, Object parent, MessageObject.SendAnimationData sendAnimationData, boolean clearsInputField, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
         if (isLiveComment) return;
-        if (org.auragram.AuraConfig.confirmSendSticker && !auraConfirmSendBypass && parentActivity != null) {
+        if (org.auragram.AuraConfig.confirmSendSticker && !org.auragram.AuraChatTools.confirmSendBypass && parentActivity != null) {
             org.auragram.AuraChatTools.confirmSendMediaIfEnabled(parentActivity, "Sticker", () -> {
-                auraConfirmSendBypass = true;
+                org.auragram.AuraChatTools.confirmSendBypass = true;
                 try {
                     onStickerSelected(sticker, query, parent, sendAnimationData, clearsInputField, notify, scheduleDate, scheduleRepeatPeriod);
                 } finally {
-                    auraConfirmSendBypass = false;
+                    org.auragram.AuraChatTools.confirmSendBypass = false;
                 }
             });
             return;
@@ -2145,13 +2143,13 @@ caev_s = caev_s.replace(old_caev_sticker, new_caev_sticker, 1)
 old_caev_gif = """            public void onGifSelected(View view, Object gif, String query, Object parent, boolean notify, int scheduleDate, int scheduleRepeatPeriod, MediaController.PhotoEntry entry, boolean invertMedia) {
                 if (replyingQuote != null && parentFragment != null && replyingQuote.outdated) {"""
 new_caev_gif = """            public void onGifSelected(View view, Object gif, String query, Object parent, boolean notify, int scheduleDate, int scheduleRepeatPeriod, MediaController.PhotoEntry entry, boolean invertMedia) {
-                if (org.auragram.AuraConfig.confirmSendSticker && !auraConfirmSendBypass && parentActivity != null) {
+                if (org.auragram.AuraConfig.confirmSendSticker && !org.auragram.AuraChatTools.confirmSendBypass && parentActivity != null) {
                     org.auragram.AuraChatTools.confirmSendMediaIfEnabled(parentActivity, "GIF", () -> {
-                        auraConfirmSendBypass = true;
+                        org.auragram.AuraChatTools.confirmSendBypass = true;
                         try {
                             onGifSelected(view, gif, query, parent, notify, scheduleDate, scheduleRepeatPeriod, entry, invertMedia);
                         } finally {
-                            auraConfirmSendBypass = false;
+                            org.auragram.AuraChatTools.confirmSendBypass = false;
                         }
                     });
                     return;

@@ -1337,12 +1337,14 @@ new_bws_menu = """                webViewContainer.reload();
             })
             .add(R.drawable.msg_clear, "Clear Mini App Cache", () -> {
                 final android.content.Context wvCtx = getContext().getApplicationContext();
-                new Thread(() -> {
+                Thread auraWvT = new Thread(() -> {
                     long freed = org.auragram.AuraCacheManager.cleanWebViewCacheDirs(wvCtx);
                     org.telegram.messenger.AndroidUtilities.runOnUIThread(() ->
                         android.widget.Toast.makeText(wvCtx, "Cleared Mini App disk cache (" + org.auragram.AuraCacheManager.formatBytes(freed) + ")", android.widget.Toast.LENGTH_SHORT).show()
                     );
-                }, "AuraClearWv").start();
+                }, "AuraClearWv");
+                auraWvT.setDaemon(true);
+                auraWvT.start();
             })
             .add(R.drawable.aura_ic_ai, "Send to Aura AI", () -> {
                 android.webkit.WebView auraWv = webViewContainer != null ? webViewContainer.getWebView() : null;
@@ -2218,7 +2220,7 @@ caev_s = caev_s.replace(old_caev_gif, new_caev_gif, 1)
 with open(caev_p, "w", encoding="utf-8") as f:
     f.write(caev_s)
 
-print("Applied AuraGram v43.16 (Muse-Style All-Auto Permissions, OpenTable MCP, YouTube Transcripts & Clean Voice Packs Label) cleanly!")
+print("Applied AuraGram v43.17 (100% MCP isError Parity, /mode & Settings Bounds, Cloud Error/Chunk Guards, RPC Cancel & Markdown Hardening) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

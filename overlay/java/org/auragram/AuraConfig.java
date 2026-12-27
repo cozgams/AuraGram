@@ -133,7 +133,7 @@ public final class AuraConfig {
     public static volatile int chatIdDisplayMode = 1; // 0 = Off, 1 = Telegram API, 2 = Bot API (-100...)
     public static volatile boolean keepEditHistory = true;
     public static volatile boolean forwardNoQuote = false;
-    public static volatile int doubleTapAction = 0; // 0=Reaction, 1=Reply, 2=Copy, 3=Translate, 4=Save, 5=Forward, 6=Off
+    public static volatile int doubleTapAction = 0; // 0=Reaction, 1=Reply, 2=Copy, 3=Translate, 4=Save, 5=Forward, 6=Off, 7=Ask Aura AI
     public static volatile boolean hideJoinLeaveMessages = false;
     public static volatile boolean hideBlockedMessages = false;
     public static volatile boolean openArchiveOnPulldown = false;
@@ -339,6 +339,16 @@ public final class AuraConfig {
             clamped = Math.max(1, Math.min(2, value));
         } else if (KEY_MINIAPP_PLATFORM_MODE.equals(key)) {
             clamped = Math.max(0, Math.min(3, value));
+        } else if (KEY_DOUBLE_TAP_ACTION.equals(key)) {
+            clamped = Math.max(0, Math.min(7, value));
+        } else if (KEY_CHAT_ID_MODE.equals(key)) {
+            clamped = Math.max(0, Math.min(2, value));
+        } else if (KEY_TRANSLATOR_PROVIDER.equals(key)) {
+            clamped = Math.max(0, Math.min(AuraTranslator.PROVIDER_NAMES.length - 1, value));
+        } else if (KEY_TRANSLATOR_TYPE.equals(key)) {
+            clamped = Math.max(0, Math.min(1, value));
+        } else if (KEY_NAME_ORDER.equals(key)) {
+            clamped = Math.max(1, Math.min(2, value));
         }
         SharedPreferences p = getPrefs(null);
         if (p != null) {

@@ -371,6 +371,10 @@ public final class AuraFirebaseCloud {
         LIGHT_EXEC.execute(() -> {
             try {
                 String apiKey = getFirebaseApiKey(app);
+                if (TextUtils.isEmpty(apiKey)) {
+                    post(cb, false, "Firebase API key not found in google-services.json");
+                    return;
+                }
                 String url = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=" + URLEncoder.encode(apiKey, "UTF-8");
                 JSONObject body = new JSONObject();
                 body.put("postBody", "id_token=" + URLEncoder.encode(googleIdToken, "UTF-8") + "&providerId=google.com");
@@ -438,7 +442,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.16");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.17");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(form.getBytes(StandardCharsets.UTF_8));
             }
@@ -479,7 +483,7 @@ public final class AuraFirebaseCloud {
                 post(cb, true, summary);
             } catch (Throwable e) {
                 FileLog.e(e);
-                post(cb, false, "Cloud sync failed: " + AuraUiHelper.friendlyNetworkError(e, "Please check your connection and retry."));
+                post(cb, false, friendlyCloudError(e, "Cloud sync failed \u2014 please check your connection and retry."));
             }
         });
     }
@@ -788,6 +792,21 @@ public final class AuraFirebaseCloud {
             String msg = e.getMessage();
             if (!TextUtils.isEmpty(msg)
                     && (msg.startsWith("Sign in ")
+                    || msg.startsWith("Please sign in ")
+                    || msg.startsWith("Session expired")
+                    || msg.startsWith("Secure storage")
+                    || msg.startsWith("Temporary Firebase")
+                    || msg.startsWith("AI backup exceeds")
+                    || msg.startsWith("Missing workspace chunk")
+                    || msg.startsWith("Cloud sync already")
+                    || msg.startsWith("Access denied")
+                    || msg.startsWith("Cloud daily limit")
+                    || msg.startsWith("Too many attempts")
+                    || msg.startsWith("An account already")
+                    || msg.startsWith("Password is too weak")
+                    || msg.startsWith("This account has been disabled")
+                    || msg.startsWith("This sign-in method")
+                    || msg.startsWith("Backup exceeds")
                     || msg.startsWith("Wrong ")
                     || msg.startsWith("No ")
                     || msg.startsWith("Encrypted workspace exceeds")
@@ -1665,6 +1684,9 @@ public final class AuraFirebaseCloud {
         }
         JSONObject manifest = new JSONObject(manifestPayload);
         int chunks = Math.max(1, manifest.optInt("chunks", 1));
+        if (chunks > 32) {
+            throw new Exception("Invalid workspace backup chunk count (" + chunks + ").");
+        }
         String cipherB64;
         if (chunks == 1 && !TextUtils.isEmpty(optJsonStr(manifest, "c", ""))) {
             cipherB64 = manifest.getString("c");
@@ -2216,7 +2238,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.16");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.17");
             if (!TextUtils.isEmpty(bearerToken)) {
                 conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
             }

@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v43.16.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v43.17.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -369,6 +369,7 @@ async function ensureD1(env) {
 function isToolErrorText(out) {
   if (!out) return false;
   return out.startsWith("ERROR")
+    || out.startsWith("Error:")
     || out.startsWith("Blocked:")
     || out.startsWith("TELEGRAM_ERROR")
     || out.startsWith("Unknown tool:")
@@ -381,6 +382,36 @@ function isToolErrorText(out) {
     || out.startsWith("Unsupported ")
     || out.startsWith("Failed to ")
     || out.startsWith("Workspace backup failed:")
+    || out.startsWith("Write failed:")
+    || out.startsWith("Edit failed:")
+    || out.startsWith("Delete failed:")
+    || out.startsWith("Undo failed:")
+    || out.startsWith("YouTube lookup failed:")
+    || out.startsWith("Could not open app/URL:")
+    || out.startsWith("Export failed:")
+    || out.startsWith("File not found:")
+    || out.startsWith("Preview file not found:")
+    || out.startsWith("Not signed in to AuraGram Cloud.")
+    || out.startsWith("Invalid or empty URL.")
+    || out.startsWith("Loop not found:")
+    || out.startsWith("Directory not found:")
+    || out.startsWith("Directory or file not found:")
+    || out.startsWith("Not found:")
+    || out.startsWith("Refused:")
+    || out.startsWith("Account not found in Vault:")
+    || out.startsWith("Blocked by ")
+    || out.startsWith("Unknown mode '")
+    || out.startsWith("Target snippet not found in ")
+    || out.startsWith("File too large for in-place edit")
+    || out.startsWith("Empty URL.")
+    || out.startsWith("Empty command.")
+    || out.startsWith("Empty query.")
+    || out.startsWith("Empty memory note.")
+    || out.startsWith("Empty note.")
+    || out.startsWith("Web search unavailable")
+    || out.startsWith("City not found:")
+    || out.startsWith("Invalid GitHub repository format")
+    || out.startsWith("JS_BRIDGE_ERR:")
     || out.startsWith("INVALID_SELECTOR:")
     || out.startsWith("USER_IN_CONTROL:")
     || out.startsWith("Plugin error:")
@@ -814,7 +845,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "43.16.0",
+        version: "43.17.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -1344,7 +1375,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "43.16.0" }
+        serverInfo: { name: "auragram-mcp", version: "43.17.0" }
       }
     };
   }

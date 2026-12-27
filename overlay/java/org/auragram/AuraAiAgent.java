@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v43.16)
+ * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v43.17)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -1629,7 +1629,7 @@ public final class AuraAiAgent {
                 }
                 case "skill_read": {
                     String n = optStr(args, "name", "").replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("^\\.+", "");
-                    if (n.isEmpty()) return new ToolOutcome("Provide valid skill filename.", "", "");
+                    if (n.isEmpty()) return new ToolOutcome("ERROR: Provide valid skill filename.", "", "");
                     return new ToolOutcome(AuraAiWorkspace.readFile(ctx, "skills/" + n), "", "");
                 }
                 case "skill_save": {
@@ -1641,7 +1641,7 @@ public final class AuraAiAgent {
                 }
                 case "skill_delete": {
                     String n = optStr(args, "name", "").replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("^\\.+", "");
-                    if (n.isEmpty()) return new ToolOutcome("Provide valid skill filename.", "", "");
+                    if (n.isEmpty()) return new ToolOutcome("ERROR: Provide valid skill filename.", "", "");
                     return new ToolOutcome(AuraAiWorkspace.deleteFile(ctx, "skills/" + n), "", "");
                 }
                 case "loop_list": {
@@ -2026,7 +2026,7 @@ public final class AuraAiAgent {
                     return new ToolOutcome("Unknown tool: " + name, "", "");
             }
         } catch (Throwable e) {
-            return new ToolOutcome("Tool '" + name + "' failed: " + e.getMessage(), "", "");
+            return new ToolOutcome("Tool '" + name + "' failed: " + AuraUiHelper.friendlyNetworkError(e, "Unexpected error."), "", "");
         }
     }
 
@@ -2167,7 +2167,8 @@ public final class AuraAiAgent {
     private static TLObject sendRpcRawSync(int account, TLObject req, int timeoutSec, String[] errOut) {
         AtomicReference<TLObject> respRef = new AtomicReference<>();
         CountDownLatch latch = new CountDownLatch(1);
-        ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
+        ConnectionsManager cm = ConnectionsManager.getInstance(account);
+        int reqId = cm.sendRequest(req, (response, error) -> {
             if (error != null) {
                 if (errOut != null && errOut.length > 0) {
                     errOut[0] = "TELEGRAM_ERROR (" + error.code + "): " + error.text;
@@ -2179,11 +2180,18 @@ public final class AuraAiAgent {
         });
         try {
             if (!latch.await(Math.max(3, timeoutSec), TimeUnit.SECONDS)) {
+                if (reqId > 0) {
+                    try { cm.cancelRequest(reqId, true); } catch (Throwable ignore) {}
+                }
                 if (errOut != null && errOut.length > 0 && TextUtils.isEmpty(errOut[0])) {
                     errOut[0] = "Timed out waiting for Telegram server response (" + timeoutSec + "s).";
                 }
             }
         } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            if (reqId > 0) {
+                try { cm.cancelRequest(reqId, true); } catch (Throwable ignore) {}
+            }
             if (errOut != null && errOut.length > 0 && TextUtils.isEmpty(errOut[0])) {
                 errOut[0] = "Interrupted waiting for Telegram response.";
             }
@@ -3697,7 +3705,7 @@ public final class AuraAiAgent {
             }
             return toolSummary.length() > 0 ? ("Completed tools: " + toolSummary.toString().trim()) : "Reached max headless steps (" + maxSteps + ").";
         } catch (Throwable e) {
-            return "ERROR: " + e.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Automation failed.");
         } finally {
             AuraAiWorkspace.clearThreadWorkspaceOverride();
         }
@@ -3900,7 +3908,7 @@ public final class AuraAiAgent {
         String act = action != null ? action.trim().toLowerCase(Locale.US) : "add";
         String accId = !TextUtils.isEmpty(accountId) ? accountId : resolveActiveAccountId(app);
         if ("add".equals(act)) {
-            if (TextUtils.isEmpty(url)) return "Provide Mini App url to add to Daily Routine.";
+            if (TextUtils.isEmpty(url)) return "ERROR: Provide Mini App url to add to Daily Routine.";
             boolean added = AuraWebAppHelper.addRoutineBot(app, title, url);
             return added ? ("Added '" + title + "' (" + url + ") to Daily Bot Routine.") : "Invalid or empty URL.";
         } else if ("remove".equals(act) || "delete".equals(act)) {
@@ -4283,7 +4291,7 @@ public final class AuraAiAgent {
                 return "miniAppPlatformMode set to " + AuraConfig.miniAppPlatformMode;
             }
             case "translatorProvider": {
-                int v = parseIntSafe(val, AuraConfig.translatorProvider);
+                int v = Math.max(0, Math.min(AuraTranslator.PROVIDER_NAMES.length - 1, parseIntSafe(val, AuraConfig.translatorProvider)));
                 AuraConfig.setInt(AuraConfig.KEY_TRANSLATOR_PROVIDER, v);
                 return "translatorProvider set to " + AuraConfig.translatorProvider;
             }
@@ -4298,12 +4306,12 @@ public final class AuraAiAgent {
                 return "nameOrder set to " + AuraConfig.nameOrder;
             }
             case "doubleTapAction": {
-                int v = Math.max(0, Math.min(6, parseIntSafe(val, AuraConfig.doubleTapAction)));
+                int v = Math.max(0, Math.min(7, parseIntSafe(val, AuraConfig.doubleTapAction)));
                 AuraConfig.setInt(AuraConfig.KEY_DOUBLE_TAP_ACTION, v);
                 return "doubleTapAction set to " + AuraConfig.doubleTapAction;
             }
             case "chatIdDisplayMode": {
-                int v = parseIntSafe(val, AuraConfig.chatIdDisplayMode);
+                int v = Math.max(0, Math.min(2, parseIntSafe(val, AuraConfig.chatIdDisplayMode)));
                 AuraConfig.setInt(AuraConfig.KEY_CHAT_ID_MODE, v);
                 return "chatIdDisplayMode set to " + AuraConfig.chatIdDisplayMode;
             }
@@ -4433,7 +4441,7 @@ public final class AuraAiAgent {
     }
 
     private static String toolVaultMarkDone(Context ctx, String accountId, boolean done) {
-        if (TextUtils.isEmpty(accountId)) return "Provide accountId.";
+        if (TextUtils.isEmpty(accountId)) return "ERROR: Provide accountId.";
         AuraVaultManager.setDoneToday(ctx, accountId.trim(), done);
         return "Marked " + accountId + (done ? " done today." : " undone today.");
     }
@@ -4458,7 +4466,7 @@ public final class AuraAiAgent {
     }
 
     private static String toolVaultBatchGroup(Context ctx, JSONArray idsArr, String group) {
-        if (idsArr == null || idsArr.length() == 0) return "Provide non-empty accountIds array.";
+        if (idsArr == null || idsArr.length() == 0) return "ERROR: Provide non-empty accountIds array.";
         java.util.Set<String> ids = new java.util.HashSet<>();
         for (int i = 0; i < idsArr.length(); i++) {
             if (idsArr.isNull(i)) continue;
@@ -4508,7 +4516,7 @@ public final class AuraAiAgent {
             ctx.getApplicationContext().startActivity(intent);
             return "Opened " + url;
         } catch (Throwable e) {
-            return "Could not open app/URL: " + e.getMessage();
+            return "Could not open app/URL: " + AuraUiHelper.friendlyNetworkError(e, "No compatible app available.");
         }
     }
 
@@ -4541,7 +4549,7 @@ public final class AuraAiAgent {
                 if (regs.isEmpty()) sb.append("(no remote HTTP/SSE matches)\n");
             } catch (Throwable e) {
                 if (sb.length() > 0) sb.append("\n");
-                sb.append("Official MCP Registry unavailable: ").append(e.getMessage()).append("\n");
+                sb.append("Official MCP Registry unavailable: ").append(AuraUiHelper.friendlyNetworkError(e, "Please check your connection.")).append("\n");
             }
         }
         return sb.toString().trim();
@@ -4919,13 +4927,15 @@ public final class AuraAiAgent {
         }
         if (lower.startsWith("/mode")) {
             String arg = cmd.length() > 5 ? cmd.substring(5).trim().toLowerCase(Locale.US) : "";
-            if (arg.isEmpty()) return "Current mode: " + MODE_NAMES[getMode(ctx)] + "\nUsage: /mode <chat|plan|build|auto>";
+            if (arg.isEmpty()) return "Current mode: " + MODE_NAMES[getMode(ctx)] + "\nUsage: /mode <auto|plan|build|chat|telegram|research>";
             int nm = -1;
-            if ("chat".equals(arg)) nm = MODE_CHAT;
+            if ("auto".equals(arg)) nm = MODE_AUTO;
             else if ("plan".equals(arg)) nm = MODE_PLAN;
             else if ("build".equals(arg)) nm = MODE_BUILD;
-            else if ("auto".equals(arg)) nm = MODE_AUTO;
-            if (nm < 0) return "Unknown mode '" + arg + "'. Use: chat, plan, build, auto.";
+            else if ("chat".equals(arg)) nm = MODE_CHAT;
+            else if ("telegram".equals(arg)) nm = MODE_TELEGRAM;
+            else if ("research".equals(arg)) nm = MODE_RESEARCH;
+            if (nm < 0) return "Unknown mode '" + arg + "'. Use: auto, plan, build, chat, telegram, research.";
             setMode(ctx, nm);
             return "AI Mode switched to " + MODE_NAMES[nm] + ".";
         }

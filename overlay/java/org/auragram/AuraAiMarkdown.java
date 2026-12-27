@@ -25,7 +25,6 @@ import android.widget.LinearLayout;
 import android.widget.TableLayout;
 import android.widget.TableRow;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.browser.Browser;
@@ -98,8 +97,9 @@ public final class AuraAiMarkdown {
             }
             if (!inCode && ticks >= 3) {
                 String afterOpen = trimmed.substring(ticks);
-                int closeIdx = afterOpen.indexOf("```");
-                if (closeIdx >= 0 && afterOpen.substring(closeIdx + 3).trim().isEmpty()) {
+                String fence = trimmed.substring(0, ticks);
+                int closeIdx = afterOpen.indexOf(fence);
+                if (closeIdx >= 0 && afterOpen.substring(closeIdx + ticks).trim().isEmpty()) {
                     flushProse(ctx, container, proseBuf);
                     flushCodeCard(ctx, container, "", afterOpen.substring(0, closeIdx).trim(), previewCb);
                     i++;
@@ -568,6 +568,14 @@ public final class AuraAiMarkdown {
     }
 
     private static void appendInlineFormatted(SpannableStringBuilder out, String text, boolean[] hasLinks) {
+        appendInlineFormatted(out, text, hasLinks, 0);
+    }
+
+    private static void appendInlineFormatted(SpannableStringBuilder out, String text, boolean[] hasLinks, int depth) {
+        if (depth > 8) {
+            out.append(text);
+            return;
+        }
         int codeBg = AuraUiHelper.softGrayBg();
         int codeFg = AuraUiHelper.textPrimary();
         int linkCol = AuraUiHelper.accentBlue();
@@ -597,15 +605,15 @@ public final class AuraAiMarkdown {
                 int labelClose = text.indexOf(']', i + 1);
                 if (labelClose > i + 1 && labelClose + 1 < n && text.charAt(labelClose + 1) == '(') {
                     int urlClose = -1;
-                    int depth = 1;
+                    int depthParen = 1;
                     for (int p = labelClose + 2; p < n; p++) {
                         char uc = text.charAt(p);
                         if (Character.isWhitespace(uc)) break;
                         if (uc == '(') {
-                            depth++;
+                            depthParen++;
                         } else if (uc == ')') {
-                            depth--;
-                            if (depth == 0) {
+                            depthParen--;
+                            if (depthParen == 0) {
                                 urlClose = p;
                                 break;
                             }
@@ -615,7 +623,7 @@ public final class AuraAiMarkdown {
                         String rawUrl = text.substring(labelClose + 2, urlClose).trim();
                         if ((rawUrl.startsWith("https://") || rawUrl.startsWith("http://")) && !rawUrl.contains(" ")) {
                             int s = out.length();
-                            appendInlineFormatted(out, text.substring(i + 1, labelClose), hasLinks);
+                            appendInlineFormatted(out, text.substring(i + 1, labelClose), hasLinks, depth + 1);
                             int e = out.length();
                             if (e > s) {
                                 out.setSpan(new SafeUrlSpan(rawUrl), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -637,7 +645,8 @@ public final class AuraAiMarkdown {
                     if (ch == ')' || ch == ']' || ch == '>' || ch == '"' || ch == '\'') break;
                     end++;
                 }
-                while (end > i + 8 && (text.charAt(end - 1) == '.' || text.charAt(end - 1) == ',' || text.charAt(end - 1) == ';')) {
+                while (end > i + 8 && (text.charAt(end - 1) == '.' || text.charAt(end - 1) == ',' || text.charAt(end - 1) == ';'
+                        || text.charAt(end - 1) == '!' || text.charAt(end - 1) == '?' || text.charAt(end - 1) == ':')) {
                     end--;
                 }
                 String url = text.substring(i, end);
@@ -656,7 +665,7 @@ public final class AuraAiMarkdown {
                 int close = text.indexOf("~~", i + 2);
                 if (close > i + 2) {
                     int s = out.length();
-                    appendInlineFormatted(out, text.substring(i + 2, close), hasLinks);
+                    appendInlineFormatted(out, text.substring(i + 2, close), hasLinks, depth + 1);
                     int e = out.length();
                     if (e > s) {
                         out.setSpan(new StrikethroughSpan(), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -670,7 +679,7 @@ public final class AuraAiMarkdown {
                 int close = text.indexOf("***", i + 3);
                 if (close > i + 3) {
                     int s = out.length();
-                    appendInlineFormatted(out, text.substring(i + 3, close), hasLinks);
+                    appendInlineFormatted(out, text.substring(i + 3, close), hasLinks, depth + 1);
                     int e = out.length();
                     if (e > s) {
                         out.setSpan(new StyleSpan(Typeface.BOLD_ITALIC), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -684,7 +693,7 @@ public final class AuraAiMarkdown {
                 int close = text.indexOf("**", i + 2);
                 if (close > i + 2) {
                     int s = out.length();
-                    appendInlineFormatted(out, text.substring(i + 2, close), hasLinks);
+                    appendInlineFormatted(out, text.substring(i + 2, close), hasLinks, depth + 1);
                     int e = out.length();
                     if (e > s) {
                         out.setSpan(new StyleSpan(Typeface.BOLD), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -705,7 +714,7 @@ public final class AuraAiMarkdown {
                         boolean nextBoundary = !(Character.isLetterOrDigit(nextCh) || nextCh == '_');
                         if (nextBoundary) {
                             int s = out.length();
-                            appendInlineFormatted(out, text.substring(i + 1, close), hasLinks);
+                            appendInlineFormatted(out, text.substring(i + 1, close), hasLinks, depth + 1);
                             int e = out.length();
                             if (e > s) {
                                 out.setSpan(new StyleSpan(Typeface.ITALIC), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);

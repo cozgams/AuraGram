@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -39,6 +40,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Multi-Provider & Multi-Key API Router with Automatic Failover, Cooldown,
@@ -368,7 +370,7 @@ public final class AuraAiKeyRouter {
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(20000);
             conn.setRequestProperty("x-goog-api-key", apiKey.trim());
-            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.12");
             int code = conn.getResponseCode();
             String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 3_500_000);
             if (code < 200 || code >= 300) {
@@ -775,7 +777,7 @@ public final class AuraAiKeyRouter {
                 conn.setConnectTimeout(12000);
                 conn.setReadTimeout(20000);
                 conn.setRequestProperty("Accept", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/43.11");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.12");
                 if (sendAuth && !TextUtils.isEmpty(apiKey)) {
                     conn.setRequestProperty("Authorization", "Bearer " + apiKey);
                 }
@@ -1207,7 +1209,7 @@ public final class AuraAiKeyRouter {
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(60000);
                 conn.setInstanceFollowRedirects(false);
-                conn.setRequestProperty("User-Agent", "AuraGram/43.11");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.12");
                 code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = conn.getHeaderField("Location");
@@ -1271,7 +1273,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.12");
 
             JSONObject body = new JSONObject();
             body.put("prompt", prompt.trim());
@@ -1330,8 +1332,120 @@ public final class AuraAiKeyRouter {
     }
 
     /**
-     * Transcribes an audio file using Groq Whisper Large v3 Turbo (if a Groq key is configured)
-     * or built-in free Cloudflare Whisper on auragram-ai (zero API key required).
+     * Returns true when On-Device Voice-to-Text is enabled and at least one offline
+     * Telegram TinyASR language pack (plus Silero VAD) is already downloaded on this phone.
+     */
+    public static boolean hasOfflineTinyAsrPack() {
+        try {
+            return AuraConfig.unlockLocalStt && org.telegram.ui.Dictation.DictationAsr.anyDownloaded();
+        } catch (Throwable ignore) {
+            return false;
+        }
+    }
+
+    /**
+     * Attempts offline on-device transcription using Telegram's built-in TinyASR engine
+     * strictly when a matching language pack is already downloaded (never auto-downloads packs).
+     * Returns null on miss, timeout, cancel, or decoder error so callers fall back to cloud Whisper.
+     */
+    private static String tryTranscribeTinyAsrSync(File audioFile, String isoLang, AtomicBoolean cancelled) {
+        if (Looper.myLooper() == Looper.getMainLooper()) return null;
+        if (!hasOfflineTinyAsrPack() || audioFile == null || !audioFile.isFile()) return null;
+        if (cancelled != null && cancelled.get()) return null;
+        try {
+            if (!TextUtils.isEmpty(isoLang) && !org.telegram.ui.Dictation.DictationAsr.isLanguageDownloaded(isoLang)) {
+                return null;
+            }
+            List<String> cands = !TextUtils.isEmpty(isoLang) ? Collections.singletonList(isoLang) : null;
+            org.telegram.ui.Dictation.DictationAsr.Route route = org.telegram.ui.Dictation.DictationAsr.route(cands);
+            if (route == null || route.model == null || !org.telegram.ui.Dictation.DictationAsr.isDownloaded(route.model)) {
+                return null;
+            }
+
+            final CountDownLatch doneLatch = new CountDownLatch(1);
+            final AtomicReference<String> finalText = new AtomicReference<>(null);
+            final AtomicBoolean failed = new AtomicBoolean(false);
+            final AtomicReference<Runnable> cancelHandle = new AtomicReference<>(null);
+
+            org.telegram.ui.Dictation.DictationAsr.FileListener listener = new org.telegram.ui.Dictation.DictationAsr.FileListener() {
+                @Override
+                public void onText(String text, int[] words, boolean done) {
+                    if (done) {
+                        if (text == null) {
+                            failed.set(true);
+                        } else {
+                            finalText.set(text.trim());
+                        }
+                        doneLatch.countDown();
+                    }
+                }
+
+                @Override
+                public void onModelMissing() {
+                    failed.set(true);
+                    doneLatch.countDown();
+                }
+
+                @Override
+                public void onModelMissing(String lang) {
+                    failed.set(true);
+                    doneLatch.countDown();
+                }
+
+                @Override
+                public void onUnknownLanguage() {
+                    failed.set(true);
+                    doneLatch.countDown();
+                }
+
+                @Override
+                public void onDownload(String lang, boolean downloading, long read, long total) {
+                    if (downloading) {
+                        failed.set(true);
+                        Runnable c = cancelHandle.get();
+                        if (c != null) {
+                            try { c.run(); } catch (Throwable ignore) {}
+                        }
+                        doneLatch.countDown();
+                    }
+                }
+            };
+
+            Runnable cancelFn = org.telegram.ui.Dictation.DictationAsr.transcribeFile(audioFile.getAbsolutePath(), route, listener);
+            cancelHandle.set(cancelFn);
+            if (failed.get() || (cancelled != null && cancelled.get())) {
+                try { cancelFn.run(); } catch (Throwable ignore) {}
+                return null;
+            }
+
+            long deadline = System.currentTimeMillis() + 45_000L;
+            while (System.currentTimeMillis() < deadline) {
+                if (cancelled != null && cancelled.get()) {
+                    try { cancelFn.run(); } catch (Throwable ignore) {}
+                    return null;
+                }
+                if (doneLatch.await(250L, TimeUnit.MILLISECONDS)) {
+                    break;
+                }
+            }
+            if (doneLatch.getCount() > 0) {
+                try { cancelFn.run(); } catch (Throwable ignore) {}
+                return null;
+            }
+            if (!failed.get() && !TextUtils.isEmpty(finalText.get())) {
+                return finalText.get();
+            }
+            return null;
+        } catch (Throwable ignore) {
+            return null;
+        }
+    }
+
+    /**
+     * Transcribes an audio file using:
+     *   0. On-Device Telegram TinyASR (offline-first, up to 25 MB, when a matching pack is already downloaded)
+     *   1. Groq Whisper Large v3 Turbo (if a Groq key is configured)
+     *   2. Built-in free Cloudflare Whisper on auragram-ai (zero API key required)
      */
     public static String transcribeAudioFile(Context ctx, File audioFile, String language) {
         return transcribeAudioFile(ctx, audioFile, language, null);
@@ -1342,14 +1456,8 @@ public final class AuraAiKeyRouter {
         if (audioFile == null || !audioFile.isFile()) return "ERROR: Audio file not found.";
         long len = audioFile.length();
         if (len <= 0) return "ERROR: Audio file is empty.";
-        if (len > 3_500_000L) return "ERROR: Audio file exceeds 3.5 MB transcription limit.";
+        if (len > 25_000_000L) return "ERROR: Audio file exceeds 25 MB limit.";
 
-        byte[] audioBytes;
-        try (FileInputStream fis = new FileInputStream(audioFile)) {
-            audioBytes = readBytesLimited(fis, 3_600_000);
-        } catch (Throwable e) {
-            return "ERROR: Could not read audio file: " + e.getMessage();
-        }
         String rawLang = !TextUtils.isEmpty(language) ? language.trim() : "";
         String isoLang = "";
         if (!rawLang.isEmpty()) {
@@ -1357,6 +1465,24 @@ public final class AuraAiKeyRouter {
             if (candidate.matches("^[a-z]{2}$")) {
                 isoLang = candidate;
             }
+        }
+
+        // 0. Try On-Device Telegram TinyASR first (offline, zero network, no rate limits)
+        String localTxt = tryTranscribeTinyAsrSync(audioFile, isoLang, cancelled);
+        if (cancelled != null && cancelled.get()) return "[Audio transcription cancelled]";
+        if (!TextUtils.isEmpty(localTxt)) {
+            return "[On-Device TinyASR]\n" + localTxt;
+        }
+
+        if (len > 3_500_000L) {
+            return "ERROR: Audio file exceeds 3.5 MB cloud limit. Download an offline TinyASR pack in Performance & Privacy to transcribe larger files offline.";
+        }
+
+        byte[] audioBytes;
+        try (FileInputStream fis = new FileInputStream(audioFile)) {
+            audioBytes = readBytesLimited(fis, 3_600_000);
+        } catch (Throwable e) {
+            return "ERROR: Could not read audio file: " + AuraUiHelper.friendlyNetworkError(e, "Please try again.");
         }
         long now = System.currentTimeMillis();
 
@@ -1377,7 +1503,7 @@ public final class AuraAiKeyRouter {
                 conn.setReadTimeout(60000);
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Authorization", "Bearer " + k.apiKey.trim());
-                conn.setRequestProperty("User-Agent", "AuraGram/43.11");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.12");
                 conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
                 try (OutputStream os = conn.getOutputStream()) {
                     writeMultipartField(os, boundary, "model", "whisper-large-v3-turbo");
@@ -1426,7 +1552,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.12");
 
             JSONObject body = new JSONObject();
             body.put("audio", Base64.encodeToString(audioBytes, Base64.NO_WRAP));
@@ -1467,7 +1593,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.12");
 
             String clean = text.trim();
             if (clean.length() > 1500) clean = clean.substring(0, 1500);
@@ -1523,7 +1649,7 @@ public final class AuraAiKeyRouter {
             conn.setChunkedStreamingMode(16384);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.12");
 
             String safeFn = !TextUtils.isEmpty(filename) ? filename : "document.pdf";
             StringBuilder prefix = new StringBuilder();
@@ -1565,7 +1691,7 @@ public final class AuraAiKeyRouter {
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(30000);
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.12");
             if (payload != null) {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -1765,7 +1891,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.12");
 
             JSONObject body = new JSONObject().put("input", inputs);
             try (OutputStream os = conn.getOutputStream()) {
@@ -2131,7 +2257,7 @@ public final class AuraAiKeyRouter {
             conn.setReadTimeout(60000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.12");
             if (!TextUtils.isEmpty(key.apiKey)) {
                 conn.setRequestProperty("x-goog-api-key", key.apiKey.trim());
             }
@@ -2319,7 +2445,7 @@ public final class AuraAiKeyRouter {
             conn.setReadTimeout(60000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.11");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.12");
             if (!TextUtils.isEmpty(key.apiKey)) {
                 conn.setRequestProperty("Authorization", "Bearer " + key.apiKey.trim());
             }

@@ -554,8 +554,8 @@ public final class AuraChatTools {
     }
 
     /**
-     * Transcribes any voice message, video note, or audio file cleanly via Cloudflare Whisper (free, 0-key)
-     * or Groq Whisper if configured.
+     * Transcribes any voice message, video note, or audio file cleanly via on-device TinyASR
+     * (offline-first when a pack is downloaded), Cloudflare Whisper (free, 0-key), or Groq Whisper.
      */
     public static void transcribeVoiceMessage(final ChatActivity chat, final int currentAccount, final MessageObject msg) {
         if (chat == null || msg == null || chat.getParentActivity() == null || msg.messageOwner == null) return;
@@ -569,11 +569,15 @@ public final class AuraChatTools {
             AuraUiHelper.showInfoBulletin(chat, "Downloading audio \u2014 tap Transcribe again in a moment");
             return;
         }
-        if (f.length() > 3_500_000L) {
-            AuraUiHelper.showInfoBulletin(chat, "Audio exceeds 3.5 MB free limit");
+        final boolean offlineReady = AuraAiKeyRouter.hasOfflineTinyAsrPack();
+        final long maxBytes = offlineReady ? 25_000_000L : 3_500_000L;
+        if (f.length() > maxBytes) {
+            AuraUiHelper.showInfoBulletin(chat, offlineReady
+                    ? "Audio exceeds 25 MB limit"
+                    : "Audio exceeds 3.5 MB cloud limit \u2014 download an offline TinyASR pack for larger files");
             return;
         }
-        AuraUiHelper.showInfoBulletin(chat, "Transcribing audio...");
+        AuraUiHelper.showInfoBulletin(chat, offlineReady ? "Transcribing offline with TinyASR..." : "Transcribing audio...");
         final Context app = ctx.getApplicationContext();
         final File targetFile = f;
         Thread t = new Thread(() -> {
@@ -589,7 +593,7 @@ public final class AuraChatTools {
                 }
                 final String clean = raw.replaceFirst("^\\[[^\\]]+\\]\\s*", "").trim();
                 AlertDialog.Builder b = new AlertDialog.Builder(act);
-                b.setTitle("Voice Transcription (Free AI)");
+                b.setTitle(raw.startsWith("[On-Device TinyASR]") ? "Voice Transcription (Offline TinyASR)" : "Voice Transcription (Free AI)");
                 b.setMessage(raw);
                 b.setPositiveButton("Copy", (d, w) -> {
                     AuraWebAppHelper.copyToClipboard(act, "Transcription", clean);

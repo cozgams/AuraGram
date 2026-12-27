@@ -1395,7 +1395,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             return;
         }
         final Context appCtx = (ctx != null ? ctx : ApplicationLoader.applicationContext).getApplicationContext();
-        AuraUiHelper.showInfoBulletin(this, "Transcribing with Free Whisper AI...");
+        AuraUiHelper.showInfoBulletin(this, AuraAiKeyRouter.hasOfflineTinyAsrPack() ? "Transcribing offline with TinyASR..." : "Transcribing with Free Whisper AI...");
         ATTACH_EXEC.execute(() -> {
             String out;
             try {

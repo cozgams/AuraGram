@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v43.11.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v43.12.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -105,7 +105,7 @@ const TOOLS = [
   { name: "aura_routine_run", description: "Launch the next undone (or specific) Daily Routine Mini App and mark it done today", inputSchema: { type: "object", properties: { accountId: { type: "string" }, url: { type: "string" }, resetToday: { type: "boolean" } } } },
   { name: "aura_vault_export_csv", description: "Export multi-account Fleet Summary CSV (metadata only, zero secrets)", inputSchema: { type: "object", properties: {} } },
   { name: "aura_workspace_backup", description: "Export AI Workspace ZIP or run encrypted Workspace Cloud Backup/Restore", inputSchema: { type: "object", properties: { action: { type: "string" } }, required: ["action"] } },
-  { name: "aura_transcribe_audio", description: "Transcribe a workspace audio/voice file to text via Groq Whisper or built-in free Cloudflare Whisper", inputSchema: { type: "object", properties: { path: { type: "string" }, language: { type: "string" } }, required: ["path"] } },
+  { name: "aura_transcribe_audio", description: "Transcribe a workspace audio/voice file to text via Offline TinyASR (when pack installed), Groq, or free Cloudflare Whisper", inputSchema: { type: "object", properties: { path: { type: "string" }, language: { type: "string" } }, required: ["path"] } },
   { name: "aura_notify_push", description: "Send a free instant push notification to all subscribed devices via ntfy.sh", inputSchema: { type: "object", properties: { message: { type: "string" }, title: { type: "string" }, topic: { type: "string" }, priority: { type: "string" } }, required: ["message"] } },
   { name: "cloud_sandbox_run", description: "Execute Python or shell code in a free cloud sandbox (auto, node, colab, cloud_shell, modal, e2b, onlinecompiler, or bridge)", inputSchema: { type: "object", properties: { code: { type: "string" }, language: { type: "string" }, provider: { type: "string" } }, required: ["code"] } },
   { name: "aura_saved_backup", description: "Encrypt and back up (or restore) AI keys, MCPs, skills, memory, and settings to/from Telegram Saved Messages", inputSchema: { type: "object", properties: { action: { type: "string" }, passphrase: { type: "string" } }, required: ["action"] } },
@@ -814,7 +814,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "43.11.0",
+        version: "43.12.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -1344,7 +1344,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "43.11.0" }
+        serverInfo: { name: "auragram-mcp", version: "43.12.0" }
       }
     };
   }

@@ -163,7 +163,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         String p = AuraAiAgent.getCustomPersona(ctx);
         items.add(AuraUiHelper.colorRow(ID_PERSONA, IconBackgroundColors.CYAN, R.drawable.msg_edit, "Custom Persona", TextUtils.isEmpty(p) ? "Default" : "Custom"));
         items.add(AuraUiHelper.colorRow(ID_REMOTE_CONTROL, AuraRemoteControl.isRunning() ? IconBackgroundColors.GREEN : IconBackgroundColors.BLUE, R.drawable.aura_ic_remote, "Remote AI Control", AuraRemoteControl.isRunning() ? "ON" : "Off"));
-        items.add(UItem.asShadow("Built-in 15-model free Cloudflare AI works out of the box. Add keys from " + AuraAiKeyRouter.PRESETS.length + " presets or connect Antigravity / OpenCode remotely."));
+        items.add(UItem.asShadow("Built-in 16-model free Cloudflare AI works out of the box. Add keys from " + AuraAiKeyRouter.PRESETS.length + " presets or connect Antigravity / OpenCode remotely."));
 
         // 2. Safety & Context (toggles grouped cleanly in one card)
         items.add(UItem.asHeader("Safety & Context"));

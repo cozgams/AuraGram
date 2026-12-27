@@ -50,7 +50,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v43.11.0):
+ * AuraGram Remote AI Control Engine (v43.12.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -71,7 +71,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "43.11.0";
+    public static final String SERVER_VERSION = "43.12.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -1126,7 +1126,7 @@ public final class AuraRemoteControl {
             {"aura_routine_run", "Launch next undone (or specific) Daily Routine Mini App and mark it done", "accountId:string,url:string,resetToday:boolean", ""},
             {"aura_vault_export_csv", "Export multi-account Fleet Summary CSV (zero secrets)", "", ""},
             {"aura_workspace_backup", "Export AI Workspace ZIP or sync Workspace Cloud backup", "action:string", "action"},
-            {"aura_transcribe_audio", "Transcribe a workspace audio/voice file via Groq or free Cloudflare Whisper", "path:string,language:string", "path"},
+            {"aura_transcribe_audio", "Transcribe a workspace audio/voice file via Offline TinyASR (when pack installed), Groq, or free Cloudflare Whisper", "path:string,language:string", "path"},
             {"aura_notify_push", "Send a free instant push notification to all devices via ntfy.sh", "message:string,title:string,topic:string,priority:string", "message"},
             {"cloud_sandbox_run", "Execute Python/shell code in a free cloud sandbox (node/colab/cloud_shell, Modal, E2B, OnlineCompiler, or Bridge)", "code:string,language:string,provider:string", "code"},
             {"aura_saved_backup", "Encrypt and back up or restore AI keys, MCPs & skills to Telegram Saved Messages", "action:string,passphrase:string", "action"},

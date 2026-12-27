@@ -31,6 +31,7 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
     private static final int ID_HIDE_TYPING = 10;
     private static final int ID_ANON_STORIES = 11;
     private static final int ID_UNLOCK_LOCAL_STT = 14;
+    private static final int ID_TINYASR_PACKS = 18;
     private static final int ID_ALLOW_RESTRICTED_MEDIA = 15;
     private static final int ID_DISABLE_HEAVY_ANIMATIONS = 16;
     private static final int ID_DISABLE_CONTACT_SYNC = 17;
@@ -54,7 +55,16 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
         items.add(UItem.asHeader("Clean Experience & Free Unlocks"));
         items.add(UItem.asCheck(ID_BLOCK_ADS, "Block sponsored channel ads").setChecked(AuraConfig.blockSponsoredAds));
         items.add(UItem.asButtonCheck(ID_HIDE_UPSELLS, "Hide Telegram Premium row", "Keeps Stars, Gifts & Wallet.").setChecked(AuraConfig.hidePremiumUpsells));
-        items.add(UItem.asButtonCheck(ID_UNLOCK_LOCAL_STT, "On-device voice-to-text", "Free offline speech recognition.").setChecked(AuraConfig.unlockLocalStt));
+        items.add(UItem.asButtonCheck(ID_UNLOCK_LOCAL_STT, "On-device voice-to-text", "Offline TinyASR (75 langs, <40 MB).").setChecked(AuraConfig.unlockLocalStt));
+        String tinyAsrStatus;
+        if (AuraAiKeyRouter.hasOfflineTinyAsrPack()) {
+            tinyAsrStatus = "Ready";
+        } else if (UserConfig.getActivatedAccountsCount() > 0) {
+            tinyAsrStatus = "75 langs";
+        } else {
+            tinyAsrStatus = "Sign in";
+        }
+        items.add(UItem.asButton(ID_TINYASR_PACKS, "Offline Voice Packs (TinyASR)", tinyAsrStatus));
         items.add(UItem.asButtonCheck(ID_ALLOW_RESTRICTED_MEDIA, "Save restricted media", "Copy & save protected posts.").setChecked(AuraConfig.allowSaveRestrictedMedia));
         items.add(UItem.asCheck(ID_LIGHT_THEME, "Always use light theme").setChecked(AuraConfig.forceLightTheme));
         items.add(UItem.asShadow(null));
@@ -146,6 +156,18 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
             case ID_UNLOCK_LOCAL_STT:
                 AuraConfig.setBoolean(AuraConfig.KEY_UNLOCK_LOCAL_STT, !AuraConfig.unlockLocalStt);
                 safeUpdateList(true);
+                break;
+            case ID_TINYASR_PACKS:
+                if (UserConfig.getActivatedAccountsCount() <= 0) {
+                    AuraUiHelper.showInfoBulletin(this, "Sign in to Telegram to download offline TinyASR voice packs");
+                } else {
+                    try {
+                        org.telegram.ui.Dictation.Dictation.refreshModels();
+                        presentFragment(new org.telegram.ui.Dictation.SpeechSettingsActivity());
+                    } catch (Throwable e) {
+                        AuraUiHelper.showErrorBulletin(this, "Offline Voice Packs unavailable on this device");
+                    }
+                }
                 break;
             case ID_ALLOW_RESTRICTED_MEDIA:
                 AuraConfig.setBoolean(AuraConfig.KEY_ALLOW_SAVE_RESTRICTED, !AuraConfig.allowSaveRestrictedMedia);

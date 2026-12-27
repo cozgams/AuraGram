@@ -768,7 +768,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
     public static void showProvidersSheet(BaseFragment host, Context ctx, Runnable onSaved) {
         BottomSheet.Builder b = new BottomSheet.Builder(ctx, true);
         AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(
-                ctx, "Cloud Browser Providers", "Zero-key Cloudflare + Built-In work out of the box. Add optional free Cloud Chrome keys below.");
+                ctx, "Cloud Browser Providers", "Built-in Cloudflare & phone browsers work automatically. Add optional free Cloud Chrome keys below.");
 
         ScrollView sv = new ScrollView(ctx);
         LinearLayout body = new LinearLayout(ctx);
@@ -810,9 +810,9 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             TextView lockTv = new TextView(ctx);
             lockTv.setText("Secure KeyStore temporarily locked — unlock device or retry shortly to edit API keys.");
             lockTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f);
-            lockTv.setTextColor(0xFFB45309);
+            lockTv.setTextColor(AuraUiHelper.softAmberText());
             lockTv.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(8));
-            lockTv.setBackground(AuraUiHelper.makeRoundedDrawable(0xFFFEF3C7, 0xFFFDE68A, 10));
+            lockTv.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softAmberBg(), 0, 10));
             body.addView(lockTv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 4, 0, 4));
         }
         EditText kernelEt = AuraUiHelper.createStyledInput(ctx, kVal == null ? "Locked — retry shortly" : "Kernel API Key (~$5/mo free, optional)", kVal != null ? kVal : "", false);

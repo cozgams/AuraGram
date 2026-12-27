@@ -1294,7 +1294,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 AuraUiHelper.showSuccessBulletin(this, "Exported to " + out.getName());
             }
         } catch (Throwable e) {
-            AuraUiHelper.showErrorBulletin(this, "Export failed: " + e.getMessage());
+            AuraUiHelper.showErrorBulletin(this, "Could not export chat");
         }
     }
 
@@ -1374,7 +1374,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             activeMicFile = null;
             voiceRecording = false;
             if (micBtn != null) micBtn.setColorFilter(AuraUiHelper.textSecondary());
-            AuraUiHelper.showErrorBulletin(this, "Microphone unavailable: " + e.getMessage());
+            AuraUiHelper.showErrorBulletin(this, "Microphone unavailable \u2014 check app permissions");
         }
     }
 
@@ -1807,7 +1807,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     }
                 } catch (Throwable e) {
                     AndroidUtilities.runOnUIThread(() -> {
-                        if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Attach failed: " + e.getMessage());
+                        if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Could not attach file");
                     });
                 }
             });

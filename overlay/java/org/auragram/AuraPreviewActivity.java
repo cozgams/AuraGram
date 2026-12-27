@@ -799,7 +799,10 @@ public class AuraPreviewActivity extends BaseFragment {
         try {
             File f = resolvePreviewFile(ctx);
             if (!f.exists()) {
-                webView.loadDataWithBaseURL(null, "<html><body style='font-family:sans-serif;padding:24px'><h3>File not found</h3><p>" + escHtml(relPath) + "</p></body></html>", "text/html", "UTF-8", null);
+                boolean dark = AuraUiHelper.isDarkSurface();
+                String bg = dark ? "#12161d" : "#ffffff";
+                String fg = dark ? "#e2e8f0" : "#0f172a";
+                webView.loadDataWithBaseURL(null, "<html><body style='background:" + bg + ";color:" + fg + ";font-family:sans-serif;padding:24px'><h3>File not found</h3><p>" + escHtml(relPath) + "</p></body></html>", "text/html", "UTF-8", null);
                 return;
             }
             WebSettings ws = webView.getSettings();
@@ -873,7 +876,7 @@ public class AuraPreviewActivity extends BaseFragment {
                 setSourceMode(ctx, true);
             }
         } catch (Throwable e) {
-            AuraUiHelper.showErrorBulletin(this, "Preview failed: " + e.getMessage());
+            AuraUiHelper.showErrorBulletin(this, "Could not load preview");
         }
     }
 
@@ -1179,7 +1182,7 @@ public class AuraPreviewActivity extends BaseFragment {
                         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                         act.startActivity(Intent.createChooser(i, "Share " + out.getName()));
                     } catch (Throwable se) {
-                        AuraUiHelper.showErrorBulletin(this, "Share failed: " + se.getMessage());
+                        AuraUiHelper.showErrorBulletin(this, "Could not share file");
                     }
                 });
             } catch (Throwable e) {

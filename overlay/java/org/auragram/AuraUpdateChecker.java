@@ -83,7 +83,7 @@ public final class AuraUpdateChecker {
             Toast.makeText(activity, "Already checking for updates...", Toast.LENGTH_SHORT).show();
             return;
         }
-        Toast.makeText(activity, "Checking GitHub Releases for updates...", Toast.LENGTH_SHORT).show();
+        Toast.makeText(activity, "Checking for updates...", Toast.LENGTH_SHORT).show();
         EXEC.execute(() -> {
             try {
                 String jsonBody = fetchReleaseManifestJson(CDN_MANIFEST_URL, false);
@@ -180,7 +180,7 @@ public final class AuraUpdateChecker {
                 });
             } catch (Throwable e) {
                 FileLog.e(e);
-                showToast(activity, "Update check failed: " + e.getMessage());
+                showToast(activity, AuraUiHelper.friendlyNetworkError(e, "Update check failed"));
             } finally {
                 CHECKING.set(false);
             }
@@ -281,7 +281,7 @@ public final class AuraUpdateChecker {
         wrap.setPadding(AndroidUtilities.dp(22), AndroidUtilities.dp(12), AndroidUtilities.dp(22), AndroidUtilities.dp(8));
 
         TextView statusTv = new TextView(activity);
-        statusTv.setText("Connecting to GitHub...");
+        statusTv.setText("Connecting to download server...");
         statusTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
         statusTv.setTextColor(AuraUiHelper.textPrimary());
         wrap.addView(statusTv);
@@ -299,12 +299,14 @@ public final class AuraUpdateChecker {
             cancelled.set(true);
             final HttpURLConnection c = activeConn.get();
             if (c != null) {
-                new Thread(() -> {
+                Thread cancelThread = new Thread(() -> {
                     try {
                         c.disconnect();
                     } catch (Throwable ignore) {
                     }
-                }, "AuraUpdateCancel").start();
+                }, "AuraUpdateCancel");
+                cancelThread.setDaemon(true);
+                cancelThread.start();
             }
         };
 
@@ -481,7 +483,7 @@ public final class AuraUpdateChecker {
                     } catch (Throwable ignore) {
                     }
                     if (!wasCancelled) {
-                        showToast(activity, "Download failed: " + e.getMessage());
+                        showToast(activity, AuraUiHelper.friendlyNetworkError(e, "Download failed"));
                     } else {
                         showToast(activity, "Update download cancelled");
                     }
@@ -541,7 +543,7 @@ public final class AuraUpdateChecker {
             activity.startActivity(install);
         } catch (Throwable e) {
             FileLog.e(e);
-            showToast(activity, "Could not launch APK installer: " + e.getMessage());
+            showToast(activity, "Could not open APK installer");
         }
     }
 

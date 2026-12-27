@@ -438,6 +438,9 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        if (vaultSearchEdit != null) {
+            try { AndroidUtilities.hideKeyboard(vaultSearchEdit); } catch (Throwable ignore) {}
+        }
         if (headerScrim != null) {
             headerScrim.detach();
             headerScrim = null;
@@ -2643,7 +2646,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             ctx.startActivity(Intent.createChooser(i, "Share " + file.getName()));
         } catch (Throwable e) {
-            AuraUiHelper.showErrorBulletin(this, "Share failed: " + e.getMessage());
+            AuraUiHelper.showErrorBulletin(this, "Could not share backup");
         }
     }
 
@@ -2736,7 +2739,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 } catch (Throwable e) {
                     AndroidUtilities.runOnUIThread(() -> {
                         if (getParentActivity() != null) {
-                            AuraUiHelper.showErrorBulletin(AuraAccountVaultActivity.this, "Import failed: " + e.getMessage());
+                            AuraUiHelper.showErrorBulletin(AuraAccountVaultActivity.this, "Could not import backup \u2014 make sure it's a valid AuraGram ZIP");
                         }
                     });
                 }

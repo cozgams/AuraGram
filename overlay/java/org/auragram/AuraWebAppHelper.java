@@ -530,9 +530,9 @@ public final class AuraWebAppHelper {
                 }
             }
             if (!resObj.optBoolean("ok", true)) {
-                return "JS_ERROR: " + resObj.optString("err", "Unknown JS error");
+                return "JS_ERROR: " + optJsonStr(resObj, "err", "Unknown JS error");
             }
-            String val = resObj.optString("val", "null");
+            String val = optJsonStr(resObj, "val", "null");
             if (val.length() > 16000) {
                 val = val.substring(0, 16000) + "... [truncated]";
             }
@@ -541,6 +541,11 @@ public final class AuraWebAppHelper {
             String clean = unquoteJsResult(raw);
             return clean.length() > 16000 ? (clean.substring(0, 16000) + "... [truncated]") : clean;
         }
+    }
+
+    private static String optJsonStr(JSONObject o, String key, String def) {
+        if (o == null || !o.has(key) || o.isNull(key)) return def;
+        return o.optString(key, def);
     }
 
     /**
@@ -578,21 +583,21 @@ public final class AuraWebAppHelper {
         try {
             JSONObject obj = new JSONObject(res);
             StringBuilder sb = new StringBuilder();
-            sb.append("URL: ").append(obj.optString("url", "")).append("\n");
-            sb.append("Title: ").append(obj.optString("title", "")).append(" (readyState=").append(obj.optString("readyState", "")).append(", openTabs=").append(getOpenWebViewCount()).append(")\n");
+            sb.append("URL: ").append(optJsonStr(obj, "url", "")).append("\n");
+            sb.append("Title: ").append(optJsonStr(obj, "title", "")).append(" (readyState=").append(optJsonStr(obj, "readyState", "")).append(", openTabs=").append(getOpenWebViewCount()).append(")\n");
             JSONArray controls = obj.optJSONArray("controls");
             if (controls != null && controls.length() > 0) {
                 sb.append("Interactive Elements (").append(controls.length()).append("):\n");
                 for (int i = 0; i < controls.length(); i++) {
                     JSONObject c = controls.optJSONObject(i);
                     if (c == null) continue;
-                    sb.append("- [").append(c.optString("tag")).append("] ");
-                    String lbl = c.optString("label", "");
+                    sb.append("- [").append(optJsonStr(c, "tag", "")).append("] ");
+                    String lbl = optJsonStr(c, "label", "");
                     if (!lbl.isEmpty()) sb.append("\"").append(lbl).append("\" ");
-                    sb.append("(").append(c.optString("sel")).append(")\n");
+                    sb.append("(").append(optJsonStr(c, "sel", "")).append(")\n");
                 }
             }
-            String txt = obj.optString("text", "");
+            String txt = optJsonStr(obj, "text", "");
             if (!txt.isEmpty()) {
                 sb.append("Visible Text:\n").append(txt);
             }
@@ -743,8 +748,8 @@ public final class AuraWebAppHelper {
             JSONArray arr = new JSONArray(p.getString(KEY_BOOKMARKS_JSON, "[]"));
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
-                if (o != null && !TextUtils.isEmpty(o.optString("url", ""))) {
-                    list.add(new BookmarkEntry(o.optString("title", "Mini App"), o.optString("url", "")));
+                if (o != null && !TextUtils.isEmpty(optJsonStr(o, "url", ""))) {
+                    list.add(new BookmarkEntry(optJsonStr(o, "title", "Mini App"), optJsonStr(o, "url", "")));
                 }
             }
         } catch (Throwable ignore) {
@@ -821,8 +826,8 @@ public final class AuraWebAppHelper {
             JSONArray arr = new JSONArray(p.getString(KEY_ROUTINE_BOTS_JSON, "[]"));
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
-                if (o != null && !TextUtils.isEmpty(o.optString("url", ""))) {
-                    list.add(new RoutineBot(o.optString("title", "Mini App Bot"), o.optString("url", "")));
+                if (o != null && !TextUtils.isEmpty(optJsonStr(o, "url", ""))) {
+                    list.add(new RoutineBot(optJsonStr(o, "title", "Mini App Bot"), optJsonStr(o, "url", "")));
                 }
             }
         } catch (Throwable ignore) {

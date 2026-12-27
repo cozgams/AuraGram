@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v43.8)
+ * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v43.9)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -4807,7 +4807,11 @@ public final class AuraAiAgent {
                 int mins = 60;
                 String promptPart = spec;
                 if (parts.length == 2 && parts[0].matches("\\d+")) {
-                    mins = Math.max(5, Integer.parseInt(parts[0]));
+                    try {
+                        mins = Math.max(5, Math.min(10080, Integer.parseInt(parts[0])));
+                    } catch (NumberFormatException ignore) {
+                        mins = 10080;
+                    }
                     promptPart = parts[1].trim();
                 }
                 int bar = promptPart.indexOf('|');

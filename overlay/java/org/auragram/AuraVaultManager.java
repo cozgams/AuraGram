@@ -193,15 +193,20 @@ public final class AuraVaultManager {
             return o;
         }
 
+        private static String optJsonStr(JSONObject o, String key, String def) {
+            if (o == null || !o.has(key) || o.isNull(key)) return def;
+            return o.optString(key, def);
+        }
+
         public static AccountRecord fromJson(JSONObject o) {
             AccountRecord r = new AccountRecord();
-            r.id = o.optString("id", "");
-            r.label = o.optString("label", "");
-            r.group = o.optString("group", DEFAULT_GROUP);
-            r.note = o.optString("note", "");
-            r.displayName = o.optString("displayName", "");
-            r.username = o.optString("username", "");
-            r.phone = o.optString("phone", "");
+            r.id = optJsonStr(o, "id", "");
+            r.label = optJsonStr(o, "label", "");
+            r.group = optJsonStr(o, "group", DEFAULT_GROUP);
+            r.note = optJsonStr(o, "note", "");
+            r.displayName = optJsonStr(o, "displayName", "");
+            r.username = optJsonStr(o, "username", "");
+            r.phone = optJsonStr(o, "phone", "");
             r.userId = o.optLong("userId", 0L);
             r.activeSlot = o.optInt("activeSlot", -1);
             r.pinned = o.optBoolean("pinned", false);
@@ -213,8 +218,8 @@ public final class AuraVaultManager {
             r.sortOrder = o.optInt("sortOrder", 0);
             r.lastUnreadCount = o.optInt("lastUnreadCount", 0);
             r.lastUnreadMs = o.optLong("lastUnreadMs", 0L);
-            r.dailyDoneKey = o.optString("dailyDoneKey", "");
-            r.lastHealthNote = o.optString("lastHealthNote", "");
+            r.dailyDoneKey = optJsonStr(o, "dailyDoneKey", "");
+            r.lastHealthNote = optJsonStr(o, "lastHealthNote", "");
             return r;
         }
     }
@@ -1220,14 +1225,14 @@ public final class AuraVaultManager {
                 return false;
             }
             JSONObject req = new JSONObject(raw);
-            String action = req.optString("action", "");
+            String action = AccountRecord.optJsonStr(req, "action", "");
             int targetSlot = Math.max(0, Math.min(1, req.optInt("targetSlot", 0)));
 
             AuraConfig.load(ctx);
             List<AccountRecord> accounts = loadAccounts(ctx);
 
             if (ACTION_ACTIVATE.equals(action)) {
-                String targetVaultId = req.optString("vaultId", "");
+                String targetVaultId = AccountRecord.optJsonStr(req, "vaultId", "");
                 AccountRecord incoming = findById(accounts, targetVaultId);
                 if (incoming == null) {
                     pendingFile.delete();
@@ -1282,7 +1287,7 @@ public final class AuraVaultManager {
             JSONObject bootState = new JSONObject();
 
             if (ACTION_ACTIVATE.equals(action)) {
-                String targetVaultId = req.optString("vaultId", "");
+                String targetVaultId = AccountRecord.optJsonStr(req, "vaultId", "");
                 AccountRecord incoming = findById(accounts, targetVaultId);
                 if (incoming != null) {
                     File inDir = getProfileDir(ctx, incoming.id);
@@ -1300,7 +1305,7 @@ public final class AuraVaultManager {
                 }
             } else if (ACTION_ADD_NEW.equals(action)) {
                 clearLiveSlot(ctx, targetSlot);
-                savePendingNewAccountMeta(ctx, targetSlot, req.optString("label", ""), req.optString("group", DEFAULT_GROUP));
+                savePendingNewAccountMeta(ctx, targetSlot, AccountRecord.optJsonStr(req, "label", ""), AccountRecord.optJsonStr(req, "group", DEFAULT_GROUP));
                 int otherSlot = targetSlot == 0 ? 1 : 0;
                 boolean otherHasAccount = findByActiveSlot(accounts, otherSlot) != null || slotHasLiveData(ctx, otherSlot);
                 bootState.put("selectSlot", otherHasAccount ? otherSlot : targetSlot);
@@ -2033,8 +2038,8 @@ public final class AuraVaultManager {
             f.delete();
             if (!TextUtils.isEmpty(raw)) {
                 JSONObject o = new JSONObject(raw);
-                String lbl = o.optString("label", "");
-                String grp = o.optString("group", DEFAULT_GROUP);
+                String lbl = AccountRecord.optJsonStr(o, "label", "");
+                String grp = AccountRecord.optJsonStr(o, "group", DEFAULT_GROUP);
                 if (!TextUtils.isEmpty(lbl)) rec.label = lbl;
                 if (!TextUtils.isEmpty(grp)) rec.group = grp;
             }

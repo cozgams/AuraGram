@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v43.8.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v43.9.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -179,21 +179,31 @@ async function sha256Hex(str) {
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
-const ALLOWED_AI_MODELS = new Set([
+const FREE_MODELS_LIST = [
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
   "@cf/google/gemma-4-26b-a4b-it",
   "@cf/qwen/qwen3.8-27b",
+  "@cf/openai/gpt-oss-120b",
+  "@cf/meta/llama-4-scout-17b-16e-instruct",
+  "@cf/zai-org/glm-4.7-flash",
   "@cf/qwen/qwen2.5-coder-32b-instruct",
-  "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
-  "@cf/qwen/qwq-32b",
   "@cf/mistralai/mistral-small-3.1-24b-instruct",
-  "@cf/google/gemma-3-12b-it",
+  "@cf/openai/gpt-oss-20b",
   "@cf/meta/llama-3.1-8b-instruct-fast"
-]);
+];
+
+const ALLOWED_AI_MODELS = new Set(FREE_MODELS_LIST);
+
+const DEPRECATED_MODEL_ALIASES = {
+  "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b": "@cf/openai/gpt-oss-120b",
+  "@cf/qwen/qwq-32b": "@cf/zai-org/glm-4.7-flash",
+  "@cf/google/gemma-3-12b-it": "@cf/meta/llama-4-scout-17b-16e-instruct"
+};
 
 const VISION_MODELS = new Set([
   "@cf/google/gemma-4-26b-a4b-it",
   "@cf/qwen/qwen3.8-27b",
+  "@cf/meta/llama-4-scout-17b-16e-instruct",
   "@cf/mistralai/mistral-small-3.1-24b-instruct"
 ]);
 
@@ -796,22 +806,14 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "43.8.0",
+        version: "43.9.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
         d1Ready: Boolean(env.DB),
         wsRelayReady: Boolean(env.MCP_RELAY),
         freeModels: [
-          "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-          "@cf/google/gemma-4-26b-a4b-it",
-          "@cf/qwen/qwen3.8-27b",
-          "@cf/qwen/qwen2.5-coder-32b-instruct",
-          "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
-          "@cf/qwen/qwq-32b",
-          "@cf/mistralai/mistral-small-3.1-24b-instruct",
-          "@cf/google/gemma-3-12b-it",
-          "@cf/meta/llama-3.1-8b-instruct-fast",
+          ...FREE_MODELS_LIST,
           "@cf/black-forest-labs/flux-1-schnell",
           "@cf/black-forest-labs/flux-2-klein-4b"
         ]
@@ -820,17 +822,12 @@ export default {
 
     if ((path === "/v1/models" || path === "/models") && request.method === "GET") {
       const nowSec = Math.floor(Date.now() / 1000);
-      const cfModels = [
-        { id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", object: "model", created: nowSec, owned_by: "cloudflare-free" },
-        { id: "@cf/google/gemma-4-26b-a4b-it", object: "model", created: nowSec - 1, owned_by: "cloudflare-free" },
-        { id: "@cf/qwen/qwen3.8-27b", object: "model", created: nowSec - 2, owned_by: "cloudflare-free" },
-        { id: "@cf/qwen/qwen2.5-coder-32b-instruct", object: "model", created: nowSec - 3, owned_by: "cloudflare-free" },
-        { id: "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", object: "model", created: nowSec - 4, owned_by: "cloudflare-free" },
-        { id: "@cf/qwen/qwq-32b", object: "model", created: nowSec - 5, owned_by: "cloudflare-free" },
-        { id: "@cf/mistralai/mistral-small-3.1-24b-instruct", object: "model", created: nowSec - 6, owned_by: "cloudflare-free" },
-        { id: "@cf/google/gemma-3-12b-it", object: "model", created: nowSec - 7, owned_by: "cloudflare-free" },
-        { id: "@cf/meta/llama-3.1-8b-instruct-fast", object: "model", created: nowSec - 8, owned_by: "cloudflare-free" }
-      ];
+      const cfModels = FREE_MODELS_LIST.map((id, idx) => ({
+        id,
+        object: "model",
+        created: nowSec - idx,
+        owned_by: "cloudflare-free"
+      }));
       return jsonResp({ object: "list", data: cfModels });
     }
 
@@ -920,9 +917,10 @@ export default {
       if (!parsed.ok) return jsonResp({ error: { message: parsed.error } }, parsed.status);
       const body = parsed.data;
       try {
-        const requestedModel = String(body.model || "@cf/meta/llama-3.3-70b-instruct-fp8-fast").trim();
+        const rawRequestedModel = String(body.model || "@cf/meta/llama-3.3-70b-instruct-fp8-fast").trim();
+        const requestedModel = DEPRECATED_MODEL_ALIASES[rawRequestedModel] || rawRequestedModel;
         if (!ALLOWED_AI_MODELS.has(requestedModel)) {
-          return jsonResp({ error: { message: "Model not allowed: " + requestedModel } }, 400);
+          return jsonResp({ error: { message: "Model not allowed: " + rawRequestedModel } }, 400);
         }
         if (!Array.isArray(body.messages) || body.messages.length === 0
             || !body.messages.every(m => m && typeof m === "object" && !Array.isArray(m))) {
@@ -1325,7 +1323,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "43.8.0" }
+        serverInfo: { name: "auragram-mcp", version: "43.9.0" }
       }
     };
   }

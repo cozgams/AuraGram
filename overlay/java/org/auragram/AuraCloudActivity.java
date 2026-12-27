@@ -85,7 +85,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
         if (!signedIn) {
             items.add(UItem.asCustomShadow(AuraUiHelper.createStatusHeroCard(
                     ctx, R.drawable.aura_ic_cloud, 0xFF42A5F5, 0xFF1569CF,
-                    "Encrypted Cloud Vault", "AES-256", AuraUiHelper.softBlueBg(), AuraUiHelper.softBlueText(),
+                    "Encrypted Cloud Vault", "Encrypted", AuraUiHelper.softBlueBg(), AuraUiHelper.softBlueText(),
                     "Back up 100+ Telegram sessions, settings & AI keys."
             )));
             items.add(UItem.asHeader("Sign In"));
@@ -126,18 +126,18 @@ public class AuraCloudActivity extends AuraBaseFragment {
             items.add(AuraUiHelper.colorRow(9010, IconBackgroundColors.PURPLE, R.drawable.msg_folders, busyActionId == 9010 ? "Backing up workspace..." : "Backup Workspace Files"));
             items.add(AuraUiHelper.colorRow(9011, IconBackgroundColors.ORANGE, R.drawable.msg_download, busyActionId == 9011 ? "Restoring workspace..." : "Restore Workspace Files"));
             items.add(AuraUiHelper.colorRow(ID_OPEN_VAULT, IconBackgroundColors.CYAN, R.drawable.aura_ic_vault, "Open Account Vault"));
-            items.add(UItem.asShadow("Sessions are AES-256 encrypted before upload and load into Account Vault at 0 MB RAM."));
+            items.add(UItem.asShadow("Sessions are encrypted before upload and load into Account Vault at 0 MB RAM."));
 
             items.add(UItem.asHeader("Sync Preferences"));
             items.add(UItem.asButtonCheck(ID_AUTO_SYNC, "Auto Sync", "Sync settings automatically.").setChecked(AuraFirebaseCloud.isAutoSyncEnabled(ctx)));
             items.add(UItem.asButtonCheck(ID_AUTO_VAULT_BACKUP, "Auto-Backup Vault (24h Wi-Fi)", "Daily encrypted vault & AI backup.").setChecked(AuraFirebaseCloud.isAutoVaultBackupEnabled(ctx)));
             items.add(UItem.asButtonCheck(ID_AUTO_BACKUP_CHARGING, "Only While Charging", "Wait for charger before daily backup.").setChecked(AuraFirebaseCloud.isAutoBackupChargingOnly(ctx)));
-            items.add(UItem.asShadow("Daily vault backups run on unmetered Wi-Fi via Android JobScheduler at 0 MB idle RAM."));
+            items.add(UItem.asShadow("Daily vault backups run on unmetered Wi-Fi in the background at 0 MB idle RAM."));
 
             items.add(UItem.asHeader("Unlimited Free Backup (Saved Messages)"));
             items.add(AuraUiHelper.colorRow(ID_SAVED_BACKUP, IconBackgroundColors.CYAN, R.drawable.aura_ic_cloud_upload, busyActionId == ID_SAVED_BACKUP ? "Backing up..." : "Backup to Saved Messages", "Free").accent());
             items.add(AuraUiHelper.colorRow(ID_SAVED_RESTORE, IconBackgroundColors.PURPLE, R.drawable.aura_ic_cloud_download, busyActionId == ID_SAVED_RESTORE ? "Restoring..." : "Restore Saved Messages", "Restore"));
-            items.add(UItem.asShadow("Stores AES-256 encrypted AI keys, MCPs, skills & memory directly in your Telegram Saved Messages (unlimited storage, $0)."));
+            items.add(UItem.asShadow("Stores encrypted AI keys, connectors, skills & memory directly in your Telegram Saved Messages (unlimited storage, $0)."));
 
             items.add(AuraUiHelper.colorRow(ID_SIGN_OUT, IconBackgroundColors.RED, R.drawable.msg_leave, "Sign Out of AuraGram Cloud").red());
             items.add(UItem.asShadow(null));
@@ -352,7 +352,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(isSignUp ? "Create AuraGram Cloud Account" : "Sign In with Email");
-        b.setSubtitle("AES-256 encrypted Firebase sync for 100+ Vault accounts & AI settings.");
+        b.setSubtitle("Encrypted Firebase sync for 100+ Vault accounts & AI settings.");
         b.setView(body);
         b.setPositiveButton(isSignUp ? "Create Account" : "Sign In", null);
         b.setNegativeButton("Cancel", null);

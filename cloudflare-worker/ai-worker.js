@@ -1,9 +1,9 @@
 /**
- * AuraGram Dedicated Free AI Gateway Worker (v43.8.0)
+ * AuraGram Dedicated Free AI Gateway Worker (v43.9.0)
  *
  * Strictly isolated from Telegram / Remote MCP relay (zero D1 binding, zero MCP tools):
  *   - Built-in Free Cloudflare Workers AI:
- *       * Chat / Coding / Reasoning / Vision (9 models incl. Gemma 4 26B & Qwen 3.8 27B)
+ *       * Chat / Coding / Reasoning / Vision (10 models incl. GPT-OSS 120B, Llama 4 Scout, GLM 4.7 Flash, Gemma 4 26B & Qwen 3.8 27B)
  *       * Image Generation (Flux 1 Schnell & Flux 2 Klein 4B)
  *       * Audio Transcription (Whisper Large v3 Turbo)
  *       * Natural Voice TTS (Deepgram Aura-2 EN/ES -> audio/mpeg)
@@ -30,33 +30,31 @@ const MAX_BODY_BYTES = 7_500_000;
 const MAX_RATE_BUCKETS = 5000;
 const PRUNE_INTERVAL_MS = 15_000;
 
-const ALLOWED_AI_MODELS = new Set([
-  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-  "@cf/google/gemma-4-26b-a4b-it",
-  "@cf/qwen/qwen3.8-27b",
-  "@cf/qwen/qwen2.5-coder-32b-instruct",
-  "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
-  "@cf/qwen/qwq-32b",
-  "@cf/mistralai/mistral-small-3.1-24b-instruct",
-  "@cf/google/gemma-3-12b-it",
-  "@cf/meta/llama-3.1-8b-instruct-fast"
-]);
-
 const FREE_MODELS_LIST = [
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
   "@cf/google/gemma-4-26b-a4b-it",
   "@cf/qwen/qwen3.8-27b",
+  "@cf/openai/gpt-oss-120b",
+  "@cf/meta/llama-4-scout-17b-16e-instruct",
+  "@cf/zai-org/glm-4.7-flash",
   "@cf/qwen/qwen2.5-coder-32b-instruct",
-  "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
-  "@cf/qwen/qwq-32b",
   "@cf/mistralai/mistral-small-3.1-24b-instruct",
-  "@cf/google/gemma-3-12b-it",
+  "@cf/openai/gpt-oss-20b",
   "@cf/meta/llama-3.1-8b-instruct-fast"
 ];
+
+const ALLOWED_AI_MODELS = new Set(FREE_MODELS_LIST);
+
+const DEPRECATED_MODEL_ALIASES = {
+  "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b": "@cf/openai/gpt-oss-120b",
+  "@cf/qwen/qwq-32b": "@cf/zai-org/glm-4.7-flash",
+  "@cf/google/gemma-3-12b-it": "@cf/meta/llama-4-scout-17b-16e-instruct"
+};
 
 const VISION_MODELS = new Set([
   "@cf/google/gemma-4-26b-a4b-it",
   "@cf/qwen/qwen3.8-27b",
+  "@cf/meta/llama-4-scout-17b-16e-instruct",
   "@cf/mistralai/mistral-small-3.1-24b-instruct"
 ]);
 
@@ -301,7 +299,7 @@ export default {
         ok: true,
         service: "auragram-ai",
         role: "ai-gateway",
-        version: "43.8.0",
+        version: "43.9.0",
         workersAiReady: Boolean(env.AI),
         capabilities: {
           chat: true,
@@ -629,9 +627,10 @@ export default {
       if (!parsed.ok) return parsed.resp;
       const body = parsed.body;
 
-      const requestedModel = String(body.model || "@cf/meta/llama-3.3-70b-instruct-fp8-fast").trim();
+      const rawRequestedModel = String(body.model || "@cf/meta/llama-3.3-70b-instruct-fp8-fast").trim();
+      const requestedModel = DEPRECATED_MODEL_ALIASES[rawRequestedModel] || rawRequestedModel;
       if (!ALLOWED_AI_MODELS.has(requestedModel)) {
-        return jsonResp({ error: { message: "Model not allowed: " + requestedModel } }, 400);
+        return jsonResp({ error: { message: "Model not allowed: " + rawRequestedModel } }, 400);
       }
       if (!Array.isArray(body.messages) || body.messages.length === 0
           || !body.messages.every(m => m && typeof m === "object" && !Array.isArray(m))) {

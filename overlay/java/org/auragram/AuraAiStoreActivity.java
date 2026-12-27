@@ -1306,7 +1306,7 @@ public class AuraAiStoreActivity extends BaseFragment {
     private void promptAuthForMcpServer(final Activity act, final AuraMcpClient.McpServer s) {
         AlertDialog.Builder b = new AlertDialog.Builder(act);
         b.setTitle(s.name + " Needs Sign-In");
-        b.setMessage("This MCP server requires authentication (HTTP 401/403). Sign in with Browser OAuth 2.1 or add an API key.");
+        b.setMessage("This connector requires sign-in. Sign in with your browser or paste an API key.");
         b.setPositiveButton("Browser OAuth", (d, w) -> {
             AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Checking OAuth metadata...");
             AuraMcpClient.startOAuthFlowAsync(act, s, new AuraMcpClient.OAuthStartCallback() {
@@ -1423,7 +1423,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         LinearLayout box = AuraUiHelper.wrapDialogField(ctx, pasteEt);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Import MCP JSON / CLI / URL");
-        b.setMessage("Works with Claude Desktop, Cursor, Antigravity, VS Code, OpenCode configs, CLI commands, and Streamable-HTTP or SSE URLs.");
+        b.setMessage("Works with Claude, Cursor, Antigravity, VS Code, OpenCode configs, terminal commands, and web connector links.");
         b.setView(box);
         b.setPositiveButton("Import & Connect", null);
         b.setNegativeButton("Cancel", null);
@@ -1441,9 +1441,9 @@ public class AuraAiStoreActivity extends BaseFragment {
                 dlg.dismiss();
                 if (parsed.servers.isEmpty() && !parsed.skippedStdio.isEmpty()) {
                     AlertDialog.Builder sb = new AlertDialog.Builder(ctx);
-                    sb.setTitle("Desktop-Only (stdio) Servers");
+                    sb.setTitle("Desktop-Only Connectors");
                     sb.setMessage("Skipped local command server(s): " + TextUtils.join(", ", parsed.skippedStdio)
-                            + "\n\nPhones cannot run desktop npx/uvx commands directly. Search the Official MCP Registry for hosted HTTP/SSE versions or use Zapier/Pipedream MCP.");
+                            + "\n\nPhones cannot run desktop npx/uvx commands directly. Search the Official MCP Registry for online versions or use Zapier/Pipedream MCP.");
                     sb.setPositiveButton("Search Registry", (d2, w2) -> {
                         currentTab = TAB_CONNECTORS;
                         activeCategory = null;
@@ -1476,7 +1476,7 @@ public class AuraAiStoreActivity extends BaseFragment {
                 rebuildRows(ctx);
                 String note = "Imported " + parsed.servers.size() + " connector(s)";
                 if (!parsed.skippedStdio.isEmpty()) {
-                    note += " (skipped " + parsed.skippedStdio.size() + " desktop stdio)";
+                    note += " (skipped " + parsed.skippedStdio.size() + " desktop-only)";
                 }
                 AuraUiHelper.showSuccessBulletin(this, note + " — testing...");
                 final boolean single = parsed.servers.size() == 1;
@@ -1517,7 +1517,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         TextView oauthBtn = null;
         if ("oauth".equals(ci.authMode)) {
             oauthBtn = new TextView(ctx);
-            oauthBtn.setText("Sign In with Browser (OAuth 2.1 + PKCE)");
+            oauthBtn.setText("Sign In with Browser");
             oauthBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
             oauthBtn.setTypeface(AndroidUtilities.bold());
             oauthBtn.setGravity(Gravity.CENTER);
@@ -1952,8 +1952,8 @@ public class AuraAiStoreActivity extends BaseFragment {
                 && ((s.lastStatus != null && (s.lastStatus.contains("401") || s.lastStatus.contains("403")))
                 || "oauth".equalsIgnoreCase(s.authType));
         if (showOAuthRow) {
-            body.addView(buildSheetActionRow(ctx, R.drawable.aura_ic_key, "Sign In with Browser (OAuth 2.1)",
-                    "Reconnect or sign in using browser PKCE flow", false, () -> {
+            body.addView(buildSheetActionRow(ctx, R.drawable.aura_ic_key, "Sign In with Browser",
+                    "Reconnect or sign in using your browser", false, () -> {
                         sheet.dismiss();
                         AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Checking OAuth metadata...");
                         AuraMcpClient.startOAuthFlowAsync(ctx, s, new AuraMcpClient.OAuthStartCallback() {
@@ -2314,7 +2314,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             if (ok) {
                 registryResults.addAll(items);
                 if (items.isEmpty()) {
-                    registryError = "No remote HTTP/SSE servers matched \"" + querySnapshot + "\"";
+                    registryError = "No online connectors matched \"" + querySnapshot + "\"";
                 }
             } else {
                 registryError = error;
@@ -2355,7 +2355,7 @@ public class AuraAiStoreActivity extends BaseFragment {
 
     private void showEditMcpDialog(final Context ctx, final AuraMcpClient.McpServer s, final boolean isNew) {
         EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Server Name", isNew ? "" : s.name, false);
-        EditText urlEt = AuraUiHelper.createStyledInput(ctx, "Remote MCP URL (HTTP or SSE, https://...)", s.url, false);
+        EditText urlEt = AuraUiHelper.createStyledInput(ctx, "Connector URL (https://...)", s.url, false);
         urlEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         EditText tokEt = AuraUiHelper.createStyledInput(ctx, "Bearer Token / API Key (optional)", s.authToken, false);
         tokEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
@@ -2395,7 +2395,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         box.addView(trPill, trLp);
 
         TextView oauthBtn = new TextView(ctx);
-        oauthBtn.setText("Sign In with Browser (OAuth 2.1)");
+        oauthBtn.setText("Sign In with Browser");
         oauthBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         oauthBtn.setTypeface(AndroidUtilities.bold());
         oauthBtn.setGravity(Gravity.CENTER);

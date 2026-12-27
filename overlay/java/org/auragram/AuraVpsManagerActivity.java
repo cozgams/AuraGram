@@ -73,7 +73,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         refreshingNodes = true;
         safeUpdateList(true);
         final Context app = ctx.getApplicationContext();
-        new Thread(() -> {
+        Thread refreshThread = new Thread(() -> {
             List<AuraComputeNodeManager.NodeInfo> fetched = AuraComputeNodeManager.fetchNodesSync(app);
             boolean ok = AuraComputeNodeManager.wasLastFetchOk();
             refreshingNodes = false;
@@ -93,7 +93,9 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                     }
                 }
             });
-        }, "AuraNodesRefresh").start();
+        }, "AuraNodesRefresh");
+        refreshThread.setDaemon(true);
+        refreshThread.start();
     }
 
     @Override
@@ -167,7 +169,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                 ));
             }
         }
-        items.add(UItem.asShadow("SSH passwords and private keys are AES-256-GCM encrypted on-device. Node tokens can be rotated anytime in 1-Line Connect."));
+        items.add(UItem.asShadow("SSH passwords and private keys are securely encrypted on your device. Node tokens can be rotated anytime in 1-Line Connect."));
     }
 
     @Override
@@ -209,7 +211,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         });
         o.add(R.drawable.aura_ic_sparkle, "Run Quick Test (uname + python)", () -> {
             AuraUiHelper.showInfoBulletin(this, "Testing " + n.name + "...");
-            new Thread(() -> {
+            Thread testThread = new Thread(() -> {
                 String res = AuraComputeNodeManager.execCommandSync(ctx.getApplicationContext(), n.nodeId, "uname -srm && python3 --version", 20);
                 AndroidUtilities.runOnUIThread(() -> {
                     if (isFinished || getParentActivity() == null) return;
@@ -219,7 +221,9 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                         AuraUiHelper.showSuccessBulletin(this, res.replace('\n', ' '));
                     }
                 });
-            }, "AuraNodeTest").start();
+            }, "AuraNodeTest");
+            testThread.setDaemon(true);
+            testThread.start();
         });
         o.add(R.drawable.msg_copy, "Copy Node Hardware Info", () -> {
             String info = n.name + " (" + n.shortKindLabel() + ")\n"
@@ -245,7 +249,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
             db.setPositiveButton("Close", null);
             db.setNegativeButton("Disconnect Node", (dd, dw) -> {
                 AuraUiHelper.showInfoBulletin(this, "Disconnecting " + n.name + "...");
-                new Thread(() -> {
+                Thread discThread = new Thread(() -> {
                     String res = AuraComputeNodeManager.disconnectNodeSync(ctx.getApplicationContext(), n.nodeId);
                     AndroidUtilities.runOnUIThread(() -> {
                         if (isFinished || getParentActivity() == null) return;
@@ -259,7 +263,9 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                             refreshLiveNodesAsync(ctx, false);
                         }
                     });
-                }, "AuraNodeDisc").start();
+                }, "AuraNodeDisc");
+                discThread.setDaemon(true);
+                discThread.start();
             });
             showDialog(db.create());
         });
@@ -423,7 +429,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         o.add(R.drawable.aura_ic_remote, "Test SSH Connection", () -> {
             AuraUiHelper.showInfoBulletin(this, "Testing SSH to " + p.name + "...");
             final Context app = ctx.getApplicationContext();
-            new Thread(() -> {
+            Thread sshThread = new Thread(() -> {
                 String res = AuraVpsManager.testConnection(app, p.id);
                 AndroidUtilities.runOnUIThread(() -> {
                     if (isFinished || getParentActivity() == null) return;
@@ -434,7 +440,9 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                         AuraUiHelper.showErrorBulletin(this, res);
                     }
                 });
-            }, "AuraSshTest").start();
+            }, "AuraSshTest");
+            sshThread.setDaemon(true);
+            sshThread.start();
         });
         o.add(R.drawable.aura_ic_sparkle, "Set as Default AI VM", () -> {
             AuraVpsManager.setDefaultProfileId(ctx, p.id);
@@ -611,14 +619,16 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                 tmp.hostKeyFingerprint = existing.hostKeyFingerprint;
             }
             AuraUiHelper.showInfoBulletin(this, "Testing SSH connection...");
-            new Thread(() -> {
+            Thread inlineThread = new Thread(() -> {
                 String res = AuraVpsManager.testConnection(ctx.getApplicationContext(), tmp);
                 AndroidUtilities.runOnUIThread(() -> {
                     if (isFinished || getParentActivity() == null) return;
                     if (res.startsWith("ERROR:")) AuraUiHelper.showErrorBulletin(this, res);
                     else AuraUiHelper.showSuccessBulletin(this, res);
                 });
-            }, "AuraVpsTestInline").start();
+            }, "AuraVpsTestInline");
+            inlineThread.setDaemon(true);
+            inlineThread.start();
         });
 
         saveBtn.setOnClickListener(v -> {

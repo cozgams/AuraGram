@@ -127,6 +127,14 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     }
 
     @Override
+    public void onFragmentDestroy() {
+        if (wsSearchEdit != null) {
+            try { AndroidUtilities.hideKeyboard(wsSearchEdit); } catch (Throwable ignore) {}
+        }
+        super.onFragmentDestroy();
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
         refreshSearchTheme();
@@ -296,7 +304,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
 
     private void exportAndShareWorkspaceZip(Context ctx) {
         AuraUiHelper.showInfoBulletin(this, "Exporting AI workspace ZIP...");
-        new Thread(() -> {
+        Thread exportThread = new Thread(() -> {
             try {
                 File zip = AuraAiWorkspace.exportWorkspaceZip(ctx);
                 AndroidUtilities.runOnUIThread(() -> {
@@ -318,11 +326,13 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
             } catch (Throwable e) {
                 AndroidUtilities.runOnUIThread(() -> {
                     if (!isFinished && getParentActivity() != null) {
-                        AuraUiHelper.showErrorBulletin(AuraWorkspaceBrowserActivity.this, "Export failed: " + e.getMessage());
+                        AuraUiHelper.showErrorBulletin(AuraWorkspaceBrowserActivity.this, "Could not export workspace");
                     }
                 });
             }
-        }).start();
+        }, "AuraWsExport");
+        exportThread.setDaemon(true);
+        exportThread.start();
     }
 
     private void navigateToRelDir(String nextRel) {
@@ -641,7 +651,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                 }
                 safeUpdateList(true);
             } catch (Throwable e) {
-                AuraUiHelper.showErrorBulletin(this, "Create failed: " + e.getMessage());
+                AuraUiHelper.showErrorBulletin(this, "Could not create item");
             }
         });
         b.setNegativeButton("Cancel", null);
@@ -672,7 +682,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                     AuraUiHelper.showErrorBulletin(this, "Rename failed");
                 }
             } catch (Throwable e) {
-                AuraUiHelper.showErrorBulletin(this, "Rename error: " + e.getMessage());
+                AuraUiHelper.showErrorBulletin(this, "Could not rename item");
             }
         });
         b.setNegativeButton("Cancel", null);
@@ -757,7 +767,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                     i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     act.startActivity(Intent.createChooser(i, "Share " + fileName));
                 } catch (Throwable e) {
-                    AuraUiHelper.showErrorBulletin(AuraWorkspaceBrowserActivity.this, "Share failed: " + e.getMessage());
+                    AuraUiHelper.showErrorBulletin(AuraWorkspaceBrowserActivity.this, "Could not share file");
                 }
             });
         });
@@ -786,7 +796,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                 }
             }
         } catch (Throwable e) {
-            AuraUiHelper.showErrorBulletin(this, "Open failed: " + e.getMessage());
+            AuraUiHelper.showErrorBulletin(this, "Could not open file");
             return;
         }
         String content = AuraAiWorkspace.readFile(ctx, relPath);

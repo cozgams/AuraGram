@@ -712,7 +712,7 @@ public final class AuraAiWorkspace {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 conn.setRequestProperty("Authorization", apiKey.trim());
-                conn.setRequestProperty("User-Agent", "AuraGram/43.8");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.9");
 
                 JSONObject body = new JSONObject()
                         .put("compiler", compiler)
@@ -802,7 +802,7 @@ public final class AuraAiWorkspace {
                 createConn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 createConn.setRequestProperty("X-API-Key", apiKey.trim());
                 createConn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
-                createConn.setRequestProperty("User-Agent", "AuraGram/43.8");
+                createConn.setRequestProperty("User-Agent", "AuraGram/43.9");
                 try (OutputStream os = createConn.getOutputStream()) {
                     os.write("{\"templateID\":\"base\"}".getBytes(StandardCharsets.UTF_8));
                 }
@@ -838,7 +838,7 @@ public final class AuraAiWorkspace {
                 runConn.setRequestProperty("Connect-Protocol-Version", "1");
                 runConn.setRequestProperty("E2b-Sandbox-Port", "49983");
                 runConn.setRequestProperty("E2b-Sandbox-Id", sandboxId);
-                runConn.setRequestProperty("User-Agent", "AuraGram/43.8");
+                runConn.setRequestProperty("User-Agent", "AuraGram/43.9");
                 if (!TextUtils.isEmpty(envdToken)) {
                     runConn.setRequestProperty("X-Access-Token", envdToken);
                 }
@@ -960,7 +960,7 @@ public final class AuraAiWorkspace {
                     delConn.setReadTimeout(8000);
                     delConn.setRequestProperty("X-API-Key", apiKey.trim());
                     delConn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
-                    delConn.setRequestProperty("User-Agent", "AuraGram/43.8");
+                    delConn.setRequestProperty("User-Agent", "AuraGram/43.9");
                     delConn.getResponseCode();
                 } catch (Throwable ignore) {
                 } finally {
@@ -1052,7 +1052,7 @@ public final class AuraAiWorkspace {
             conn.setReadTimeout(45000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.9");
             if (!TextUtils.isEmpty(token)) {
                 conn.setRequestProperty("Authorization", token.startsWith("Bearer ") ? token : ("Bearer " + token));
             }
@@ -1181,7 +1181,7 @@ public final class AuraAiWorkspace {
             String current = readFile(ctx, rel);
             if (current.startsWith("File not found")) current = "# " + rel + "\n";
             String clean = note.trim();
-            if (current.toLowerCase().contains(clean.toLowerCase())) {
+            if (current.toLowerCase(Locale.US).contains(clean.toLowerCase(Locale.US))) {
                 return "Already remembered in " + rel + ".";
             }
             String updated = current.trim() + "\n- " + clean + "\n";
@@ -1229,7 +1229,7 @@ public final class AuraAiWorkspace {
                 if (txt.startsWith("File not found")) continue;
                 StringBuilder out = new StringBuilder();
                 for (String line : txt.split("\n")) {
-                    if (line.startsWith("-") && line.toLowerCase().contains(keyword.toLowerCase())) {
+                    if (line.startsWith("-") && line.toLowerCase(Locale.US).contains(keyword.toLowerCase(Locale.US))) {
                         removed++;
                     } else {
                         out.append(line).append("\n");
@@ -1330,26 +1330,123 @@ public final class AuraAiWorkspace {
             HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
             conn.setInstanceFollowRedirects(false);
             ddgConn = conn;
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(12000);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(10000);
             conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36");
-            String html = readStream(conn.getInputStream(), 131_072);
-            Pattern p = Pattern.compile("class=\"result__a\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>", Pattern.DOTALL);
-            Matcher m = p.matcher(html);
-            int count = 0;
-            while (m.find() && count < 6) {
-                String href = m.group(1);
-                String title = stripHtml(m.group(2));
-                if (!title.isEmpty()) {
-                    count++;
-                    out.append(count).append(". ").append(title).append("\n   ").append(cleanDdgUrl(href)).append("\n");
+            if (conn.getResponseCode() == 200) {
+                String html = readStream(conn.getInputStream(), 131_072);
+                Pattern p = Pattern.compile("class=\"result__a\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>", Pattern.DOTALL);
+                Matcher m = p.matcher(html);
+                int count = 0;
+                while (m.find() && count < 6) {
+                    String href = m.group(1);
+                    String title = stripHtml(m.group(2));
+                    if (!title.isEmpty()) {
+                        count++;
+                        out.append(count).append(". ").append(title).append("\n   ").append(cleanDdgUrl(href)).append("\n");
+                    }
                 }
             }
         } catch (Throwable ignore) {
         } finally {
             if (ddgConn != null) ddgConn.disconnect();
         }
-        // Fallback / enrich with Wikipedia OpenSearch (always fast & reliable)
+        // Zero-auth JSON fallback 1: DuckDuckGo Instant Answer API
+        int fallbackIdx = 0;
+        if (out.length() == 0) {
+            HttpURLConnection conn = null;
+            try {
+                String iaUrl = "https://api.duckduckgo.com/?q=" + URLEncoder.encode(query.trim(), "UTF-8")
+                        + "&format=json&no_html=1&skip_disambig=1";
+                conn = (HttpURLConnection) new URL(iaUrl).openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(8000);
+                conn.setRequestProperty("User-Agent", "AuraGram/43.9");
+                if (conn.getResponseCode() == 200) {
+                    JSONObject obj = new JSONObject(readStream(conn.getInputStream(), 65_536));
+                    String abs = !obj.isNull("AbstractText") ? obj.optString("AbstractText", "").trim() : "";
+                    String absUrl = !obj.isNull("AbstractURL") ? obj.optString("AbstractURL", "").trim() : "";
+                    if (!TextUtils.isEmpty(abs)) {
+                        fallbackIdx++;
+                        out.append(fallbackIdx).append(". ").append(abs);
+                        if (!TextUtils.isEmpty(absUrl)) out.append("\n   ").append(absUrl);
+                        out.append("\n");
+                    }
+                    JSONArray related = obj.optJSONArray("RelatedTopics");
+                    if (related != null) {
+                        int added = 0;
+                        for (int i = 0; i < related.length() && added < 4; i++) {
+                            JSONObject rt = related.optJSONObject(i);
+                            if (rt == null) continue;
+                            if (!rt.isNull("Text") && !TextUtils.isEmpty(rt.optString("Text", "").trim())) {
+                                added++;
+                                fallbackIdx++;
+                                out.append(fallbackIdx).append(". ").append(rt.optString("Text", "").trim());
+                                String ru = !rt.isNull("FirstURL") ? rt.optString("FirstURL", "").trim() : "";
+                                if (!TextUtils.isEmpty(ru)) out.append("\n   ").append(ru);
+                                out.append("\n");
+                            } else if (rt.has("Topics")) {
+                                JSONArray nested = rt.optJSONArray("Topics");
+                                if (nested != null) {
+                                    for (int j = 0; j < nested.length() && added < 4; j++) {
+                                        JSONObject nt = nested.optJSONObject(j);
+                                        if (nt == null || nt.isNull("Text")) continue;
+                                        String txt = nt.optString("Text", "").trim();
+                                        if (txt.isEmpty()) continue;
+                                        added++;
+                                        fallbackIdx++;
+                                        out.append(fallbackIdx).append(". ").append(txt);
+                                        String nu = !nt.isNull("FirstURL") ? nt.optString("FirstURL", "").trim() : "";
+                                        if (!TextUtils.isEmpty(nu)) out.append("\n   ").append(nu);
+                                        out.append("\n");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignore) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        // Zero-auth JSON fallback 2: Wikipedia Full-Text Search API
+        if (out.length() == 0 || fallbackIdx < 3) {
+            HttpURLConnection conn = null;
+            try {
+                String wUrl = "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch="
+                        + URLEncoder.encode(query.trim(), "UTF-8") + "&utf8=&format=json&srlimit=5";
+                conn = (HttpURLConnection) new URL(wUrl).openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(8000);
+                conn.setRequestProperty("User-Agent", "AuraGram/43.9");
+                if (conn.getResponseCode() == 200) {
+                    JSONObject root = new JSONObject(readStream(conn.getInputStream(), 65_536));
+                    JSONObject qObj = root.optJSONObject("query");
+                    JSONArray items = qObj != null ? qObj.optJSONArray("search") : null;
+                    if (items != null) {
+                        for (int i = 0; i < items.length() && i < 5; i++) {
+                            JSONObject it = items.optJSONObject(i);
+                            if (it == null || it.isNull("title")) continue;
+                            String title = it.optString("title", "").trim();
+                            if (title.isEmpty()) continue;
+                            String snippet = !it.isNull("snippet") ? stripHtml(it.optString("snippet", "")).trim() : "";
+                            String link = "https://en.wikipedia.org/wiki/" + URLEncoder.encode(title.replace(' ', '_'), "UTF-8").replace("+", "%20");
+                            fallbackIdx++;
+                            out.append(fallbackIdx).append(". ").append(title);
+                            if (!snippet.isEmpty()) out.append(" \u2014 ").append(snippet);
+                            out.append("\n   ").append(link).append("\n");
+                        }
+                    }
+                }
+            } catch (Throwable ignore) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        // Final fallback: Wikipedia OpenSearch
         if (out.length() == 0) {
             HttpURLConnection conn = null;
             try {
@@ -1358,7 +1455,7 @@ public final class AuraAiWorkspace {
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(10000);
-                conn.setRequestProperty("User-Agent", "AuraGram/43.8");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.9");
                 JSONArray arr = new JSONArray(readStream(conn.getInputStream(), 32_768));
                 JSONArray titles = arr.optJSONArray(1);
                 JSONArray urls = arr.optJSONArray(3);
@@ -1368,7 +1465,7 @@ public final class AuraAiWorkspace {
                     }
                 }
             } catch (Throwable e) {
-                return "Web search error: " + e.getMessage();
+                return "Web search unavailable right now";
             } finally {
                 if (conn != null) conn.disconnect();
             }
@@ -1386,7 +1483,7 @@ public final class AuraAiWorkspace {
             conn.setReadTimeout(14000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.9");
             JSONObject body = new JSONObject();
             body.put("api_key", apiKey.trim());
             body.put("query", query);
@@ -1442,7 +1539,7 @@ public final class AuraAiWorkspace {
             conn.setReadTimeout(12000);
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("X-Subscription-Token", apiKey.trim());
-            conn.setRequestProperty("User-Agent", "AuraGram/43.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.9");
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) return "";
             JSONObject root = new JSONObject(readStream(conn.getInputStream(), 65_536));
@@ -1617,7 +1714,7 @@ public final class AuraAiWorkspace {
             conn.setReadTimeout(20000);
             conn.setRequestProperty("Accept", "text/plain");
             conn.setRequestProperty("X-Return-Format", "markdown");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.9");
             String jinaKey = ctx != null ? AuraBuiltInPlugins.getJinaApiKey(ctx) : "";
             if (!TextUtils.isEmpty(jinaKey)) {
                 conn.setRequestProperty("Authorization", "Bearer " + jinaKey.trim());
@@ -1768,7 +1865,7 @@ public final class AuraAiWorkspace {
         }
         Matcher mM = Pattern.compile("(?i)(?:-X|--request)\\s+(['\"]?)(GET|POST|PUT|PATCH|DELETE)\\1").matcher(rawCurl);
         if (mM.find()) {
-            cp.method = mM.group(2).toUpperCase();
+            cp.method = mM.group(2).toUpperCase(Locale.US);
         }
         if (headers.length() > 0) {
             cp.headersJson = headers.toString();
@@ -1807,7 +1904,7 @@ public final class AuraAiWorkspace {
                     conn.setInstanceFollowRedirects(false);
                     conn.setConnectTimeout(10000);
                     conn.setReadTimeout(20000);
-                    conn.setRequestProperty("User-Agent", "AuraGram/43.8");
+                    conn.setRequestProperty("User-Agent", "AuraGram/43.9");
                     boolean hasContentType = false;
                     if (!TextUtils.isEmpty(cp.headersJson)) {
                         try {
@@ -1889,7 +1986,7 @@ public final class AuraAiWorkspace {
 
     public static String sanitizeWorkspaceName(String name) {
         if (TextUtils.isEmpty(name)) return DEFAULT_WORKSPACE;
-        String clean = name.trim().toLowerCase().replaceAll("[^a-z0-9_-]+", "-").replaceAll("^-+|-+$", "");
+        String clean = name.trim().toLowerCase(Locale.US).replaceAll("[^a-z0-9_-]+", "-").replaceAll("^-+|-+$", "");
         return clean.isEmpty() ? DEFAULT_WORKSPACE : clean;
     }
 
@@ -1943,7 +2040,7 @@ public final class AuraAiWorkspace {
             if (current.startsWith("File not found")) current = "# Project Memory (" + clean + ")\n";
             String trimmed = note != null ? note.trim() : "";
             if (trimmed.isEmpty()) return "Empty note.";
-            if (current.toLowerCase().contains(trimmed.toLowerCase())) return "Already remembered in " + rel + ".";
+            if (current.toLowerCase(Locale.US).contains(trimmed.toLowerCase(Locale.US))) return "Already remembered in " + rel + ".";
             writeFileInternal(ctx, rel, current.trim() + "\n- " + trimmed + "\n", false);
             return "Saved to " + rel + ": " + trimmed;
         }
@@ -1960,14 +2057,14 @@ public final class AuraAiWorkspace {
             }
             targets.add("memory/MEMORY.md");
             targets.add("memory/USER.md");
-            String needle = keyword.toLowerCase();
+            String needle = keyword.toLowerCase(Locale.US);
             for (String rel : targets) {
                 String txt = readFile(ctx, rel);
                 if (txt.startsWith("File not found")) continue;
                 StringBuilder out = new StringBuilder();
                 boolean fileChanged = false;
                 for (String line : txt.split("\n")) {
-                    if (line.startsWith("-") && line.toLowerCase().contains(needle)) {
+                    if (line.startsWith("-") && line.toLowerCase(Locale.US).contains(needle)) {
                         removed++;
                         fileChanged = true;
                     } else {

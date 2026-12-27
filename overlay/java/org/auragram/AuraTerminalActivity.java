@@ -140,6 +140,7 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
         topBar.addView(targetPill, tpLp);
 
         FrameLayout moreBtn = makeDarkCircleBtn(context, R.drawable.ic_ab_other);
+        moreBtn.setContentDescription("Terminal options");
         moreBtn.setOnClickListener(v -> showTerminalMenu(context, v));
         topBar.addView(moreBtn, LayoutHelper.createLinear(42, 42));
 
@@ -271,7 +272,7 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
         if (context == null) return;
         lastNodeRefreshMs = System.currentTimeMillis();
         final Context appCtx = context.getApplicationContext();
-        new Thread(() -> {
+        Thread nodesThread = new Thread(() -> {
             AuraComputeNodeManager.fetchNodesSync(appCtx);
             String curTarget = AuraVpsManager.getTerminalSnapshot().targetId;
             if (AuraComputeNodeManager.isNodeTarget(curTarget)) {
@@ -282,7 +283,9 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
                     }
                 });
             }
-        }, "AuraTermNodes").start();
+        }, "AuraTermNodes");
+        nodesThread.setDaemon(true);
+        nodesThread.start();
     }
 
     private void submitInput(Context ctx) {

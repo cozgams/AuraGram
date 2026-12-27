@@ -557,7 +557,7 @@ public class AuraBrowserActivity extends BaseFragment {
                                 AuraUiHelper.showInfoBulletin(AuraBrowserActivity.this, "Downloading " + fileName);
                             }
                         } catch (Throwable e) {
-                            AuraUiHelper.showErrorBulletin(AuraBrowserActivity.this, "Download failed: " + e.getMessage());
+                            AuraUiHelper.showErrorBulletin(AuraBrowserActivity.this, AuraUiHelper.friendlyNetworkError(e, "Download failed"));
                         }
                     });
                 }, "AuraDlCheck").start();

@@ -5,7 +5,6 @@ import android.content.Intent;
 import android.net.Uri;
 import android.text.TextUtils;
 import android.text.style.URLSpan;
-import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
 
@@ -188,7 +187,7 @@ public final class AuraChatTools {
         if (TextUtils.isEmpty(seq) && msg.messageOwner != null) seq = msg.messageOwner.message;
         final String text = seq != null ? seq.toString() : "";
         if (TextUtils.isEmpty(text.trim())) {
-            Toast.makeText(ctx, "No text to translate in this message", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(chat, "No text to translate in this message");
             return false;
         }
         final String resolvedTo = AuraTranslator.resolveTargetLanguage(toLang);
@@ -328,7 +327,7 @@ public final class AuraChatTools {
             NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslated, msg);
             Context host = chat != null ? chat.getParentActivity() : null;
             if (host != null) {
-                Toast.makeText(host, !TextUtils.isEmpty(translated) ? translated : "Translation unavailable", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showErrorBulletin(chat, !TextUtils.isEmpty(translated) ? translated : "Translation unavailable");
             }
         }
     }
@@ -416,7 +415,7 @@ public final class AuraChatTools {
         b.setMessage(details);
         b.setPositiveButton("Copy", (d, w) -> {
             AuraWebAppHelper.copyToClipboard(ctx, "Message Details", details);
-            Toast.makeText(ctx, "Copied message details", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showCopyBulletin(fragment, "Copied message details");
         });
         b.setNegativeButton("Close", null);
         fragment.showDialog(b.create());
@@ -439,9 +438,9 @@ public final class AuraChatTools {
                 arr.add(msg);
                 smh.sendMessage(arr, dialogId, AuraConfig.forwardNoQuote, false, true, 0, topMsg, -1, 0);
             }
-            Toast.makeText(ctx, "Repeated (+1)", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showSuccessBulletin(chat, "Repeated (+1)");
         } catch (Throwable e) {
-            Toast.makeText(ctx, "Could not repeat message: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showErrorBulletin(chat, "Could not repeat message");
         }
     }
 
@@ -450,7 +449,7 @@ public final class AuraChatTools {
         Context ctx = chat.getParentActivity();
         ArrayList<MessageObject> msgs = chat.messages;
         if (msgs == null || msgs.isEmpty()) {
-            Toast.makeText(ctx, "No loaded messages to export yet", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(chat, "No loaded messages to export yet");
             return;
         }
         long dialogId = chat.getDialogId();
@@ -538,14 +537,14 @@ public final class AuraChatTools {
                         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                         act.startActivity(Intent.createChooser(send, "Share Chat Export"));
                     } catch (Throwable e) {
-                        Toast.makeText(act, "Saved export: " + outFile.getAbsolutePath(), Toast.LENGTH_LONG).show();
+                        AuraUiHelper.showSuccessBulletin(chat, "Saved export: " + outFile.getName());
                     }
                 });
             } catch (Throwable e) {
                 AndroidUtilities.runOnUIThread(() -> {
                     android.app.Activity act = chat.getParentActivity();
                     if (act != null && !act.isFinishing() && (android.os.Build.VERSION.SDK_INT < 17 || !act.isDestroyed())) {
-                        Toast.makeText(act, "Export failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                        AuraUiHelper.showErrorBulletin(chat, "Could not export chat");
                     }
                 });
             }
@@ -567,14 +566,14 @@ public final class AuraChatTools {
             if (doc != null) {
                 FileLoader.getInstance(currentAccount).loadFile(doc, msg, FileLoader.PRIORITY_HIGH, 0);
             }
-            Toast.makeText(ctx, "Downloading audio — tap Transcribe again in a moment", Toast.LENGTH_LONG).show();
+            AuraUiHelper.showInfoBulletin(chat, "Downloading audio \u2014 tap Transcribe again in a moment");
             return;
         }
         if (f.length() > 3_500_000L) {
-            Toast.makeText(ctx, "Audio exceeds 3.5 MB free Whisper limit", Toast.LENGTH_LONG).show();
+            AuraUiHelper.showInfoBulletin(chat, "Audio exceeds 3.5 MB free limit");
             return;
         }
-        Toast.makeText(ctx, "Transcribing with Free Whisper AI...", Toast.LENGTH_SHORT).show();
+        AuraUiHelper.showInfoBulletin(chat, "Transcribing audio...");
         final Context app = ctx.getApplicationContext();
         final File targetFile = f;
         Thread t = new Thread(() -> {
@@ -585,7 +584,7 @@ public final class AuraChatTools {
                     return;
                 }
                 if (TextUtils.isEmpty(raw) || raw.startsWith("ERROR:")) {
-                    Toast.makeText(act, TextUtils.isEmpty(raw) ? "Transcription failed" : raw, Toast.LENGTH_LONG).show();
+                    AuraUiHelper.showErrorBulletin(chat, TextUtils.isEmpty(raw) ? "Transcription failed" : raw);
                     return;
                 }
                 final String clean = raw.replaceFirst("^\\[[^\\]]+\\]\\s*", "").trim();
@@ -594,7 +593,7 @@ public final class AuraChatTools {
                 b.setMessage(raw);
                 b.setPositiveButton("Copy", (d, w) -> {
                     AuraWebAppHelper.copyToClipboard(act, "Transcription", clean);
-                    Toast.makeText(act, "Copied transcription", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showCopyBulletin(chat, "Copied transcription");
                 });
                 b.setNeutralButton("Ask Aura AI", (d, w) ->
                         AuraAiChatFragment.openWithContext(chat, "Help me with this voice transcription:\n\n" + clean));
@@ -624,34 +623,56 @@ public final class AuraChatTools {
                                 msg, "jpg", FileLoader.PRIORITY_HIGH, 0);
                     }
                 }
-                Toast.makeText(ctx, "Downloading photo — tap Copy Photo again in a moment", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(chat, "Downloading photo \u2014 tap Copy Photo again in a moment");
                 return;
             }
-            Uri uri;
-            try {
-                uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", f);
-            } catch (IllegalArgumentException ex) {
-                File cacheDir = new File(ctx.getFilesDir(), "cache");
-                if (!cacheDir.exists()) cacheDir.mkdirs();
-                File copyFile = new File(cacheDir, "auragram_clip_photo.jpg");
-                try (java.io.FileInputStream fis = new java.io.FileInputStream(f);
-                     FileOutputStream fos = new FileOutputStream(copyFile)) {
-                    byte[] buf = new byte[16384];
-                    int n;
-                    while ((n = fis.read(buf)) > 0) {
-                        fos.write(buf, 0, n);
+            final File srcFile = f;
+            final Context appCtx = ctx.getApplicationContext();
+            Thread copyThread = new Thread(() -> {
+                try {
+                    Uri uri;
+                    try {
+                        uri = FileProvider.getUriForFile(appCtx, ApplicationLoader.getApplicationId() + ".provider", srcFile);
+                    } catch (IllegalArgumentException ex) {
+                        File cacheDir = new File(appCtx.getFilesDir(), "cache");
+                        if (!cacheDir.exists()) cacheDir.mkdirs();
+                        File copyFile = new File(cacheDir, "auragram_clip_photo.jpg");
+                        try (java.io.FileInputStream fis = new java.io.FileInputStream(srcFile);
+                             FileOutputStream fos = new FileOutputStream(copyFile)) {
+                            byte[] buf = new byte[16384];
+                            int n;
+                            while ((n = fis.read(buf)) > 0) {
+                                fos.write(buf, 0, n);
+                            }
+                        }
+                        uri = FileProvider.getUriForFile(appCtx, ApplicationLoader.getApplicationId() + ".provider", copyFile);
                     }
+                    final Uri finalUri = uri;
+                    AndroidUtilities.runOnUIThread(() -> {
+                        android.app.Activity act = chat.getParentActivity();
+                        if (act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+                            return;
+                        }
+                        android.content.ClipboardManager cm = (android.content.ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            android.content.ClipData clip = android.content.ClipData.newUri(act.getContentResolver(), "Photo", finalUri);
+                            cm.setPrimaryClip(clip);
+                            AuraUiHelper.showSuccessBulletin(chat, "Photo copied to clipboard");
+                        }
+                    });
+                } catch (Throwable e) {
+                    AndroidUtilities.runOnUIThread(() -> {
+                        android.app.Activity act = chat.getParentActivity();
+                        if (act != null && !act.isFinishing() && (android.os.Build.VERSION.SDK_INT < 17 || !act.isDestroyed())) {
+                            AuraUiHelper.showErrorBulletin(chat, "Could not copy photo");
+                        }
+                    });
                 }
-                uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", copyFile);
-            }
-            android.content.ClipboardManager cm = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) {
-                android.content.ClipData clip = android.content.ClipData.newUri(ctx.getContentResolver(), "Photo", uri);
-                cm.setPrimaryClip(clip);
-                AuraUiHelper.showSuccessBulletin(chat, "Photo copied to clipboard");
-            }
+            }, "AuraCopyPhoto");
+            copyThread.setDaemon(true);
+            copyThread.start();
         } catch (Throwable e) {
-            Toast.makeText(ctx, "Could not copy photo: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showErrorBulletin(chat, "Could not copy photo");
         }
     }
 
@@ -785,7 +806,7 @@ public final class AuraChatTools {
         CharSequence rawSeq = enterView.getFieldText();
         final String sourceText = rawSeq != null ? rawSeq.toString().trim() : "";
         if (TextUtils.isEmpty(sourceText)) {
-            Toast.makeText(ctx, "Type a message first to translate", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(chat, "Type a message first to translate");
             return;
         }
         try {
@@ -911,11 +932,11 @@ public final class AuraChatTools {
             final String targetCode = pickedLang[0];
             AuraConfig.setString(AuraConfig.KEY_OUTGOING_TRANSLATE_LANG, targetCode);
             sheet.dismiss();
-            Toast.makeText(ctx, "Translating to " + AuraTranslator.getLanguageDisplayName(targetCode) + "...", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(chat, "Translating to " + AuraTranslator.getLanguageDisplayName(targetCode) + "...");
             AuraTranslator.translateOutgoing(sourceText, targetCode, (translated, err) -> {
                 if (chat.getParentActivity() == null || chat.getParentActivity().isFinishing()) return;
                 if (TextUtils.isEmpty(translated) || Boolean.TRUE.equals(err)) {
-                    Toast.makeText(chat.getParentActivity(), "Translation failed — try another provider", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showErrorBulletin(chat, "Translation failed \u2014 try another provider");
                     return;
                 }
                 enterView.setFieldText(translated);

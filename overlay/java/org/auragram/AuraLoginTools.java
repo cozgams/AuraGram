@@ -18,7 +18,6 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import com.google.zxing.EncodeHintType;
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
@@ -119,10 +118,10 @@ public final class AuraLoginTools {
         b.setPositiveButton("Sign In", (d, w) -> {
             String tok = tokenEt.getText().toString().trim();
             if (!tok.contains(":")) {
-                Toast.makeText(act, "Enter a valid bot token (id:secret)", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showErrorBulletin(fragment, "Enter a valid bot token (id:secret)");
                 return;
             }
-            Toast.makeText(act, "Authorizing bot token...", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(fragment, "Authorizing bot token...");
             sendBotAuthRequest(fragment, act, currentAccount, tok, authCallback, true);
         });
         b.setNegativeButton("Cancel", null);
@@ -225,9 +224,9 @@ public final class AuraLoginTools {
             copyBtn.setOnClickListener(v -> {
                 if (!TextUtils.isEmpty(currentLink[0])) {
                     AuraWebAppHelper.copyToClipboard(act, "Telegram QR Login", currentLink[0]);
-                    Toast.makeText(act, "Copied tg://login link", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showCopyBulletin(fragment, "Copied tg://login link");
                 } else {
-                    Toast.makeText(act, "Waiting for QR link...", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showInfoBulletin(fragment, "Waiting for QR link...");
                 }
             });
         }
@@ -273,7 +272,7 @@ public final class AuraLoginTools {
                             EXEC.execute(() -> {
                                 Bitmap bmp = encodeQrBitmap(link);
                                 MAIN.post(() -> {
-                                    if (!dismissed[0] && bmp != null) {
+                                    if (!dismissed[0] && !isDead(fragment, act) && bmp != null) {
                                         qrIv.setImageBitmap(bmp);
                                     } else if (bmp != null) {
                                         bmp.recycle();
@@ -346,10 +345,10 @@ public final class AuraLoginTools {
     // ---- 3. Passkey QR / Android Credential Manager ----
     private static void triggerPasskeyLogin(final BaseFragment fragment, final Activity act, final int currentAccount, final AuthCallback authCallback) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            Toast.makeText(act, "Passkey requires Android 9 or newer", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(fragment, "Passkey requires Android 9 or newer");
             return;
         }
-        Toast.makeText(act, "Opening Passkey selector...", Toast.LENGTH_SHORT).show();
+        AuraUiHelper.showInfoBulletin(fragment, "Opening Passkey selector...");
         try {
             PasskeysController.login(act, currentAccount, true, (userId, authObject, err) -> AndroidUtilities.runOnUIThread(() -> {
                 if (isDead(fragment, act)) return;
@@ -390,18 +389,18 @@ public final class AuraLoginTools {
         b.setView(AuraUiHelper.wrapDialogField(act, idEt, hashEt));
         b.setNeutralButton("Reset Default", (d, w) -> {
             AuraConfig.setCustomApi(act, 0, "");
-            Toast.makeText(act, "Restored default AuraGram API credentials", Toast.LENGTH_LONG).show();
+            AuraUiHelper.showSuccessBulletin(fragment, "Restored default AuraGram API credentials");
         });
         b.setPositiveButton("Save", (d, w) -> {
             int parsedId = 0;
             try { parsedId = Integer.parseInt(idEt.getText().toString().trim()); } catch (Throwable ignore) {}
             String h = hashEt.getText().toString().trim();
             if (parsedId <= 0 || !h.matches("^[0-9a-fA-F]{32}$")) {
-                Toast.makeText(act, "Enter a valid numeric API ID and 32-hex API Hash", Toast.LENGTH_LONG).show();
+                AuraUiHelper.showErrorBulletin(fragment, "Enter a valid numeric API ID and 32-hex API Hash");
                 return;
             }
             AuraConfig.setCustomApi(act, parsedId, h);
-            Toast.makeText(act, "Saved Custom API ID " + parsedId + " (restart app to rebind active sockets)", Toast.LENGTH_LONG).show();
+            AuraUiHelper.showSuccessBulletin(fragment, "Saved Custom API ID " + parsedId + " (restart app to apply)");
         });
         b.setNegativeButton("Cancel", null);
         fragment.showDialog(b.create());
@@ -426,13 +425,13 @@ public final class AuraLoginTools {
                 } else {
                     cm.updateDcSettings();
                 }
-                Toast.makeText(act, "Switched to Production Telegram servers", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showSuccessBulletin(fragment, "Switched to Production Telegram servers");
             } else if (which == 1) {
                 AuraConfig.setCustomBackendDc(act, 0, "", 443);
                 if (!isTest) {
                     cm.switchBackend(false);
                 }
-                Toast.makeText(act, "Switched to Test Backend (+999661/2/3XXXX)", Toast.LENGTH_LONG).show();
+                AuraUiHelper.showInfoBulletin(fragment, "Switched to Test Backend (+999661/2/3XXXX)");
             } else {
                 showCustomDcEndpointDialog(fragment, act, cm);
             }
@@ -458,12 +457,12 @@ public final class AuraLoginTools {
             try { port = Integer.parseInt(portEt.getText().toString().trim()); } catch (Throwable ignore) {}
             String ip = ipEt.getText().toString().trim();
             if (dcId < 1 || dcId > 5 || port < 1 || port > 65535 || TextUtils.isEmpty(ip)) {
-                Toast.makeText(act, "Enter valid DC ID (1..5), IP address, and port (1..65535)", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showErrorBulletin(fragment, "Enter valid DC ID (1..5), IP address, and port (1..65535)");
                 return;
             }
             AuraConfig.setCustomBackendDc(act, dcId, ip, port);
             cm.applyDatacenterAddress(dcId, ip, port);
-            Toast.makeText(act, String.format(Locale.US, "Applied DC%d -> %s:%d", dcId, ip, port), Toast.LENGTH_LONG).show();
+            AuraUiHelper.showSuccessBulletin(fragment, String.format(Locale.US, "Applied DC%d -> %s:%d", dcId, ip, port));
         });
         b.setNegativeButton("Cancel", null);
         fragment.showDialog(b.create());
@@ -493,11 +492,11 @@ public final class AuraLoginTools {
         b.setPositiveButton("Verify", (d, w) -> {
             final String pw = pwEt.getText().toString();
             if (TextUtils.isEmpty(pw)) {
-                Toast.makeText(act, "Enter your 2FA password first", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(fragment, "Enter your 2FA password first");
                 show2faPasswordDialog(fragment, act, currentAccount, authCallback);
                 return;
             }
-            Toast.makeText(act, "Verifying 2FA password...", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(fragment, "Verifying 2FA password...");
             EXEC.execute(() -> {
                 java.util.concurrent.atomic.AtomicReference<String> errRef = new java.util.concurrent.atomic.AtomicReference<>("");
                 TLRPC.TL_auth_authorization auth = AuraRemoteLogin.check2faPasswordSync(currentAccount, pw, errRef);

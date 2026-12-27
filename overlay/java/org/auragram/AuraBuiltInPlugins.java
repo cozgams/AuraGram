@@ -274,7 +274,7 @@ public final class AuraBuiltInPlugins {
             conn.setReadTimeout(12000);
             conn.setInstanceFollowRedirects(false);
             conn.setDoOutput(true);
-            conn.setRequestProperty("User-Agent", "AuraGram/43.17");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.18");
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
 
             String cleanTitle = !TextUtils.isEmpty(title) ? title.replaceAll("[\\r\\n]+", " ").trim() : "AuraGram AI";
@@ -401,7 +401,7 @@ public final class AuraBuiltInPlugins {
     private static final String YT_ANDROID_UA = "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip";
 
     public static String youtubeResearch(String urlOrQuery) {
-        if (TextUtils.isEmpty(urlOrQuery)) return "Provide a YouTube URL or search query.";
+        if (TextUtils.isEmpty(urlOrQuery)) return "ERROR: Provide a YouTube URL or search query.";
         String q = urlOrQuery.trim();
         String qLow = q.toLowerCase(Locale.US);
         if (qLow.startsWith("youtube.com/") || qLow.startsWith("www.youtube.com/")
@@ -648,7 +648,7 @@ public final class AuraBuiltInPlugins {
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
-            conn.setRequestProperty("User-Agent", !TextUtils.isEmpty(userAgent) ? userAgent : "AuraGram/43.17");
+            conn.setRequestProperty("User-Agent", !TextUtils.isEmpty(userAgent) ? userAgent : "AuraGram/43.18");
             byte[] payload = jsonBody.getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(payload);
@@ -671,7 +671,7 @@ public final class AuraBuiltInPlugins {
 
     // ---- 2. Scientific Research (arXiv + PubMed) ----
     public static String researchPapers(String query, String source) {
-        if (TextUtils.isEmpty(query)) return "Provide a scientific research query.";
+        if (TextUtils.isEmpty(query)) return "ERROR: Provide a scientific research query.";
         String src = source != null ? source.trim().toLowerCase(Locale.US) : "both";
         StringBuilder sb = new StringBuilder();
 
@@ -754,7 +754,7 @@ public final class AuraBuiltInPlugins {
             if (resolved.length() > 0) resolved.append(",");
             resolved.append(mapped);
         }
-        if (resolved.length() == 0) return "Provide valid coin symbols or IDs (e.g. btc, eth, ton, sol).";
+        if (resolved.length() == 0) return "ERROR: Provide valid coin symbols or IDs (e.g. btc, eth, ton, sol).";
         try {
             String url = "https://api.coingecko.com/api/v3/simple/price?ids="
                     + URLEncoder.encode(resolved.toString(), "UTF-8")
@@ -781,7 +781,7 @@ public final class AuraBuiltInPlugins {
 
     // ---- 4. Weather & Forecast (Open-Meteo) ----
     public static String weatherForecast(String city) {
-        if (TextUtils.isEmpty(city)) return "Provide a city name (e.g. Dhaka, London, Tokyo).";
+        if (TextUtils.isEmpty(city)) return "ERROR: Provide a city name (e.g. Dhaka, London, Tokyo).";
         try {
             String geoUrl = "https://geocoding-api.open-meteo.com/v1/search?name="
                     + URLEncoder.encode(city.trim(), "UTF-8") + "&count=1&format=json";
@@ -1046,7 +1046,7 @@ public final class AuraBuiltInPlugins {
             conn.setReadTimeout(20000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.17");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.18");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(req.toString().getBytes(StandardCharsets.UTF_8));
             }
@@ -1181,7 +1181,7 @@ public final class AuraBuiltInPlugins {
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
                 conn.setInstanceFollowRedirects(false);
-                conn.setRequestProperty("User-Agent", "AuraGram/43.17");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.18");
                 int tPort = targetUrl.getPort() != -1 ? targetUrl.getPort() : targetUrl.getDefaultPort();
                 if (!TextUtils.isEmpty(bearerPat)
                         && "https".equals(tScheme)

@@ -57,7 +57,9 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
         items.add(UItem.asButtonCheck(ID_HIDE_UPSELLS, "Hide Telegram Premium row", "Keeps Stars, Gifts & Wallet.").setChecked(AuraConfig.hidePremiumUpsells));
         items.add(UItem.asButtonCheck(ID_UNLOCK_LOCAL_STT, "On-device voice-to-text", "Offline TinyASR (75 langs, <40 MB).").setChecked(AuraConfig.unlockLocalStt));
         String tinyAsrStatus;
-        if (AuraAiKeyRouter.hasOfflineTinyAsrPack()) {
+        if (!AuraConfig.unlockLocalStt) {
+            tinyAsrStatus = "Off";
+        } else if (AuraAiKeyRouter.hasOfflineTinyAsrPack()) {
             tinyAsrStatus = "Ready";
         } else if (UserConfig.getActivatedAccountsCount() > 0) {
             tinyAsrStatus = "75 langs";

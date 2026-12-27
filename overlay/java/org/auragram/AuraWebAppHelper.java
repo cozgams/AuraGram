@@ -554,7 +554,7 @@ public final class AuraWebAppHelper {
     public static String inspectActiveWebView() {
         WebView wv = getBestActiveWebView();
         if (wv == null) {
-            return "No active WebView open. Open tabs=" + getOpenWebViewCount()
+            return "ERROR: No active WebView open. Open tabs=" + getOpenWebViewCount()
                     + (TextUtils.isEmpty(lastCapturedUrl) ? "" : (", lastUrl=" + lastCapturedUrl));
         }
         String js = "(function(){"

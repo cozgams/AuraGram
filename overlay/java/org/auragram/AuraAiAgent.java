@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v43.17)
+ * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v43.18)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -964,7 +964,7 @@ public final class AuraAiAgent {
                 sb.append("AUTO MODE: For simple requests answer or run tools directly. For complex multi-file builds or major actions, plan briefly and execute cleanly step-by-step.\n");
             }
 
-            sb.append("\nAvailable Native Tools (126):\n");
+            sb.append("\nAvailable Native Tools (131):\n");
             sb.append("- tg_list_chats {limit?:number, unreadOnly?:boolean}\n");
             sb.append("- tg_resolve_username {username:string}\n");
             sb.append("- tg_read_messages {dialogId?:number, username?:string, limit?:number}\n");
@@ -4096,7 +4096,7 @@ public final class AuraAiAgent {
     private static String toolGetProfile(int account) {
         UserConfig uc = UserConfig.getInstance(account);
         TLRPC.User me = uc.getCurrentUser();
-        if (me == null) return "Not signed in to Telegram on active slot " + account + ".";
+        if (me == null) return "ERROR: Not signed in to Telegram on active slot " + account + ".";
         return "Active Slot: " + account
                 + "\nName: " + ((me.first_name != null ? me.first_name : "") + " " + (me.last_name != null ? me.last_name : "")).trim()
                 + "\nUsername: " + (TextUtils.isEmpty(me.username) ? "(none)" : "@" + me.username)

@@ -3,10 +3,8 @@ package org.auragram;
 import android.app.ActivityManager;
 import android.content.Context;
 import android.os.Build;
-import android.os.StatFs;
 import android.text.TextUtils;
 import android.view.View;
-import android.widget.Toast;
 
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;

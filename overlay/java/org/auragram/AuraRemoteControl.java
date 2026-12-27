@@ -50,7 +50,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v43.17.0):
+ * AuraGram Remote AI Control Engine (v43.18.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -71,7 +71,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "43.17.0";
+    public static final String SERVER_VERSION = "43.18.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -195,7 +195,8 @@ public final class AuraRemoteControl {
             if (code == 200) {
                 JSONObject o = new JSONObject(readStream(conn.getInputStream()));
                 boolean online = o.optBoolean("phoneOnline", false);
-                String transport = o.optString("transport", online ? "connected" : "offline");
+                String defaultTransport = online ? "connected" : "offline";
+                String transport = !o.isNull("transport") ? o.optString("transport", defaultTransport) : defaultTransport;
                 int tools = o.optInt("toolsCount", getLocalToolsCount());
                 boolean ai = o.optBoolean("workersAiReady", false);
                 boolean wsReady = o.optBoolean("wsRelayReady", false);

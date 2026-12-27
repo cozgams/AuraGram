@@ -184,7 +184,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         for (File sf : AuraAiWorkspace.listSkillFiles(ctx)) {
             if (AuraAiWorkspace.isSkillEnabled(ctx, sf.getName())) skillCount++;
         }
-        String mcpBadge = mcpCount > 0 ? (mcpCount + " · " + mcpTools + " tools") : "47+ ready";
+        String mcpBadge = mcpCount > 0 ? (mcpCount + " · " + mcpTools + " tools") : "48+ ready";
         items.add(AuraUiHelper.colorRow(ID_MCP_CONNECTORS, IconBackgroundColors.BLUE_ALT, R.drawable.aura_ic_mcp, "MCP Connectors", mcpBadge).accent());
         items.add(AuraUiHelper.colorRow(ID_STORE, IconBackgroundColors.PURPLE, R.drawable.aura_ic_store, "Aura Store · Plugins", (plugCount + skillCount) + " active"));
         items.add(AuraUiHelper.colorRow(ID_CLOUD_BROWSER, IconBackgroundColors.BLUE, R.drawable.aura_ic_globe, "Cloud Browser", AuraCloudBrowserEngine.getEngineShortLabel(ctx)));

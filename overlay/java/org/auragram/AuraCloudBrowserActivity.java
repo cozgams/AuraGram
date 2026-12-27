@@ -86,6 +86,10 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         return isFinishing();
     }
 
+    private boolean isLiveWebView() {
+        return webView != null && webView == AuraCloudBrowserEngine.getPersistentWebView();
+    }
+
     @Override
     public boolean onBackPressed(boolean invoked) {
         if (AuraCloudBrowserEngine.getState().aiDriving) {
@@ -94,7 +98,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             }
             return false;
         }
-        if (webView != null && webView.canGoBack()) {
+        if (isLiveWebView() && webView.canGoBack()) {
             if (invoked) webView.goBack();
             return false;
         }
@@ -168,7 +172,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
     @Override
     public void onResume() {
         super.onResume();
-        if (webView != null && webView == AuraCloudBrowserEngine.getPersistentWebView()) {
+        if (isLiveWebView()) {
             try {
                 webView.onResume();
             } catch (Throwable ignore) {
@@ -350,13 +354,13 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
 
         backBtn = makeToolIconBtn(context, R.drawable.ic_ab_back, "Back", false);
         backBtn.setOnClickListener(v -> {
-            if (webView != null && webView.canGoBack()) webView.goBack();
+            if (isLiveWebView() && webView.canGoBack()) webView.goBack();
         });
         userToolsPill.addView(backBtn, LayoutHelper.createLinear(40, 34, 0, 0, 2, 0));
 
         fwdBtn = makeToolIconBtn(context, R.drawable.msg_arrow_forward, "Forward", false);
         fwdBtn.setOnClickListener(v -> {
-            if (webView != null && webView.canGoForward()) webView.goForward();
+            if (isLiveWebView() && webView.canGoForward()) webView.goForward();
         });
         userToolsPill.addView(fwdBtn, LayoutHelper.createLinear(40, 34, 2, 0, 2, 0));
 
@@ -447,7 +451,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             progressBar.setProgress(st.loadProgress);
             progressBar.setVisibility(st.pageLoading && st.loadProgress < 100 ? View.VISIBLE : View.GONE);
         }
-        boolean liveWv = (webView != null && webView == AuraCloudBrowserEngine.getPersistentWebView());
+        boolean liveWv = isLiveWebView();
         if (backBtn != null) {
             boolean canBack = liveWv && webView.canGoBack();
             backBtn.setAlpha(canBack ? 1f : 0.38f);
@@ -530,7 +534,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
     }
 
     private void showFindInPageDialog(Context ctx) {
-        if (webView == null) return;
+        if (!isLiveWebView()) return;
         EditText qEt = AuraUiHelper.createStyledInput(ctx, "Find text on page...", "", false);
         qEt.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         org.telegram.ui.ActionBar.AlertDialog.Builder b = new org.telegram.ui.ActionBar.AlertDialog.Builder(ctx);
@@ -539,18 +543,18 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         b.setPositiveButton("Next", null);
         b.setNeutralButton("Prev", null);
         b.setNegativeButton("Done", (d, w) -> {
-            if (webView != null) webView.clearMatches();
+            if (isLiveWebView()) webView.clearMatches();
         });
         org.telegram.ui.ActionBar.AlertDialog dlg = b.create();
         showDialog(dlg, false, d -> {
-            if (webView != null && webView == AuraCloudBrowserEngine.getPersistentWebView()) {
+            if (isLiveWebView()) {
                 webView.clearMatches();
             }
         });
         final String[] lastQ = new String[]{""};
         Runnable runSearchNext = () -> {
             String q = qEt.getText() != null ? qEt.getText().toString().trim() : "";
-            if (TextUtils.isEmpty(q) || webView == null) return;
+            if (TextUtils.isEmpty(q) || !isLiveWebView()) return;
             if (!q.equals(lastQ[0])) {
                 lastQ[0] = q;
                 webView.findAllAsync(q);
@@ -570,7 +574,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         View neu = dlg.getButton(android.content.DialogInterface.BUTTON_NEUTRAL);
         if (neu != null) neu.setOnClickListener(v -> {
             String q = qEt.getText() != null ? qEt.getText().toString().trim() : "";
-            if (TextUtils.isEmpty(q) || webView == null) return;
+            if (TextUtils.isEmpty(q) || !isLiveWebView()) return;
             if (!q.equals(lastQ[0])) {
                 lastQ[0] = q;
                 webView.findAllAsync(q);
@@ -583,13 +587,13 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
     private void showOverflowMenu(Context ctx, View anchor) {
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.msg_reset, "Reload Page", () -> {
-            if (webView != null) webView.reload();
+            if (isLiveWebView()) webView.reload();
         });
         boolean desk = AuraCloudBrowserEngine.isDesktopMode(ctx);
         o.add(R.drawable.aura_ic_globe, desk ? "Switch to Mobile View" : "Switch to Desktop View", () -> {
             boolean next = !desk;
             AuraCloudBrowserEngine.setDesktopMode(ctx, next);
-            if (webView != null) webView.reload();
+            if (isLiveWebView()) webView.reload();
             AuraUiHelper.showInfoBulletin(this, next ? "Desktop view enabled" : "Mobile view enabled");
         });
         o.add(R.drawable.aura_ic_preview, "Screenshot -> Image Studio", () -> {
@@ -605,7 +609,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             shotThread.start();
         });
         o.add(R.drawable.aura_ic_cloud_download, "Export Page as PDF (Cloud)", () -> {
-            String url = webView != null ? webView.getUrl() : AuraCloudBrowserEngine.getState().currentUrl;
+            String url = isLiveWebView() ? webView.getUrl() : AuraCloudBrowserEngine.getState().currentUrl;
             if (TextUtils.isEmpty(url) || "about:blank".equalsIgnoreCase(url)) {
                 AuraUiHelper.showErrorBulletin(this, "Open a webpage before exporting PDF");
                 return;
@@ -624,7 +628,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         });
         o.add(R.drawable.aura_ic_key, "Cloud Browser Providers", () -> showProvidersSheet(this, ctx));
         o.add(R.drawable.msg_copy, "Copy Current URL", () -> {
-            String u = webView != null ? webView.getUrl() : AuraCloudBrowserEngine.getState().currentUrl;
+            String u = isLiveWebView() ? webView.getUrl() : AuraCloudBrowserEngine.getState().currentUrl;
             if (!TextUtils.isEmpty(u)) {
                 AndroidUtilities.addToClipboard(u);
                 AuraUiHelper.showCopyBulletin(this, "URL copied");
@@ -646,7 +650,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         LinearLayout urlRow = new LinearLayout(ctx);
         urlRow.setOrientation(LinearLayout.HORIZONTAL);
         urlRow.setGravity(Gravity.CENTER_VERTICAL);
-        EditText urlEt = AuraUiHelper.createStyledInput(ctx, "https:// or search...", webView != null ? webView.getUrl() : "", false);
+        EditText urlEt = AuraUiHelper.createStyledInput(ctx, "https:// or search...", isLiveWebView() ? webView.getUrl() : "", false);
         urlEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         urlEt.setImeOptions(EditorInfo.IME_ACTION_GO);
         urlRow.addView(urlEt, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 8, 0));
@@ -741,7 +745,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
 
         Runnable doNavigate = () -> {
             String raw = urlEt.getText() != null ? urlEt.getText().toString().trim() : "";
-            if (!TextUtils.isEmpty(raw) && webView != null) {
+            if (!TextUtils.isEmpty(raw) && isLiveWebView()) {
                 String target = AuraCloudBrowserEngine.normalizeUrl(raw);
                 if (AuraCloudBrowserEngine.loadUrlSafeOnMain(webView, target)) {
                     AuraCloudBrowserEngine.updatePageMeta(target, "Loading...");

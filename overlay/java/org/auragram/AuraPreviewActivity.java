@@ -115,6 +115,22 @@ public class AuraPreviewActivity extends BaseFragment {
         this.fixCallback = fixCallback;
     }
 
+    @Override
+    protected boolean useFadeDrawableForActionBar() {
+        return false;
+    }
+
+    @Override
+    protected void onViewCreated(View view) {
+        super.onViewCreated(view);
+        if (view instanceof FrameLayout && actionBar != null) {
+            actionBar.setBackgroundColor(Color.TRANSPARENT);
+            getBaseSimpleGlass().setViews((FrameLayout) view, actionBar, getResourceProvider());
+            actionBar.setCenterTitleAndGlass(false);
+            AuraUiHelper.attachFrostedHeaderScrim((FrameLayout) view, actionBar);
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     public View createView(Context context) {
@@ -127,12 +143,13 @@ public class AuraPreviewActivity extends BaseFragment {
         } catch (Throwable ignore) {
         }
         final boolean isRasterMode = resolvedRaster;
+        actionBar.setAddToContainer(false);
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setAllowOverlayTitle(false);
         actionBar.setCastShadows(false);
         actionBar.setTitle(isRasterMode ? "Image Studio" : "Live Preview");
         actionBar.setSubtitle(relPath);
-        actionBar.setBackgroundColor(AuraUiHelper.cardBg());
+        actionBar.setBackgroundColor(Color.TRANSPARENT);
         actionBar.setTitleColor(AuraUiHelper.textPrimary());
         actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
         actionBar.setItemsColor(AuraUiHelper.textPrimary(), false);
@@ -174,9 +191,14 @@ public class AuraPreviewActivity extends BaseFragment {
             }
         });
 
+        FrameLayout outerRoot = new FrameLayout(context);
+        outerRoot.setBackgroundColor(AuraUiHelper.pageBg());
+        final int headerTopInset = AndroidUtilities.statusBarHeight + ActionBar.getCurrentActionBarHeight() + AndroidUtilities.dp(6);
+
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(AuraUiHelper.pageBg());
+        root.setPadding(0, headerTopInset, 0, 0);
 
         loadProgress = new ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal);
         loadProgress.setMax(100);
@@ -186,19 +208,20 @@ public class AuraPreviewActivity extends BaseFragment {
         loadProgress.setVisibility(View.GONE);
         root.addView(loadProgress, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 2));
 
-        // Contextual 38dp Studio Toolbar for HTML / Mini App / SVG mode
+        // Contextual 44dp Floating Studio Toolbar for HTML / Mini App / SVG mode
         if (!isRasterMode) {
             LinearLayout studioBar = new LinearLayout(context);
             studioBar.setOrientation(LinearLayout.HORIZONTAL);
             studioBar.setGravity(Gravity.CENTER_VERTICAL);
-            studioBar.setBackgroundColor(AuraUiHelper.cardBg());
-            studioBar.setPadding(AndroidUtilities.dp(12), 0, AndroidUtilities.dp(12), 0);
+            studioBar.setBackgroundColor(AuraUiHelper.pageBg());
+            studioBar.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(2), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
 
             LinearLayout segWrap = new LinearLayout(context);
             segWrap.setOrientation(LinearLayout.HORIZONTAL);
             segWrap.setGravity(Gravity.CENTER_VERTICAL);
-            segWrap.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 10));
-            segWrap.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2));
+            segWrap.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 14));
+            segWrap.setElevation(AndroidUtilities.dp(2));
+            segWrap.setPadding(AndroidUtilities.dp(3), AndroidUtilities.dp(3), AndroidUtilities.dp(3), AndroidUtilities.dp(3));
 
             tabPreviewBtn = makeToolbarPill(context, "Preview", true);
             tabSourceBtn = makeToolbarPill(context, "Source", false);
@@ -221,32 +244,30 @@ public class AuraPreviewActivity extends BaseFragment {
             reloadBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
             reloadBtn.setTypeface(AndroidUtilities.bold());
             reloadBtn.setTextColor(AuraUiHelper.textPrimary());
-            reloadBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 10));
-            reloadBtn.setPadding(AndroidUtilities.dp(11), AndroidUtilities.dp(7), AndroidUtilities.dp(11), AndroidUtilities.dp(7));
+            reloadBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.cardBg(), 0, 14));
+            reloadBtn.setElevation(AndroidUtilities.dp(2));
+            reloadBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(7), AndroidUtilities.dp(12), AndroidUtilities.dp(7));
             reloadBtn.setOnClickListener(v -> {
                 AuraUiHelper.hapticTap(v);
                 loadProject();
             });
-            studioBar.addView(reloadBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
+            studioBar.addView(reloadBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 8, 0));
 
             viewportBtn = new TextView(context);
             viewportBtn.setText("Full");
             viewportBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
             viewportBtn.setTypeface(AndroidUtilities.bold());
             viewportBtn.setTextColor(AuraUiHelper.softBlueText());
-            viewportBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 10));
-            viewportBtn.setPadding(AndroidUtilities.dp(11), AndroidUtilities.dp(7), AndroidUtilities.dp(11), AndroidUtilities.dp(7));
+            viewportBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 14));
+            viewportBtn.setElevation(AndroidUtilities.dp(1));
+            viewportBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(7), AndroidUtilities.dp(12), AndroidUtilities.dp(7));
             viewportBtn.setOnClickListener(v -> {
                 AuraUiHelper.hapticTap(v);
                 cycleViewport(context);
             });
             studioBar.addView(viewportBtn);
 
-            root.addView(studioBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 44));
-
-            View barDiv = new View(context);
-            barDiv.setBackgroundColor(AuraUiHelper.dividerCol());
-            root.addView(barDiv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1));
+            root.addView(studioBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         }
 
         webWrap = new FrameLayout(context);
@@ -564,7 +585,8 @@ public class AuraPreviewActivity extends BaseFragment {
 
         root.addView(consolePanel, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        fragmentView = root;
+        outerRoot.addView(root, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        fragmentView = outerRoot;
         org.telegram.ui.Components.Bulletin.addDelegate(this, new org.telegram.ui.Components.Bulletin.Delegate() {
             @Override
             public int getBottomOffset(int tag) {
@@ -578,11 +600,11 @@ public class AuraPreviewActivity extends BaseFragment {
     private TextView makeToolbarPill(Context ctx, String text, boolean active) {
         TextView tv = new TextView(ctx);
         tv.setText(text);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
         tv.setTypeface(AndroidUtilities.bold());
         tv.setTextColor(active ? Color.WHITE : AuraUiHelper.textSecondary());
-        tv.setBackground(AuraUiHelper.makeRippleRoundedDrawable(active ? AuraUiHelper.accentBlue() : Color.TRANSPARENT, 0, 8));
-        tv.setPadding(AndroidUtilities.dp(11), AndroidUtilities.dp(4), AndroidUtilities.dp(11), AndroidUtilities.dp(4));
+        tv.setBackground(AuraUiHelper.makeRippleRoundedDrawable(active ? AuraUiHelper.accentBlue() : Color.TRANSPARENT, 0, 11));
+        tv.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(5), AndroidUtilities.dp(12), AndroidUtilities.dp(5));
         return tv;
     }
 

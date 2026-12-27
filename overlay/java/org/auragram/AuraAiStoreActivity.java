@@ -159,11 +159,27 @@ public class AuraAiStoreActivity extends BaseFragment {
     }
 
     @Override
+    protected boolean useFadeDrawableForActionBar() {
+        return false;
+    }
+
+    @Override
+    protected void onViewCreated(View view) {
+        super.onViewCreated(view);
+        if (view instanceof FrameLayout && actionBar != null) {
+            actionBar.setBackgroundColor(Color.TRANSPARENT);
+            getBaseSimpleGlass().setViews((FrameLayout) view, actionBar, getResourceProvider());
+            AuraUiHelper.attachFrostedHeaderScrim((FrameLayout) view, actionBar);
+        }
+    }
+
+    @Override
     public View createView(Context context) {
+        actionBar.setAddToContainer(false);
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setAllowOverlayTitle(false);
         actionBar.setCastShadows(false);
-        actionBar.setBackgroundColor(AuraUiHelper.cardBg());
+        actionBar.setBackgroundColor(Color.TRANSPARENT);
         actionBar.setTitleColor(AuraUiHelper.textPrimary());
         actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
         actionBar.setItemsColor(AuraUiHelper.textPrimary(), false);
@@ -198,23 +214,29 @@ public class AuraAiStoreActivity extends BaseFragment {
             }
         });
 
+        FrameLayout outerRoot = new FrameLayout(context);
+        outerRoot.setBackgroundColor(AuraUiHelper.pageBg());
+        final int headerTopInset = AndroidUtilities.statusBarHeight + ActionBar.getCurrentActionBarHeight() + AndroidUtilities.dp(6);
+
         LinearLayout content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setBackgroundColor(AuraUiHelper.pageBg());
+        content.setPadding(0, headerTopInset, 0, 0);
         content.setFocusable(true);
         content.setFocusableInTouchMode(true);
 
-        // Integrated Top Search Bar (never covered by IME or overlapping cards)
+        // Integrated Floating Search Pill (Telegram 13.4.6 Chats-style white capsule on gray page)
         LinearLayout searchWrap = new LinearLayout(context);
         searchWrap.setOrientation(LinearLayout.VERTICAL);
-        searchWrap.setBackgroundColor(AuraUiHelper.cardBg());
-        searchWrap.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(4), AndroidUtilities.dp(14), AndroidUtilities.dp(8));
+        searchWrap.setBackgroundColor(AuraUiHelper.pageBg());
+        searchWrap.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
 
         final LinearLayout searchPill = new LinearLayout(context);
         searchPill.setOrientation(LinearLayout.HORIZONTAL);
         searchPill.setGravity(Gravity.CENTER_VERTICAL);
-        searchPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.pageBg(), AuraUiHelper.cardBorder(), 22));
-        searchPill.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(2), AndroidUtilities.dp(8), AndroidUtilities.dp(2));
+        searchPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 22));
+        searchPill.setElevation(AndroidUtilities.dp(2));
+        searchPill.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(2), AndroidUtilities.dp(8), AndroidUtilities.dp(2));
 
         ImageView sIv = new ImageView(context);
         sIv.setImageResource(R.drawable.msg_search);
@@ -273,17 +295,13 @@ public class AuraAiStoreActivity extends BaseFragment {
         searchWrap.addView(searchPill, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         content.addView(searchWrap, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        // Top Pill Tabs (Discover | Connectors | Plugins | Skills)
+        // Floating Pill Tabs (Discover | Connectors | Plugins | Skills)
         tabsBar = new LinearLayout(context);
         tabsBar.setOrientation(LinearLayout.HORIZONTAL);
         tabsBar.setGravity(Gravity.CENTER_VERTICAL);
-        tabsBar.setBackgroundColor(AuraUiHelper.cardBg());
-        tabsBar.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(2), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
+        tabsBar.setBackgroundColor(AuraUiHelper.pageBg());
+        tabsBar.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(2), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
         content.addView(tabsBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-
-        View topDiv = new View(context);
-        topDiv.setBackgroundColor(AuraUiHelper.dividerCol());
-        content.addView(topDiv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1));
 
         final int navH = AndroidUtilities.navigationBarHeight;
         recyclerView = new RecyclerView(context);
@@ -304,7 +322,8 @@ public class AuraAiStoreActivity extends BaseFragment {
         content.addView(recyclerView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        fragmentView = content;
+        outerRoot.addView(content, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        fragmentView = outerRoot;
         org.telegram.ui.Components.Bulletin.addDelegate(this, new org.telegram.ui.Components.Bulletin.Delegate() {
             @Override
             public int getBottomOffset(int tag) {
@@ -373,8 +392,10 @@ public class AuraAiStoreActivity extends BaseFragment {
         tabsBar.setVisibility(View.VISIBLE);
         HorizontalScrollView scroll = new HorizontalScrollView(ctx);
         scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, AndroidUtilities.dp(2), 0, AndroidUtilities.dp(3));
         for (int i = 0; i < TAB_LABELS.length; i++) {
             final int idx = i;
             boolean sel = currentTab == idx;
@@ -382,9 +403,10 @@ public class AuraAiStoreActivity extends BaseFragment {
             pill.setText(TAB_LABELS[idx]);
             pill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
             pill.setTypeface(sel ? AndroidUtilities.bold() : Typeface.DEFAULT);
-            pill.setTextColor(sel ? Color.WHITE : AuraUiHelper.textSecondary());
+            pill.setTextColor(sel ? Color.WHITE : AuraUiHelper.textPrimary());
             pill.setBackground(AuraUiHelper.makeRippleRoundedDrawable(
-                    sel ? AuraUiHelper.accentBlue() : Color.TRANSPARENT, 0, 18));
+                    sel ? AuraUiHelper.accentBlue() : AuraUiHelper.cardBg(), 0, 18));
+            pill.setElevation(AndroidUtilities.dp(1));
             pill.setPadding(AndroidUtilities.dp(15), AndroidUtilities.dp(7), AndroidUtilities.dp(15), AndroidUtilities.dp(7));
             pill.setOnClickListener(v -> {
                 AuraUiHelper.hapticTap(v);
@@ -770,7 +792,7 @@ public class AuraAiStoreActivity extends BaseFragment {
 
         void bind() {
             Context ctx = card.getContext();
-            card.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 16));
+            card.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 16));
             titleTv.setTextColor(AuraUiHelper.textPrimary());
             subTv.setTextColor(AuraUiHelper.textSecondary());
             importBtn.setTextColor(Color.WHITE);
@@ -799,9 +821,9 @@ public class AuraAiStoreActivity extends BaseFragment {
             wrap.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
 
             titleTv = new TextView(ctx);
-            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
             titleTv.setTypeface(AndroidUtilities.bold());
-            titleTv.setTextColor(AuraUiHelper.textSecondary());
+            titleTv.setTextColor(AuraUiHelper.softBlueText());
             wrap.addView(titleTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
             seeAllTv = new TextView(ctx);
@@ -954,7 +976,7 @@ public class AuraAiStoreActivity extends BaseFragment {
 
         void bind(final StoreRow row) {
             final Context ctx = cardRow.getContext();
-            cardRow.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 16));
+            cardRow.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.cardBg(), 0, 16));
             titleTv.setTextColor(AuraUiHelper.textPrimary());
             descTv.setTextColor(AuraUiHelper.textSecondary());
             titleTv.setSingleLine(true);

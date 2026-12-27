@@ -210,14 +210,33 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     }
 
     @Override
+    protected boolean useFadeDrawableForActionBar() {
+        return false;
+    }
+
+    @Override
+    protected void onViewCreated(View view) {
+        super.onViewCreated(view);
+        if (view instanceof FrameLayout && actionBar != null) {
+            actionBar.setBackgroundColor(Color.TRANSPARENT);
+            getBaseSimpleGlass().setViews((FrameLayout) view, actionBar, getResourceProvider());
+            if (hasMainTabs) {
+                actionBar.setCenterTitleAndGlass(false);
+            }
+            AuraUiHelper.attachFrostedHeaderScrim((FrameLayout) view, actionBar);
+        }
+    }
+
+    @Override
     public View createView(Context context) {
         AuraConfig.load(context);
         sessionId = AuraAiAgent.getActiveSessionId(context);
 
-        actionBar.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-        actionBar.setTitleColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
-        actionBar.setSubtitleColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
-        actionBar.setItemsColor(AuraUiHelper.textSecondary(), false);
+        actionBar.setAddToContainer(false);
+        actionBar.setBackgroundColor(Color.TRANSPARENT);
+        actionBar.setTitleColor(AuraUiHelper.textPrimary());
+        actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
+        actionBar.setItemsColor(AuraUiHelper.textPrimary(), false);
         actionBar.setCastShadows(false);
         actionBar.setAllowOverlayTitle(false);
         actionBar.setTitle("Aura AI");
@@ -250,12 +269,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
         FrameLayout root = new FrameLayout(context);
         root.setBackgroundColor(AuraUiHelper.pageBg());
-        if (hasMainTabs) {
-            int topInset = AndroidUtilities.statusBarHeight + ActionBar.getCurrentActionBarHeight();
-            root.setPadding(0, topInset, 0, 0);
-        }
+        final int headerTopInset = AndroidUtilities.statusBarHeight + ActionBar.getCurrentActionBarHeight() + AndroidUtilities.dp(6);
 
-        // Main Messages Area (Full-bleed behind floating context ribbon & floating composer)
+        // Main Messages Area (Full-bleed behind floating glass header, context ribbon & floating composer)
         FrameLayout listWrap = new FrameLayout(context);
         recyclerView = new RecyclerView(context);
         LinearLayoutManager lm = new LinearLayoutManager(context);
@@ -263,7 +279,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         recyclerView.setLayoutManager(lm);
         recyclerView.setItemAnimator(null);
         recyclerView.setClipToPadding(false);
-        recyclerView.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(50), AndroidUtilities.dp(10), AndroidUtilities.dp(90));
+        recyclerView.setPadding(AndroidUtilities.dp(10), headerTopInset + AndroidUtilities.dp(50), AndroidUtilities.dp(10), AndroidUtilities.dp(90));
         adapter = new ChatAdapter(context);
         recyclerView.setAdapter(adapter);
         recyclerView.addOnScrollListener(new RecyclerView.OnScrollListener() {
@@ -340,15 +356,17 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         int pgSolid = Color.argb(242, Color.red(pg), Color.green(pg), Color.blue(pg));
         int pgClear = Color.argb(0, Color.red(pg), Color.green(pg), Color.blue(pg));
         controlBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{pgSolid, pgSolid, pgClear}));
-        controlBar.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+        controlBar.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
 
-        workspacePill = createControlPill(context, AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), AuraUiHelper.textPrimary());
+        workspacePill = createControlPill(context, AuraUiHelper.cardBg(), 0, AuraUiHelper.textPrimary());
+        workspacePill.setElevation(AndroidUtilities.dp(2));
         workspacePill.setMaxWidth(AndroidUtilities.dp(120));
         workspacePill.setEllipsize(TextUtils.TruncateAt.END);
         workspacePill.setOnClickListener(v -> showWorkspacePicker(context));
         controlBar.addView(workspacePill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 8, 0));
 
         modePill = createControlPill(context, AuraUiHelper.softBlueBg(), 0, AuraUiHelper.softBlueText());
+        modePill.setElevation(AndroidUtilities.dp(1));
         modePill.setMaxWidth(AndroidUtilities.dp(116));
         modePill.setEllipsize(TextUtils.TruncateAt.END);
         modePill.setOnClickListener(v -> showModePicker(context));
@@ -357,11 +375,14 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         View spacer = new View(context);
         controlBar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
 
-        projectsBtn = createControlPill(context, AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), AuraUiHelper.accentBlue());
+        projectsBtn = createControlPill(context, AuraUiHelper.cardBg(), 0, AuraUiHelper.accentBlue());
+        projectsBtn.setElevation(AndroidUtilities.dp(2));
         projectsBtn.setText("Preview");
         projectsBtn.setOnClickListener(v -> showProjectsPicker(context));
         controlBar.addView(projectsBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
-        root.addView(controlBar, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
+        FrameLayout.LayoutParams cbLp = LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP);
+        cbLp.topMargin = headerTopInset;
+        root.addView(controlBar, cbLp);
 
         // Floating Translucent Bottom Input Dock (gentle fade scrim; never a heavy opaque wall!)
         inputDock = new LinearLayout(context);
@@ -390,7 +411,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         composerPill.setOrientation(LinearLayout.HORIZONTAL);
         composerPill.setGravity(Gravity.BOTTOM);
         composerPill.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(5), AndroidUtilities.dp(6), AndroidUtilities.dp(5));
-        composerPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 24));
+        composerPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 24));
         composerPill.setElevation(AndroidUtilities.dp(5));
 
         // Smart '+' Context Picker (Attach Photo/File, Last Mini App URL, Mini App Hub, Workspace File, Providers)
@@ -487,7 +508,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         liveBrowserBanner.setOrientation(LinearLayout.HORIZONTAL);
         liveBrowserBanner.setGravity(Gravity.CENTER_VERTICAL);
         liveBrowserBanner.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
-        liveBrowserBanner.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 18));
+        liveBrowserBanner.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 20));
         liveBrowserBanner.setElevation(AndroidUtilities.dp(4));
         liveBrowserBanner.setVisibility(View.GONE);
 
@@ -524,7 +545,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         liveBrowserBanner.addView(liveBrowserCloseBtn, LayoutHelper.createLinear(28, 28, Gravity.CENTER_VERTICAL, 6, 0, 0, 0));
 
         liveBrowserBanner.setOnClickListener(v -> openCloudBrowser(context));
-        root.addView(liveBrowserBanner, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, 12, 48, 12, 0));
+        FrameLayout.LayoutParams lbLp = LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, 12, 0, 12, 0);
+        lbLp.topMargin = headerTopInset + AndroidUtilities.dp(46);
+        root.addView(liveBrowserBanner, lbLp);
 
         browserStateListener = st -> {
             if (liveBrowserBanner == null || liveBrowserSubTv == null) return;
@@ -653,8 +676,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     private void syncDockOffsets(int dockH) {
         boolean bannerOn = liveBrowserBanner != null && liveBrowserBanner.getVisibility() == View.VISIBLE;
+        int headerTopInset = AndroidUtilities.statusBarHeight + ActionBar.getCurrentActionBarHeight() + AndroidUtilities.dp(6);
         if (recyclerView != null) {
-            int wantTop = bannerOn ? AndroidUtilities.dp(116) : AndroidUtilities.dp(50);
+            int wantTop = headerTopInset + (bannerOn ? AndroidUtilities.dp(116) : AndroidUtilities.dp(50));
             int wantPad = dockH + AndroidUtilities.dp(10);
             if (recyclerView.getPaddingBottom() != wantPad || recyclerView.getPaddingTop() != wantTop) {
                 recyclerView.setPadding(
@@ -673,7 +697,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             }
         }
         if (emptyStateView != null) {
-            int wantEmptyTop = bannerOn ? AndroidUtilities.dp(112) : AndroidUtilities.dp(16);
+            int wantEmptyTop = headerTopInset + (bannerOn ? AndroidUtilities.dp(112) : AndroidUtilities.dp(16));
             int wantEmptyPad = dockH + AndroidUtilities.dp(16);
             if (emptyStateView.getPaddingTop() != wantEmptyTop || emptyStateView.getPaddingBottom() != wantEmptyPad) {
                 emptyStateView.setPadding(
@@ -2269,7 +2293,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             if (isUser) {
                 bg = new GradientDrawable(
                         GradientDrawable.Orientation.TL_BR,
-                        new int[]{0xFF2991F2, 0xFF1C7CE0});
+                        new int[]{AuraUiHelper.accentBlueLight(), AuraUiHelper.accentBlue()});
                 bg.setCornerRadii(new float[]{r18, r18, r18, r18, r5, r5, r18, r18});
                 bubble.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
                 bubble.setElevation(AndroidUtilities.dp(1));
@@ -2277,7 +2301,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 bg.setColor(AuraUiHelper.cardBg());
                 bg.setCornerRadii(new float[]{r18, r18, r18, r18, r18, r18, r5, r5});
                 bubble.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(11));
-                bubble.setElevation(AndroidUtilities.dp(1));
+                bubble.setElevation(AndroidUtilities.dp(1.5f));
             }
             bubble.setBackground(bg);
 
@@ -2412,8 +2436,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
                 LinearLayout traceCard = new LinearLayout(ctx);
                 traceCard.setOrientation(LinearLayout.VERTICAL);
-                traceCard.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 10));
-                traceCard.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(7), AndroidUtilities.dp(10), AndroidUtilities.dp(7));
+                traceCard.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.surfaceAltBg(), 0, 12));
+                traceCard.setPadding(AndroidUtilities.dp(11), AndroidUtilities.dp(8), AndroidUtilities.dp(11), AndroidUtilities.dp(8));
 
                 TextView traceToggle = new TextView(ctx);
                 traceToggle.setText(showLabel);

@@ -71,15 +71,7 @@ public abstract class AuraBaseFragment extends UniversalFragment {
         super.onViewCreated(view);
         if (view instanceof FrameLayout && simpleActionBar != null) {
             FrameLayout root = (FrameLayout) view;
-            int bg = Theme.getColor(Theme.key_windowBackgroundGray);
-            int solid = Color.argb(248, Color.red(bg), Color.green(bg), Color.blue(bg));
-            int mid = Color.argb(228, Color.red(bg), Color.green(bg), Color.blue(bg));
-            int transparent = Color.argb(0, Color.red(bg), Color.green(bg), Color.blue(bg));
-
-            GradientDrawable fade = new GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{solid, solid, mid, transparent}
-            );
+            GradientDrawable fade = AuraUiHelper.createTopHeaderFadeDrawable();
             if (topHeaderScrim != null && topHeaderScrim.getParent() instanceof FrameLayout) {
                 ((FrameLayout) topHeaderScrim.getParent()).removeView(topHeaderScrim);
             }
@@ -88,7 +80,7 @@ public abstract class AuraBaseFragment extends UniversalFragment {
             topHeaderScrim.setClickable(false);
             topHeaderScrim.setFocusable(false);
 
-            int heightPx = AndroidUtilities.statusBarHeight + ActionBar.getCurrentActionBarHeight() + AndroidUtilities.dp(18);
+            int heightPx = AndroidUtilities.statusBarHeight + ActionBar.getCurrentActionBarHeight() + AndroidUtilities.dp(16);
             int headerIdx = root.indexOfChild(simpleActionBar);
             FrameLayout.LayoutParams lp = LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP);
             lp.height = heightPx;
@@ -102,7 +94,7 @@ public abstract class AuraBaseFragment extends UniversalFragment {
             }
             headerScrimLayoutListener = (v, l, t, r, b, ol, ot, or, ob) -> {
                 if (topHeaderScrim == null) return;
-                final int want = b + AndroidUtilities.dp(18);
+                final int want = b + AndroidUtilities.dp(16);
                 if (want > AndroidUtilities.dp(40)) {
                     topHeaderScrim.post(() -> {
                         if (topHeaderScrim == null) return;
@@ -121,13 +113,7 @@ public abstract class AuraBaseFragment extends UniversalFragment {
     /** Re-tints the header scrim after theme / day-night changes. */
     protected void updateHeaderScrimAppearance() {
         if (topHeaderScrim == null) return;
-        int bg = Theme.getColor(Theme.key_windowBackgroundGray);
-        int solid = Color.argb(248, Color.red(bg), Color.green(bg), Color.blue(bg));
-        int mid = Color.argb(228, Color.red(bg), Color.green(bg), Color.blue(bg));
-        int transparent = Color.argb(0, Color.red(bg), Color.green(bg), Color.blue(bg));
-        topHeaderScrim.setBackground(new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{solid, solid, mid, transparent}));
+        topHeaderScrim.setBackground(AuraUiHelper.createTopHeaderFadeDrawable());
     }
 
     protected void safeUpdateList(boolean animated) {

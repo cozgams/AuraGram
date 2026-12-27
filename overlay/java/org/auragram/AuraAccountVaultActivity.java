@@ -159,15 +159,32 @@ public class AuraAccountVaultActivity extends BaseFragment {
     }
 
     @Override
+    protected boolean useFadeDrawableForActionBar() {
+        return false;
+    }
+
+    @Override
+    protected void onViewCreated(View view) {
+        super.onViewCreated(view);
+        if (view instanceof FrameLayout && actionBar != null) {
+            actionBar.setBackgroundColor(Color.TRANSPARENT);
+            getBaseSimpleGlass().setViews((FrameLayout) view, actionBar, getResourceProvider());
+            actionBar.setCenterTitleAndGlass(false);
+            AuraUiHelper.attachFrostedHeaderScrim((FrameLayout) view, actionBar);
+        }
+    }
+
+    @Override
     public View createView(Context context) {
         compactMode = uiPrefs(context).getBoolean(KEY_COMPACT_MODE, false);
         monitorCollapsed = uiPrefs(context).getBoolean(KEY_MONITOR_COLLAPSED, true);
         sortMode = uiPrefs(context).getInt("sort_mode", SORT_DEFAULT);
 
+        actionBar.setAddToContainer(false);
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setAllowOverlayTitle(false);
         actionBar.setCastShadows(false);
-        actionBar.setBackgroundColor(AuraUiHelper.cardBg());
+        actionBar.setBackgroundColor(Color.TRANSPARENT);
         actionBar.setTitleColor(AuraUiHelper.textPrimary());
         actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
         actionBar.setItemsColor(AuraUiHelper.textPrimary(), false);
@@ -286,9 +303,11 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
         FrameLayout root = new FrameLayout(context);
         root.setBackgroundColor(AuraUiHelper.pageBg());
+        final int headerTopInset = AndroidUtilities.statusBarHeight + ActionBar.getCurrentActionBarHeight() + AndroidUtilities.dp(6);
 
         LinearLayout contentCol = new LinearLayout(context);
         contentCol.setOrientation(LinearLayout.VERTICAL);
+        contentCol.setPadding(0, headerTopInset, 0, 0);
 
         // 1. Pinned Search + Telegraph Group Tabs + Daily Routine Strip
         contentCol.addView(buildTopControlsBar(context), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
@@ -377,22 +396,19 @@ public class AuraAccountVaultActivity extends BaseFragment {
     private LinearLayout buildTopControlsBar(Context ctx) {
         LinearLayout bar = new LinearLayout(ctx);
         bar.setOrientation(LinearLayout.VERTICAL);
-        bar.setBackgroundColor(AuraUiHelper.cardBg());
+        bar.setBackgroundColor(AuraUiHelper.pageBg());
 
-        // Minimal pinned chrome: horizontal Telegraph group tabs only
+        // Clean floating filter pills directly on page background (Telegram 13.4.6 style)
         HorizontalScrollView tabsScroll = new HorizontalScrollView(ctx);
         tabsScroll.setHorizontalScrollBarEnabled(false);
+        tabsScroll.setClipToPadding(false);
         groupTabsContainer = new LinearLayout(ctx);
         groupTabsContainer.setOrientation(LinearLayout.HORIZONTAL);
         groupTabsContainer.setGravity(Gravity.CENTER_VERTICAL);
-        groupTabsContainer.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
+        groupTabsContainer.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(2), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
         tabsScroll.addView(groupTabsContainer, new HorizontalScrollView.LayoutParams(
                 HorizontalScrollView.LayoutParams.WRAP_CONTENT, HorizontalScrollView.LayoutParams.WRAP_CONTENT));
         bar.addView(tabsScroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-
-        View divider = new View(ctx);
-        divider.setBackgroundColor(AuraUiHelper.dividerCol());
-        bar.addView(divider, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1));
         return bar;
     }
 
@@ -716,14 +732,14 @@ public class AuraAccountVaultActivity extends BaseFragment {
         tv.setTypeface(sel ? AndroidUtilities.bold() : Typeface.DEFAULT);
         int bgCol = sel
                 ? (warningStyle ? 0xFFD97706 : AuraUiHelper.accentBlue())
-                : (warningStyle ? AuraUiHelper.softAmberBg() : AuraUiHelper.surfaceAltBg());
+                : (warningStyle ? AuraUiHelper.softAmberBg() : AuraUiHelper.cardBg());
         int txtCol = sel
                 ? Color.WHITE
                 : (warningStyle ? AuraUiHelper.softAmberText() : AuraUiHelper.textPrimary());
-        int strokeCol = sel ? bgCol : AuraUiHelper.cardBorder();
         tv.setTextColor(txtCol);
-        tv.setBackground(AuraUiHelper.makeRippleRoundedDrawable(bgCol, strokeCol, 15));
-        tv.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
+        tv.setBackground(AuraUiHelper.makeRippleRoundedDrawable(bgCol, 0, 16));
+        tv.setElevation(sel ? AndroidUtilities.dp(1) : AndroidUtilities.dp(1));
+        tv.setPadding(AndroidUtilities.dp(13), AndroidUtilities.dp(6.5f), AndroidUtilities.dp(13), AndroidUtilities.dp(6.5f));
         tv.setOnClickListener(v -> {
             selectedGroup = key;
             rebuildGroupTabs(ctx);
@@ -880,7 +896,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
         // Card 1: Active RAM Slots + Slot-1 Lock + Next Account
         LinearLayout slotsCard = new LinearLayout(ctx);
         slotsCard.setOrientation(LinearLayout.VERTICAL);
-        slotsCard.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 16));
+        slotsCard.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 16));
         slotsCard.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(12));
 
         LinearLayout scTop = new LinearLayout(ctx);
@@ -1001,8 +1017,8 @@ public class AuraAccountVaultActivity extends BaseFragment {
         monCard.setOrientation(LinearLayout.VERTICAL);
         monCard.setBackground(AuraUiHelper.makeRoundedDrawable(
                 AuraUiHelper.cardBg(),
-                hasIssues ? 0xFFF59E0B : AuraUiHelper.cardBorder(), 16));
-        monCard.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
+                hasIssues ? 0xFFF59E0B : 0, 16));
+        monCard.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(11), AndroidUtilities.dp(14), AndroidUtilities.dp(11));
 
         LinearLayout mTop = new LinearLayout(ctx);
         mTop.setOrientation(LinearLayout.HORIZONTAL);
@@ -1176,8 +1192,8 @@ public class AuraAccountVaultActivity extends BaseFragment {
             LinearLayout routineCard = new LinearLayout(ctx);
             routineCard.setOrientation(LinearLayout.HORIZONTAL);
             routineCard.setGravity(Gravity.CENTER_VERTICAL);
-            routineCard.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 14));
-            routineCard.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(8));
+            routineCard.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 16));
+            routineCard.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(9), AndroidUtilities.dp(10), AndroidUtilities.dp(9));
 
             TextView progTv = new TextView(ctx);
             progTv.setText(monitorSummary.doneTodayCount + "/" + monitorSummary.totalCount + " done");
@@ -1350,16 +1366,6 @@ public class AuraAccountVaultActivity extends BaseFragment {
             titleTv.setEllipsize(TextUtils.TruncateAt.END);
             titleRow.addView(titleTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-            doneBtn = new TextView(ctx);
-            doneBtn.setText("\u2713");
-            doneBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
-            doneBtn.setTypeface(AndroidUtilities.bold());
-            doneBtn.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
-                    AndroidUtilities.dp(26), AndroidUtilities.dp(26));
-            dLp.leftMargin = AndroidUtilities.dp(6);
-            titleRow.addView(doneBtn, dLp);
-
             center.addView(titleRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             subTv = new TextView(ctx);
@@ -1400,6 +1406,18 @@ public class AuraAccountVaultActivity extends BaseFragment {
             actionBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(6), AndroidUtilities.dp(10), AndroidUtilities.dp(6));
             card.addView(actionBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
 
+            doneBtn = new TextView(ctx);
+            doneBtn.setText("\u2713");
+            doneBtn.setContentDescription("Toggle done today");
+            doneBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+            doneBtn.setTypeface(AndroidUtilities.bold());
+            doneBtn.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                    AndroidUtilities.dp(28), AndroidUtilities.dp(28));
+            dLp.leftMargin = AndroidUtilities.dp(6);
+            dLp.gravity = Gravity.CENTER_VERTICAL;
+            card.addView(doneBtn, dLp);
+
             moreBtn = new TextView(ctx);
             moreBtn.setText("\u22EE");
             moreBtn.setContentDescription("Account options");
@@ -1420,8 +1438,8 @@ public class AuraAccountVaultActivity extends BaseFragment {
             AuraVaultMonitor.AccountHealth health = monitorSummary.byId.get(rec.id);
 
             int cardFill = isSel ? AuraUiHelper.softBlueBg() : AuraUiHelper.cardBg();
-            int cardStroke = isSel ? AuraUiHelper.accentBlue() : AuraUiHelper.cardBorder();
-            card.setBackground(AuraUiHelper.makeRippleRoundedDrawable(cardFill, cardStroke, 14));
+            int cardStroke = isSel ? AuraUiHelper.accentBlue() : 0;
+            card.setBackground(AuraUiHelper.makeRippleRoundedDrawable(cardFill, cardStroke, 16));
 
             int alertDot = 0;
             if (health != null) {
@@ -1630,7 +1648,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
             AuraVaultMonitor.AccountHealth health = monitorSummary.byId.get(rec.id);
             row.setBackground(AuraUiHelper.makeRippleRoundedDrawable(
                     isSel ? AuraUiHelper.softBlueBg() : AuraUiHelper.cardBg(),
-                    isSel ? AuraUiHelper.accentBlue() : AuraUiHelper.cardBorder(), 11));
+                    isSel ? AuraUiHelper.accentBlue() : 0, 14));
 
             avatarSlot.removeAllViews();
             int alertDot = (health != null && !health.sessionValid) ? 0xFFEF4444

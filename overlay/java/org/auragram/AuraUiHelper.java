@@ -111,15 +111,24 @@ public final class AuraUiHelper {
     }
 
     public static int cardBorder() {
-        return isDarkSurface() ? 0xFF2B3544 : 0xFFE5EAF2;
+        return isDarkSurface() ? 0x1FFFFFFF : 0x14000000;
     }
 
     public static int surfaceAltBg() {
-        return isDarkSurface() ? 0xFF222A37 : 0xFFF7F9FC;
+        int c = cardBg();
+        if (isDarkSurface()) {
+            return blendColors(c, 0xFFFFFFFF, 0.06f);
+        }
+        return blendColors(c, 0xFF000000, 0.035f);
     }
 
     public static int dividerCol() {
-        return isDarkSurface() ? 0xFF27313F : 0xFFEDF1F6;
+        try {
+            int c = Theme.getColor(Theme.key_divider);
+            if (c != 0) return c;
+        } catch (Throwable ignore) {
+        }
+        return isDarkSurface() ? 0xFF27313F : 0xFFE6E9EE;
     }
 
     public static int textPrimary() {
@@ -141,15 +150,93 @@ public final class AuraUiHelper {
     }
 
     public static int accentBlue() {
+        try {
+            int c = Theme.getColor(Theme.key_featuredStickers_addButton);
+            if (c != 0 && Color.alpha(c) > 200) return c;
+        } catch (Throwable ignore) {
+        }
+        try {
+            int c = Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4);
+            if (c != 0 && Color.alpha(c) > 200) return c;
+        } catch (Throwable ignore) {
+        }
         return isDarkSurface() ? 0xFF60A5FA : 0xFF2684E8;
     }
 
+    public static int accentBlueLight() {
+        return blendColors(accentBlue(), Color.WHITE, isDarkSurface() ? 0.16f : 0.24f);
+    }
+
     public static int softBlueBg() {
-        return isDarkSurface() ? 0xFF19304B : 0xFFEAF3FF;
+        return blendColors(cardBg(), accentBlue(), isDarkSurface() ? 0.22f : 0.11f);
     }
 
     public static int softBlueText() {
-        return isDarkSurface() ? 0xFF7EC2FF : 0xFF1569CF;
+        try {
+            int c = Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4);
+            if (c != 0 && Color.alpha(c) > 200) return c;
+        } catch (Throwable ignore) {
+        }
+        return accentBlue();
+    }
+
+    public static int blendColors(int base, int overlay, float ratio) {
+        float inv = 1f - ratio;
+        int r = Math.min(255, Math.max(0, Math.round(Color.red(base) * inv + Color.red(overlay) * ratio)));
+        int g = Math.min(255, Math.max(0, Math.round(Color.green(base) * inv + Color.green(overlay) * ratio)));
+        int b = Math.min(255, Math.max(0, Math.round(Color.blue(base) * inv + Color.blue(overlay) * ratio)));
+        return Color.rgb(r, g, b);
+    }
+
+    /** Zero-bleed frosted top header fade matching official Telegram 13.4.6 glass screens. */
+    public static GradientDrawable createTopHeaderFadeDrawable() {
+        int bg = pageBg();
+        int solid = Color.argb(255, Color.red(bg), Color.green(bg), Color.blue(bg));
+        int soft = Color.argb(242, Color.red(bg), Color.green(bg), Color.blue(bg));
+        int transparent = Color.argb(0, Color.red(bg), Color.green(bg), Color.blue(bg));
+        return new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{solid, solid, solid, soft, transparent}
+        );
+    }
+
+    /** Native Telegram 13.4.6 borderless elevated pill/card helper (zero harsh gray box strokes). */
+    public static Drawable makeGlassCardDrawable(int radiusDp) {
+        return makeRippleRoundedDrawable(cardBg(), 0, radiusDp);
+    }
+
+    /**
+     * Attaches a zero-bleed frosted header fade scrim directly behind a floating glass ActionBar
+     * or SimpleActionBar inside a FrameLayout root, auto-sizing to header bottom + 14dp.
+     */
+    public static View attachFrostedHeaderScrim(FrameLayout root, View header) {
+        if (root == null || header == null) return null;
+        View scrim = new View(root.getContext());
+        scrim.setBackground(createTopHeaderFadeDrawable());
+        scrim.setClickable(false);
+        scrim.setFocusable(false);
+        int initH = AndroidUtilities.statusBarHeight + org.telegram.ui.ActionBar.ActionBar.getCurrentActionBarHeight() + AndroidUtilities.dp(18);
+        FrameLayout.LayoutParams lp = LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP);
+        lp.height = initH;
+        int idx = root.indexOfChild(header);
+        if (idx >= 0) {
+            root.addView(scrim, idx, lp);
+        } else {
+            root.addView(scrim, lp);
+        }
+        header.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            final int want = b + AndroidUtilities.dp(14);
+            if (want > AndroidUtilities.dp(40)) {
+                scrim.post(() -> {
+                    android.view.ViewGroup.LayoutParams p = scrim.getLayoutParams();
+                    if (p != null && p.height != want) {
+                        p.height = want;
+                        scrim.setLayoutParams(p);
+                    }
+                });
+            }
+        });
+        return scrim;
     }
 
     public static int softGreenBg() {
@@ -543,7 +630,7 @@ public final class AuraUiHelper {
     // ---- Settings Screen Quick "Accounts" Card ----
     public static View createSettingsAccountsCard(Activity act, Runnable onOpenVault, Runnable onAddAccount) {
         FrameLayout outer = new FrameLayout(act);
-        outer.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(6), AndroidUtilities.dp(16), AndroidUtilities.dp(8));
+        outer.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
 
         LinearLayout card = new LinearLayout(act);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -1055,9 +1142,9 @@ public final class AuraUiHelper {
 
         boolean dark = isDarkSurface();
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(dark ? 0xFF1F2733 : 0xFFF4F6F9);
-        bg.setCornerRadius(AndroidUtilities.dp(12));
-        bg.setStroke(AndroidUtilities.dp(1), dark ? 0xFF334155 : 0xFFDCE3EC);
+        bg.setColor(surfaceAltBg());
+        bg.setCornerRadius(AndroidUtilities.dp(14));
+        bg.setStroke(AndroidUtilities.dp(1), dark ? 0x26FFFFFF : 0x1A000000);
         et.setBackground(bg);
 
         if (multiline) {
@@ -1090,7 +1177,7 @@ public final class AuraUiHelper {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackground(makeRoundedDrawable(cardBg(), cardBorder(), 14));
+        card.setBackground(makeRoundedDrawable(cardBg(), cardBorder(), 16));
         card.setElevation(AndroidUtilities.dp(2));
         card.setClipToOutline(true);
 
@@ -1098,7 +1185,7 @@ public final class AuraUiHelper {
                 ctx, R.drawable.aura_ic_cloud,
                 IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom,
                 "Aura Cloud", onCloudClick
-        ), new LinearLayout.LayoutParams(0, AndroidUtilities.dp(46), 1f));
+        ), new LinearLayout.LayoutParams(0, AndroidUtilities.dp(48), 1f));
 
         View divider = new View(ctx);
         divider.setBackgroundColor(dividerCol());
@@ -1110,7 +1197,7 @@ public final class AuraUiHelper {
                 ctx, R.drawable.aura_ic_remote,
                 IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom,
                 "Remote AI", onRemoteClick
-        ), new LinearLayout.LayoutParams(0, AndroidUtilities.dp(46), 1f));
+        ), new LinearLayout.LayoutParams(0, AndroidUtilities.dp(48), 1f));
 
         return card;
     }
@@ -1200,7 +1287,7 @@ public final class AuraUiHelper {
         if (!TextUtils.isEmpty(statusPillText)) {
             TextView pill = new TextView(ctx);
             pill.setText(statusPillText);
-            pill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+            pill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
             pill.setTypeface(AndroidUtilities.bold());
             pill.setTextColor(pillTextColor);
             pill.setSingleLine(true);
@@ -1208,9 +1295,9 @@ public final class AuraUiHelper {
             pill.setMaxWidth(AndroidUtilities.dp(120));
             GradientDrawable pillBg = new GradientDrawable();
             pillBg.setColor(pillBgColor);
-            pillBg.setCornerRadius(AndroidUtilities.dp(10));
+            pillBg.setCornerRadius(AndroidUtilities.dp(11));
             pill.setBackground(pillBg);
-            pill.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(3), AndroidUtilities.dp(8), AndroidUtilities.dp(3));
+            pill.setPadding(AndroidUtilities.dp(9), AndroidUtilities.dp(3.5f), AndroidUtilities.dp(9), AndroidUtilities.dp(3.5f));
             LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             pillLp.leftMargin = AndroidUtilities.dp(8);

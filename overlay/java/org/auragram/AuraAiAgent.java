@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v42.18)
+ * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v43.0)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -4107,6 +4107,9 @@ public final class AuraAiAgent {
                 + ", translatorTargetLang=" + AuraConfig.translatorTargetLang
                 + ", translatorDoNotTranslate=" + AuraConfig.translatorDoNotTranslate
                 + ", translatorAutoTranslate=" + AuraConfig.translatorAutoTranslate
+                + ", outgoingTranslateLang=" + AuraConfig.outgoingTranslateLang
+                + ", hideKeyboardOnScroll=" + AuraConfig.hideKeyboardOnScroll
+                + ", confirmSendSticker=" + AuraConfig.confirmSendSticker
                 + ", nameOrder=" + AuraConfig.nameOrder
                 + ", doubleTapAction=" + AuraConfig.doubleTapAction
                 + ", preferIpv6=" + AuraConfig.preferIpv6
@@ -4165,6 +4168,9 @@ public final class AuraAiAgent {
             case "autoCleanOnSwitch": AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_ON_SWITCH, b); return "autoCleanOnSwitch set to " + b;
             case "autoCleanWebView": AuraConfig.setBoolean(AuraConfig.KEY_AUTO_CLEAN_WEBVIEW, b); return "autoCleanWebView set to " + b;
             case "skipMiniAppCloseConfirm": AuraConfig.setBoolean(AuraConfig.KEY_SKIP_MINIAPP_CLOSE_CONFIRM, b); return "skipMiniAppCloseConfirm set to " + b;
+            case "hideKeyboardOnScroll": AuraConfig.setBoolean(AuraConfig.KEY_HIDE_KEYBOARD_ON_SCROLL, b); return "hideKeyboardOnScroll set to " + b;
+            case "confirmSendSticker": AuraConfig.setBoolean(AuraConfig.KEY_CONFIRM_SEND_STICKER, b); return "confirmSendSticker set to " + b;
+            case "outgoingTranslateLang": AuraConfig.setString(AuraConfig.KEY_OUTGOING_TRANSLATE_LANG, val); return "outgoingTranslateLang set to " + val;
             case "miniAppBackgroundKeepAlive":
                 AuraConfig.setBoolean(AuraConfig.KEY_MINIAPP_BG_KEEP_ALIVE, b);
                 if (b) {

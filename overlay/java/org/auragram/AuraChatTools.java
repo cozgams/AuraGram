@@ -51,8 +51,100 @@ import java.util.TimeZone;
 public final class AuraChatTools {
 
     private static final int MAX_INLINE_KEYS = 512;
+    private static final int MAX_DELETED_KEYS = 2000;
+    private static final String DELETED_PREFS = "auragram_deleted_msgs";
+    private static final String DELETED_KEYS_PREF = "keys_csv";
     private static final Set<String> INLINE_TRANSLATED_KEYS = Collections.synchronizedSet(new LinkedHashSet<>());
     private static final Set<String> INLINE_HIDDEN_KEYS = Collections.synchronizedSet(new LinkedHashSet<>());
+    private static final Set<String> DELETED_MSG_KEYS = Collections.synchronizedSet(new LinkedHashSet<>());
+    private static volatile boolean deletedKeysLoaded = false;
+
+    private static void ensureDeletedLoaded() {
+        if (deletedKeysLoaded) return;
+        synchronized (DELETED_MSG_KEYS) {
+            if (deletedKeysLoaded) return;
+            try {
+                Context app = ApplicationLoader.applicationContext;
+                if (app != null) {
+                    String csv = app.getSharedPreferences(DELETED_PREFS, Context.MODE_PRIVATE).getString(DELETED_KEYS_PREF, "");
+                    if (!TextUtils.isEmpty(csv)) {
+                        for (String tok : csv.split(",")) {
+                            if (!TextUtils.isEmpty(tok)) DELETED_MSG_KEYS.add(tok);
+                        }
+                    }
+                }
+            } catch (Throwable ignore) {
+            }
+            deletedKeysLoaded = true;
+        }
+    }
+
+    /**
+     * Records remotely deleted message IDs when Anti-Delete is enabled so AuraGram can
+     * display a subtle "deleted" badge next to the timestamp (AyuGram / Nagram style).
+     */
+    public static void markMessagesDeleted(int account, long dialogId, java.util.List<Integer> msgIds) {
+        if (msgIds == null || msgIds.isEmpty()) return;
+        ensureDeletedLoaded();
+        boolean changed = false;
+        synchronized (DELETED_MSG_KEYS) {
+            for (Integer id : msgIds) {
+                if (id == null || id <= 0) continue;
+                String k = account + ":" + dialogId + ":" + id;
+                if (DELETED_MSG_KEYS.add(k)) {
+                    changed = true;
+                }
+            }
+            while (DELETED_MSG_KEYS.size() > MAX_DELETED_KEYS) {
+                java.util.Iterator<String> it = DELETED_MSG_KEYS.iterator();
+                if (it.hasNext()) {
+                    it.next();
+                    it.remove();
+                } else {
+                    break;
+                }
+            }
+            if (changed) {
+                try {
+                    Context app = ApplicationLoader.applicationContext;
+                    if (app != null) {
+                        StringBuilder sb = new StringBuilder();
+                        for (String k : DELETED_MSG_KEYS) {
+                            if (sb.length() > 0) sb.append(',');
+                            sb.append(k);
+                        }
+                        app.getSharedPreferences(DELETED_PREFS, Context.MODE_PRIVATE)
+                                .edit().putString(DELETED_KEYS_PREF, sb.toString()).apply();
+                    }
+                } catch (Throwable ignore) {
+                }
+            }
+        }
+        if (changed) {
+            AndroidUtilities.runOnUIThread(() -> {
+                try {
+                    NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_ALL);
+                } catch (Throwable ignore) {
+                }
+            });
+        }
+    }
+
+    public static boolean isMessageDeleted(MessageObject msg) {
+        if (msg == null || msg.messageOwner == null || !AuraConfig.keepDeletedMessages) return false;
+        ensureDeletedLoaded();
+        if (DELETED_MSG_KEYS.isEmpty()) return false;
+        int id = msg.getId();
+        if (id <= 0) return false;
+        long keyDialog = (msg.messageOwner.peer_id instanceof TLRPC.TL_peerChannel) ? msg.getDialogId() : 0L;
+        return DELETED_MSG_KEYS.contains(msg.currentAccount + ":" + keyDialog + ":" + id);
+    }
+
+    public static String formatTimeWithDeletedBadge(MessageObject current, String baseTime) {
+        if (TextUtils.isEmpty(baseTime) || !isMessageDeleted(current)) return baseTime;
+        if (baseTime.startsWith("deleted ")) return baseTime;
+        return "deleted " + baseTime;
+    }
 
     private AuraChatTools() {
     }
@@ -314,6 +406,9 @@ public final class AuraChatTools {
         if (msg.messageOwner != null && !TextUtils.isEmpty(msg.messageOwner.originalLanguage)) {
             sb.append("Detected Lang: ").append(msg.messageOwner.originalLanguage).append("\n");
         }
+        if (isMessageDeleted(msg)) {
+            sb.append("Status: Deleted remotely (preserved locally)\n");
+        }
 
         final String details = sb.toString().trim();
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
@@ -507,5 +602,331 @@ public final class AuraChatTools {
         }, "AuraVoiceTranscribe");
         t.setDaemon(true);
         t.start();
+    }
+
+    /**
+     * Copies a downloaded photo message to the Android clipboard via FileProvider URI
+     * so users can paste images directly into other chats or apps (ExteraGram / Nagram feature).
+     */
+    public static void copyPhotoToClipboard(ChatActivity chat, int currentAccount, MessageObject msg) {
+        if (chat == null || msg == null || chat.getParentActivity() == null || msg.messageOwner == null) return;
+        Context ctx = chat.getParentActivity();
+        try {
+            File f = FileLoader.getInstance(currentAccount).getPathToMessage(msg.messageOwner);
+            if (f == null || !f.exists() || f.length() == 0L) {
+                if (msg.photoThumbs != null && !msg.photoThumbs.isEmpty()) {
+                    TLRPC.PhotoSize best = FileLoader.getClosestPhotoSizeWithSize(msg.photoThumbs, 1280);
+                    if (best != null) {
+                        FileLoader.getInstance(currentAccount).loadFile(
+                                org.telegram.messenger.ImageLocation.getForObject(best, msg.photoThumbsObject),
+                                msg, "jpg", FileLoader.PRIORITY_HIGH, 0);
+                    }
+                }
+                Toast.makeText(ctx, "Downloading photo — tap Copy Photo again in a moment", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Uri uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", f);
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                android.content.ClipData clip = android.content.ClipData.newUri(ctx.getContentResolver(), "Photo", uri);
+                cm.setPrimaryClip(clip);
+                AuraUiHelper.showSuccessBulletin(chat, "Photo copied to clipboard");
+            }
+        } catch (Throwable e) {
+            Toast.makeText(ctx, "Could not copy photo: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /**
+     * Jumps straight to the earliest existing message in any DM, group, or channel
+     * (Nekogram / Nagram / Cherrygram "Jump to First Message").
+     */
+    public static void jumpToFirstMessage(ChatActivity chat, int currentAccount, long dialogId) {
+        if (chat == null || chat.getParentActivity() == null) return;
+        TLRPC.InputPeer peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
+        if (peer == null) {
+            chat.scrollToMessageId(1, 0, false, 0, true, 0);
+            return;
+        }
+        TLRPC.TL_messages_getHistory req = new TLRPC.TL_messages_getHistory();
+        req.peer = peer;
+        req.offset_id = 1;
+        req.add_offset = -1;
+        req.limit = 1;
+        ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (chat.getParentActivity() == null || chat.isFinishing()) return;
+            int targetId = 1;
+            if (res instanceof TLRPC.messages_Messages) {
+                ArrayList<TLRPC.Message> list = ((TLRPC.messages_Messages) res).messages;
+                if (list != null && !list.isEmpty() && list.get(0) != null && list.get(0).id > 0) {
+                    targetId = list.get(0).id;
+                }
+            }
+            chat.scrollToMessageId(targetId, 0, false, 0, true, 0);
+        }));
+    }
+
+    /**
+     * Copies a chat's public https://t.me/<username> link or formatted Telegram / Bot API ID.
+     */
+    public static void copyChatLinkOrId(ChatActivity chat, int currentAccount, long dialogId) {
+        if (chat == null || chat.getParentActivity() == null) return;
+        Context ctx = chat.getParentActivity();
+        MessagesController mc = MessagesController.getInstance(currentAccount);
+        String copyText = null;
+        String label = "Chat ID";
+        if (dialogId > 0) {
+            TLRPC.User u = mc.getUser(dialogId);
+            if (u != null && !TextUtils.isEmpty(u.username)) {
+                copyText = "https://t.me/" + u.username;
+                label = "Link";
+            } else {
+                copyText = String.valueOf(dialogId);
+            }
+        } else if (dialogId < 0) {
+            TLRPC.Chat c = mc.getChat(-dialogId);
+            if (c != null && !TextUtils.isEmpty(c.username)) {
+                copyText = "https://t.me/" + c.username;
+                label = "Link";
+            } else if (c != null && ChatObject.isChannel(c) && AuraConfig.chatIdDisplayMode == 2) {
+                copyText = "-100" + (-dialogId);
+            } else {
+                copyText = String.valueOf(dialogId);
+            }
+        }
+        if (!TextUtils.isEmpty(copyText)) {
+            AuraWebAppHelper.copyToClipboard(ctx, label, copyText);
+            AuraUiHelper.showSuccessBulletin(chat, "Copied " + label + ": " + copyText);
+        }
+    }
+
+    /**
+     * Deletes all of the current user's own messages in a supergroup (Nagram / Nekogram feature),
+     * falling back cleanly to loaded own messages if server restricts participant history deletion.
+     */
+    public static void confirmDeleteMyMessages(ChatActivity chat, int currentAccount, TLRPC.Chat currentChat) {
+        if (chat == null || currentChat == null || chat.getParentActivity() == null) return;
+        Context ctx = chat.getParentActivity();
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+        b.setTitle("Delete My Messages");
+        b.setMessage("Permanently delete your messages in " + (!TextUtils.isEmpty(currentChat.title) ? currentChat.title : "this group") + "?");
+        b.setPositiveButton("Delete All", (d, w) -> deleteMyMessagesPass(chat, currentAccount, currentChat, 0));
+        b.setNegativeButton("Cancel", null);
+        AlertDialog dlg = b.create();
+        chat.showDialog(dlg);
+        android.widget.TextView pos = (android.widget.TextView) dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (pos != null) pos.setTextColor(0xFFE53935);
+    }
+
+    private static void deleteMyMessagesPass(ChatActivity chat, int currentAccount, TLRPC.Chat currentChat, int pass) {
+        if (pass >= 10 || chat == null || currentChat == null) return;
+        long selfId = org.telegram.messenger.UserConfig.getInstance(currentAccount).getClientUserId();
+        TLRPC.TL_channels_deleteParticipantHistory req = new TLRPC.TL_channels_deleteParticipantHistory();
+        req.channel = MessagesController.getInputChannel(currentChat);
+        req.participant = MessagesController.getInstance(currentAccount).getInputPeer(selfId);
+        ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (chat.getParentActivity() == null || chat.isFinishing()) return;
+            if (err == null && res instanceof TLRPC.TL_messages_affectedHistory) {
+                TLRPC.TL_messages_affectedHistory ah = (TLRPC.TL_messages_affectedHistory) res;
+                if (ah.offset > 0) {
+                    deleteMyMessagesPass(chat, currentAccount, currentChat, pass + 1);
+                } else {
+                    AuraUiHelper.showSuccessBulletin(chat, "Deleted your messages in this group");
+                }
+            } else {
+                // Fallback for non-admin members: delete loaded own messages cleanly
+                ArrayList<Integer> ownIds = new ArrayList<>();
+                if (chat.messages != null) {
+                    for (MessageObject m : chat.messages) {
+                        if (m != null && m.getId() > 0 && m.getSenderId() == selfId) {
+                            ownIds.add(m.getId());
+                            if (ownIds.size() >= 100) break;
+                        }
+                    }
+                }
+                if (!ownIds.isEmpty()) {
+                    MessagesController.getInstance(currentAccount).deleteMessages(ownIds, null, null, chat.getDialogId(), 0, true, 0);
+                    AuraUiHelper.showSuccessBulletin(chat, "Deleted " + ownIds.size() + " of your loaded messages");
+                } else {
+                    AuraUiHelper.showErrorBulletin(chat, err != null && !TextUtils.isEmpty(err.text) ? err.text : "No own messages found to delete");
+                }
+            }
+        }));
+    }
+
+    /**
+     * Outgoing "Translate Input / Translate & Send" sheet triggered by long-pressing Send
+     * in any chat (Nagram / Nekogram signature feature).
+     */
+    public static void showOutgoingTranslateSheet(
+            final ChatActivity chat,
+            final org.telegram.ui.Components.ChatActivityEnterView enterView,
+            final Runnable onSendAfterTranslate) {
+        if (chat == null || enterView == null || chat.getParentActivity() == null) return;
+        final Context ctx = chat.getParentActivity();
+        CharSequence rawSeq = enterView.getFieldText();
+        final String sourceText = rawSeq != null ? rawSeq.toString().trim() : "";
+        if (TextUtils.isEmpty(sourceText)) {
+            Toast.makeText(ctx, "Type a message first to translate", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        AuraConfig.ensureLoaded();
+        final String[] pickedLang = new String[]{
+                !TextUtils.isEmpty(AuraConfig.outgoingTranslateLang) ? AuraConfig.outgoingTranslateLang : "en"
+        };
+
+        String preview = sourceText.length() > 90 ? (sourceText.substring(0, 87) + "...") : sourceText;
+        AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(
+                ctx, "Translate Outgoing Message", "Provider: " + AuraTranslator.getProviderName(AuraConfig.translatorProvider) + " · \"" + preview + "\"");
+
+        android.widget.ScrollView scroll = new android.widget.ScrollView(ctx);
+        android.widget.LinearLayout col = new android.widget.LinearLayout(ctx);
+        col.setOrientation(android.widget.LinearLayout.VERTICAL);
+        scroll.addView(col);
+        int maxH = Math.min(AndroidUtilities.dp(290), (int) (ctx.getResources().getDisplayMetrics().heightPixels * 0.42f));
+        root.addView(scroll, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, maxH));
+        root.setFlexChild(scroll, maxH);
+
+        android.widget.LinearLayout btnRow = new android.widget.LinearLayout(ctx);
+        btnRow.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        btnRow.setPadding(0, AndroidUtilities.dp(12), 0, AndroidUtilities.dp(4));
+
+        android.widget.TextView replaceBtn = new android.widget.TextView(ctx);
+        replaceBtn.setText("Replace Input");
+        replaceBtn.setGravity(android.view.Gravity.CENTER);
+        replaceBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+        replaceBtn.setTypeface(AndroidUtilities.bold());
+        replaceBtn.setTextColor(AuraUiHelper.accentBlue());
+        replaceBtn.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 12));
+        replaceBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12));
+        android.widget.LinearLayout.LayoutParams rLp = new android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        rLp.rightMargin = AndroidUtilities.dp(8);
+        btnRow.addView(replaceBtn, rLp);
+
+        android.widget.TextView sendBtn = new android.widget.TextView(ctx);
+        sendBtn.setText("Translate & Send");
+        sendBtn.setGravity(android.view.Gravity.CENTER);
+        sendBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+        sendBtn.setTypeface(AndroidUtilities.bold());
+        sendBtn.setTextColor(0xFFFFFFFF);
+        sendBtn.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.accentBlue(), 0, 12));
+        sendBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12));
+        btnRow.addView(sendBtn, new android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(btnRow, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        final org.telegram.ui.ActionBar.BottomSheet sheet = new org.telegram.ui.ActionBar.BottomSheet.Builder(ctx, false)
+                .setApplyTopPadding(false)
+                .setApplyBottomPadding(false)
+                .setCustomView(root)
+                .create();
+        AuraUiHelper.configureScrollableSheet(sheet, scroll, true);
+
+        final ArrayList<android.widget.TextView> nameViews = new ArrayList<>();
+        final ArrayList<android.widget.TextView> badgeViews = new ArrayList<>();
+        final ArrayList<String> codes = new ArrayList<>();
+
+        Runnable refreshSelection = () -> {
+            for (int i = 0; i < codes.size(); i++) {
+                boolean sel = codes.get(i).equalsIgnoreCase(pickedLang[0]);
+                nameViews.get(i).setTypeface(sel ? AndroidUtilities.bold() : android.graphics.Typeface.DEFAULT);
+                nameViews.get(i).setTextColor(sel ? AuraUiHelper.accentBlue() : AuraUiHelper.textPrimary());
+                String c = codes.get(i).toUpperCase(Locale.US);
+                badgeViews.get(i).setText(sel ? (c + " \u2713") : c);
+                badgeViews.get(i).setTextColor(sel ? AuraUiHelper.softBlueText() : AuraUiHelper.textSecondary());
+                if (sel) {
+                    badgeViews.get(i).setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 8));
+                    badgeViews.get(i).setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(3), AndroidUtilities.dp(8), AndroidUtilities.dp(3));
+                } else {
+                    badgeViews.get(i).setBackground(null);
+                    badgeViews.get(i).setPadding(0, 0, 0, 0);
+                }
+            }
+        };
+
+        for (int i = 1; i < AuraTranslator.LANG_NAMES.length; i++) {
+            final String code = AuraTranslator.LANG_CODES[i];
+            codes.add(code);
+            android.widget.LinearLayout row = new android.widget.LinearLayout(ctx);
+            row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(10));
+            row.setBackground(org.telegram.ui.ActionBar.Theme.createSelectorDrawable(
+                    org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_listSelector), 2));
+
+            android.widget.TextView nameTv = new android.widget.TextView(ctx);
+            nameTv.setText(AuraTranslator.LANG_NAMES[i]);
+            nameTv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 15);
+            row.addView(nameTv, new android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            nameViews.add(nameTv);
+
+            android.widget.TextView badge = new android.widget.TextView(ctx);
+            badge.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+            badge.setTypeface(AndroidUtilities.bold());
+            row.addView(badge);
+            badgeViews.add(badge);
+
+            row.setOnClickListener(v -> {
+                AuraUiHelper.hapticTap(v);
+                pickedLang[0] = code;
+                AuraConfig.setString(AuraConfig.KEY_OUTGOING_TRANSLATE_LANG, code);
+                refreshSelection.run();
+            });
+            col.addView(row);
+        }
+        refreshSelection.run();
+
+        Utilities.Callback<Boolean> runOutgoing = (autoSend) -> {
+            final String targetCode = pickedLang[0];
+            AuraConfig.setString(AuraConfig.KEY_OUTGOING_TRANSLATE_LANG, targetCode);
+            sheet.dismiss();
+            Toast.makeText(ctx, "Translating to " + AuraTranslator.getLanguageDisplayName(targetCode) + "...", Toast.LENGTH_SHORT).show();
+            AuraTranslator.translateOutgoing(sourceText, targetCode, (translated, err) -> {
+                if (chat.getParentActivity() == null || chat.isFinishing()) return;
+                if (TextUtils.isEmpty(translated) || Boolean.TRUE.equals(err)) {
+                    Toast.makeText(chat.getParentActivity(), "Translation failed — try another provider", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                enterView.setFieldText(translated);
+                if (Boolean.TRUE.equals(autoSend) && onSendAfterTranslate != null) {
+                    onSendAfterTranslate.run();
+                } else {
+                    AuraUiHelper.showSuccessBulletin(chat, "Translated input to " + AuraTranslator.getLanguageDisplayName(targetCode));
+                }
+            });
+        };
+
+        replaceBtn.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
+            runOutgoing.run(false);
+        });
+        sendBtn.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
+            runOutgoing.run(true);
+        });
+        chat.showDialog(sheet);
+    }
+
+    /**
+     * Optional confirmation guardrail before sending a sticker or GIF (Cherrygram / Nekogram feature).
+     */
+    public static void confirmSendMediaIfEnabled(Context ctx, String kind, Runnable onConfirm) {
+        if (onConfirm == null) return;
+        AuraConfig.ensureLoaded();
+        if (!AuraConfig.confirmSendSticker || ctx == null) {
+            onConfirm.run();
+            return;
+        }
+        try {
+            AlertDialog.Builder b = new AlertDialog.Builder(ctx);
+            b.setTitle("Send " + kind + "?");
+            b.setMessage("Confirm sending this " + kind.toLowerCase(Locale.US) + " to the chat.");
+            b.setPositiveButton("Send", (d, w) -> onConfirm.run());
+            b.setNegativeButton("Cancel", null);
+            b.show();
+        } catch (Throwable ignore) {
+            onConfirm.run();
+        }
     }
 }

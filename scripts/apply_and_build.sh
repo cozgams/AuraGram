@@ -113,6 +113,65 @@ new_tc_ctx = """    public boolean isContextTranslateEnabled() {
         if (!getMessagesController().isTranslationsManualEnabled()) {"""
 assert old_tc_ctx in s, "TranslateController isContextTranslateEnabled hook not found"
 s = s.replace(old_tc_ctx, new_tc_ctx, 1)
+
+# 3a. Unlock FREE whole-chat real-time auto-translation via AuraTranslator (no Telegram Premium required!)
+old_tc_avail1 = """    public boolean isFeatureAvailable() {
+        return isChatTranslateEnabled() && UserConfig.getInstance(currentAccount).isPremium();
+    }"""
+new_tc_avail1 = """    public boolean isFeatureAvailable() {
+        return isChatTranslateEnabled() && (org.auragram.AuraConfig.freeTranslation || UserConfig.getInstance(currentAccount).isPremium());
+    }"""
+assert old_tc_avail1 in s, "TranslateController isFeatureAvailable() hook not found"
+s = s.replace(old_tc_avail1, new_tc_avail1, 1)
+
+old_tc_avail2 = """        return (
+            UserConfig.getInstance(currentAccount).isPremium() ||
+            chat != null && chat.autotranslation
+        );"""
+new_tc_avail2 = """        return (
+            org.auragram.AuraConfig.freeTranslation ||
+            UserConfig.getInstance(currentAccount).isPremium() ||
+            chat != null && chat.autotranslation
+        );"""
+assert old_tc_avail2 in s, "TranslateController isFeatureAvailable(dialogId) hook not found"
+s = s.replace(old_tc_avail2, new_tc_avail2, 1)
+
+old_tc_dlg = """        return (
+            translatableDialogs.contains(dialogId) &&
+            isFeatureAvailable(dialogId) &&
+            !DialogObject.isEncryptedDialog(dialogId) &&
+            getUserConfig().getClientUserId() != dialogId
+            /* DialogObject.isChatDialog(dialogId) &&*/
+        );"""
+new_tc_dlg = """        return (
+            translatableDialogs.contains(dialogId) &&
+            isFeatureAvailable(dialogId) &&
+            !DialogObject.isEncryptedDialog(dialogId) &&
+            (org.auragram.AuraConfig.freeTranslation || getUserConfig().getClientUserId() != dialogId)
+            /* DialogObject.isChatDialog(dialogId) &&*/
+        );"""
+assert old_tc_dlg in s, "TranslateController isDialogTranslatable hook not found"
+s = s.replace(old_tc_dlg, new_tc_dlg, 1)
+
+old_tc_to = """        String lang = translateDialogLanguage.get(dialogId);
+        if (lang == null) {
+            lang = TranslateAlert2.getToLanguage();"""
+new_tc_to = """        String lang = translateDialogLanguage.get(dialogId);
+        if (lang == null) {
+            if (org.auragram.AuraConfig.freeTranslation && org.auragram.AuraConfig.translatorTargetLang != null && !org.auragram.AuraConfig.translatorTargetLang.isEmpty() && !"app".equals(org.auragram.AuraConfig.translatorTargetLang)) {
+                lang = org.auragram.AuraConfig.translatorTargetLang;
+            } else {
+                lang = TranslateAlert2.getToLanguage();
+            }"""
+assert old_tc_to in s, "TranslateController getDialogTranslateTo hook not found"
+s = s.replace(old_tc_to, new_tc_to, 1)
+
+old_tc_route = """                final String method = getMessagesController().config.translationsAutoEnabled.get();
+                if ("alternative".equals(method) || "system".equals(method)) {"""
+new_tc_route = """                final String method = getMessagesController().config.translationsAutoEnabled.get();
+                if ((org.auragram.AuraConfig.freeTranslation && org.auragram.AuraConfig.translatorProvider != org.auragram.AuraTranslator.PROVIDER_TELEGRAM) || "alternative".equals(method) || "system".equals(method)) {"""
+assert old_tc_route in s, "TranslateController alternativeTranslate route hook not found"
+s = s.replace(old_tc_route, new_tc_route, 1)
 with open(tc, "w", encoding="utf-8") as f:
     f.write(s)
 
@@ -508,6 +567,8 @@ new_mc_del1 = '''            } else if (baseUpdate instanceof TL_update.TL_updat
                         deletedMessages.put(0, arrayList);
                     }
                     arrayList.addAll(update.messages);
+                } else {
+                    org.auragram.AuraChatTools.markMessagesDeleted(currentAccount, 0L, ((TL_update.TL_updateDeleteMessages) baseUpdate).messages);
                 }'''
 assert old_mc_del1 in s, "MessagesController TL_updateDeleteMessages hook not found"
 s = s.replace(old_mc_del1, new_mc_del1, 1)
@@ -543,6 +604,9 @@ new_mc_del2 = '''            } else if (baseUpdate instanceof TL_update.TL_updat
                         deletedMessages.put(dialogId, arrayList);
                     }
                     arrayList.addAll(update.messages);
+                } else {
+                    TL_update.TL_updateDeleteChannelMessages auraDelCh = (TL_update.TL_updateDeleteChannelMessages) baseUpdate;
+                    org.auragram.AuraChatTools.markMessagesDeleted(currentAccount, -auraDelCh.channel_id, auraDelCh.messages);
                 }'''
 assert old_mc_del2 in s, "MessagesController TL_updateDeleteChannelMessages hook not found"
 s = s.replace(old_mc_del2, new_mc_del2, 1)
@@ -1337,6 +1401,16 @@ new_ca_edit_group = """                items.add("Ask Aura AI");
                     options.add(913);
                     icons.add(R.drawable.aura_ic_mic);
                 }
+                if (selectedObject != null && org.auragram.AuraChatTools.isInlineTranslated(selectedObject) && selectedObject.translated) {
+                    items.add("Show Original");
+                    options.add(914);
+                    icons.add(R.drawable.msg_translate);
+                }
+                if (selectedObject != null && selectedObject.isPhoto()) {
+                    items.add("Copy Photo");
+                    options.add(915);
+                    icons.add(R.drawable.msg_copy);
+                }
                 if (message.canEditMessage(currentChat) && message.type != MessageObject.TYPE_POLL || chatMode == MODE_WELCOME_MESSAGES) {"""
 assert old_ca_edit_group in s, "ChatActivity group extra tools menu hook not found"
 s = s.replace(old_ca_edit_group, new_ca_edit_group, 1)
@@ -1360,6 +1434,16 @@ new_ca_edit_dm = """                items.add("Ask Aura AI");
                     items.add("Transcribe (Free AI)");
                     options.add(913);
                     icons.add(R.drawable.aura_ic_mic);
+                }
+                if (selectedObject != null && org.auragram.AuraChatTools.isInlineTranslated(selectedObject) && selectedObject.translated) {
+                    items.add("Show Original");
+                    options.add(914);
+                    icons.add(R.drawable.msg_translate);
+                }
+                if (selectedObject != null && selectedObject.isPhoto()) {
+                    items.add("Copy Photo");
+                    options.add(915);
+                    icons.add(R.drawable.msg_copy);
                 }
                 if (allowEdit || chatMode == MODE_WELCOME_MESSAGES) {"""
 assert old_ca_edit_dm in s, "ChatActivity dm extra tools menu hook not found"
@@ -1395,6 +1479,14 @@ new_ca_proc = """        switch (option) {
             }
             case 913: {
                 org.auragram.AuraChatTools.transcribeVoiceMessage(ChatActivity.this, currentAccount, selectedObject);
+                break;
+            }
+            case 914: {
+                org.auragram.AuraChatTools.translateMessage(ChatActivity.this, currentAccount, selectedObject, selectedObjectGroup, null, TranslateAlert2.getToLanguage(), currentChat != null && currentChat.noforwards, null, null);
+                break;
+            }
+            case 915: {
+                org.auragram.AuraChatTools.copyPhotoToClipboard(ChatActivity.this, currentAccount, selectedObject);
                 break;
             }
             case OPTION_RETRY: {"""
@@ -1943,7 +2035,156 @@ na_s = na_s.replace("DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS", "(auraStand
 with open(na_p, "w", encoding="utf-8") as f:
     f.write(na_s)
 
-print("Applied AuraGram v42.18 (Instant In-Place Inline Translator Refresh, Zero-Clipping Label & v42.18.0 Sync) cleanly!")
+# 28. Pro 3rd-Party Telegram Suite (v43.0):
+# - Free Whole-Chat Translate top bar (zero Premium paywall)
+# - Chat 3-dot Pro Tools: Jump to First Message, Copy Chat Link / ID, Delete My Messages
+# - Hide Keyboard on Chat Scroll (ExteraGram / Cherrygram)
+# - AyuGram / Nagram "deleted" timestamp badge on locally preserved deleted messages
+# - Outgoing "Translate Input / Translate & Send" on Send button long-press + Confirm Send Sticker/GIF
+with open(ca, "r", encoding="utf-8") as f:
+    ca_s = f.read()
+
+old_tr_bar = """                if (getUserConfig().isPremium() || currentChat != null && currentChat.autotranslation) {
+                    getMessagesController().getTranslateController().toggleTranslatingDialog(getDialogId());"""
+new_tr_bar = """                if (org.auragram.AuraConfig.freeTranslation || getUserConfig().isPremium() || currentChat != null && currentChat.autotranslation) {
+                    getMessagesController().getTranslateController().toggleTranslatingDialog(getDialogId());"""
+assert old_tr_bar in ca_s, "ChatActivity translateButton free hook not found"
+ca_s = ca_s.replace(old_tr_bar, new_tr_bar, 1)
+
+old_hdr_add = """            if (searchItem != null) {
+                headerItem.lazilyAddSubItem(search, R.drawable.msg_search, LocaleController.getString(R.string.Search));
+            }"""
+new_hdr_add = """            if (searchItem != null) {
+                headerItem.lazilyAddSubItem(search, R.drawable.msg_search, LocaleController.getString(R.string.Search));
+            }
+            headerItem.lazilyAddSubItem(916, R.drawable.msg_rate_up, "Jump to First Message");
+            headerItem.lazilyAddSubItem(917, R.drawable.msg_link, "Copy Chat Link / ID");
+            if (currentChat != null && currentChat.megagroup && !ChatObject.isNotInChat(currentChat)) {
+                headerItem.lazilyAddSubItem(918, R.drawable.msg_delete, "Delete My Messages");
+            }"""
+assert old_hdr_add in ca_s, "ChatActivity headerItem pro tools hook not found"
+ca_s = ca_s.replace(old_hdr_add, new_hdr_add, 1)
+
+old_hdr_click = """                } else if (id == search) {
+                    openSearchWithText(isSupportedTags() ? "" : null);"""
+new_hdr_click = """                } else if (id == search) {
+                    openSearchWithText(isSupportedTags() ? "" : null);
+                } else if (id == 916) {
+                    org.auragram.AuraChatTools.jumpToFirstMessage(ChatActivity.this, currentAccount, getDialogId());
+                } else if (id == 917) {
+                    org.auragram.AuraChatTools.copyChatLinkOrId(ChatActivity.this, currentAccount, getDialogId());
+                } else if (id == 918) {
+                    org.auragram.AuraChatTools.confirmDeleteMyMessages(ChatActivity.this, currentAccount, currentChat);"""
+assert old_hdr_click in ca_s, "ChatActivity headerItem click hook not found"
+ca_s = ca_s.replace(old_hdr_click, new_hdr_click, 1)
+
+old_kb_scroll = """                    } else if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                        pollHintCell = null;"""
+new_kb_scroll = """                    } else if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                        if (org.auragram.AuraConfig.hideKeyboardOnScroll && isKeyboardVisible() && getParentActivity() != null && getParentActivity().getCurrentFocus() != null) {
+                            AndroidUtilities.hideKeyboard(getParentActivity().getCurrentFocus());
+                        }
+                        pollHintCell = null;"""
+assert old_kb_scroll in ca_s, "ChatActivity hideKeyboardOnScroll hook not found"
+ca_s = ca_s.replace(old_kb_scroll, new_kb_scroll, 1)
+
+with open(ca, "w", encoding="utf-8") as f:
+    f.write(ca_s)
+
+# 28b. ChatMessageCell: subtle "deleted" timestamp badge for locally preserved deleted messages
+cmc_p = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java")
+with open(cmc_p, "r", encoding="utf-8") as f:
+    cmc_s = f.read()
+old_cmc_time = """    public static String timeString(MessageObject current, MessageObject message, boolean edited, int editDate) {"""
+new_cmc_time = """    public static String timeString(MessageObject current, MessageObject message, boolean edited, int editDate) {
+        return org.auragram.AuraChatTools.formatTimeWithDeletedBadge(current, timeStringAuraBase(current, message, edited, editDate));
+    }
+
+    private static String timeStringAuraBase(MessageObject current, MessageObject message, boolean edited, int editDate) {"""
+assert old_cmc_time in cmc_s, "ChatMessageCell timeString deleted badge hook not found"
+with open(cmc_p, "w", encoding="utf-8") as f:
+    f.write(cmc_s.replace(old_cmc_time, new_cmc_time, 1))
+
+# 28c. ChatActivityEnterView: Outgoing "Translate Input / Translate & Send" + Confirm Send Sticker & GIF
+caev_p = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java")
+with open(caev_p, "r", encoding="utf-8") as f:
+    caev_s = f.read()
+
+old_caev_preview = """        options.setupSelectors();
+        if (sendWhenOnlineButton != null) {"""
+new_caev_preview = """        if (parentFragment != null && getFieldText() != null && getFieldText().toString().trim().length() > 0) {
+            options.add(R.drawable.msg_translate, "Translate Input", () -> {
+                if (messageSendPreview != null) {
+                    messageSendPreview.dismiss(true);
+                    messageSendPreview = null;
+                }
+                org.auragram.AuraChatTools.showOutgoingTranslateSheet(parentFragment, ChatActivityEnterView.this, () -> sendMessageInternal(true, 0, 0, 0, true));
+            });
+        }
+        options.setupSelectors();
+        if (sendWhenOnlineButton != null) {"""
+assert old_caev_preview in caev_s, "ChatActivityEnterView MessageSendPreview Translate Input hook not found"
+caev_s = caev_s.replace(old_caev_preview, new_caev_preview, 1)
+
+old_caev_legacy = """                sendPopupWindow = new ActionBarPopupWindow(sendPopupLayout, LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT) {"""
+new_caev_legacy = """                if (parentFragment != null && getFieldText() != null && getFieldText().toString().trim().length() > 0) {
+                    ActionBarMenuSubItem auraTrBtn = new ActionBarMenuSubItem(getContext(), false, true, resourcesProvider);
+                    auraTrBtn.setTextAndIcon("Translate Input", R.drawable.msg_translate);
+                    auraTrBtn.setMinimumWidth(dp(196));
+                    auraTrBtn.setOnClickListener(v -> {
+                        if (sendPopupWindow != null && sendPopupWindow.isShowing()) {
+                            sendPopupWindow.dismiss();
+                        }
+                        org.auragram.AuraChatTools.showOutgoingTranslateSheet(parentFragment, ChatActivityEnterView.this, () -> sendMessageInternal(true, 0, 0, 0, true));
+                    });
+                    sendPopupLayout.addView(auraTrBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, DEFAULT_HEIGHT));
+                }
+                sendPopupWindow = new ActionBarPopupWindow(sendPopupLayout, LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT) {"""
+assert old_caev_legacy in caev_s, "ChatActivityEnterView legacy sendPopup Translate Input hook not found"
+caev_s = caev_s.replace(old_caev_legacy, new_caev_legacy, 1)
+
+old_caev_sticker = """    public void onStickerSelected(TLRPC.Document sticker, String query, Object parent, MessageObject.SendAnimationData sendAnimationData, boolean clearsInputField, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
+        if (isLiveComment) return;"""
+new_caev_sticker = """    private boolean auraConfirmSendBypass = false;
+
+    public void onStickerSelected(TLRPC.Document sticker, String query, Object parent, MessageObject.SendAnimationData sendAnimationData, boolean clearsInputField, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
+        if (isLiveComment) return;
+        if (org.auragram.AuraConfig.confirmSendSticker && !auraConfirmSendBypass && parentActivity != null) {
+            org.auragram.AuraChatTools.confirmSendMediaIfEnabled(parentActivity, "Sticker", () -> {
+                auraConfirmSendBypass = true;
+                try {
+                    onStickerSelected(sticker, query, parent, sendAnimationData, clearsInputField, notify, scheduleDate, scheduleRepeatPeriod);
+                } finally {
+                    auraConfirmSendBypass = false;
+                }
+            });
+            return;
+        }"""
+assert old_caev_sticker in caev_s, "ChatActivityEnterView confirmSendSticker hook not found"
+caev_s = caev_s.replace(old_caev_sticker, new_caev_sticker, 1)
+
+old_caev_gif = """            public void onGifSelected(View view, Object gif, String query, Object parent, boolean notify, int scheduleDate, int scheduleRepeatPeriod, MediaController.PhotoEntry entry, boolean invertMedia) {
+                if (replyingQuote != null && parentFragment != null && replyingQuote.outdated) {"""
+new_caev_gif = """            public void onGifSelected(View view, Object gif, String query, Object parent, boolean notify, int scheduleDate, int scheduleRepeatPeriod, MediaController.PhotoEntry entry, boolean invertMedia) {
+                if (org.auragram.AuraConfig.confirmSendSticker && !auraConfirmSendBypass && parentActivity != null) {
+                    org.auragram.AuraChatTools.confirmSendMediaIfEnabled(parentActivity, "GIF", () -> {
+                        auraConfirmSendBypass = true;
+                        try {
+                            onGifSelected(view, gif, query, parent, notify, scheduleDate, scheduleRepeatPeriod, entry, invertMedia);
+                        } finally {
+                            auraConfirmSendBypass = false;
+                        }
+                    });
+                    return;
+                }
+                if (replyingQuote != null && parentFragment != null && replyingQuote.outdated) {"""
+assert old_caev_gif in caev_s, "ChatActivityEnterView confirmSendGif hook not found"
+caev_s = caev_s.replace(old_caev_gif, new_caev_gif, 1)
+
+with open(caev_p, "w", encoding="utf-8") as f:
+    f.write(caev_s)
+
+print("Applied AuraGram v43.0 (Pro 3rd-Party Telegram Suite: Free Whole-Chat Translate, Outgoing Translate & Send, Show Original, Deleted Badge, Copy Photo, Chat Pro Tools & Comfort Toggles) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

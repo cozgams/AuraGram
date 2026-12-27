@@ -57,13 +57,17 @@ jobs:
           tag_name: v13.4.6-auragram-ci-${{ github.run_number }}
           name: "AuraGram v13.4.6 (Build #${{ github.run_number }})"
           body: |
-            Automated signed build of **AuraGram v42.18 (Instant In-Place Inline Translator Refresh, Zero-Clipping Translator Label & v42.18.0 Sync)** based on official Telegram 13.4.6 (`4a0740dc2a`, versionCode `7421`).
+            Automated signed build of **AuraGram v43.0 (Pro 3rd-Party Telegram Suite: Free Whole-Chat Auto-Translation, Outgoing Translate & Send, Show Original Toggle, Persisted Deleted Badge, Copy Photo, Chat 3-Dot Power Tools & Comfort Toggles)** based on official Telegram 13.4.6 (`4a0740dc2a`, versionCode `7421`).
             - Package ID: `com.auragram.messenger` (Firebase `aaa-aura`)
-            - **What's New in `v42.18`:**
-              - **Instant In-Place Inline Translator Refresh & Untranslate Toggle (`AuraChatTools`):** Posts `NotificationCenter.messageTranslated` before fallback `updateTranslation()` so `ChatActivity.updateMessageTranslation()` sees the state transition and immediately expands/collapses the message bubble in-place (fixing a real bug where inline translations only appeared after leaving and reopening the chat)
-              - **Zero-Clipping Provider Label (`AuraTranslator`):** Shortens slot 2 display label to `"Aura AI (Free)"` so Settings never truncates with ellipsis on 720px phones
-              - **Unified `v42.18.0` Sync:** Syncs `AuraGram/42.18` / `42.18.0` across Java and all 3 Cloudflare Workers (`auragram-ai`, `auragram-hub`, `auragram-mcp`)
-            - **Prior `v42.17` Highlights:** Zero-crash pure-Java fast `LanguageDetector` (eliminating native ML Kit TFLite `SIGABRT` & saving ~20 MB RAM), fixed Yandex (`id=<uuid>-0-0`) & SimplyTranslate (`translated_text`), and Aura AI (Free · Cloudflare) translator fallback
+            - **What's New in `v43.0`:**
+              - **Free Whole-Chat Real-Time Auto-Translation (`TranslateController`, `ChatActivity`):** Unlocks Telegram's top `"Translate to <Language>"` bar for ALL non-Premium accounts using AuraGram's free multi-provider engine (**Google → Yandex → Aura AI Free**) with zero Telegram Premium paywall
+              - **Outgoing `"Translate Input"` & `"Translate & Send"` (`ChatActivityEnterView`, `AuraChatTools`):** Long-press the **Send** button in any chat to translate your draft into 17+ languages before sending (`Replace Input` or 1-tap `Translate & Send`, remembering your last outgoing language)
+              - **Instant `"Show Original"` Toggle & `"Copy Photo"` (`ChatActivity`, `AuraChatTools`):** Tapping an inline-translated message offers **`Show Original`** to smoothly collapse back in-place; tapping any photo offers **`Copy Photo`** to copy the image straight to Android clipboard via `FileProvider`
+              - **AyuGram / Nagram Persisted `"deleted"` Anti-Delete Badge (`MessagesController`, `ChatMessageCell`, `AuraChatTools`):** Remotely deleted messages kept by Anti-Delete now display a clean **`deleted`** label beside the timestamp and status in **Message Details** (persisted up to 2,000 messages, `<40 KB`)
+              - **Chat `⋮` Pro Power Tools (`ChatActivity`, `AuraChatTools`):** Adds **`Jump to First Message`**, **`Copy Chat Link / ID`**, and **`Delete My Messages`** (in supergroups, with safe non-admin fallback)
+              - **Cherrygram / ExteraGram Comfort Toggles (`AuraGeneralSettingsActivity`):** Adds **`Hide keyboard on chat scroll`** (`ON` by default) and **`Confirm sending stickers & GIFs`** (preventing accidental 1-tap sends)
+              - **Unified `v43.0.0` Sync:** Syncs `AuraGram/43.0` / `43.0.0` across Java and all 3 Cloudflare Workers (`auragram-ai`, `auragram-hub`, `auragram-mcp`)
+            - **Prior `v42.17–v42.18` Highlights:** Zero-crash pure-Java `<0.1 ms` `LanguageDetector`, fixed Yandex (`id=<uuid>-0-0`), Aura AI (Free · Cloudflare) translator, and instant in-place inline translation
             - **Official Telegram 13.4.6 Unlocks (`v42`):** Telegram Wallet (`@wallet` + native `GramWallet` when enabled), Passkeys, Stars, Gifts, Business, Premium, AI Compose, News Feed, Attach Camera & Trending Stickers
             - **Workstation & AI Capabilities:** 131-tool WebSocket MCP relay, Cloud Browser (`Take over` / `Hand back` + zero-key Cloudflare browser tools), Live Terminal, Encrypted VPS/Instabox SSH2 & SFTP, Cloud Compute Nodes, Opt-In Android Phone Agent, 15 Free Cloudflare models, Live Site Publisher, 24/7 Cloud Crons, and 100+ Account Vault Cloud/Saved Messages sync
           files: dist/AuraGram-v13.4.6-personal.apk

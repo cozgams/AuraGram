@@ -171,10 +171,10 @@ public final class AuraTranslator {
         }
     }
 
-    private static String makeCacheKey(int provider, String fromLng, String targetLang, String text) {
+    private static String makeCacheKey(int provider, String fromLng, String targetLang, boolean withOriginal, String text) {
         String head = text.length() > 48 ? text.substring(0, 48) : text;
         String src = !TextUtils.isEmpty(fromLng) ? fromLng : "auto";
-        return provider + "|" + src + "|" + targetLang + "|" + AuraConfig.translatorWithOriginal + "|"
+        return provider + "|" + src + "|" + targetLang + "|" + withOriginal + "|"
                 + text.length() + "|" + text.hashCode() + "|" + head;
     }
 
@@ -220,6 +220,25 @@ public final class AuraTranslator {
     }
 
     public static void translate(String text, String fromLng, String toLng, Utilities.Callback2<String, Boolean> done) {
+        AuraConfig.ensureLoaded();
+        translateInternal(text, fromLng, toLng, AuraConfig.translatorWithOriginal, true, done);
+    }
+
+    /**
+     * Translates outgoing composer text cleanly (returns only the translated target text without
+     * appending the original message or skipping Do-Not-Translate languages).
+     */
+    public static void translateOutgoing(String text, String toLng, Utilities.Callback2<String, Boolean> done) {
+        translateInternal(text, "auto", toLng, false, false, done);
+    }
+
+    private static void translateInternal(
+            String text,
+            String fromLng,
+            String toLng,
+            boolean withOriginal,
+            boolean checkDoNotTranslate,
+            Utilities.Callback2<String, Boolean> done) {
         if (done == null) return;
         if (TextUtils.isEmpty(text)) {
             AndroidUtilities.runOnUIThread(() -> done.run("", false));
@@ -228,7 +247,8 @@ public final class AuraTranslator {
         AuraConfig.ensureLoaded();
         final String targetLang = (!TextUtils.isEmpty(toLng) && !"app".equals(toLng)) ? toLng : resolveTargetLanguage(null);
         // Respect "Do Not Translate" language setting (comma/whitespace-separated codes allowed)
-        if (!TextUtils.isEmpty(fromLng)
+        if (checkDoNotTranslate
+                && !TextUtils.isEmpty(fromLng)
                 && !"auto".equalsIgnoreCase(fromLng)
                 && !"und".equalsIgnoreCase(fromLng)
                 && !TextUtils.isEmpty(AuraConfig.translatorDoNotTranslate)
@@ -245,7 +265,7 @@ public final class AuraTranslator {
             }
         }
         final int provider = AuraConfig.translatorProvider;
-        final String cacheKey = makeCacheKey(provider, fromLng, targetLang, text);
+        final String cacheKey = makeCacheKey(provider, fromLng, targetLang, withOriginal, text);
         final String cachedHit;
         synchronized (TRANSLATION_CACHE) {
             cachedHit = TRANSLATION_CACHE.get(cacheKey);
@@ -275,7 +295,7 @@ public final class AuraTranslator {
             } else if (provider == PROVIDER_SIMPLY) {
                 translated = translateSimply(text, fromLng, targetLang);
             }
-            // Automatic multi-engine fallback chain (Google -> Yandex -> Aura Free AI Cloudflare)
+            // Automatic multi-engine fallback chain (Google -> Yandex -> Aura AI Free Cloudflare)
             if (TextUtils.isEmpty(translated)) {
                 try {
                     translated = translateGoogle(text, fromLng, targetLang);
@@ -304,7 +324,7 @@ public final class AuraTranslator {
             }
 
             String finalText = translated;
-            if (!TextUtils.isEmpty(finalText) && AuraConfig.translatorWithOriginal && !finalText.trim().equalsIgnoreCase(text.trim())) {
+            if (!TextUtils.isEmpty(finalText) && withOriginal && !finalText.trim().equalsIgnoreCase(text.trim())) {
                 finalText = text + "\n\n" + finalText;
             }
             if (!TextUtils.isEmpty(finalText)) {
@@ -426,7 +446,7 @@ public final class AuraTranslator {
             conn.setReadTimeout(18000);
             conn.setRequestProperty("Authorization", "Bearer " + tok);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/42.18");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.0");
             JSONArray msgs = new JSONArray();
             msgs.put(new JSONObject()
                     .put("role", "system")
@@ -468,7 +488,7 @@ public final class AuraTranslator {
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(8000);
-                conn.setRequestProperty("User-Agent", "AuraGram/42.18");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.0");
                 if (conn.getResponseCode() == 200) {
                     JSONObject j = new JSONObject(readAll(conn));
                     String out = !j.isNull("translation") ? j.optString("translation", "") : "";
@@ -495,7 +515,7 @@ public final class AuraTranslator {
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(8000);
-            conn.setRequestProperty("User-Agent", "AuraGram/42.18");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.0");
             if (conn.getResponseCode() == 200) {
                 JSONObject j = new JSONObject(readAll(conn));
                 String out = !j.isNull("translated_text") ? j.optString("translated_text", "") : "";

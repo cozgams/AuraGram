@@ -90,6 +90,9 @@ public final class AuraConfig {
     public static final String KEY_DISABLE_HEAVY_ANIMATIONS = "disable_heavy_animations";
     public static final String KEY_CHAT_SPAM_KEYWORDS = "chat_spam_keywords";
     public static final String KEY_DISABLE_AUTO_CONTACT_SYNC = "disable_auto_contact_sync";
+    public static final String KEY_HIDE_KEYBOARD_ON_SCROLL = "hide_keyboard_on_scroll";
+    public static final String KEY_CONFIRM_SEND_STICKER = "confirm_send_sticker";
+    public static final String KEY_OUTGOING_TRANSLATE_LANG = "outgoing_translate_lang";
 
     private static volatile SharedPreferences prefs;
 
@@ -152,6 +155,9 @@ public final class AuraConfig {
     public static volatile boolean disableHeavyAnimations = false;
     public static volatile String chatSpamKeywords = "";
     public static volatile boolean disableAutoContactSync = true;
+    public static volatile boolean hideKeyboardOnScroll = true;
+    public static volatile boolean confirmSendSticker = false;
+    public static volatile String outgoingTranslateLang = "en";
 
     private static volatile String cachedSpamSource = null;
     private static volatile java.util.List<String> cachedSpamLiterals = java.util.Collections.emptyList();
@@ -246,6 +252,12 @@ public final class AuraConfig {
         disableHeavyAnimations = p.getBoolean(KEY_DISABLE_HEAVY_ANIMATIONS, false);
         chatSpamKeywords = p.getString(KEY_CHAT_SPAM_KEYWORDS, "");
         disableAutoContactSync = p.getBoolean(KEY_DISABLE_AUTO_CONTACT_SYNC, true);
+        hideKeyboardOnScroll = p.getBoolean(KEY_HIDE_KEYBOARD_ON_SCROLL, true);
+        confirmSendSticker = p.getBoolean(KEY_CONFIRM_SEND_STICKER, false);
+        outgoingTranslateLang = p.getString(KEY_OUTGOING_TRANSLATE_LANG, "en");
+        if (outgoingTranslateLang == null || outgoingTranslateLang.trim().isEmpty()) {
+            outgoingTranslateLang = "en";
+        }
         rebuildSpamFilterCache();
         applyCustomApiToBuildVars();
         if (!p.getBoolean("v42_unhide_features_v1", false)) {
@@ -385,6 +397,8 @@ public final class AuraConfig {
         } else if (KEY_CHAT_SPAM_KEYWORDS.equals(key)) {
             chatSpamKeywords = value != null ? value : "";
             rebuildSpamFilterCache();
+        } else if (KEY_OUTGOING_TRANSLATE_LANG.equals(key)) {
+            outgoingTranslateLang = (value != null && !value.trim().isEmpty()) ? value.trim() : "en";
         }
         if (!suppressAutoSync) {
             AuraFirebaseCloud.scheduleAutoSyncSettings(ApplicationLoader.applicationContext);
@@ -534,6 +548,12 @@ public final class AuraConfig {
                     } catch (Throwable ignore) {
                     }
                 }
+                break;
+            case KEY_HIDE_KEYBOARD_ON_SCROLL:
+                hideKeyboardOnScroll = value;
+                break;
+            case KEY_CONFIRM_SEND_STICKER:
+                confirmSendSticker = value;
                 break;
         }
         if (!suppressAutoSync) {

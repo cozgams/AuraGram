@@ -52,6 +52,8 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
     private static final int ID_MINIAPP_MUTE_AUDIO = 28;
     private static final int ID_MINIAPP_HUB = 29;
     private static final int ID_SPAM_KEYWORDS = 30;
+    private static final int ID_HIDE_KB_SCROLL = 31;
+    private static final int ID_CONFIRM_STICKER = 32;
 
     private static final String[] DOUBLE_TAP_LABELS = new String[]{
             "Default Reaction", "Reply", "Copy", "Translate", "Save to Saved Messages", "Forward", "Off", "Ask Aura AI"
@@ -77,7 +79,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asButton(ID_TR_TARGET, "Target language", AuraTranslator.getLanguageDisplayName(AuraConfig.translatorTargetLang)));
         items.add(UItem.asButton(ID_TR_DNT, "Do Not Translate", AuraTranslator.getLanguageDisplayName(AuraConfig.translatorDoNotTranslate)));
         items.add(UItem.asButtonCheck(ID_TR_AUTO, "Auto translate", "Auto-translate foreign chats.").setChecked(AuraConfig.translatorAutoTranslate));
-        items.add(UItem.asShadow("The 'Translate' button will appear when you tap a text message. Works free across all accounts."));
+        items.add(UItem.asShadow("Tap a message to translate, tap the top bar to auto-translate entire chats free, or long-press Send to translate before sending."));
 
         // 3. Notifications
         items.add(UItem.asHeader("Notifications"));
@@ -119,6 +121,8 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
         int spamRules = AuraConfig.getSpamFilterRuleCount();
         items.add(UItem.asButton(ID_SPAM_KEYWORDS, "Auto-Hide Spam / Keywords", spamRules > 0 ? (spamRules + " rule(s)") : "Off"));
         items.add(UItem.asCheck(ID_DISABLE_NEXT_CHANNEL, "Disable swipe to next channel").setChecked(AuraConfig.disableNextChannelSwipe));
+        items.add(UItem.asCheck(ID_HIDE_KB_SCROLL, "Hide keyboard on chat scroll").setChecked(AuraConfig.hideKeyboardOnScroll));
+        items.add(UItem.asCheck(ID_CONFIRM_STICKER, "Confirm sending stickers & GIFs").setChecked(AuraConfig.confirmSendSticker));
         items.add(UItem.asCheck(ID_EXACT_SECONDS, "Exact timestamps with seconds").setChecked(AuraConfig.exactTimestampsSeconds));
         items.add(UItem.asCheck(ID_SKIP_UNDO, "Skip 5-second undo delay").setChecked(AuraConfig.skipUndoDelay));
         items.add(UItem.asShadow(null));
@@ -238,6 +242,14 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                 break;
             case ID_DISABLE_NEXT_CHANNEL:
                 AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_NEXT_CHANNEL, !AuraConfig.disableNextChannelSwipe);
+                safeUpdateList(true);
+                break;
+            case ID_HIDE_KB_SCROLL:
+                AuraConfig.setBoolean(AuraConfig.KEY_HIDE_KEYBOARD_ON_SCROLL, !AuraConfig.hideKeyboardOnScroll);
+                safeUpdateList(true);
+                break;
+            case ID_CONFIRM_STICKER:
+                AuraConfig.setBoolean(AuraConfig.KEY_CONFIRM_SEND_STICKER, !AuraConfig.confirmSendSticker);
                 safeUpdateList(true);
                 break;
             case ID_EXACT_SECONDS:

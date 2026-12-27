@@ -1426,8 +1426,8 @@ public class AuraAccountVaultActivity extends BaseFragment {
                     R.drawable.aura_ic_vault,
                     "Your Account Vault is empty",
                     "Manage 100+ Telegram accounts smoothly while only keeping " + AuraConfig.maxActiveSlots + " active in memory.",
-                    "Add Telegram Account", this::showAddAccountDialog,
-                    "Restore from Cloud", () -> triggerCloudRestore(ctx)
+                    "Add Account", this::showAddAccountDialog,
+                    "Restore Cloud", () -> triggerCloudRestore(ctx)
             ));
         } else {
             String title = !TextUtils.isEmpty(searchQuery)

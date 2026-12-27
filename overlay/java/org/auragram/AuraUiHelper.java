@@ -576,12 +576,15 @@ public final class AuraUiHelper {
                 pBtn.setSingleLine(true);
                 pBtn.setEllipsize(TextUtils.TruncateAt.END);
                 pBtn.setBackground(makeRippleRoundedDrawable(accentBlue(), 0, 14));
-                pBtn.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(10), AndroidUtilities.dp(16), AndroidUtilities.dp(10));
+                pBtn.setPadding(AndroidUtilities.dp(hasSecondary ? 12 : 22), AndroidUtilities.dp(10), AndroidUtilities.dp(hasSecondary ? 12 : 22), AndroidUtilities.dp(10));
                 pBtn.setOnClickListener(v -> {
                     hapticTap(v);
                     if (onPrimary != null) onPrimary.run();
                 });
-                btnRow.addView(pBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+                LinearLayout.LayoutParams pLp = hasSecondary
+                        ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                        : LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT);
+                btnRow.addView(pBtn, pLp);
             }
             if (hasSecondary) {
                 TextView sBtn = new TextView(ctx);
@@ -593,12 +596,14 @@ public final class AuraUiHelper {
                 sBtn.setSingleLine(true);
                 sBtn.setEllipsize(TextUtils.TruncateAt.END);
                 sBtn.setBackground(makeRippleRoundedDrawable(softBlueBg(), 0, 14));
-                sBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
+                sBtn.setPadding(AndroidUtilities.dp(hasPrimary ? 12 : 18), AndroidUtilities.dp(10), AndroidUtilities.dp(hasPrimary ? 12 : 18), AndroidUtilities.dp(10));
                 sBtn.setOnClickListener(v -> {
                     hapticTap(v);
                     if (onSecondary != null) onSecondary.run();
                 });
-                LinearLayout.LayoutParams sLp = LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT);
+                LinearLayout.LayoutParams sLp = hasPrimary
+                        ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                        : LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT);
                 if (hasPrimary) sLp.leftMargin = AndroidUtilities.dp(8);
                 btnRow.addView(sBtn, sLp);
             }

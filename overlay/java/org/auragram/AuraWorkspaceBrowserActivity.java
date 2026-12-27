@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Environment;
 import android.text.Editable;
@@ -67,7 +68,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     private LinearLayout wsSearchWrap;
     private LinearLayout wsSearchPill;
     private EditText wsSearchEdit;
-    private int baseListTopPad = -1;
+    private View searchSpacerView;
     private View cachedBreadcrumbView;
     private String cachedBreadcrumbRelDir;
     private final List<File> entries = new ArrayList<>();
@@ -80,20 +81,23 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         this.currentRelDir = relDir != null ? relDir : "";
     }
 
+    private GradientDrawable makeSearchWrapFadeBg() {
+        int pg = AuraUiHelper.pageBg();
+        int solid = Color.argb(248, Color.red(pg), Color.green(pg), Color.blue(pg));
+        int clear = Color.argb(0, Color.red(pg), Color.green(pg), Color.blue(pg));
+        return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{solid, solid, clear});
+    }
+
     private void setWorkspaceSearchOpen(boolean open) {
         searchExpanded = open;
         if (wsSearchWrap != null) {
             wsSearchWrap.setVisibility(open ? View.VISIBLE : View.GONE);
         }
-        if (listView != null && baseListTopPad >= 0) {
-            listView.setPadding(
-                    listView.getPaddingLeft(),
-                    baseListTopPad + (open ? AndroidUtilities.dp(52) : 0),
-                    listView.getPaddingRight(),
-                    listView.getPaddingBottom()
-            );
-        }
         if (open) {
+            safeUpdateList(false);
+            if (listView != null) {
+                listView.scrollToPosition(0);
+            }
             if (wsSearchEdit != null) {
                 wsSearchEdit.requestFocus();
                 AndroidUtilities.showKeyboard(wsSearchEdit);
@@ -104,14 +108,15 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                 wsSearchEdit.clearFocus();
                 AndroidUtilities.hideKeyboard(wsSearchEdit);
             }
-            if (!TextUtils.isEmpty(searchQuery)) {
-                searchQuery = "";
-                safeUpdateList(false);
-            }
+            searchQuery = "";
+            safeUpdateList(false);
         }
     }
 
     private void refreshSearchTheme() {
+        if (wsSearchWrap != null) {
+            wsSearchWrap.setBackground(makeSearchWrapFadeBg());
+        }
         if (wsSearchPill != null) {
             wsSearchPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 22));
         }
@@ -141,8 +146,10 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     @Override
     public View createView(Context context) {
         View v = super.createView(context);
+        searchSpacerView = new View(context);
+        searchSpacerView.setLayoutParams(new androidx.recyclerview.widget.RecyclerView.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(56)));
         if (listView != null) {
-            baseListTopPad = listView.getPaddingTop();
             listView.addOnScrollListener(new androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
                 @Override
                 public void onScrollStateChanged(androidx.recyclerview.widget.RecyclerView rv, int newState) {
@@ -155,7 +162,8 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         if (v instanceof FrameLayout) {
             wsSearchWrap = new LinearLayout(context);
             wsSearchWrap.setOrientation(LinearLayout.VERTICAL);
-            wsSearchWrap.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(2), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
+            wsSearchWrap.setBackground(makeSearchWrapFadeBg());
+            wsSearchWrap.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(2), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
             wsSearchWrap.setVisibility(View.GONE);
 
             wsSearchPill = new LinearLayout(context);
@@ -428,6 +436,9 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         if (ctx == null) return;
         entries.clear();
 
+        if (searchExpanded && searchSpacerView != null) {
+            items.add(UItem.asCustomShadow(searchSpacerView));
+        }
         if (cachedBreadcrumbView == null || !TextUtils.equals(cachedBreadcrumbRelDir, currentRelDir)) {
             cachedBreadcrumbView = buildBreadcrumbStrip(ctx);
             cachedBreadcrumbRelDir = currentRelDir;

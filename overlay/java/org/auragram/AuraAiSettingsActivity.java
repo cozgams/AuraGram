@@ -69,6 +69,8 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     private static final int ID_VPS_SSH = 32;
     private static final int ID_PHONE_CONTROL = 33;
     private static final int ID_MCP_CONNECTORS = 34;
+    private static final int ID_WORKFLOWS = 35;
+    private static final int ID_TRIGGERS = 36;
     private static final int RC_WS_IMPORT_ZIP = 9442;
 
     private int busyCloudRowId = 0;
@@ -195,6 +197,10 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         items.add(AuraUiHelper.colorRow(ID_PHONE_CONTROL, AuraAccessibilityService.isReady(ctx) ? IconBackgroundColors.GREEN : IconBackgroundColors.ORANGE_DEEP, R.drawable.aura_ic_shield, "Phone Control", AuraAccessibilityService.getStatusSummary(ctx)));
         int loopCount = AuraAiWorkspace.loadLoops(ctx).size();
         items.add(AuraUiHelper.colorRow(ID_LOOPS, IconBackgroundColors.BLUE, R.drawable.aura_ic_timer, "Automations (/loop)", loopCount + " saved"));
+        int wfCount = AuraWorkflowManager.loadRecipes(ctx).size();
+        items.add(AuraUiHelper.colorRow(ID_WORKFLOWS, IconBackgroundColors.PURPLE, R.drawable.aura_ic_sparkle, "AI Workflows", wfCount + " recipes"));
+        int trCount = AuraTriggerEngine.countEnabled(ctx);
+        items.add(AuraUiHelper.colorRow(ID_TRIGGERS, trCount > 0 ? IconBackgroundColors.GREEN : IconBackgroundColors.ORANGE_DEEP, R.drawable.aura_ic_remote, "Message Triggers", trCount > 0 ? (trCount + " active") : "Off"));
         items.add(AuraUiHelper.colorRow(ID_CLOUD_CRONS, IconBackgroundColors.CYAN, R.drawable.aura_ic_cloud, "Cloud Automations", "24/7"));
         items.add(AuraUiHelper.colorRow(ID_PUBLISHED_SITES, IconBackgroundColors.GREEN, R.drawable.aura_ic_globe, "Published Live Sites", "HTTPS"));
         String bUrl = AuraAiWorkspace.getRemoteBridgeUrl(ctx);
@@ -312,6 +318,12 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 break;
             case ID_LOOPS:
                 showLoopsManagerDialog(ctx);
+                break;
+            case ID_WORKFLOWS:
+                AuraWorkflowManager.showWorkflowsSheet(this, ctx, null);
+                break;
+            case ID_TRIGGERS:
+                AuraTriggerEngine.showTriggersSheet(this, ctx, () -> safeUpdateList(true));
                 break;
             case ID_CLOUD_CRONS:
                 showCloudCronsManagerDialog(this, ctx);

@@ -992,4 +992,193 @@ public final class AuraChatTools {
             onConfirm.run();
         }
     }
+
+    /**
+     * 1-Tap "Summarize Unread" for any DM, group, or channel using free built-in AI.
+     */
+    public static void summarizeUnreadChat(ChatActivity chat, int currentAccount, long dialogId) {
+        if (chat == null || chat.getParentActivity() == null) return;
+        final android.app.Activity act = chat.getParentActivity();
+        final Context appCtx = act.getApplicationContext();
+        final MessagesController mc = MessagesController.getInstance(currentAccount);
+
+        String titleTmp = "Chat";
+        int unreadCount = 0;
+        if (dialogId > 0) {
+            TLRPC.User u = mc.getUser(dialogId);
+            if (u != null) titleTmp = UserObject.getUserName(u);
+        } else if (dialogId < 0) {
+            TLRPC.Chat c = mc.getChat(-dialogId);
+            if (c != null && !TextUtils.isEmpty(c.title)) titleTmp = c.title;
+        }
+        TLRPC.Dialog dlg = mc.dialogs_dict.get(dialogId);
+        if (dlg != null) unreadCount = Math.max(0, dlg.unread_count);
+        final String chatTitle = !TextUtils.isEmpty(titleTmp) ? titleTmp : "Chat";
+        final int fetchLimit = unreadCount > 0 ? Math.min(Math.max(unreadCount, 25), 100) : 50;
+        final String heading = unreadCount > 0 ? ("Summarize Unread · " + chatTitle) : ("Recent Summary · " + chatTitle);
+
+        final java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final String[] summaryHolder = new String[]{""};
+
+        AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(
+                act, heading, "Reading last " + fetchLimit + " messages...");
+        android.widget.ScrollView sv = new android.widget.ScrollView(act);
+        sv.setVerticalScrollBarEnabled(false);
+        android.widget.TextView bodyTv = new android.widget.TextView(act);
+        bodyTv.setText("Loading messages and generating a concise summary...");
+        bodyTv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        bodyTv.setTextColor(AuraUiHelper.textPrimary());
+        bodyTv.setTextIsSelectable(true);
+        bodyTv.setLineSpacing(AndroidUtilities.dp(3), 1f);
+        bodyTv.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(6), AndroidUtilities.dp(4), AndroidUtilities.dp(10));
+        sv.addView(bodyTv, new android.widget.ScrollView.LayoutParams(
+                android.widget.ScrollView.LayoutParams.MATCH_PARENT, android.widget.ScrollView.LayoutParams.WRAP_CONTENT));
+        int maxH = Math.min(AndroidUtilities.dp(360), (int) (act.getResources().getDisplayMetrics().heightPixels * 0.52f));
+        root.addView(sv, new android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT, maxH));
+        root.setFlexChild(sv, maxH);
+
+        android.widget.LinearLayout footer = new android.widget.LinearLayout(act);
+        footer.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        android.widget.TextView copyBtn = new android.widget.TextView(act);
+        copyBtn.setText("Copy");
+        copyBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13f);
+        copyBtn.setTypeface(AndroidUtilities.bold());
+        copyBtn.setTextColor(AuraUiHelper.softGrayText());
+        copyBtn.setGravity(android.view.Gravity.CENTER);
+        copyBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10));
+        copyBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softGrayBg(), 0, 12));
+        copyBtn.setEnabled(false);
+        copyBtn.setAlpha(0.45f);
+
+        android.widget.TextView askBtn = new android.widget.TextView(act);
+        askBtn.setText("Open in Aura AI");
+        askBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13f);
+        askBtn.setTypeface(AndroidUtilities.bold());
+        askBtn.setTextColor(android.graphics.Color.WHITE);
+        askBtn.setGravity(android.view.Gravity.CENTER);
+        askBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10));
+        askBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 12));
+        askBtn.setEnabled(false);
+        askBtn.setAlpha(0.45f);
+
+        android.widget.LinearLayout.LayoutParams cLp = new android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f);
+        cLp.rightMargin = AndroidUtilities.dp(8);
+        footer.addView(copyBtn, cLp);
+        footer.addView(askBtn, new android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f));
+        root.addView(footer, new android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.MATCH_PARENT, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        final org.telegram.ui.ActionBar.BottomSheet sheet = new org.telegram.ui.ActionBar.BottomSheet.Builder(act, true)
+                .setApplyTopPadding(false)
+                .setApplyBottomPadding(false)
+                .setCustomView(root)
+                .create();
+        AuraUiHelper.configureScrollableSheet(sheet, sv, true);
+        sheet.setOnDismissListener(d -> cancelled.set(true));
+
+        copyBtn.setOnClickListener(v -> {
+            if (!TextUtils.isEmpty(summaryHolder[0])) {
+                AuraWebAppHelper.copyToClipboard(act, "Summary", summaryHolder[0]);
+                AuraUiHelper.showCopyBulletin(chat, "Summary copied");
+            }
+        });
+        askBtn.setOnClickListener(v -> {
+            if (!TextUtils.isEmpty(summaryHolder[0])) {
+                sheet.dismiss();
+                AuraAiChatFragment.openWithContext(chat,
+                        "Here is the summary of " + chatTitle + ":\n\n" + summaryHolder[0] + "\n\nAsk me anything or draft replies.");
+            }
+        });
+        chat.showDialog(sheet);
+
+        TLRPC.InputPeer peer = mc.getInputPeer(dialogId);
+        if (peer == null) {
+            bodyTv.setText("Could not open chat history for summarizing.");
+            return;
+        }
+        TLRPC.TL_messages_getHistory req = new TLRPC.TL_messages_getHistory();
+        req.peer = peer;
+        req.limit = fetchLimit;
+        ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> {
+            if (cancelled.get()) return;
+            if (err != null || !(res instanceof TLRPC.messages_Messages)) {
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (!cancelled.get() && chat.getParentActivity() != null && !chat.getParentActivity().isFinishing()) {
+                        bodyTv.setText("Could not load messages from Telegram.");
+                    }
+                });
+                return;
+            }
+            TLRPC.messages_Messages mm = (TLRPC.messages_Messages) res;
+            java.util.HashMap<Long, String> names = new java.util.HashMap<>();
+            if (mm.users != null) {
+                for (TLRPC.User u : mm.users) {
+                    if (u != null) names.put(u.id, UserObject.getUserName(u));
+                }
+            }
+            if (mm.chats != null) {
+                for (TLRPC.Chat c : mm.chats) {
+                    if (c != null && !TextUtils.isEmpty(c.title)) names.put(-c.id, c.title);
+                }
+            }
+            StringBuilder transcript = new StringBuilder();
+            ArrayList<TLRPC.Message> msgs = mm.messages != null ? mm.messages : new ArrayList<>();
+            int included = 0;
+            for (int i = msgs.size() - 1; i >= 0; i--) {
+                TLRPC.Message m = msgs.get(i);
+                if (m == null || TextUtils.isEmpty(m.message)) continue;
+                String lineTxt = m.message.trim();
+                if (lineTxt.isEmpty()) continue;
+                String sender = "Member";
+                if (m.from_id instanceof TLRPC.TL_peerUser) {
+                    String n = names.get(m.from_id.user_id);
+                    if (!TextUtils.isEmpty(n)) sender = n;
+                } else if (m.from_id instanceof TLRPC.TL_peerChannel) {
+                    String n = names.get(-m.from_id.channel_id);
+                    if (!TextUtils.isEmpty(n)) sender = n;
+                } else if (dialogId > 0) {
+                    sender = m.out ? "Me" : chatTitle;
+                }
+                if (transcript.length() + lineTxt.length() > 14_000) break;
+                transcript.append('[').append(sender).append("]: ").append(lineTxt).append('\n');
+                included++;
+            }
+            if (included == 0) {
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (!cancelled.get() && chat.getParentActivity() != null && !chat.getParentActivity().isFinishing()) {
+                        bodyTv.setText("No text messages found in the recent history to summarize.");
+                    }
+                });
+                return;
+            }
+            final String finalTranscript = transcript.toString();
+            final int msgCount = included;
+            Thread sumT = new Thread(() -> {
+                java.util.List<AuraAiKeyRouter.ChatMsg> aiMsgs = new ArrayList<>();
+                aiMsgs.add(new AuraAiKeyRouter.ChatMsg("system",
+                        "Summarize this Telegram chat excerpt clearly in plain bullet points: main topics, key decisions/news, important links or dates, and any action items. Be concise."));
+                aiMsgs.add(new AuraAiKeyRouter.ChatMsg("user",
+                        "Chat: " + chatTitle + " (" + msgCount + " messages)\n\n" + finalTranscript));
+                AuraAiKeyRouter.CompletionResult cr = AuraAiKeyRouter.complete(
+                        appCtx, aiMsgs, AuraAiKeyRouter.TIER_FAST, false, null, cancelled);
+                if (cancelled.get()) return;
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (cancelled.get() || chat.getParentActivity() == null || chat.getParentActivity().isFinishing()) return;
+                    if (cr != null && cr.ok && !TextUtils.isEmpty(cr.text)) {
+                        String sum = cr.text.trim();
+                        summaryHolder[0] = sum;
+                        bodyTv.setText(sum);
+                        copyBtn.setEnabled(true);
+                        copyBtn.setAlpha(1f);
+                        askBtn.setEnabled(true);
+                        askBtn.setAlpha(1f);
+                    } else {
+                        String errMsg = cr != null && !TextUtils.isEmpty(cr.error) ? cr.error : "AI summary unavailable right now.";
+                        bodyTv.setText("Could not summarize: " + errMsg);
+                    }
+                });
+            }, "AuraSummarizeUnread");
+            sumT.setDaemon(true);
+            sumT.start();
+        });
+    }
 }

@@ -468,6 +468,10 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             topSubTv.setVisibility(View.VISIBLE);
             String sub = !TextUtils.isEmpty(st.statusText) ? st.statusText : (!TextUtils.isEmpty(st.pageTitle) ? st.pageTitle : st.currentUrl);
             if (TextUtils.isEmpty(sub)) sub = ctx != null ? AuraCloudBrowserEngine.getEngineShortLabel(ctx) : "Ready";
+            String prof = ctx != null ? AuraCloudBrowserEngine.getActiveProfileName(ctx) : AuraCloudBrowserEngine.DEFAULT_PROFILE;
+            if (!TextUtils.isEmpty(prof) && !AuraCloudBrowserEngine.DEFAULT_PROFILE.equals(prof)) {
+                sub = sub + " · " + prof;
+            }
             topSubTv.setText(sub);
         }
 
@@ -585,6 +589,8 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
 
     private void showOverflowMenu(Context ctx, View anchor) {
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
+        String activeProf = AuraCloudBrowserEngine.getActiveProfileName(ctx);
+        o.add(R.drawable.msg_contact, "Browser Profiles (" + activeProf + ")", () -> showProfilesSheet(ctx));
         o.add(R.drawable.msg_reset, "Reload Page", () -> {
             if (isLiveWebView()) webView.reload();
         });
@@ -639,6 +645,142 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         });
         o.add(R.drawable.msg_close, "End Session & Free RAM", true, () -> AuraCloudBrowserEngine.destroySession(ctx));
         o.setGravity(Gravity.RIGHT).show();
+    }
+
+    private void showProfilesSheet(Context ctx) {
+        AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(
+                ctx, "Browser Login Profiles", "Keep separate Google, Drive, and site logins without signing out.");
+
+        ScrollView sv = new ScrollView(ctx);
+        sv.setVerticalScrollBarEnabled(false);
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(4));
+        sv.addView(box, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        int maxH = Math.min(AndroidUtilities.dp(320), (int) (ctx.getResources().getDisplayMetrics().heightPixels * 0.44f));
+        root.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxH));
+        root.setFlexChild(sv, maxH);
+
+        LinearLayout presetsRow = new LinearLayout(ctx);
+        presetsRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (String preset : new String[]{"Google #1", "Google #2", "Work"}) {
+            TextView chip = new TextView(ctx);
+            chip.setText("+ " + preset);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f);
+            chip.setTypeface(AndroidUtilities.bold());
+            chip.setTextColor(AuraUiHelper.softBlueText());
+            chip.setGravity(Gravity.CENTER);
+            chip.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 12));
+            chip.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(7), AndroidUtilities.dp(10), AndroidUtilities.dp(7));
+            presetsRow.addView(chip, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 6, 0));
+            chip.setOnClickListener(v -> {
+                AuraCloudBrowserEngine.createProfile(ctx, preset);
+                AuraCloudBrowserEngine.switchProfile(ctx, preset, () -> {
+                    if (getParentActivity() != null && !isFinishing()) {
+                        applyState(AuraCloudBrowserEngine.getState());
+                        AuraUiHelper.showSuccessBulletin(this, "Switched to profile: " + preset);
+                    }
+                });
+            });
+        }
+        root.addView(presetsRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 8, 0, 8));
+
+        TextView addBtn = new TextView(ctx);
+        addBtn.setText("+ New Custom Profile");
+        addBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+        addBtn.setTypeface(AndroidUtilities.bold());
+        addBtn.setTextColor(Color.WHITE);
+        addBtn.setGravity(Gravity.CENTER);
+        addBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(12));
+        addBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 14));
+        root.addView(addBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        BottomSheet sheet = new BottomSheet.Builder(ctx, true)
+                .setApplyTopPadding(false)
+                .setApplyBottomPadding(false)
+                .setCustomView(root)
+                .create();
+        AuraUiHelper.configureScrollableSheet(sheet, sv, true);
+
+        Runnable[] render = new Runnable[1];
+        render[0] = () -> {
+            box.removeAllViews();
+            String active = AuraCloudBrowserEngine.getActiveProfileName(ctx);
+            for (final String name : AuraCloudBrowserEngine.listProfileNames(ctx)) {
+                boolean isCur = name.equals(active);
+                LinearLayout row = new LinearLayout(ctx);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10));
+                row.setBackground(AuraUiHelper.makeRippleRoundedDrawable(
+                        isCur ? AuraUiHelper.softBlueBg() : AuraUiHelper.surfaceAltBg(),
+                        isCur ? AuraUiHelper.accentBlue() : AuraUiHelper.cardBorder(), 14));
+
+                LinearLayout col = new LinearLayout(ctx);
+                col.setOrientation(LinearLayout.VERTICAL);
+                TextView nt = new TextView(ctx);
+                nt.setText(name + (isCur ? " · Active" : ""));
+                nt.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+                nt.setTypeface(AndroidUtilities.bold());
+                nt.setTextColor(isCur ? AuraUiHelper.softBlueText() : AuraUiHelper.textPrimary());
+                col.addView(nt);
+
+                TextView sub = new TextView(ctx);
+                sub.setText(AuraCloudBrowserEngine.getProfileSummary(ctx, name));
+                sub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f);
+                sub.setTextColor(AuraUiHelper.textSecondary());
+                col.addView(sub);
+                row.addView(col, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+
+                if (!AuraCloudBrowserEngine.DEFAULT_PROFILE.equals(name)) {
+                    TextView del = new TextView(ctx);
+                    del.setText("Delete");
+                    del.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f);
+                    del.setTypeface(AndroidUtilities.bold());
+                    del.setTextColor(0xFFDC2626);
+                    del.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(6), AndroidUtilities.dp(6), AndroidUtilities.dp(6));
+                    del.setOnClickListener(v -> {
+                        AuraCloudBrowserEngine.deleteProfile(ctx, name);
+                        render[0].run();
+                        applyState(AuraCloudBrowserEngine.getState());
+                    });
+                    row.addView(del);
+                }
+                row.setOnClickListener(v -> {
+                    sheet.dismiss();
+                    AuraCloudBrowserEngine.switchProfile(ctx, name, () -> {
+                        if (getParentActivity() != null && !isFinishing()) {
+                            applyState(AuraCloudBrowserEngine.getState());
+                            AuraUiHelper.showSuccessBulletin(this, "Browser profile: " + name);
+                        }
+                    });
+                });
+                box.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
+            }
+        };
+        addBtn.setOnClickListener(v -> {
+            EditText et = AuraUiHelper.createStyledInput(ctx, "e.g. Google #3 or Personal", "", false);
+            org.telegram.ui.ActionBar.AlertDialog.Builder db = new org.telegram.ui.ActionBar.AlertDialog.Builder(ctx);
+            db.setTitle("New Browser Profile");
+            db.setView(AuraUiHelper.wrapDialogField(ctx, et));
+            db.setPositiveButton("Create & Switch", (d, w) -> {
+                String pName = et.getText().toString().trim();
+                if (TextUtils.isEmpty(pName)) return;
+                AuraCloudBrowserEngine.createProfile(ctx, pName);
+                sheet.dismiss();
+                AuraCloudBrowserEngine.switchProfile(ctx, pName, () -> {
+                    if (getParentActivity() != null && !isFinishing()) {
+                        applyState(AuraCloudBrowserEngine.getState());
+                        AuraUiHelper.showSuccessBulletin(this, "Switched to profile: " + pName);
+                    }
+                });
+            });
+            db.setNegativeButton("Cancel", null);
+            showDialog(db.create());
+        });
+        render[0].run();
+        showDialog(sheet);
     }
 
     private void showUrlAndTabsSheet(Context ctx) {

@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v43.20)
+ * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v44.0)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -1019,7 +1019,8 @@ public final class AuraAiAgent {
             sb.append("- chart_generate {chartJson?:object, type?:string, title?:string, labels?:string[], values?:number[], datasetLabel?:string}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_CHARTS) ? "" : " (disabled in Store)").append("\n");
             sb.append("- qr_generate {content:string, filename?:string, size?:number}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_QR) ? "" : " (disabled in Store)").append("\n");
             sb.append("- aura_notify_push {message:string, title?:string, topic?:string, priority?:string}, cloud_sandbox_run {code:string, language?:string, provider?:string}, aura_saved_backup {action:\"backup\"|\"restore\", passphrase?:string}\n");
-            sb.append("- cloud_browser_open {url:string, engine?:string, status?:string, openUi?:boolean}, cloud_browser_action {action:\"inspect\"|\"click\"|\"type\"|\"scroll\"|\"back\"|\"reload\"|\"eval_js\"|\"wait_for_human\"|\"close\", selector?:string, text?:string, direction?:string, script?:string, prompt?:string, submit?:boolean, timeoutSeconds?:number}\n");
+            sb.append("- cloud_browser_open {url:string, engine?:string, status?:string, openUi?:boolean}, cloud_browser_action {action:\"inspect\"|\"click\"|\"type\"|\"scroll\"|\"back\"|\"reload\"|\"eval_js\"|\"wait_for_human\"|\"close\", selector?:string, text?:string, direction?:string, script?:string, prompt?:string, submit?:boolean, timeoutSeconds?:number}, cloud_browser_profile {action:\"list\"|\"create\"|\"switch\"|\"delete\", name?:string}\n");
+            sb.append("- workflow_manage {action:\"list\"|\"create\"|\"run\"|\"delete\", name?:string, description?:string, prompt?:string, input?:string}, trigger_manage {action:\"list\"|\"create\"|\"toggle\"|\"delete\"|\"logs\", name?:string, chatFilter?:string, keywordFilter?:string, actionType?:\"ai_notify\"|\"save_note\"|\"ai_reply\"|\"ai_run\", instruction?:string, cooldownSec?:number, enabled?:boolean}\n");
             sb.append("- cloud_browser_screenshot {url?:string, fullPage?:boolean, width?:number, height?:number}, cloud_browser_pdf {url?:string, html?:string, landscape?:boolean}, cloud_browser_extract {url:string, mode?:\"markdown\"|\"scrape\"|\"links\"|\"json\"|\"content\", selectors?:string[], prompt?:string}, cloud_browser_session {action:\"start\"|\"status\"|\"stop\"|\"providers\", provider?:string}\n");
             sb.append("- vps_list {}, vps_exec {command:string, server?:string, timeoutSeconds?:number}, vps_upload {localPath:string, remotePath:string, server?:string}, vps_download {remotePath:string, localPath:string, server?:string}\n");
             sb.append("- node_list {}, node_exec {command:string, node?:string, timeoutSeconds?:number}, node_python {code:string, node?:string, timeoutSeconds?:number}, node_upload {localPath:string, remotePath:string, node?:string}, node_download {remotePath:string, localPath:string, node?:string}\n");
@@ -1138,6 +1139,10 @@ public final class AuraAiAgent {
             String act = optStr(args, "action", "").trim().toLowerCase(Locale.US);
             if ("refresh".equals(act) || "test".equals(act)) return false;
         }
+        if ("cloud_browser_profile".equals(name) || "workflow_manage".equals(name) || "trigger_manage".equals(name)) {
+            String act = optStr(args, "action", "list").trim().toLowerCase(Locale.US);
+            if ("list".equals(act) || "logs".equals(act)) return false;
+        }
         return isMutatingTool(name);
     }
 
@@ -1177,7 +1182,8 @@ public final class AuraAiAgent {
                 || "loop_create".equals(name) || "loop_run".equals(name) || "loop_delete".equals(name)
                 || "cloud_browser_open".equals(name) || "cloud_browser_action".equals(name)
                 || "cloud_browser_screenshot".equals(name) || "cloud_browser_pdf".equals(name)
-                || "cloud_browser_session".equals(name)
+                || "cloud_browser_session".equals(name) || "cloud_browser_profile".equals(name)
+                || "workflow_manage".equals(name) || "trigger_manage".equals(name)
                 || "vps_exec".equals(name) || "vps_upload".equals(name) || "vps_download".equals(name)
                 || "node_exec".equals(name) || "node_python".equals(name) || "node_upload".equals(name) || "node_download".equals(name)
                 || "phone_tap".equals(name) || "phone_type".equals(name)
@@ -1943,6 +1949,18 @@ public final class AuraAiAgent {
                     String thumb = AuraCloudBrowserEngine.getState().latestThumbRelPath;
                     return new ToolOutcome(r, "", !TextUtils.isEmpty(thumb) ? thumb : "__AURA_BROWSER__");
                 }
+                case "cloud_browser_profile":
+                    return new ToolOutcome(AuraCloudBrowserEngine.handleProfileTool(ctx, optStr(args, "action", "list"), optStr(args, "name", "")), "", "");
+                case "workflow_manage":
+                    return new ToolOutcome(AuraWorkflowManager.handleTool(
+                            ctx, optStr(args, "action", "list"), optStr(args, "name", ""),
+                            optStr(args, "description", ""), optStr(args, "prompt", ""), optStr(args, "input", ""), cancelled), "", "");
+                case "trigger_manage":
+                    return new ToolOutcome(AuraTriggerEngine.handleTool(
+                            ctx, optStr(args, "action", "list"), optStr(args, "name", ""),
+                            optStr(args, "chatFilter", "*"), optStr(args, "keywordFilter", ""),
+                            optStr(args, "actionType", "ai_notify"), optStr(args, "instruction", ""),
+                            args.optInt("cooldownSec", 60), args.optBoolean("enabled", true)), "", "");
                 case "cloud_browser_pdf": {
                     String url = optStr(args, "url", "");
                     String html = optStr(args, "html", "");
@@ -3414,6 +3432,19 @@ public final class AuraAiAgent {
                         resRef.set("Opened Browser" + (TextUtils.isEmpty(checkedBrowserUrl) ? "." : " at " + checkedBrowserUrl + "."));
                         break;
                     }
+                    case "voice_talk": {
+                        Bundle vb = new Bundle();
+                        vb.putBoolean("hasMainTabs", false);
+                        vb.putBoolean("startVoiceTalk", true);
+                        act.presentFragment(new AuraAiChatFragment(vb));
+                        resRef.set("Opened Aura AI Voice Talk Mode.");
+                        break;
+                    }
+                    case "workflows":
+                    case "triggers":
+                        act.presentFragment(new AuraAiSettingsActivity());
+                        resRef.set("Opened Aura AI Settings (" + target + ").");
+                        break;
                     case "cloud_browser": {
                         AuraCloudBrowserEngine.openOrReuseBrowserOnMain(ctx, act, checkedBrowserUrl, true);
                         resRef.set("Opened Cloud Browser" + (TextUtils.isEmpty(checkedBrowserUrl) ? "." : " at " + checkedBrowserUrl + "."));

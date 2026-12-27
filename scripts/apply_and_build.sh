@@ -1580,6 +1580,27 @@ if "org.auragram.AuraMcpOAuthActivity" not in s:
                 <data android:scheme="auragram" android:host="mcp-oauth" />
             </intent-filter>
         </activity>
+        <activity
+            android:name="org.auragram.AuraEntryActivity"
+            android:exported="true"
+            android:label="Ask Aura AI"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="auragram" android:host="shortcut" />
+            </intent-filter>
+        </activity>
 
     </application>"""
     assert old_act_end in s, "AndroidManifest </application> hook not found"
@@ -1627,7 +1648,9 @@ new_laj_post = """        currentAccount = UserConfig.selectedAccount;
         org.telegram.messenger.Utilities.globalQueue.postRunnable(() -> {
             org.auragram.AuraAiWorkspace.syncLoopSchedule(this);
             org.auragram.AuraFirebaseCloud.scheduleAutoBackupJob(this);
+            org.auragram.AuraEntryActivity.publishAppShortcuts(this);
         });
+        org.auragram.AuraEntryActivity.consumePendingAction(this);
         if (auraOpenKeepAlive) {
             AndroidUtilities.runOnUIThread(() -> {
                 try {
@@ -2053,6 +2076,7 @@ new_hdr_add = """            if (searchItem != null) {
             }
             headerItem.lazilyAddSubItem(916, R.drawable.aura_ic_jump_top, "Jump to First Message");
             headerItem.lazilyAddSubItem(917, R.drawable.msg_link, "Copy Chat Link / ID");
+            headerItem.lazilyAddSubItem(919, R.drawable.aura_ic_sparkle, "Summarize Unread");
             if (currentChat != null && currentChat.megagroup && !ChatObject.isNotInChat(currentChat)) {
                 headerItem.lazilyAddSubItem(918, R.drawable.msg_delete, "Delete My Messages");
             }"""
@@ -2067,6 +2091,8 @@ new_hdr_click = """                } else if (id == search) {
                     org.auragram.AuraChatTools.jumpToFirstMessage(ChatActivity.this, currentAccount, getDialogId());
                 } else if (id == 917) {
                     org.auragram.AuraChatTools.copyChatLinkOrId(ChatActivity.this, currentAccount, getDialogId());
+                } else if (id == 919) {
+                    org.auragram.AuraChatTools.summarizeUnreadChat(ChatActivity.this, currentAccount, getDialogId());
                 } else if (id == 918) {
                     org.auragram.AuraChatTools.confirmDeleteMyMessages(ChatActivity.this, currentAccount, currentChat);"""
 assert old_hdr_click in ca_s, "ChatActivity headerItem click hook not found"
@@ -2220,7 +2246,27 @@ caev_s = caev_s.replace(old_caev_gif, new_caev_gif, 1)
 with open(caev_p, "w", encoding="utf-8") as f:
     f.write(caev_s)
 
-print("Applied AuraGram v43.20 (Distinct DNS vs SSRF Errors in web_fetch & Custom Plugins + Live Timeout Verification) cleanly!")
+# 29. AuraGram v44.0: LaunchActivity onResume pending share/shortcut hook + MessagesController Trigger Rules hook
+with open(laj, "r", encoding="utf-8") as f:
+    laj_s = f.read()
+old_laj_resume = "        PipCoordinator.getInstance().onActivityResume(this);"
+new_laj_resume = "        PipCoordinator.getInstance().onActivityResume(this);\n        org.auragram.AuraEntryActivity.consumePendingAction(this);"
+assert old_laj_resume in laj_s, "LaunchActivity onResume hook not found"
+with open(laj, "w", encoding="utf-8") as f:
+    f.write(laj_s.replace(old_laj_resume, new_laj_resume, 1))
+
+with open(mc, "r", encoding="utf-8") as f:
+    mc_s = f.read()
+old_mc_trig = "        getNotificationCenter().postNotificationName(NotificationCenter.didReceiveNewMessages, dialogId, messages, scheduled, mode);"
+new_mc_trig = """        getNotificationCenter().postNotificationName(NotificationCenter.didReceiveNewMessages, dialogId, messages, scheduled, mode);
+        if (!scheduled && mode == 0 && messages != null && !messages.isEmpty()) {
+            org.auragram.AuraTriggerEngine.onIncomingMessages(currentAccount, dialogId, messages);
+        }"""
+assert old_mc_trig in mc_s, "MessagesController AuraTriggerEngine hook not found"
+with open(mc, "w", encoding="utf-8") as f:
+    f.write(mc_s.replace(old_mc_trig, new_mc_trig, 1))
+
+print("Applied AuraGram v44.0 (Browser Profiles, Voice Talk Mode, Summarize Unread, Share to Aura AI, AI Workflows, Message Triggers, Faster web_fetch & App Shortcuts) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

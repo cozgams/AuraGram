@@ -103,6 +103,19 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private final boolean hasMainTabs;
     private MainTabsActivity parentTabsActivity;
     private String initialPrompt;
+    private String sharedFilePath;
+    private String sharedFileMime;
+    private String sharedFileName;
+    private boolean autoSendInitialPrompt;
+    private boolean pendingStartVoiceTalk;
+    private volatile boolean voiceTalkMode = false;
+    private LinearLayout voiceTalkBanner;
+    private TextView voiceTalkStatusTv;
+    private TextView voiceTalkSendBtn;
+    private boolean voiceHeardSpeech = false;
+    private long voiceRecordStartMs = 0L;
+    private long voiceLastSpeechMs = 0L;
+    private Runnable voiceSilencePoller = null;
 
     private String currentWorkspace = AuraAiWorkspace.DEFAULT_WORKSPACE;
     private String sessionId;
@@ -172,6 +185,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         super(args);
         this.hasMainTabs = args != null && args.getBoolean("hasMainTabs", false);
         this.initialPrompt = args != null ? args.getString("initialPrompt", null) : null;
+        this.sharedFilePath = args != null ? args.getString("sharedFilePath", null) : null;
+        this.sharedFileMime = args != null ? args.getString("sharedFileMime", null) : null;
+        this.sharedFileName = args != null ? args.getString("sharedFileName", null) : null;
+        this.autoSendInitialPrompt = args != null && args.getBoolean("autoSendPrompt", false);
+        this.pendingStartVoiceTalk = args != null && args.getBoolean("startVoiceTalk", false);
     }
 
     public void setParentTabsActivity(MainTabsActivity parent) {
@@ -245,6 +263,12 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         }
         if (liveBrowserBanner != null) {
             liveBrowserBanner.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 20));
+        }
+        if (voiceTalkBanner != null) {
+            voiceTalkBanner.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.accentBlue(), 20));
+        }
+        if (voiceTalkStatusTv != null) {
+            voiceTalkStatusTv.setTextColor(AuraUiHelper.textPrimary());
         }
         if (adapter != null) adapter.notifyDataSetChanged();
     }
@@ -440,6 +464,59 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 v.post(() -> syncDockOffsets(dockH));
             }
         });
+
+        // Floating Voice Talk banner (visible only in hands-free Voice Talk Mode)
+        voiceTalkBanner = new LinearLayout(context);
+        voiceTalkBanner.setOrientation(LinearLayout.HORIZONTAL);
+        voiceTalkBanner.setGravity(Gravity.CENTER_VERTICAL);
+        voiceTalkBanner.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(8));
+        voiceTalkBanner.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.accentBlue(), 20));
+        voiceTalkBanner.setElevation(AndroidUtilities.dp(5));
+        voiceTalkBanner.setVisibility(View.GONE);
+
+        ImageView vtMic = new ImageView(context);
+        vtMic.setImageResource(R.drawable.aura_ic_mic);
+        vtMic.setColorFilter(AuraUiHelper.accentBlue());
+        voiceTalkBanner.addView(vtMic, LayoutHelper.createLinear(18, 18, Gravity.CENTER_VERTICAL, 0, 0, 8, 0));
+
+        voiceTalkStatusTv = new TextView(context);
+        voiceTalkStatusTv.setText("Voice Talk · Ready");
+        voiceTalkStatusTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        voiceTalkStatusTv.setTypeface(AndroidUtilities.bold());
+        voiceTalkStatusTv.setTextColor(AuraUiHelper.textPrimary());
+        voiceTalkStatusTv.setSingleLine(true);
+        voiceTalkStatusTv.setEllipsize(TextUtils.TruncateAt.END);
+        voiceTalkBanner.addView(voiceTalkStatusTv, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, Gravity.CENTER_VERTICAL, 0, 0, 8, 0));
+
+        voiceTalkSendBtn = new TextView(context);
+        voiceTalkSendBtn.setText("Send");
+        voiceTalkSendBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f);
+        voiceTalkSendBtn.setTypeface(AndroidUtilities.bold());
+        voiceTalkSendBtn.setTextColor(Color.WHITE);
+        voiceTalkSendBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(5), AndroidUtilities.dp(10), AndroidUtilities.dp(5));
+        voiceTalkSendBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 12));
+        voiceTalkSendBtn.setOnClickListener(v -> {
+            if (voiceRecording) {
+                stopAndTranscribeMic(context);
+            } else if (voiceTalkMode) {
+                toggleWhisperMicRecording(context);
+            }
+        });
+        voiceTalkBanner.addView(voiceTalkSendBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
+
+        TextView vtEndBtn = new TextView(context);
+        vtEndBtn.setText("End");
+        vtEndBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f);
+        vtEndBtn.setTypeface(AndroidUtilities.bold());
+        vtEndBtn.setTextColor(Color.WHITE);
+        vtEndBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(5), AndroidUtilities.dp(10), AndroidUtilities.dp(5));
+        vtEndBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(0xFFDC2626, 0, 12));
+        vtEndBtn.setOnClickListener(v -> {
+            stopVoiceTalkMode();
+            AuraUiHelper.showInfoBulletin(this, "Voice Talk ended");
+        });
+        voiceTalkBanner.addView(vtEndBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+        inputDock.addView(voiceTalkBanner, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 12, 0, 12, 6));
 
         // Attachment capsule (hidden unless photo/file attached)
         attachChip = new TextView(context);
@@ -653,15 +730,32 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         + (hasMainTabs ? AndroidUtilities.dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS + 74) : AndroidUtilities.dp(74));
             }
         });
+        if (!TextUtils.isEmpty(sharedFilePath)) {
+            final File sf = new File(sharedFilePath);
+            final String sm = sharedFileMime;
+            final String sn = sharedFileName;
+            sharedFilePath = null;
+            sharedFileMime = null;
+            sharedFileName = null;
+            AndroidUtilities.runOnUIThread(() -> attachLocalFileAsync(context, sf, sm, sn), 180);
+        }
         if (!TextUtils.isEmpty(initialPrompt)) {
             final String p = initialPrompt;
+            final boolean autoSend = autoSendInitialPrompt;
             initialPrompt = null;
+            autoSendInitialPrompt = false;
             AndroidUtilities.runOnUIThread(() -> {
-                if (inputBox != null) {
+                if (autoSend && !isRunning) {
+                    sendUserPrompt(context, p, null, null);
+                } else if (inputBox != null) {
                     inputBox.setText(p);
                     inputBox.setSelection(p.length());
                 }
-            }, 200);
+            }, 260);
+        }
+        if (pendingStartVoiceTalk) {
+            pendingStartVoiceTalk = false;
+            AndroidUtilities.runOnUIThread(() -> startVoiceTalkMode(context), 300);
         }
         return fragmentView;
     }
@@ -693,6 +787,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         int mcpOn = AuraMcpClient.countEnabledServers(ctx);
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.msg_folders, "Sessions & Branches", () -> showSessionsDialog(ctx));
+        o.add(R.drawable.aura_ic_mic, "Voice Talk Mode (Hands-Free)", () -> startVoiceTalkMode(ctx));
+        o.add(R.drawable.aura_ic_sparkle, "AI Workflows (1-Tap Recipes)", () ->
+                AuraWorkflowManager.showWorkflowsSheet(this, ctx, (wf, resolved) -> sendUserPrompt(ctx, resolved, null, null)));
         o.add(R.drawable.aura_ic_mcp, mcpOn > 0 ? ("MCP Connectors (" + mcpOn + " active)") : "MCP Connectors", () -> openSubFragment(new AuraAiStoreActivity(AuraAiStoreActivity.TAB_CONNECTORS)));
         o.add(R.drawable.aura_ic_store, "Aura Store · Plugins & Skills", () -> openSubFragment(new AuraAiStoreActivity(AuraAiStoreActivity.TAB_DISCOVER)));
         o.add(R.drawable.aura_ic_globe, "Cloud Browser", () -> openCloudBrowser(ctx));
@@ -1036,6 +1133,18 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 scrollToBottom();
                 updateSendButtonState();
                 refreshTopBarState(ctx);
+                if (voiceTalkMode && !isFinished && resolveHostActivity() != null && reply != null && !TextUtils.isEmpty(reply.text)) {
+                    String spoken = stripMarkdownForSpeech(reply.text);
+                    if (!TextUtils.isEmpty(spoken)) {
+                        updateVoiceTalkStatus("Voice Talk · Speaking...", false);
+                        speakText(ctx, reply.id, spoken);
+                    } else {
+                        AndroidUtilities.runOnUIThread(() -> {
+                            Activity a = resolveHostActivity();
+                            if (voiceTalkMode && a != null) startWhisperRecordingWithPermission(a);
+                        }, 450);
+                    }
+                }
             }
         });
     }
@@ -1363,8 +1472,16 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             voiceRecorder = mr;
             activeMicFile = f;
             voiceRecording = true;
+            voiceHeardSpeech = false;
+            voiceRecordStartMs = System.currentTimeMillis();
+            voiceLastSpeechMs = voiceRecordStartMs;
             if (micBtn != null) micBtn.setColorFilter(0xFFDC2626);
-            AuraUiHelper.showInfoBulletin(this, "Recording voice... tap Mic to transcribe");
+            if (voiceTalkMode) {
+                updateVoiceTalkStatus("Voice Talk · Listening...", true);
+                startSilencePoller();
+            } else {
+                AuraUiHelper.showInfoBulletin(this, "Recording voice... tap Mic to transcribe");
+            }
         } catch (Throwable e) {
             try { mr.release(); } catch (Throwable ignore) {}
             deleteFileQuietly(f);
@@ -1377,6 +1494,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     }
 
     private void stopAndTranscribeMic(Context ctx) {
+        stopSilencePoller();
         MediaRecorder mr = voiceRecorder;
         voiceRecorder = null;
         voiceRecording = false;
@@ -1389,11 +1507,19 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         }
         if (f == null || !f.exists() || f.length() < 256) {
             deleteFileQuietly(f);
-            AuraUiHelper.showInfoBulletin(this, "Voice recording too short");
+            if (voiceTalkMode) {
+                updateVoiceTalkStatus("Tap Send or speak... (End to exit)", false);
+            } else {
+                AuraUiHelper.showInfoBulletin(this, "Voice recording too short");
+            }
             return;
         }
         final Context appCtx = (ctx != null ? ctx : ApplicationLoader.applicationContext).getApplicationContext();
-        AuraUiHelper.showInfoBulletin(this, AuraAiKeyRouter.hasOfflineTinyAsrPack() ? "Transcribing offline with TinyASR..." : "Transcribing with Free Whisper AI...");
+        if (voiceTalkMode) {
+            updateVoiceTalkStatus("Voice Talk · Transcribing...", false);
+        } else {
+            AuraUiHelper.showInfoBulletin(this, AuraAiKeyRouter.hasOfflineTinyAsrPack() ? "Transcribing offline with TinyASR..." : "Transcribing with Free Whisper AI...");
+        }
         ATTACH_EXEC.execute(() -> {
             String out;
             try {
@@ -1405,21 +1531,104 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 Activity act = resolveHostActivity();
                 if (act == null) return;
                 if (TextUtils.isEmpty(out) || out.startsWith("ERROR:") || out.startsWith("[Audio transcription cancelled]")) {
-                    AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this,
-                            TextUtils.isEmpty(out) ? "Could not transcribe audio" : out);
+                    if (voiceTalkMode) {
+                        updateVoiceTalkStatus("Didn't catch that · Tap Send to retry", false);
+                    } else {
+                        AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this,
+                                TextUtils.isEmpty(out) ? "Could not transcribe audio" : out);
+                    }
                     return;
                 }
                 String clean = out.replaceFirst("^\\[[^\\]]+\\]\\s*", "").trim();
-                if (!clean.isEmpty() && inputBox != null) {
-                    String cur = inputBox.getText().toString();
-                    inputBox.setText((cur.isEmpty() ? "" : (cur + " ")) + clean);
-                    inputBox.setSelection(inputBox.getText().length());
+                if (!clean.isEmpty()) {
+                    if (voiceTalkMode && !isRunning) {
+                        updateVoiceTalkStatus("Voice Talk · Thinking...", false);
+                        sendUserPrompt(act, clean, null, null);
+                    } else if (inputBox != null) {
+                        String cur = inputBox.getText().toString();
+                        inputBox.setText((cur.isEmpty() ? "" : (cur + " ")) + clean);
+                        inputBox.setSelection(inputBox.getText().length());
+                    }
                 }
             });
         });
     }
 
+    private void startVoiceTalkMode(Context ctx) {
+        if (ctx == null) return;
+        stopAudioPlayback();
+        voiceTalkMode = true;
+        if (voiceTalkBanner != null) voiceTalkBanner.setVisibility(View.VISIBLE);
+        updateVoiceTalkStatus("Voice Talk · Starting mic...", false);
+        toggleWhisperMicRecording(ctx);
+    }
+
+    private void stopVoiceTalkMode() {
+        voiceTalkMode = false;
+        stopSilencePoller();
+        stopMicRecordingQuietly();
+        stopAudioPlayback();
+        if (voiceTalkBanner != null) voiceTalkBanner.setVisibility(View.GONE);
+    }
+
+    private void updateVoiceTalkStatus(String text, boolean isListening) {
+        if (voiceTalkStatusTv != null) voiceTalkStatusTv.setText(text);
+        if (voiceTalkSendBtn != null) {
+            voiceTalkSendBtn.setText(isListening ? "Send" : "Speak");
+        }
+    }
+
+    private void startSilencePoller() {
+        stopSilencePoller();
+        voiceSilencePoller = new Runnable() {
+            @Override
+            public void run() {
+                if (!voiceTalkMode || !voiceRecording || voiceRecorder == null) return;
+                long now = System.currentTimeMillis();
+                int amp = 0;
+                try {
+                    amp = voiceRecorder.getMaxAmplitude();
+                } catch (Throwable ignore) {
+                }
+                if (amp > 1600) {
+                    voiceHeardSpeech = true;
+                    voiceLastSpeechMs = now;
+                }
+                Activity act = resolveHostActivity();
+                if (voiceHeardSpeech && (now - voiceLastSpeechMs >= 1800L) && (now - voiceRecordStartMs >= 1200L)) {
+                    if (act != null) stopAndTranscribeMic(act);
+                    return;
+                }
+                if (!voiceHeardSpeech && (now - voiceRecordStartMs >= 12_000L)) {
+                    stopMicRecordingQuietly();
+                    updateVoiceTalkStatus("Tap Speak or talk... (End to exit)", false);
+                    return;
+                }
+                AndroidUtilities.runOnUIThread(this, 250);
+            }
+        };
+        AndroidUtilities.runOnUIThread(voiceSilencePoller, 250);
+    }
+
+    private void stopSilencePoller() {
+        if (voiceSilencePoller != null) {
+            AndroidUtilities.cancelRunOnUIThread(voiceSilencePoller);
+            voiceSilencePoller = null;
+        }
+    }
+
+    private static String stripMarkdownForSpeech(String md) {
+        if (TextUtils.isEmpty(md)) return "";
+        String s = md.replaceAll("```[\\s\\S]*?```", " code snippet omitted ");
+        s = s.replaceAll("\\[([^\\]]+)\\]\\([^)]+\\)", "$1");
+        s = s.replaceAll("[#*_`>~]+", " ");
+        s = s.replaceAll("\\s+", " ").trim();
+        if (s.length() > 900) s = s.substring(0, 900);
+        return s;
+    }
+
     private void stopMicRecordingQuietly() {
+        stopSilencePoller();
         voiceRecording = false;
         MediaRecorder mr = voiceRecorder;
         voiceRecorder = null;
@@ -1501,6 +1710,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private void showSmartContextMenu(Context ctx, View anchor) {
         org.telegram.ui.Components.ItemOptions o = org.telegram.ui.Components.ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.msg_add, "Attach Photo or File", this::openAttachPicker);
+        o.add(R.drawable.aura_ic_mic, "Voice Talk Mode (Hands-Free)", () -> startVoiceTalkMode(ctx));
+        o.add(R.drawable.aura_ic_sparkle, "AI Workflows (1-Tap Recipes)", () ->
+                AuraWorkflowManager.showWorkflowsSheet(this, ctx, (wf, resolved) -> sendUserPrompt(ctx, resolved, null, null)));
         o.add(R.drawable.msg_link2, "Insert Last Mini App URL", () -> {
             String u = AuraWebAppHelper.getLastCapturedUrl();
             if (TextUtils.isEmpty(u)) {
@@ -1812,6 +2024,109 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         }
     }
 
+    private void attachLocalFileAsync(Context ctx, File file, String mime, String fileName) {
+        if (ctx == null || file == null || !file.exists()) return;
+        final Context appCtx = ctx.getApplicationContext();
+        final String resolvedName = !TextUtils.isEmpty(fileName) ? fileName : file.getName();
+        final String lowerMime = mime != null ? mime.toLowerCase(Locale.US) : "";
+        final String lowerName = resolvedName.toLowerCase(Locale.US);
+        ATTACH_EXEC.execute(() -> {
+            try {
+                boolean isSvg = "image/svg+xml".equals(lowerMime) || lowerName.endsWith(".svg");
+                boolean isImage = !isSvg && (lowerMime.startsWith("image/")
+                        || lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")
+                        || lowerName.endsWith(".png") || lowerName.endsWith(".webp") || lowerName.endsWith(".gif"));
+                if (isImage) {
+                    BitmapFactory.Options bounds = new BitmapFactory.Options();
+                    bounds.inJustDecodeBounds = true;
+                    BitmapFactory.decodeFile(file.getAbsolutePath(), bounds);
+                    int origW = bounds.outWidth;
+                    int origH = bounds.outHeight;
+                    int max = 1024;
+                    int sample = 1;
+                    while (origW > 0 && origH > 0 && ((origW / sample) > max || (origH / sample) > max)) {
+                        sample *= 2;
+                    }
+                    BitmapFactory.Options opts = new BitmapFactory.Options();
+                    opts.inSampleSize = sample;
+                    opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                    Bitmap bmp = BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
+                    if (bmp == null) return;
+                    final int rw = origW > 0 ? origW : bmp.getWidth();
+                    final int rh = origH > 0 ? origH : bmp.getHeight();
+                    if (bmp.getWidth() > max || bmp.getHeight() > max) {
+                        float scale = Math.min((float) max / bmp.getWidth(), (float) max / bmp.getHeight());
+                        Bitmap scaled = Bitmap.createScaledBitmap(bmp, Math.max(1, (int) (bmp.getWidth() * scale)), Math.max(1, (int) (bmp.getHeight() * scale)), true);
+                        if (scaled != bmp) bmp.recycle();
+                        bmp = scaled;
+                    }
+                    if (bmp.hasAlpha()) {
+                        Bitmap bg = Bitmap.createBitmap(bmp.getWidth(), bmp.getHeight(), Bitmap.Config.ARGB_8888);
+                        Canvas c = new Canvas(bg);
+                        c.drawColor(Color.WHITE);
+                        c.drawBitmap(bmp, 0f, 0f, null);
+                        bmp.recycle();
+                        bmp = bg;
+                    }
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 82, bos);
+                    bmp.recycle();
+                    String b64 = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (resolveHostActivity() == null || attachChip == null) return;
+                        pendingImageBase64 = b64;
+                        pendingImageMime = "image/jpeg";
+                        pendingFileText = null;
+                        pendingAttachLabel = "Shared Image (" + rw + "x" + rh + ")";
+                        attachChip.setText(pendingAttachLabel + " \u00B7 \u00D7");
+                        attachChip.setVisibility(View.VISIBLE);
+                        updateSendButtonState();
+                    });
+                } else {
+                    boolean isOfficeOrPdf = lowerMime.contains("pdf") || lowerMime.contains("officedocument")
+                            || lowerMime.contains("opendocument") || lowerName.endsWith(".pdf")
+                            || lowerName.endsWith(".docx") || lowerName.endsWith(".xlsx") || lowerName.endsWith(".pptx");
+                    int maxRead = isOfficeOrPdf ? 4_500_000 : 32_768;
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    try (java.io.FileInputStream fis = new java.io.FileInputStream(file)) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while (bos.size() < maxRead && (n = fis.read(buf, 0, Math.min(buf.length, maxRead - bos.size()))) > 0) {
+                            bos.write(buf, 0, n);
+                        }
+                    }
+                    String rawContent = isOfficeOrPdf
+                            ? AuraAiKeyRouter.extractDocumentMarkdownSync(appCtx, resolvedName, bos.toByteArray(), mime)
+                            : bos.toString("UTF-8");
+                    if (rawContent.startsWith("ERROR:")) {
+                        AndroidUtilities.runOnUIThread(() -> {
+                            if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, rawContent);
+                        });
+                        return;
+                    }
+                    final String content = rawContent.length() > 24_000
+                            ? (rawContent.substring(0, 24_000) + "\n... [truncated to 24,000 chars]")
+                            : rawContent;
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (resolveHostActivity() == null || attachChip == null) return;
+                        pendingFileText = content;
+                        pendingImageBase64 = null;
+                        pendingAttachLabel = resolvedName;
+                        attachChip.setText("Shared: " + resolvedName + " \u00B7 \u00D7");
+                        attachChip.setVisibility(View.VISIBLE);
+                        updateSendButtonState();
+                    });
+                }
+            } catch (Throwable ignore) {
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Could not attach shared file");
+                });
+            } finally {
+                deleteFileQuietly(file);
+            }
+        });
+    }
+
     private static Bitmap applyExifOrientation(Bitmap bmp, int orient) {
         if (bmp == null) return null;
         Matrix m = new Matrix();
@@ -2042,6 +2357,12 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                                 deleteFileQuietly(readyFile);
                                 if (current) abandonSpeechAudioFocus();
                                 if (adapter != null && !isFinished) adapter.notifyDataSetChanged();
+                                if (current && voiceTalkMode && !isFinished) {
+                                    AndroidUtilities.runOnUIThread(() -> {
+                                        Activity a = resolveHostActivity();
+                                        if (voiceTalkMode && a != null) startWhisperRecordingWithPermission(a);
+                                    }, 450);
+                                }
                             });
                             mp.setOnErrorListener((p, what, extra) -> {
                                 boolean current = (gen == voiceGen.get());
@@ -2102,13 +2423,20 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                         @Override public void onStart(String utteranceId) { ttsSpeaking = true; }
                         @Override public void onDone(String utteranceId) {
-                            if (utteranceId != null && utteranceId.equals("aura_tts_" + voiceGen.get())) {
+                            boolean current = (utteranceId != null && utteranceId.equals("aura_tts_" + voiceGen.get()));
+                            if (current) {
                                 ttsSpeaking = false;
                                 speakingMessageId = null;
                                 abandonSpeechAudioFocus();
                             }
                             AndroidUtilities.runOnUIThread(() -> {
                                 if (adapter != null && !isFinished) adapter.notifyDataSetChanged();
+                                if (current && voiceTalkMode && !isFinished) {
+                                    AndroidUtilities.runOnUIThread(() -> {
+                                        Activity a = resolveHostActivity();
+                                        if (voiceTalkMode && a != null) startWhisperRecordingWithPermission(a);
+                                    }, 450);
+                                }
                             });
                         }
                         @Override public void onError(String utteranceId) { onDone(utteranceId); }
@@ -2238,7 +2566,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     @Override
     public void onPause() {
         super.onPause();
-        stopMicRecordingQuietly();
+        if (voiceTalkMode) {
+            stopVoiceTalkMode();
+        } else {
+            stopMicRecordingQuietly();
+        }
     }
 
     @Override
@@ -2253,7 +2585,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             browserStateListener = null;
         }
         cancelActiveTurnIfAny(getParentActivity());
-        stopMicRecordingQuietly();
+        stopVoiceTalkMode();
         if (hasMainTabs && parentTabsActivity != null) {
             parentTabsActivity.setTabsVisibleByTab(true);
         }

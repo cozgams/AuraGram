@@ -254,6 +254,7 @@ public final class AuraCacheManager {
         String pl = p.toLowerCase(Locale.US);
         if (pl.contains("aura_workspace") || pl.contains("auragram_ai") || pl.contains("auragram_mcp")
                 || pl.contains("auragram_vps") || pl.contains("auragram_cloud") || pl.contains("auragram_compute")
+                || pl.contains("auragram_workflows") || pl.contains("auragram_triggers") || pl.contains("aura_browser_profiles")
                 || pl.contains("/dictation") || pl.contains("/tinyasr") || pl.contains("/speech_models") || pl.contains("/whisper")) {
             return true;
         }

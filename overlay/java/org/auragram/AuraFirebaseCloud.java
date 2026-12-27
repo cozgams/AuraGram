@@ -442,7 +442,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.20");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.0");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(form.getBytes(StandardCharsets.UTF_8));
             }
@@ -874,6 +874,8 @@ public final class AuraFirebaseCloud {
             loopArr.put(lo);
         }
         bundle.put("loops", loopArr);
+        bundle.put("workflows", AuraWorkflowManager.exportJson(app));
+        bundle.put("triggers", AuraTriggerEngine.exportJson(app));
         bundle.put("remoteBridgeUrl", AuraAiWorkspace.getRemoteBridgeUrl(app));
         bundle.put("remoteBridgeToken", AuraAiWorkspace.getRemoteBridgeToken(app));
         bundle.put("e2bApiKey", AuraAiWorkspace.getE2bApiKey(app));
@@ -1002,6 +1004,14 @@ public final class AuraFirebaseCloud {
             }
             AuraAiWorkspace.saveLoops(app, loops);
             AuraAiWorkspace.syncLoopSchedule(app);
+        }
+        JSONArray wfArr = bundle.optJSONArray("workflows");
+        if (wfArr != null) {
+            AuraWorkflowManager.importJson(app, wfArr);
+        }
+        JSONArray trArr = bundle.optJSONArray("triggers");
+        if (trArr != null) {
+            AuraTriggerEngine.importJson(app, trArr);
         }
         if (bundle.has("remoteBridgeUrl")) {
             AuraAiWorkspace.setRemoteBridge(app, optJsonStr(bundle, "remoteBridgeUrl", ""), optJsonStr(bundle, "remoteBridgeToken", ""));
@@ -2238,7 +2248,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.20");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.0");
             if (!TextUtils.isEmpty(bearerToken)) {
                 conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
             }

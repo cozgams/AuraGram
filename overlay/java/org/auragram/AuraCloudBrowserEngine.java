@@ -77,6 +77,13 @@ public final class AuraCloudBrowserEngine {
     private static final String KEY_STEEL = "enc_steel_key";
     private static final String KEY_HYPER = "enc_hyper_key";
     private static final String KEY_SELF_STEEL_URL = "self_steel_url";
+    private static final String KEY_BROWSER_PROFILES = "browser_profiles_json";
+    private static final String KEY_ACTIVE_PROFILE = "active_browser_profile";
+    private static final String KEY_PROFILE_ORIGINS_PREFIX = "prof_origins_";
+    private static final String KEY_PROFILE_COOKIES_PREFIX = "enc_prof_cookies_";
+    private static final String KEY_PROFILE_LAST_URL_PREFIX = "prof_url_";
+    public static final String DEFAULT_PROFILE = "Default";
+    private static final int MAX_PROFILES = 20;
 
     public static final int ENGINE_BUILTIN = 0;
     public static final int ENGINE_KERNEL = 1;
@@ -458,6 +465,7 @@ public final class AuraCloudBrowserEngine {
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 if (view != PERSISTENT_WEBVIEW) return;
+                recordVisitedOrigin(app, url);
                 synchronized (STATE_LOCK) {
                     STATE.pageLoading = true;
                     STATE.loadProgress = 10;
@@ -470,6 +478,7 @@ public final class AuraCloudBrowserEngine {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 if (view != PERSISTENT_WEBVIEW) return;
+                recordVisitedOrigin(app, url);
                 synchronized (STATE_LOCK) {
                     STATE.pageLoading = false;
                     STATE.loadProgress = 100;
@@ -1482,7 +1491,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.20");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.0");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -1681,7 +1690,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/43.20");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.0");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -1783,7 +1792,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/43.20");
+                c.setRequestProperty("User-Agent", "AuraGram/44.0");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}
@@ -1799,13 +1808,343 @@ public final class AuraCloudBrowserEngine {
     public static String describeProviders(Context ctx) {
         StringBuilder sb = new StringBuilder();
         sb.append("Active Engine: ").append(ENGINE_NAMES[getEngineMode(ctx)]).append('\n');
+        sb.append("Active Profile: ").append(getActiveProfileName(ctx)).append('\n');
         sb.append("Desktop Mode: ").append(isDesktopMode(ctx) ? "ON" : "OFF").append('\n');
-        sb.append("- Built-In Agent Browser: Ready (Unlimited $0, Desktop Mode, Multi-Tab, Background Persistence)\n");
+        sb.append("- Built-In Agent Browser: Ready (Unlimited $0, Desktop Mode, Multi-Tab, Multi-Profile, Background Persistence)\n");
         sb.append("- Cloudflare Cloud Browser (auragram-hub): Ready (Zero-key, 10 min/day free: screenshot/pdf/scrape/links/json/markdown)\n");
         sb.append("- Kernel Cloud Chrome: ").append(TextUtils.isEmpty(getProviderKey(ctx, ENGINE_KERNEL)) ? "Not configured (~$5/mo renewing free)" : "Configured").append('\n');
         sb.append("- Steel.dev Cloud Chrome: ").append((TextUtils.isEmpty(getProviderKey(ctx, ENGINE_STEEL)) && TextUtils.isEmpty(getSelfHostedSteelUrl(ctx))) ? "Not configured ($30 free credit or self-hosted)" : "Configured").append('\n');
         sb.append("- Hyperbrowser Cloud Chrome: ").append(TextUtils.isEmpty(getProviderKey(ctx, ENGINE_HYPERBROWSER)) ? "Not configured (5,000 free credits)" : "Configured");
         return sb.toString();
+    }
+
+    // ---- Multi-Account Browser Login Profiles (Encrypted Cookie Jar Switching) ----
+
+    private static String profileKeySuffix(String name) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] dig = md.digest((name != null ? name.trim().toLowerCase(Locale.US) : "default").getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (int i = 0; i < 8; i++) {
+                hex.append(String.format(Locale.US, "%02x", dig[i] & 0xff));
+            }
+            return hex.toString();
+        } catch (Throwable ignore) {
+            return "default";
+        }
+    }
+
+    private static String sanitizeProfileName(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim().replaceAll("[\\r\\n\\t]+", " ");
+        if (s.length() > 28) s = s.substring(0, 28).trim();
+        return s;
+    }
+
+    public static synchronized String getActiveProfileName(Context ctx) {
+        if (ctx == null) return DEFAULT_PROFILE;
+        SharedPreferences p = ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String name = p.getString(KEY_ACTIVE_PROFILE, DEFAULT_PROFILE);
+        return TextUtils.isEmpty(name) ? DEFAULT_PROFILE : name;
+    }
+
+    public static synchronized List<String> listProfileNames(Context ctx) {
+        List<String> out = new ArrayList<>();
+        out.add(DEFAULT_PROFILE);
+        if (ctx == null) return out;
+        SharedPreferences p = ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        try {
+            JSONArray arr = new JSONArray(p.getString(KEY_BROWSER_PROFILES, "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                if (arr.isNull(i)) continue;
+                String n = sanitizeProfileName(arr.optString(i, ""));
+                if (!TextUtils.isEmpty(n) && !DEFAULT_PROFILE.equalsIgnoreCase(n) && !out.contains(n)) {
+                    out.add(n);
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+        return out;
+    }
+
+    private static synchronized void saveProfileList(Context ctx, List<String> list) {
+        JSONArray arr = new JSONArray();
+        for (String n : list) {
+            String clean = sanitizeProfileName(n);
+            if (!TextUtils.isEmpty(clean) && !DEFAULT_PROFILE.equalsIgnoreCase(clean)) {
+                arr.put(clean);
+            }
+        }
+        ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(KEY_BROWSER_PROFILES, arr.toString()).apply();
+    }
+
+    public static String getProfileSummary(Context ctx, String name) {
+        if (ctx == null) return "0 saved sites";
+        SharedPreferences p = ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String suf = profileKeySuffix(name);
+        int originsCount = 0;
+        try {
+            JSONArray arr = new JSONArray(p.getString(KEY_PROFILE_ORIGINS_PREFIX + suf, "[]"));
+            originsCount = arr.length();
+        } catch (Throwable ignore) {
+        }
+        String lastUrl = p.getString(KEY_PROFILE_LAST_URL_PREFIX + suf, "");
+        String base = originsCount + (originsCount == 1 ? " site" : " sites");
+        if (!TextUtils.isEmpty(lastUrl)) {
+            try {
+                String h = Uri.parse(lastUrl).getHost();
+                if (!TextUtils.isEmpty(h)) return base + " · " + h;
+            } catch (Throwable ignore) {
+            }
+        }
+        return base;
+    }
+
+    private static void recordVisitedOrigin(Context ctx, String rawUrl) {
+        if (ctx == null || TextUtils.isEmpty(rawUrl)) return;
+        try {
+            Uri u = Uri.parse(rawUrl);
+            String sch = u.getScheme() != null ? u.getScheme().toLowerCase(Locale.US) : "";
+            String host = u.getHost() != null ? u.getHost().toLowerCase(Locale.US) : "";
+            if ((!"http".equals(sch) && !"https".equals(sch)) || TextUtils.isEmpty(host)) return;
+            String origin = sch + "://" + host;
+            String active = getActiveProfileName(ctx);
+            String suf = profileKeySuffix(active);
+            SharedPreferences p = ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            List<String> origins = loadOriginList(p, suf);
+            addOriginIfMissing(origins, origin);
+            if (host.endsWith("google.com") || host.endsWith("youtube.com") || host.endsWith("googleusercontent.com")) {
+                addOriginIfMissing(origins, "https://accounts.google.com");
+                addOriginIfMissing(origins, "https://google.com");
+                addOriginIfMissing(origins, "https://drive.google.com");
+                addOriginIfMissing(origins, "https://docs.google.com");
+                addOriginIfMissing(origins, "https://mail.google.com");
+                addOriginIfMissing(origins, "https://youtube.com");
+            } else if (host.endsWith("github.com")) {
+                addOriginIfMissing(origins, "https://github.com");
+            }
+            while (origins.size() > 64) origins.remove(0);
+            JSONArray arr = new JSONArray();
+            for (String o : origins) arr.put(o);
+            p.edit()
+                    .putString(KEY_PROFILE_ORIGINS_PREFIX + suf, arr.toString())
+                    .putString(KEY_PROFILE_LAST_URL_PREFIX + suf, rawUrl)
+                    .apply();
+        } catch (Throwable ignore) {
+        }
+    }
+
+    private static void addOriginIfMissing(List<String> list, String origin) {
+        if (!list.contains(origin)) list.add(origin);
+    }
+
+    private static List<String> loadOriginList(SharedPreferences p, String suf) {
+        List<String> out = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(p.getString(KEY_PROFILE_ORIGINS_PREFIX + suf, "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                if (arr.isNull(i)) continue;
+                String v = arr.optString(i, "");
+                if (!TextUtils.isEmpty(v) && !out.contains(v)) out.add(v);
+            }
+        } catch (Throwable ignore) {
+        }
+        return out;
+    }
+
+    public static void saveActiveProfileCookiesSync(Context ctx) {
+        if (ctx == null) return;
+        try {
+            Context app = ctx.getApplicationContext();
+            SharedPreferences p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String active = getActiveProfileName(app);
+            String suf = profileKeySuffix(active);
+            CookieManager cm = CookieManager.getInstance();
+            cm.flush();
+            List<String> origins = loadOriginList(p, suf);
+            if (!origins.contains("https://accounts.google.com")) origins.add("https://accounts.google.com");
+            JSONObject jar = new JSONObject();
+            for (String origin : origins) {
+                String c = cm.getCookie(origin);
+                if (!TextUtils.isEmpty(c)) {
+                    jar.put(origin, c);
+                }
+            }
+            String enc = AuraSecretStore.encryptV2(KEYSTORE_ALIAS, jar.toString());
+            if (enc != null) {
+                p.edit().putString(KEY_PROFILE_COOKIES_PREFIX + suf, enc).apply();
+            }
+            String curUrl = "";
+            synchronized (STATE_LOCK) { curUrl = STATE.currentUrl; }
+            if (!TextUtils.isEmpty(curUrl) && !"about:blank".equalsIgnoreCase(curUrl)) {
+                p.edit().putString(KEY_PROFILE_LAST_URL_PREFIX + suf, curUrl).apply();
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
+    public static boolean createProfile(Context ctx, String rawName) {
+        if (ctx == null) return false;
+        String name = sanitizeProfileName(rawName);
+        if (TextUtils.isEmpty(name)) return false;
+        List<String> list = listProfileNames(ctx);
+        for (String existing : list) {
+            if (existing.equalsIgnoreCase(name)) return false;
+        }
+        if (list.size() >= MAX_PROFILES) return false;
+        list.add(name);
+        saveProfileList(ctx, list);
+        return true;
+    }
+
+    public static boolean deleteProfile(Context ctx, String rawName) {
+        if (ctx == null) return false;
+        String name = sanitizeProfileName(rawName);
+        if (TextUtils.isEmpty(name) || DEFAULT_PROFILE.equalsIgnoreCase(name)) return false;
+        List<String> list = listProfileNames(ctx);
+        boolean removed = false;
+        for (int i = list.size() - 1; i >= 0; i--) {
+            if (list.get(i).equalsIgnoreCase(name)) {
+                list.remove(i);
+                removed = true;
+            }
+        }
+        if (!removed) return false;
+        saveProfileList(ctx, list);
+        SharedPreferences p = ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String suf = profileKeySuffix(name);
+        p.edit()
+                .remove(KEY_PROFILE_COOKIES_PREFIX + suf)
+                .remove(KEY_PROFILE_ORIGINS_PREFIX + suf)
+                .remove(KEY_PROFILE_LAST_URL_PREFIX + suf)
+                .apply();
+        if (getActiveProfileName(ctx).equalsIgnoreCase(name)) {
+            switchProfile(ctx, DEFAULT_PROFILE, null);
+        }
+        return true;
+    }
+
+    public static void switchProfile(Context ctx, String rawTarget, Runnable onDone) {
+        if (ctx == null) return;
+        final Context app = ctx.getApplicationContext();
+        String cleanTarget = sanitizeProfileName(rawTarget);
+        if (TextUtils.isEmpty(cleanTarget)) cleanTarget = DEFAULT_PROFILE;
+        List<String> list = listProfileNames(app);
+        String matched = null;
+        for (String n : list) {
+            if (n.equalsIgnoreCase(cleanTarget)) { matched = n; break; }
+        }
+        if (matched == null) {
+            if (list.size() < MAX_PROFILES) {
+                list.add(cleanTarget);
+                saveProfileList(app, list);
+                matched = cleanTarget;
+            } else {
+                if (onDone != null) AndroidUtilities.runOnUIThread(onDone);
+                return;
+            }
+        }
+        final String targetName = matched;
+        if (targetName.equals(getActiveProfileName(app))) {
+            if (onDone != null) AndroidUtilities.runOnUIThread(onDone);
+            return;
+        }
+        // Snapshot current cookies before clearing
+        saveActiveProfileCookiesSync(app);
+
+        final SharedPreferences p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        final String nextSuf = profileKeySuffix(targetName);
+        final String stored = p.getString(KEY_PROFILE_COOKIES_PREFIX + nextSuf, "");
+        final String savedLastUrl = p.getString(KEY_PROFILE_LAST_URL_PREFIX + nextSuf, "");
+        final String jsonStr = AuraSecretStore.isEncryptedV2(stored)
+                ? AuraSecretStore.decryptV2(KEYSTORE_ALIAS, stored)
+                : "";
+
+        AndroidUtilities.runOnUIThread(() -> {
+            try {
+                CookieManager cm = CookieManager.getInstance();
+                cm.removeAllCookies(ignored -> {
+                    try {
+                        WebStorage.getInstance().deleteAllData();
+                    } catch (Throwable ignore) {
+                    }
+                    if (!TextUtils.isEmpty(jsonStr)) {
+                        try {
+                            JSONObject jar = new JSONObject(jsonStr);
+                            java.util.Iterator<String> keys = jar.keys();
+                            while (keys.hasNext()) {
+                                String origin = keys.next();
+                                if (jar.isNull(origin)) continue;
+                                String cookieBlob = jar.optString(origin, "");
+                                if (TextUtils.isEmpty(cookieBlob)) continue;
+                                for (String pair : cookieBlob.split(";")) {
+                                    String trimmed = pair.trim();
+                                    if (trimmed.contains("=")) {
+                                        cm.setCookie(origin, trimmed + "; Path=/; Max-Age=2592000");
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignore) {
+                        }
+                    }
+                    cm.flush();
+                    p.edit().putString(KEY_ACTIVE_PROFILE, targetName).apply();
+                    if (PERSISTENT_WEBVIEW != null) {
+                        if (!TextUtils.isEmpty(savedLastUrl) && isSafePublicUrl(savedLastUrl)) {
+                            PERSISTENT_WEBVIEW.loadUrl(savedLastUrl);
+                        } else {
+                            PERSISTENT_WEBVIEW.reload();
+                        }
+                    }
+                    notifyListeners();
+                    if (onDone != null) onDone.run();
+                });
+            } catch (Throwable ignore) {
+                p.edit().putString(KEY_ACTIVE_PROFILE, targetName).apply();
+                notifyListeners();
+                if (onDone != null) onDone.run();
+            }
+        });
+    }
+
+    public static String handleProfileTool(Context ctx, String action, String name) {
+        String act = action != null ? action.trim().toLowerCase(Locale.US) : "list";
+        switch (act) {
+            case "list": {
+                String active = getActiveProfileName(ctx);
+                List<String> names = listProfileNames(ctx);
+                StringBuilder sb = new StringBuilder();
+                sb.append("Cloud Browser Profiles (active: ").append(active).append("):\n");
+                for (String n : names) {
+                    sb.append("- ").append(n);
+                    if (n.equals(active)) sb.append(" [ACTIVE]");
+                    sb.append(" (").append(getProfileSummary(ctx, n)).append(")\n");
+                }
+                return sb.toString().trim();
+            }
+            case "create": {
+                if (TextUtils.isEmpty(name)) return "ERROR: Provide profile name.";
+                if (!createProfile(ctx, name)) {
+                    return "ERROR: Could not create profile '" + name + "' (duplicate, invalid, or max 20 reached).";
+                }
+                return "Created Cloud Browser profile '" + sanitizeProfileName(name) + "'.";
+            }
+            case "switch": {
+                if (TextUtils.isEmpty(name)) return "ERROR: Provide profile name to switch to.";
+                switchProfile(ctx, name, null);
+                return "Switched Cloud Browser profile to '" + sanitizeProfileName(name) + "'.";
+            }
+            case "delete": {
+                if (TextUtils.isEmpty(name)) return "ERROR: Provide profile name to delete.";
+                if (!deleteProfile(ctx, name)) {
+                    return "ERROR: Could not delete profile '" + name + "' (Default cannot be deleted or profile not found).";
+                }
+                return "Deleted Cloud Browser profile '" + sanitizeProfileName(name) + "'.";
+            }
+            default:
+                return "ERROR: Unknown browser profile action '" + act + "'. Use: list, create, switch, delete.";
+        }
     }
 
     private static String firstNonEmpty(String... vals) {

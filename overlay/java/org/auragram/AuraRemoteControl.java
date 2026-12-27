@@ -49,7 +49,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v43.20.0):
+ * AuraGram Remote AI Control Engine (v44.0.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -70,7 +70,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "43.20.0";
+    public static final String SERVER_VERSION = "44.0.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -1188,6 +1188,9 @@ public final class AuraRemoteControl {
             {"cloud_browser_pdf", "Render a webpage URL or HTML into a downloadable PDF via zero-key Cloudflare Cloud Browser", "url:string,html:string,landscape:boolean", ""},
             {"cloud_browser_extract", "Extract structured data from JS-heavy pages via zero-key Cloudflare Cloud Browser (scrape, links, json, content, markdown)", "url:string,mode:string,selectors:array,prompt:string", "url"},
             {"cloud_browser_session", "Manage real Cloud Chrome sessions (start, status, stop, providers) on Kernel, Steel.dev, or Hyperbrowser", "action:string,provider:string", "action"},
+            {"cloud_browser_profile", "Manage isolated Cloud Browser login profiles (list, create, switch, delete) for separate Google/Drive/site sessions", "action:string,name:string", "action"},
+            {"workflow_manage", "Manage 1-tap AI Workflow recipes (list, create, run, delete)", "action:string,name:string,description:string,prompt:string,input:string", "action"},
+            {"trigger_manage", "Manage smart incoming Telegram message trigger rules (list, create, toggle, delete, logs)", "action:string,name:string,chatFilter:string,keywordFilter:string,actionType:string,instruction:string,cooldownSec:integer,enabled:boolean", "action"},
             {"vps_list", "List saved VPS / Instabox SSH servers and default AI VM status", "", ""},
             {"vps_exec", "Execute a Linux command on a saved VPS / Instabox over SSH2 and stream output to Aura Terminal", "command:string,server:string,timeoutSeconds:integer", "command"},
             {"vps_upload", "Upload a file from aura_workspace/ to a saved VPS / Instabox via SFTP", "localPath:string,remotePath:string,server:string", "localPath,remotePath"},

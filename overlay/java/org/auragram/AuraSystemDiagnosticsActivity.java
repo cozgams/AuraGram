@@ -415,6 +415,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(7000);
             conn.setReadTimeout(8000);
             conn.setRequestProperty("User-Agent", "AuraGram/" + BuildVars.BUILD_VERSION_STRING);
@@ -472,6 +473,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(7000);
             conn.setReadTimeout(8000);
             conn.setRequestProperty("User-Agent", "AuraGram/" + BuildVars.BUILD_VERSION_STRING);

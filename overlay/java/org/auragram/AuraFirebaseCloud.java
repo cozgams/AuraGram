@@ -418,12 +418,13 @@ public final class AuraFirebaseCloud {
         int code;
         String resp;
         try {
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-            conn.setRequestProperty("User-Agent", "AuraGram/42.14");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.15");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(form.getBytes(StandardCharsets.UTF_8));
             }
@@ -2154,6 +2155,7 @@ public final class AuraFirebaseCloud {
     private static HttpResult httpJson(String method, String urlStr, String bearerToken, String jsonBody) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         try {
+            conn.setInstanceFollowRedirects(false);
             try {
                 conn.setRequestMethod(method);
             } catch (java.net.ProtocolException pe) {
@@ -2167,7 +2169,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/42.14");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.15");
             if (!TextUtils.isEmpty(bearerToken)) {
                 conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
             }

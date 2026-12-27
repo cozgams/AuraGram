@@ -141,12 +141,14 @@ public final class AuraChatTools {
             }
             msg.messageOwner.translatedText = null;
             msg.messageOwner.translatedToLanguage = null;
-            msg.updateTranslation(true);
             try {
                 MessagesStorage.getInstance(currentAccount).updateMessageCustomParams(msg.getDialogId(), msg.messageOwner);
             } catch (Throwable ignore) {
             }
             NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslated, msg);
+            if (msg.translated) {
+                msg.updateTranslation(true);
+            }
             return false;
         }
 
@@ -222,12 +224,14 @@ public final class AuraChatTools {
                 }
                 INLINE_TRANSLATED_KEYS.add(key);
             }
-            msg.updateTranslation(true);
             try {
                 MessagesStorage.getInstance(currentAccount).updateMessageCustomParams(msg.getDialogId(), msg.messageOwner);
             } catch (Throwable ignore) {
             }
             NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslated, msg);
+            if (!msg.translated) {
+                msg.updateTranslation(true);
+            }
         } else {
             NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslated, msg);
             Context host = chat != null ? chat.getParentActivity() : null;

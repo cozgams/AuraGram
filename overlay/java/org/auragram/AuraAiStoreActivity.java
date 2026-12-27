@@ -158,6 +158,11 @@ public class AuraAiStoreActivity extends BaseFragment {
         AuraMcpClient.RegistryItem regItem;
     }
 
+    private AuraUiHelper.FrostedHeaderScrim headerScrim;
+    private LinearLayout contentCol;
+    private LinearLayout searchWrapRef;
+    private LinearLayout searchPillRef;
+
     @Override
     protected boolean useFadeDrawableForActionBar() {
         return false;
@@ -169,8 +174,41 @@ public class AuraAiStoreActivity extends BaseFragment {
         if (view instanceof FrameLayout && actionBar != null) {
             actionBar.setBackgroundColor(Color.TRANSPARENT);
             getBaseSimpleGlass().setViews((FrameLayout) view, actionBar, getResourceProvider());
-            AuraUiHelper.attachFrostedHeaderScrim((FrameLayout) view, actionBar);
+            if (headerScrim != null) headerScrim.detach();
+            headerScrim = AuraUiHelper.attachFrostedHeaderScrim((FrameLayout) view, actionBar);
         }
+    }
+
+    private void refreshThemeSurface() {
+        if (headerScrim != null) headerScrim.refresh();
+        if (fragmentView != null) fragmentView.setBackgroundColor(AuraUiHelper.pageBg());
+        if (contentCol != null) contentCol.setBackgroundColor(AuraUiHelper.pageBg());
+        if (searchWrapRef != null) searchWrapRef.setBackgroundColor(AuraUiHelper.pageBg());
+        if (tabsBar != null) tabsBar.setBackgroundColor(AuraUiHelper.pageBg());
+        if (searchPillRef != null) searchPillRef.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 22));
+        if (searchBox != null) {
+            searchBox.setTextColor(AuraUiHelper.textPrimary());
+            searchBox.setHintTextColor(AuraUiHelper.textSecondary());
+        }
+        if (actionBar != null) {
+            actionBar.setTitleColor(AuraUiHelper.textPrimary());
+            actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
+            actionBar.setItemsColor(AuraUiHelper.textPrimary(), false);
+        }
+        Activity act = getParentActivity();
+        if (act != null) rebuildTabs(act);
+        if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    @Override
+    public ArrayList<org.telegram.ui.ActionBar.ThemeDescription> getThemeDescriptions() {
+        ArrayList<org.telegram.ui.ActionBar.ThemeDescription> list = super.getThemeDescriptions();
+        if (list == null) list = new ArrayList<>();
+        list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
+                this::refreshThemeSurface, Theme.key_windowBackgroundGray));
+        list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
+                this::refreshThemeSurface, Theme.key_featuredStickers_addButton));
+        return list;
     }
 
     @Override
@@ -219,6 +257,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         final int headerTopInset = AndroidUtilities.statusBarHeight + ActionBar.getCurrentActionBarHeight() + AndroidUtilities.dp(6);
 
         LinearLayout content = new LinearLayout(context);
+        contentCol = content;
         content.setOrientation(LinearLayout.VERTICAL);
         content.setBackgroundColor(AuraUiHelper.pageBg());
         content.setPadding(0, headerTopInset, 0, 0);
@@ -227,11 +266,13 @@ public class AuraAiStoreActivity extends BaseFragment {
 
         // Integrated Floating Search Pill (Telegram 13.4.6 Chats-style white capsule on gray page)
         LinearLayout searchWrap = new LinearLayout(context);
+        searchWrapRef = searchWrap;
         searchWrap.setOrientation(LinearLayout.VERTICAL);
         searchWrap.setBackgroundColor(AuraUiHelper.pageBg());
         searchWrap.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
 
         final LinearLayout searchPill = new LinearLayout(context);
+        searchPillRef = searchPill;
         searchPill.setOrientation(LinearLayout.HORIZONTAL);
         searchPill.setGravity(Gravity.CENTER_VERTICAL);
         searchPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 22));
@@ -345,6 +386,10 @@ public class AuraAiStoreActivity extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        if (headerScrim != null) {
+            headerScrim.detach();
+            headerScrim = null;
+        }
         org.telegram.ui.Components.Bulletin.removeDelegate(this);
         AuraMcpClient.removeServerChangeListener(mcpChangeListener);
         super.onFragmentDestroy();
@@ -353,6 +398,7 @@ public class AuraAiStoreActivity extends BaseFragment {
     @Override
     public void onResume() {
         super.onResume();
+        if (headerScrim != null) headerScrim.refresh();
         if (getParentActivity() != null) {
             rebuildRows(getParentActivity());
         }
@@ -1467,7 +1513,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             oauthBtn.setTypeface(AndroidUtilities.bold());
             oauthBtn.setGravity(Gravity.CENTER);
             oauthBtn.setTextColor(Color.WHITE);
-            oauthBtn.setBackground(AuraUiHelper.makeRoundedDrawable(0xFF1E88E5, 0, 11));
+            oauthBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 12));
             oauthBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
             LinearLayout.LayoutParams oLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -1492,6 +1538,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         final AlertDialog dlg = b.create();
         if (oauthBtn != null) {
             oauthBtn.setOnClickListener(v -> {
+                AuraUiHelper.hapticTap(v);
                 AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Checking OAuth metadata...");
                 AuraMcpClient.startOAuthFlowAsync(ctx, s, new AuraMcpClient.OAuthStartCallback() {
                     @Override
@@ -1743,7 +1790,7 @@ public class AuraAiStoreActivity extends BaseFragment {
 
         TextView statusPill = new TextView(ctx);
         statusPill.setText(s.enabled ? "Enabled" : "Paused");
-        statusPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+        statusPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
         statusPill.setTypeface(AndroidUtilities.bold());
         statusPill.setTextColor(s.enabled ? AuraUiHelper.softGreenText() : AuraUiHelper.softGrayText());
         statusPill.setBackground(AuraUiHelper.makeRoundedDrawable(s.enabled ? AuraUiHelper.softGreenBg() : AuraUiHelper.softGrayBg(), 0, 8));
@@ -1752,7 +1799,7 @@ public class AuraAiStoreActivity extends BaseFragment {
 
         TextView authPill = new TextView(ctx);
         authPill.setText(authLabel);
-        authPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+        authPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
         authPill.setTypeface(AndroidUtilities.bold());
         authPill.setTextColor(AuraUiHelper.softBlueText());
         authPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 8));
@@ -1762,7 +1809,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         TextView trPill = new TextView(ctx);
         String trLabel = TextUtils.isEmpty(s.transport) ? "AUTO" : s.transport.toUpperCase(Locale.US);
         trPill.setText(trLabel);
-        trPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+        trPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
         trPill.setTypeface(AndroidUtilities.bold());
         trPill.setTextColor(AuraUiHelper.softGrayText());
         trPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softGrayBg(), 0, 8));

@@ -2218,7 +2218,7 @@ caev_s = caev_s.replace(old_caev_gif, new_caev_gif, 1)
 with open(caev_p, "w", encoding="utf-8") as f:
     f.write(caev_s)
 
-print("Applied AuraGram v43.4 (Native Telegram 13.4.6 Floating Glass & Dynamic Theme UI Unification + v43.4.0 Sync) cleanly!")
+print("Applied AuraGram v43.5 (Lifecycle-Safe Frosted Scrim, Live Theme Sync, 11.5dp Floor & v43.5.0 Sync) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

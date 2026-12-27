@@ -158,6 +158,9 @@ public class AuraAccountVaultActivity extends BaseFragment {
         return ctx.getSharedPreferences(VAULT_UI_PREFS, Context.MODE_PRIVATE);
     }
 
+    private AuraUiHelper.FrostedHeaderScrim headerScrim;
+    private LinearLayout topControlsBar;
+
     @Override
     protected boolean useFadeDrawableForActionBar() {
         return false;
@@ -170,8 +173,36 @@ public class AuraAccountVaultActivity extends BaseFragment {
             actionBar.setBackgroundColor(Color.TRANSPARENT);
             getBaseSimpleGlass().setViews((FrameLayout) view, actionBar, getResourceProvider());
             actionBar.setCenterTitleAndGlass(false);
-            AuraUiHelper.attachFrostedHeaderScrim((FrameLayout) view, actionBar);
+            if (headerScrim != null) headerScrim.detach();
+            headerScrim = AuraUiHelper.attachFrostedHeaderScrim((FrameLayout) view, actionBar);
         }
+    }
+
+    private void refreshThemeSurface() {
+        if (headerScrim != null) headerScrim.refresh();
+        if (fragmentView != null) fragmentView.setBackgroundColor(AuraUiHelper.pageBg());
+        if (topControlsBar != null) topControlsBar.setBackgroundColor(AuraUiHelper.pageBg());
+        if (actionBar != null) {
+            actionBar.setTitleColor(AuraUiHelper.textPrimary());
+            actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
+            actionBar.setItemsColor(AuraUiHelper.textPrimary(), false);
+            actionBar.setSearchTextColor(AuraUiHelper.textPrimary(), false);
+            actionBar.setSearchTextColor(AuraUiHelper.textSecondary(), true);
+        }
+        Activity act = getParentActivity();
+        if (act != null) rebuildGroupTabs(act);
+        if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    @Override
+    public ArrayList<org.telegram.ui.ActionBar.ThemeDescription> getThemeDescriptions() {
+        ArrayList<org.telegram.ui.ActionBar.ThemeDescription> list = super.getThemeDescriptions();
+        if (list == null) list = new ArrayList<>();
+        list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
+                this::refreshThemeSurface, Theme.key_windowBackgroundGray));
+        list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
+                this::refreshThemeSurface, Theme.key_featuredStickers_addButton));
+        return list;
     }
 
     @Override
@@ -310,7 +341,8 @@ public class AuraAccountVaultActivity extends BaseFragment {
         contentCol.setPadding(0, headerTopInset, 0, 0);
 
         // 1. Pinned Search + Telegraph Group Tabs + Daily Routine Strip
-        contentCol.addView(buildTopControlsBar(context), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        topControlsBar = buildTopControlsBar(context);
+        contentCol.addView(topControlsBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         // 2. Keep-Alive Active Queue Banner
         keepAliveBanner = buildKeepAliveBanner(context);
@@ -369,6 +401,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
     @Override
     public void onResume() {
         super.onResume();
+        if (headerScrim != null) headerScrim.refresh();
         Activity act = getParentActivity();
         if (act != null) {
             refreshVaultAsync(act);
@@ -388,6 +421,10 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        if (headerScrim != null) {
+            headerScrim.detach();
+            headerScrim = null;
+        }
         org.telegram.ui.Components.Bulletin.removeDelegate(this);
         stopKeepAliveTicker();
         super.onFragmentDestroy();
@@ -982,7 +1019,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 TextView tSub = new TextView(ctx);
                 String tag = (slotIdx == 0 && slot1Locked) ? " · Locked" : (isFocused ? " · Current" : " · Warm");
                 tSub.setText("Slot " + (slotIdx + 1) + tag);
-                tSub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+                tSub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
                 tSub.setTextColor(AuraUiHelper.softGreenText());
                 tSub.setSingleLine(true);
                 tSub.setEllipsize(TextUtils.TruncateAt.END);
@@ -1033,7 +1070,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
         TextView mStatus = new TextView(ctx);
         mStatus.setText(hasIssues ? (attnCount + " Alert") : "All Healthy");
-        mStatus.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+        mStatus.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
         mStatus.setTypeface(AndroidUtilities.bold());
         mStatus.setTextColor(hasIssues ? AuraUiHelper.softAmberText() : AuraUiHelper.softGreenText());
         mStatus.setBackground(AuraUiHelper.makeRoundedDrawable(hasIssues ? AuraUiHelper.softAmberBg() : AuraUiHelper.softGreenBg(), 0, 9));
@@ -1538,7 +1575,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
             String when = rec.activeSlot >= 0 ? "Active" : AuraVaultMonitor.formatRelativeTime(rec.lastUsedMs > 0 ? rec.lastUsedMs : rec.createdMs);
             TextView tail = new TextView(ctx);
             tail.setText(bytes > 0 ? (AuraCacheManager.formatBytes(bytes) + " \u00B7 " + when) : when);
-            tail.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+            tail.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
             tail.setTextColor(AuraUiHelper.textSecondary());
             tail.setSingleLine(true);
             tail.setEllipsize(TextUtils.TruncateAt.END);

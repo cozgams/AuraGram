@@ -380,7 +380,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         TextView codeTv = new TextView(ctx);
         codeTv.setText(command);
         codeTv.setTypeface(Typeface.MONOSPACE);
-        codeTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f);
+        codeTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
         codeTv.setTextColor(0xFFE2E8F0);
         codeTv.setMaxLines(2);
         codeTv.setEllipsize(TextUtils.TruncateAt.MIDDLE);

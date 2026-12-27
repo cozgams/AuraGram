@@ -209,6 +209,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         host.presentFragment(new AuraAiChatFragment(b));
     }
 
+    private AuraUiHelper.FrostedHeaderScrim headerScrim;
+
     @Override
     protected boolean useFadeDrawableForActionBar() {
         return false;
@@ -223,8 +225,41 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             if (hasMainTabs) {
                 actionBar.setCenterTitleAndGlass(false);
             }
-            AuraUiHelper.attachFrostedHeaderScrim((FrameLayout) view, actionBar);
+            if (headerScrim != null) headerScrim.detach();
+            headerScrim = AuraUiHelper.attachFrostedHeaderScrim((FrameLayout) view, actionBar);
         }
+    }
+
+    private void refreshThemeSurface() {
+        if (headerScrim != null) headerScrim.refresh();
+        if (fragmentView != null) fragmentView.setBackgroundColor(AuraUiHelper.pageBg());
+        if (actionBar != null) {
+            actionBar.setTitleColor(AuraUiHelper.textPrimary());
+            actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
+            actionBar.setItemsColor(AuraUiHelper.textPrimary(), false);
+        }
+        if (composerPill != null) {
+            composerPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 24));
+        }
+        if (inputBox != null) {
+            inputBox.setTextColor(AuraUiHelper.textPrimary());
+            inputBox.setHintTextColor(AuraUiHelper.textSecondary());
+        }
+        if (liveBrowserBanner != null) {
+            liveBrowserBanner.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 20));
+        }
+        if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    @Override
+    public ArrayList<org.telegram.ui.ActionBar.ThemeDescription> getThemeDescriptions() {
+        ArrayList<org.telegram.ui.ActionBar.ThemeDescription> list = super.getThemeDescriptions();
+        if (list == null) list = new ArrayList<>();
+        list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
+                this::refreshThemeSurface, Theme.key_windowBackgroundGray));
+        list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
+                this::refreshThemeSurface, Theme.key_featuredStickers_addButton));
+        return list;
     }
 
     @Override
@@ -434,6 +469,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         inputBox.setTextColor(AuraUiHelper.textPrimary());
         inputBox.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
         inputBox.setMaxLines(4);
+        inputBox.setVerticalFadingEdgeEnabled(true);
+        inputBox.setFadingEdgeLength(AndroidUtilities.dp(10));
         inputBox.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         inputBox.setBackground(null);
         inputBox.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(9), AndroidUtilities.dp(6), AndroidUtilities.dp(9));
@@ -2172,6 +2209,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     @Override
     public void onResume() {
         super.onResume();
+        if (headerScrim != null) headerScrim.refresh();
         Context ctx = resolveHostActivity();
         if (ctx != null) {
             refreshTopBarState(ctx);
@@ -2193,6 +2231,10 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     @Override
     public void onFragmentDestroy() {
+        if (headerScrim != null) {
+            headerScrim.detach();
+            headerScrim = null;
+        }
         org.telegram.ui.Components.Bulletin.removeDelegate(this);
         if (browserStateListener != null) {
             AuraCloudBrowserEngine.removeListener(browserStateListener);
@@ -2417,7 +2459,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             } else if (!TextUtils.isEmpty(msg.meta)) {
                 TextView metaTv = new TextView(ctx);
                 metaTv.setText(msg.meta);
-                metaTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+                metaTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
                 metaTv.setTextColor(AuraUiHelper.textSecondary());
                 metaTv.setSingleLine(true);
                 metaTv.setEllipsize(TextUtils.TruncateAt.END);
@@ -2448,7 +2490,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 TextView traceBody = new TextView(ctx);
                 traceBody.setText(msg.trace);
                 traceBody.setTypeface(Typeface.MONOSPACE);
-                traceBody.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+                traceBody.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
                 traceBody.setTextColor(AuraUiHelper.textSecondary());
                 traceBody.setPadding(0, AndroidUtilities.dp(6), 0, 0);
                 traceBody.setVisibility(View.GONE);

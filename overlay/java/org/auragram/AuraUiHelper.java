@@ -206,12 +206,43 @@ public final class AuraUiHelper {
     }
 
     /**
-     * Attaches a zero-bleed frosted header fade scrim directly behind a floating glass ActionBar
-     * or SimpleActionBar inside a FrameLayout root, auto-sizing to header bottom + 14dp.
+     * Lifecycle-safe frosted header scrim controller for floating glass ActionBar screens:
+     * auto-sizes to header bottom + 14dp, re-tints on live Light/Dark/Accent theme changes,
+     * and cleanly detaches its layout listener in onFragmentDestroy().
      */
-    public static View attachFrostedHeaderScrim(FrameLayout root, View header) {
+    public static final class FrostedHeaderScrim {
+        private final View scrim;
+        private View header;
+        private View.OnLayoutChangeListener listener;
+
+        private FrostedHeaderScrim(View scrim, View header, View.OnLayoutChangeListener listener) {
+            this.scrim = scrim;
+            this.header = header;
+            this.listener = listener;
+        }
+
+        public void refresh() {
+            if (scrim != null) {
+                scrim.setBackground(createTopHeaderFadeDrawable());
+            }
+        }
+
+        public void detach() {
+            if (header != null && listener != null) {
+                header.removeOnLayoutChangeListener(listener);
+            }
+            header = null;
+            listener = null;
+        }
+    }
+
+    /**
+     * Attaches a zero-bleed frosted header fade scrim directly behind a floating glass ActionBar
+     * or SimpleActionBar inside a FrameLayout root, returning a handle to refresh/detach cleanly.
+     */
+    public static FrostedHeaderScrim attachFrostedHeaderScrim(FrameLayout root, View header) {
         if (root == null || header == null) return null;
-        View scrim = new View(root.getContext());
+        final View scrim = new View(root.getContext());
         scrim.setBackground(createTopHeaderFadeDrawable());
         scrim.setClickable(false);
         scrim.setFocusable(false);
@@ -224,7 +255,7 @@ public final class AuraUiHelper {
         } else {
             root.addView(scrim, lp);
         }
-        header.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+        View.OnLayoutChangeListener listener = (v, l, t, r, b, ol, ot, or, ob) -> {
             final int want = b + AndroidUtilities.dp(14);
             if (want > AndroidUtilities.dp(40)) {
                 scrim.post(() -> {
@@ -235,8 +266,9 @@ public final class AuraUiHelper {
                     }
                 });
             }
-        });
-        return scrim;
+        };
+        header.addOnLayoutChangeListener(listener);
+        return new FrostedHeaderScrim(scrim, header, listener);
     }
 
     public static int softGreenBg() {
@@ -609,7 +641,7 @@ public final class AuraUiHelper {
             box.addView(makeStatusDot(ctx, 0xFF22C55E, surfaceCol), LayoutHelper.createFrame(11, 11, Gravity.RIGHT | Gravity.BOTTOM));
         }
         if (pinnedDot) {
-            box.addView(makeStatusDot(ctx, 0xFF1E88E5, surfaceCol), LayoutHelper.createFrame(10, 10, Gravity.RIGHT | Gravity.TOP));
+            box.addView(makeStatusDot(ctx, accentBlue(), surfaceCol), LayoutHelper.createFrame(10, 10, Gravity.RIGHT | Gravity.TOP));
         }
         if (alertDotColor != 0) {
             box.addView(makeStatusDot(ctx, alertDotColor, surfaceCol), LayoutHelper.createFrame(10, 10, Gravity.LEFT | Gravity.BOTTOM));
@@ -740,7 +772,7 @@ public final class AuraUiHelper {
                 int unread = AuraVaultManager.getActiveSlotUnreadCount(rec.activeSlot);
                 if (unread > 0) {
                     badgeText = String.valueOf(unread);
-                    badgeBgCol = 0xFF229ED9;
+                    badgeBgCol = accentBlue();
                     badgeTxtCol = Color.WHITE;
                 } else {
                     badgeText = rec.activeSlot == curSlot ? "Current" : ("Slot " + (rec.activeSlot + 1));
@@ -842,7 +874,7 @@ public final class AuraUiHelper {
         if (attentionCount > 0) {
             TextView warnPill = new TextView(act);
             warnPill.setText(attentionCount + "!");
-            warnPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+            warnPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
             warnPill.setTypeface(AndroidUtilities.bold());
             warnPill.setTextColor(softAmberText());
             GradientDrawable wBg = new GradientDrawable();

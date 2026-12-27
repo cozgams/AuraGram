@@ -336,7 +336,7 @@ public final class AuraAiMarkdown {
         TextView langTv = new TextView(ctx);
         String label = formatCodeHeader(langHeader);
         langTv.setText(label);
-        langTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+        langTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
         langTv.setTypeface(AndroidUtilities.bold());
         langTv.setTextColor(0xFF94A3B8);
         langTv.setSingleLine(true);
@@ -346,36 +346,35 @@ public final class AuraAiMarkdown {
         if (previewCb != null && isPreviewableLang(langHeader)) {
             TextView prevBtn = new TextView(ctx);
             prevBtn.setText("Preview");
-            prevBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+            prevBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
             prevBtn.setTypeface(AndroidUtilities.bold());
             prevBtn.setTextColor(0xFFFFFFFF);
-            GradientDrawable prevBg = new GradientDrawable();
-            prevBg.setColor(0xFF1E88E5);
-            prevBg.setCornerRadius(AndroidUtilities.dp(7));
-            prevBtn.setBackground(prevBg);
-            prevBtn.setPadding(AndroidUtilities.dp(9), AndroidUtilities.dp(4), AndroidUtilities.dp(9), AndroidUtilities.dp(4));
-            prevBtn.setOnClickListener(v -> previewCb.onPreviewCode(langHeader, cleanCode));
+            prevBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 8));
+            prevBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(4));
+            prevBtn.setOnClickListener(v -> {
+                AuraUiHelper.hapticTap(v);
+                previewCb.onPreviewCode(langHeader, cleanCode);
+            });
             header.addView(prevBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
         }
 
         TextView copyBtn = new TextView(ctx);
         copyBtn.setText("Copy");
-        copyBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+        copyBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
         copyBtn.setTypeface(AndroidUtilities.bold());
         copyBtn.setTextColor(0xFFE2E8F0);
-        GradientDrawable copyBg = new GradientDrawable();
-        copyBg.setColor(0xFF1E293B);
-        copyBg.setCornerRadius(AndroidUtilities.dp(7));
-        copyBg.setStroke(AndroidUtilities.dp(1), 0xFF334155);
-        copyBtn.setBackground(copyBg);
-        copyBtn.setPadding(AndroidUtilities.dp(9), AndroidUtilities.dp(4), AndroidUtilities.dp(9), AndroidUtilities.dp(4));
+        copyBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(0xFF1E293B, 0xFF334155, 8));
+        copyBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(4));
         copyBtn.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
             AuraWebAppHelper.copyToClipboard(ctx, "Aura AI Code", cleanCode);
             copyBtn.setText("Copied");
             copyBtn.setTextColor(0xFF4ADE80);
             copyBtn.postDelayed(() -> {
-                copyBtn.setText("Copy");
-                copyBtn.setTextColor(0xFFE2E8F0);
+                if (copyBtn.isAttachedToWindow()) {
+                    copyBtn.setText("Copy");
+                    copyBtn.setTextColor(0xFFE2E8F0);
+                }
             }, 1500);
         });
         header.addView(copyBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));

@@ -115,6 +115,9 @@ public class AuraPreviewActivity extends BaseFragment {
         this.fixCallback = fixCallback;
     }
 
+    private AuraUiHelper.FrostedHeaderScrim headerScrim;
+    private LinearLayout rootCol;
+
     @Override
     protected boolean useFadeDrawableForActionBar() {
         return false;
@@ -127,8 +130,32 @@ public class AuraPreviewActivity extends BaseFragment {
             actionBar.setBackgroundColor(Color.TRANSPARENT);
             getBaseSimpleGlass().setViews((FrameLayout) view, actionBar, getResourceProvider());
             actionBar.setCenterTitleAndGlass(false);
-            AuraUiHelper.attachFrostedHeaderScrim((FrameLayout) view, actionBar);
+            if (headerScrim != null) headerScrim.detach();
+            headerScrim = AuraUiHelper.attachFrostedHeaderScrim((FrameLayout) view, actionBar);
         }
+    }
+
+    private void refreshThemeSurface() {
+        if (headerScrim != null) headerScrim.refresh();
+        if (fragmentView != null) fragmentView.setBackgroundColor(AuraUiHelper.pageBg());
+        if (rootCol != null) rootCol.setBackgroundColor(AuraUiHelper.pageBg());
+        if (webWrap != null) webWrap.setBackgroundColor(AuraUiHelper.pageBg());
+        if (actionBar != null) {
+            actionBar.setTitleColor(AuraUiHelper.textPrimary());
+            actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
+            actionBar.setItemsColor(AuraUiHelper.textPrimary(), false);
+        }
+    }
+
+    @Override
+    public ArrayList<org.telegram.ui.ActionBar.ThemeDescription> getThemeDescriptions() {
+        ArrayList<org.telegram.ui.ActionBar.ThemeDescription> list = super.getThemeDescriptions();
+        if (list == null) list = new ArrayList<>();
+        list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
+                this::refreshThemeSurface, Theme.key_windowBackgroundGray));
+        list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
+                this::refreshThemeSurface, Theme.key_featuredStickers_addButton));
+        return list;
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -196,6 +223,7 @@ public class AuraPreviewActivity extends BaseFragment {
         final int headerTopInset = AndroidUtilities.statusBarHeight + ActionBar.getCurrentActionBarHeight() + AndroidUtilities.dp(6);
 
         LinearLayout root = new LinearLayout(context);
+        rootCol = root;
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(AuraUiHelper.pageBg());
         root.setPadding(0, headerTopInset, 0, 0);
@@ -631,10 +659,10 @@ public class AuraPreviewActivity extends BaseFragment {
         if (tabPreviewBtn != null && tabSourceBtn != null) {
             tabPreviewBtn.setTextColor(!showSource ? Color.WHITE : AuraUiHelper.textSecondary());
             tabPreviewBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(
-                    !showSource ? AuraUiHelper.accentBlue() : Color.TRANSPARENT, 0, 8));
+                    !showSource ? AuraUiHelper.accentBlue() : Color.TRANSPARENT, 0, 11));
             tabSourceBtn.setTextColor(showSource ? Color.WHITE : AuraUiHelper.textSecondary());
             tabSourceBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(
-                    showSource ? AuraUiHelper.accentBlue() : Color.TRANSPARENT, 0, 8));
+                    showSource ? AuraUiHelper.accentBlue() : Color.TRANSPARENT, 0, 11));
         }
         if (showSource) {
             String fullSrc = readResolvedPreviewText(ctx);
@@ -1286,6 +1314,7 @@ public class AuraPreviewActivity extends BaseFragment {
     @Override
     public void onResume() {
         super.onResume();
+        if (headerScrim != null) headerScrim.refresh();
         if (webView != null) {
             try { webView.onResume(); } catch (Throwable ignore) {}
         }
@@ -1303,6 +1332,10 @@ public class AuraPreviewActivity extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        if (headerScrim != null) {
+            headerScrim.detach();
+            headerScrim = null;
+        }
         org.telegram.ui.Components.Bulletin.removeDelegate(this);
         super.onFragmentDestroy();
         AuraBackgroundService.setMiniAppActive(ApplicationLoader.applicationContext, this, false);

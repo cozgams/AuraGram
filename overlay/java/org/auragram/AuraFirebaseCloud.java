@@ -424,7 +424,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.1");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(form.getBytes(StandardCharsets.UTF_8));
             }
@@ -1756,6 +1756,9 @@ public final class AuraFirebaseCloud {
         payload.put("disableAutoContactSync", AuraConfig.disableAutoContactSync);
         payload.put("forceLightTheme", AuraConfig.forceLightTheme);
         payload.put("freeTranslation", AuraConfig.freeTranslation);
+        payload.put("hideKeyboardOnScroll", AuraConfig.hideKeyboardOnScroll);
+        payload.put("confirmSendSticker", AuraConfig.confirmSendSticker);
+        payload.put("outgoingTranslateLang", AuraConfig.outgoingTranslateLang != null ? AuraConfig.outgoingTranslateLang : "en");
         return payload;
     }
 
@@ -1830,6 +1833,9 @@ public final class AuraFirebaseCloud {
             if (p.has("disableAutoContactSync")) AuraConfig.setBoolean(AuraConfig.KEY_DISABLE_AUTO_CONTACT_SYNC, p.optBoolean("disableAutoContactSync", true));
             if (p.has("forceLightTheme")) AuraConfig.setBoolean(AuraConfig.KEY_FORCE_LIGHT_THEME, p.optBoolean("forceLightTheme", true));
             if (p.has("freeTranslation")) AuraConfig.setBoolean(AuraConfig.KEY_FREE_TRANSLATION, p.optBoolean("freeTranslation", true));
+            if (p.has("hideKeyboardOnScroll")) AuraConfig.setBoolean(AuraConfig.KEY_HIDE_KEYBOARD_ON_SCROLL, p.optBoolean("hideKeyboardOnScroll", true));
+            if (p.has("confirmSendSticker")) AuraConfig.setBoolean(AuraConfig.KEY_CONFIRM_SEND_STICKER, p.optBoolean("confirmSendSticker", false));
+            if (p.has("outgoingTranslateLang")) AuraConfig.setString(AuraConfig.KEY_OUTGOING_TRANSLATE_LANG, p.optString("outgoingTranslateLang", "en"));
         } finally {
             AuraConfig.setSuppressAutoSync(false);
         }
@@ -2169,7 +2175,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.1");
             if (!TextUtils.isEmpty(bearerToken)) {
                 conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
             }

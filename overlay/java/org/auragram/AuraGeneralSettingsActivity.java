@@ -97,13 +97,13 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
         // 5. General & Chat
         items.add(UItem.asHeader("General & Mini Apps"));
         int bmCount = getParentActivity() != null ? AuraWebAppHelper.loadBookmarks(getParentActivity()).size() : 0;
-        items.add(AuraUiHelper.colorRow(ID_MINIAPP_HUB, IconBackgroundColors.CYAN, R.drawable.aura_ic_preview, "Mini App Hub & Bookmarks", bmCount + " pinned").accent());
+        items.add(AuraUiHelper.colorRow(ID_MINIAPP_HUB, IconBackgroundColors.CYAN, R.drawable.aura_ic_preview, "Mini App Hub", bmCount + " pinned").accent());
         items.add(UItem.asButtonCheck(ID_SHOW_AI_TAB, "Aura AI tab in bottom bar", "Replaces Contacts tab.").setChecked(AuraConfig.showAiBottomTab));
         items.add(UItem.asButtonCheck(ID_MINIAPP_KEEP_ALIVE, "Mini App keep-alive", "Ads keep running in other apps.").setChecked(AuraConfig.miniAppBackgroundKeepAlive));
         items.add(UItem.asButtonCheck(ID_MINIAPP_MUTE_AUDIO, "Mute Mini App audio", "Silent ads while keep-alive runs.").setChecked(AuraConfig.miniAppMuteAudio));
         items.add(UItem.asCheck(ID_SKIP_MINIAPP_CLOSE, "Skip Mini App close confirm").setChecked(AuraConfig.skipMiniAppCloseConfirm));
         int pIdx = Math.max(0, Math.min(AuraWebAppHelper.PLATFORM_LABELS.length - 1, AuraConfig.miniAppPlatformMode));
-        items.add(UItem.asButton(ID_MINIAPP_PLATFORM, "Mini App platform", AuraWebAppHelper.PLATFORM_LABELS[pIdx]));
+        items.add(UItem.asButton(ID_MINIAPP_PLATFORM, "WebApp platform", AuraWebAppHelper.PLATFORM_LABELS[pIdx]));
         items.add(UItem.asCheck(ID_DISABLE_CAMERA, "Disable instant camera").setChecked(AuraConfig.disableAttachCamera));
         items.add(UItem.asCheck(ID_ASK_CALL, "Ask before calling").setChecked(AuraConfig.confirmBeforeCalls));
         items.add(UItem.asCheck(ID_OPEN_ARCHIVE_PULLDOWN, "Open Archive on pulldown").setChecked(AuraConfig.openArchiveOnPulldown));
@@ -115,9 +115,9 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asHeader("Chat Actions"));
         int dtIdx = Math.max(0, Math.min(DOUBLE_TAP_LABELS.length - 1, AuraConfig.doubleTapAction));
         items.add(UItem.asButton(ID_DOUBLE_TAP, "Double-tap action", DOUBLE_TAP_LABELS[dtIdx]));
-        items.add(UItem.asCheck(ID_FORWARD_NO_QUOTE, "Forward without quote (hide sender)").setChecked(AuraConfig.forwardNoQuote));
+        items.add(UItem.asCheck(ID_FORWARD_NO_QUOTE, "Forward without quote").setChecked(AuraConfig.forwardNoQuote));
         items.add(UItem.asCheck(ID_HIDE_JOIN_LEAVE, "Hide group join / leave messages").setChecked(AuraConfig.hideJoinLeaveMessages));
-        items.add(UItem.asCheck(ID_HIDE_BLOCKED, "Hide blocked users' messages in groups").setChecked(AuraConfig.hideBlockedMessages));
+        items.add(UItem.asCheck(ID_HIDE_BLOCKED, "Hide blocked users' messages").setChecked(AuraConfig.hideBlockedMessages));
         int spamRules = AuraConfig.getSpamFilterRuleCount();
         items.add(UItem.asButton(ID_SPAM_KEYWORDS, "Auto-Hide Spam / Keywords", spamRules > 0 ? (spamRules + " rule(s)") : "Off"));
         items.add(UItem.asCheck(ID_DISABLE_NEXT_CHANNEL, "Disable swipe to next channel").setChecked(AuraConfig.disableNextChannelSwipe));

@@ -2036,7 +2036,7 @@ old_hdr_add = """            if (searchItem != null) {
 new_hdr_add = """            if (searchItem != null) {
                 headerItem.lazilyAddSubItem(search, R.drawable.msg_search, LocaleController.getString(R.string.Search));
             }
-            headerItem.lazilyAddSubItem(916, R.drawable.msg_rate_up, "Jump to First Message");
+            headerItem.lazilyAddSubItem(916, R.drawable.aura_ic_jump_top, "Jump to First Message");
             headerItem.lazilyAddSubItem(917, R.drawable.msg_link, "Copy Chat Link / ID");
             if (currentChat != null && currentChat.megagroup && !ChatObject.isNotInChat(currentChat)) {
                 headerItem.lazilyAddSubItem(918, R.drawable.msg_delete, "Delete My Messages");
@@ -2067,8 +2067,52 @@ new_kb_scroll = """                    } else if (newState == RecyclerView.SCROL
 assert old_kb_scroll in ca_s, "ChatActivity hideKeyboardOnScroll hook not found"
 ca_s = ca_s.replace(old_kb_scroll, new_kb_scroll, 1)
 
+# 28a. Unlock top "Translate to <Language>" bar immediately for all non-Premium accounts
+old_show_tr = """        boolean showTranslate = (
+            getUserConfig().isPremium() || currentChat != null && currentChat.autotranslation ?
+                getMessagesController().getTranslateController().isDialogTranslatable(getDialogId()) && !getMessagesController().getTranslateController().isTranslateDialogHidden(getDialogId()) :"""
+new_show_tr = """        boolean showTranslate = (
+            org.auragram.AuraConfig.freeTranslation || getUserConfig().isPremium() || currentChat != null && currentChat.autotranslation ?
+                getMessagesController().getTranslateController().isDialogTranslatable(getDialogId()) && !getMessagesController().getTranslateController().isTranslateDialogHidden(getDialogId()) :"""
+assert old_show_tr in ca_s, "ChatActivity showTranslate hook not found"
+ca_s = ca_s.replace(old_show_tr, new_show_tr, 1)
+
+# 28a2. Instant live "deleted <time>" cell refresh in ChatActivity updateInterfaces
+old_upd_if = """        } else if (id == NotificationCenter.updateInterfaces) {
+            int updateMask = (Integer) args[0];"""
+new_upd_if = """        } else if (id == NotificationCenter.updateInterfaces) {
+            int updateMask = (Integer) args[0];
+            if (args.length > 1 && "aura_deleted".equals(args[1])) {
+                updateVisibleRows(msg -> org.auragram.AuraChatTools.isMessageDeleted(msg));
+            }"""
+assert old_upd_if in ca_s, "ChatActivity updateInterfaces aura_deleted hook not found"
+ca_s = ca_s.replace(old_upd_if, new_upd_if, 1)
+
 with open(ca, "w", encoding="utf-8") as f:
     f.write(ca_s)
+
+# 28a3. Unlock all 3 isPremium() gates in TranslateButton.java so non-Premium users get the customize menu & icon
+tb_p = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/Components/TranslateButton.java")
+with open(tb_p, "r", encoding="utf-8") as f:
+    tb_s = f.read()
+
+old_tb1 = "if (UserConfig.getInstance(currentAccount).isPremium() || chat != null && chat.autotranslation) {"
+new_tb1 = "if (org.auragram.AuraConfig.freeTranslation || UserConfig.getInstance(currentAccount).isPremium() || chat != null && chat.autotranslation) {"
+assert tb_s.count(old_tb1) == 1, f"TranslateButton hook 1 count={tb_s.count(old_tb1)}"
+tb_s = tb_s.replace(old_tb1, new_tb1, 1)
+
+old_tb2 = "if (UserConfig.getInstance(currentAccount).isPremium() && detectedLanguageNameAccusative != null) {"
+new_tb2 = "if ((org.auragram.AuraConfig.freeTranslation || UserConfig.getInstance(currentAccount).isPremium()) && detectedLanguageNameAccusative != null) {"
+assert tb_s.count(old_tb2) == 1, f"TranslateButton hook 2 count={tb_s.count(old_tb2)}"
+tb_s = tb_s.replace(old_tb2, new_tb2, 1)
+
+old_tb3 = "menuView.setImageResource(UserConfig.getInstance(currentAccount).isPremium() || chat != null && chat.autotranslation ? R.drawable.msg_mini_customize : R.drawable.msg_close);"
+new_tb3 = "menuView.setImageResource(org.auragram.AuraConfig.freeTranslation || UserConfig.getInstance(currentAccount).isPremium() || chat != null && chat.autotranslation ? R.drawable.msg_mini_customize : R.drawable.msg_close);"
+assert tb_s.count(old_tb3) == 1, f"TranslateButton hook 3 count={tb_s.count(old_tb3)}"
+tb_s = tb_s.replace(old_tb3, new_tb3, 1)
+
+with open(tb_p, "w", encoding="utf-8") as f:
+    f.write(tb_s)
 
 # 28b. ChatMessageCell: subtle "deleted" timestamp badge for locally preserved deleted messages
 cmc_p = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java")
@@ -2161,7 +2205,7 @@ caev_s = caev_s.replace(old_caev_gif, new_caev_gif, 1)
 with open(caev_p, "w", encoding="utf-8") as f:
     f.write(caev_s)
 
-print("Applied AuraGram v43.0 (Pro 3rd-Party Telegram Suite: Free Whole-Chat Translate, Outgoing Translate & Send, Show Original, Deleted Badge, Copy Photo, Chat Pro Tools & Comfort Toggles) cleanly!")
+print("Applied AuraGram v43.1 (Live Deleted Badge Refresh, Whole-Chat TranslateBar & TranslateButton Unlock, Outgoing Translate Keyboard Dismiss, Jump-to-Top Icon, Copy Photo FileProvider Fallback & Cloud Sync Parity) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

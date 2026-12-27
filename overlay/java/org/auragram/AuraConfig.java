@@ -123,7 +123,7 @@ public final class AuraConfig {
     public static volatile boolean skipUndoDelay = false;
     public static volatile int translatorType = 0; // 0 = In message, 1 = Popup
     public static volatile boolean translatorWithOriginal = true;
-    public static volatile int translatorProvider = 0; // 0 = Google, 1 = Yandex, 2 = Microsoft, 3 = Telegram
+    public static volatile int translatorProvider = 0; // 0 = Google, 1 = Yandex, 2 = Aura AI (Free), 3 = Lingva, 4 = Simply, 5 = Telegram
     public static volatile String translatorTargetLang = "app";
     public static volatile String translatorDoNotTranslate = "en";
     public static volatile boolean translatorAutoTranslate = true;

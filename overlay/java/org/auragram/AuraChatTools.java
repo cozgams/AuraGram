@@ -123,7 +123,7 @@ public final class AuraChatTools {
         if (changed) {
             AndroidUtilities.runOnUIThread(() -> {
                 try {
-                    NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_ALL);
+                    NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_ALL, "aura_deleted");
                 } catch (Throwable ignore) {
                 }
             });
@@ -501,7 +501,7 @@ public final class AuraChatTools {
         final String exportText = sb.toString();
         final String titleFinal = chatTitle;
         final Context app = ctx.getApplicationContext();
-        new Thread(() -> {
+        Thread exportThread = new Thread(() -> {
             try {
                 File cacheDir = new File(app.getFilesDir(), "cache");
                 if (!cacheDir.exists()) cacheDir.mkdirs();
@@ -549,7 +549,9 @@ public final class AuraChatTools {
                     }
                 });
             }
-        }, "AuraChatExport").start();
+        }, "AuraChatExport");
+        exportThread.setDaemon(true);
+        exportThread.start();
     }
 
     /**
@@ -625,7 +627,23 @@ public final class AuraChatTools {
                 Toast.makeText(ctx, "Downloading photo — tap Copy Photo again in a moment", Toast.LENGTH_SHORT).show();
                 return;
             }
-            Uri uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", f);
+            Uri uri;
+            try {
+                uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", f);
+            } catch (IllegalArgumentException ex) {
+                File cacheDir = new File(ctx.getFilesDir(), "cache");
+                if (!cacheDir.exists()) cacheDir.mkdirs();
+                File copyFile = new File(cacheDir, "auragram_clip_photo.jpg");
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(f);
+                     FileOutputStream fos = new FileOutputStream(copyFile)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = fis.read(buf)) > 0) {
+                        fos.write(buf, 0, n);
+                    }
+                }
+                uri = FileProvider.getUriForFile(ctx, ApplicationLoader.getApplicationId() + ".provider", copyFile);
+            }
             android.content.ClipboardManager cm = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
                 android.content.ClipData clip = android.content.ClipData.newUri(ctx.getContentResolver(), "Photo", uri);
@@ -769,6 +787,14 @@ public final class AuraChatTools {
         if (TextUtils.isEmpty(sourceText)) {
             Toast.makeText(ctx, "Type a message first to translate", Toast.LENGTH_SHORT).show();
             return;
+        }
+        try {
+            AndroidUtilities.hideKeyboard(enterView);
+            android.app.Activity act = chat.getParentActivity();
+            if (act != null && act.getCurrentFocus() != null) {
+                AndroidUtilities.hideKeyboard(act.getCurrentFocus());
+            }
+        } catch (Throwable ignore) {
         }
         AuraConfig.ensureLoaded();
         final String[] pickedLang = new String[]{
@@ -921,6 +947,12 @@ public final class AuraChatTools {
             return;
         }
         try {
+            if (ctx instanceof android.app.Activity) {
+                android.app.Activity act = (android.app.Activity) ctx;
+                if (act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+                    return;
+                }
+            }
             AlertDialog.Builder b = new AlertDialog.Builder(ctx);
             b.setTitle("Send " + kind + "?");
             b.setMessage("Confirm sending this " + kind.toLowerCase(Locale.US) + " to the chat.");

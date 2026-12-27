@@ -300,7 +300,9 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
             return;
         }
         String target = AuraVpsManager.getTerminalSnapshot().targetId;
-        new Thread(() -> AuraVpsManager.runInTerminalSync(ctx.getApplicationContext(), target, cmd, 60), "AuraTermExec").start();
+        Thread t = new Thread(() -> AuraVpsManager.runInTerminalSync(ctx.getApplicationContext(), target, cmd, 60), "AuraTermExec");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void insertSnippet(String s) {

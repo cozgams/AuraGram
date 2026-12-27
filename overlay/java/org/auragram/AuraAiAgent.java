@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v43.15)
+ * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v43.16)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -4756,7 +4756,7 @@ public final class AuraAiAgent {
                     + "/diff — show latest workspace file undo status\n"
                     + "/shell <cmd> — run local shell command\n"
                     + "/undo — undo last AI file edit\n"
-                    + "/mode <chat|plan|build|auto> — switch AI mode\n"
+                    + "/mode <auto|plan|build|chat|telegram|research> — switch AI mode\n"
                     + "/team <on|off> — toggle Multi-Agent Team mode\n"
                     + "/ws <name> — switch active project workspace\n"
                     + "/model — show active AI router & keys info\n"
@@ -4785,7 +4785,7 @@ public final class AuraAiAgent {
                 try {
                     return toolMcpConnect(ctx, new JSONObject().put("configJson", rest.substring(7).trim()));
                 } catch (Throwable e) {
-                    return "MCP_ERROR: " + e.getMessage();
+                    return "MCP_ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Invalid MCP input");
                 }
             }
             if (rl.startsWith("add ")) {
@@ -4807,7 +4807,7 @@ public final class AuraAiAgent {
                     }
                     return toolMcpConnect(ctx, j);
                 } catch (Throwable e) {
-                    return "MCP_ERROR: " + e.getMessage();
+                    return "MCP_ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Invalid MCP input");
                 }
             }
             if (rl.startsWith("rm ") || rl.startsWith("del ") || rl.startsWith("remove ")) {

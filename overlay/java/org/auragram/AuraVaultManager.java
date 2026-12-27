@@ -2157,12 +2157,17 @@ public final class AuraVaultManager {
     }
 
     private static void addDirToZip(ZipOutputStream zos, File dir, String prefix, boolean skipCacheDbs) throws Exception {
+        addDirToZip(zos, dir, prefix, skipCacheDbs, 0);
+    }
+
+    private static void addDirToZip(ZipOutputStream zos, File dir, String prefix, boolean skipCacheDbs, int depth) throws Exception {
+        if (depth > 16) return;
         File[] children = dir.listFiles();
         if (children == null) return;
         for (File c : children) {
             if (c.isDirectory()) {
                 if (skipCacheDbs && "stories".equalsIgnoreCase(c.getName())) continue;
-                addDirToZip(zos, c, prefix + "/" + c.getName(), skipCacheDbs);
+                addDirToZip(zos, c, prefix + "/" + c.getName(), skipCacheDbs, depth + 1);
             } else {
                 if (skipCacheDbs && isSkippableBackupDbFile(c.getName())) continue;
                 addFileToZip(zos, c, prefix + "/" + c.getName());

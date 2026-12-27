@@ -50,7 +50,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v43.15.0):
+ * AuraGram Remote AI Control Engine (v43.16.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -71,7 +71,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "43.15.0";
+    public static final String SERVER_VERSION = "43.16.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -712,6 +712,25 @@ public final class AuraRemoteControl {
                 || out.startsWith("YouTube lookup failed:")
                 || out.startsWith("Could not open app/URL:")
                 || out.startsWith("Export failed:")
+                || out.startsWith("File not found:")
+                || out.startsWith("Directory not found:")
+                || out.startsWith("Directory or file not found:")
+                || out.startsWith("Not found:")
+                || out.startsWith("Refused:")
+                || out.startsWith("Account not found in Vault:")
+                || out.startsWith("Blocked by ")
+                || out.startsWith("Unknown mode '")
+                || out.startsWith("Target snippet not found in ")
+                || out.startsWith("File too large for in-place edit")
+                || out.startsWith("Empty URL.")
+                || out.startsWith("Empty command.")
+                || out.startsWith("Empty query.")
+                || out.startsWith("Empty memory note.")
+                || out.startsWith("Empty note.")
+                || out.startsWith("Web search unavailable")
+                || out.startsWith("City not found:")
+                || out.startsWith("Invalid GitHub repository format")
+                || out.startsWith("JS_BRIDGE_ERR:")
                 || out.startsWith("INVALID_SELECTOR:")
                 || out.startsWith("Plugin error:")
                 || out.startsWith("Custom plugin not found:")

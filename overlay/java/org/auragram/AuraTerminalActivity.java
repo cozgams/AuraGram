@@ -25,6 +25,7 @@ import android.widget.TextView;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 
@@ -77,6 +78,7 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
             kbListener = null;
         }
         AuraVpsManager.removeListener(this);
+        Bulletin.removeDelegate(this);
         super.onFragmentDestroy();
     }
 
@@ -248,6 +250,16 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
         }
         renderSnapshot(AuraVpsManager.getTerminalSnapshot());
         refreshNodesAsync(context);
+
+        Bulletin.addDelegate(this, new Bulletin.Delegate() {
+            @Override
+            public int getBottomOffset(int tag) {
+                if (dockLayout != null && dockLayout.getHeight() > 0) {
+                    return dockLayout.getHeight() + AndroidUtilities.dp(4);
+                }
+                return AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(64);
+            }
+        });
 
         fragmentView = root;
         return fragmentView;

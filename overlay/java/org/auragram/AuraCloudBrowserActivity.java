@@ -31,6 +31,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
+import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 
@@ -118,6 +119,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         }
         AuraCloudBrowserEngine.setFileChooserBridge(null);
         AuraCloudBrowserEngine.removeListener(this);
+        Bulletin.removeDelegate(this);
         // Detach without destroying so AI keeps browsing seamlessly in background!
         AuraCloudBrowserEngine.detachHostContainer(this);
         webView = null;
@@ -397,6 +399,15 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         }
 
         applyState(AuraCloudBrowserEngine.getState());
+        Bulletin.addDelegate(this, new Bulletin.Delegate() {
+            @Override
+            public int getBottomOffset(int tag) {
+                if (bottomDock != null && bottomDock.getHeight() > 0) {
+                    return bottomDock.getHeight() + AndroidUtilities.dp(4);
+                }
+                return AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(130);
+            }
+        });
         fragmentView = rootView;
         return fragmentView;
     }

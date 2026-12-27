@@ -42,6 +42,7 @@ import org.json.JSONObject;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.LayoutHelper;
 
 import java.io.ByteArrayInputStream;
@@ -92,6 +93,7 @@ public class AuraBrowserActivity extends BaseFragment {
     private TextView goBtn;
     private TextView controlLabel;
     private TextView controlButton;
+    private LinearLayout bottomControlBar;
     private ValueCallback<Uri[]> filePathCallback;
 
     public AuraBrowserActivity() {
@@ -495,6 +497,7 @@ public class AuraBrowserActivity extends BaseFragment {
 
         // Bottom takeover / hand-back control bar docked cleanly below WebView (never overlaps page content!)
         LinearLayout controlBar = new LinearLayout(context);
+        bottomControlBar = controlBar;
         controlBar.setOrientation(LinearLayout.HORIZONTAL);
         controlBar.setGravity(Gravity.CENTER_VERTICAL);
         controlBar.setBackgroundColor(AuraUiHelper.cardBg());
@@ -541,6 +544,15 @@ public class AuraBrowserActivity extends BaseFragment {
         updateControlUi();
         AuraWebAppHelper.setActiveWebView(webView);
         loadUrl(TextUtils.isEmpty(initialUrl) ? HOME_URL : initialUrl);
+        Bulletin.addDelegate(this, new Bulletin.Delegate() {
+            @Override
+            public int getBottomOffset(int tag) {
+                if (bottomControlBar != null && bottomControlBar.getHeight() > 0) {
+                    return bottomControlBar.getHeight() + AndroidUtilities.dp(4);
+                }
+                return AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(56);
+            }
+        });
         fragmentView = root;
         return fragmentView;
     }
@@ -878,6 +890,7 @@ public class AuraBrowserActivity extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        Bulletin.removeDelegate(this);
         super.onFragmentDestroy();
         if (filePathCallback != null) {
             try { filePathCallback.onReceiveValue(null); } catch (Throwable ignore) {}

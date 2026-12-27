@@ -43,7 +43,7 @@ public final class AuraComputeNodeManager {
     private static final String KEY_NODE_TOKEN = "node_token_v1";
     private static final String KEYSTORE_ALIAS = "auragram_node_aes_v2";
     private static final int MAX_FILE_BYTES = 6 * 1024 * 1024;
-    private static final String USER_AGENT = "AuraGram/42.13";
+    private static final String USER_AGENT = "AuraGram/42.14";
 
     private static String optJsonStr(JSONObject o, String key, String fallback) {
         if (o == null || o.isNull(key)) return fallback;
@@ -345,6 +345,7 @@ public final class AuraComputeNodeManager {
             cancelWatcher.start();
         }
         try {
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod(method);
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(readTimeoutMs);

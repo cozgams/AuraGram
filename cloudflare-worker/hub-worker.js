@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Cloud Hub Worker (v42.13.0)
+ * AuraGram Cloud Hub Worker (v42.14.0)
  * 100% Free Tier (Workers + D1 + SQLite Durable Objects + Cron Triggers + Workers AI + Cloud Browser Rendering)
  *
  * Endpoints:
@@ -51,7 +51,7 @@ const NODE_BUSY_STALE_MS = 90_000;
 
 const AURA_NODE_SCRIPT = `#!/usr/bin/env python3
 """
-AuraGram Cloud Compute Node Agent (v42.13.0)
+AuraGram Cloud Compute Node Agent (v42.14.0)
 Zero-dependency Python 3 reverse-connect bridge for:
   - Google Colab (free T4 GPU / 12 GB RAM)
   - Google Cloud Shell (free 5 GB persistent $HOME)
@@ -128,7 +128,7 @@ def http_json(hub, token, method, path, payload=None, timeout=30):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {
         "Authorization": "Bearer " + token,
-        "User-Agent": "AuraNode/42.13.0",
+        "User-Agent": "AuraNode/42.14.0",
         "Accept": "application/json"
     }
     if data is not None:
@@ -1082,7 +1082,7 @@ async function safeFetchText(rawUrl, maxBytes = 128_000, timeoutMs = 10_000) {
     const res = await fetch(current, {
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { "User-Agent": "AuraGram-Hub/42.13.0" }
+      headers: { "User-Agent": "AuraGram-Hub/42.14.0" }
     });
     if (res.status >= 300 && res.status < 400) {
       try { await res.body?.cancel(); } catch (_) {}
@@ -1164,7 +1164,7 @@ async function sendNtfy(topic, title, message, priority = 3) {
       signal: AbortSignal.timeout(8000),
       headers: {
         "Content-Type": "application/json; charset=utf-8",
-        "User-Agent": "AuraGram-Hub/42.13.0"
+        "User-Agent": "AuraGram-Hub/42.14.0"
       },
       body: JSON.stringify({
         topic: topic.trim(),
@@ -1199,7 +1199,7 @@ async function executeCronJob(env, job, force = false) {
       const cgUrl = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=usd&include_24hr_change=true`;
       const res = await fetch(cgUrl, {
         signal: AbortSignal.timeout(10000),
-        headers: { "User-Agent": "AuraGram-Hub/42.13.0" }
+        headers: { "User-Agent": "AuraGram-Hub/42.14.0" }
       });
       if (!res.ok) throw new Error("CoinGecko HTTP " + res.status);
       const data = await res.json();
@@ -1318,7 +1318,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-hub",
-        version: "42.13.0",
+        version: "42.14.0",
         d1Ready: Boolean(env.DB),
         aiReady: Boolean(env.AI),
         browserRenderingReady: Boolean(env.CF_BR_TOKEN && env.CF_ACCOUNT_ID),

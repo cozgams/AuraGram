@@ -368,7 +368,7 @@ public final class AuraAiKeyRouter {
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(20000);
             conn.setRequestProperty("x-goog-api-key", apiKey.trim());
-            conn.setRequestProperty("User-Agent", "AuraGram/42.13");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.14");
             int code = conn.getResponseCode();
             String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 3_500_000);
             if (code < 200 || code >= 300) {
@@ -729,6 +729,7 @@ public final class AuraAiKeyRouter {
             return;
         }
         if (!clean.startsWith("http://") && !clean.startsWith("https://")) return;
+        if (AuraMcpClient.isBlockedSelfMcpUrl(clean)) return;
         p.edit().putString(KEY_AI_GATEWAY_URL, clean).apply();
     }
 
@@ -745,7 +746,8 @@ public final class AuraAiKeyRouter {
         String clean = url != null ? url.trim().replaceAll("/+$", "") : "";
         if (!TextUtils.isEmpty(clean)) {
             String low = clean.toLowerCase(Locale.US);
-            if (!low.startsWith("https://") && !low.startsWith("http://")) {
+            if ((!low.startsWith("https://") && !low.startsWith("http://"))
+                    || AuraMcpClient.isBlockedSelfMcpUrl(clean)) {
                 return;
             }
         }
@@ -759,6 +761,9 @@ public final class AuraAiKeyRouter {
         String origOrigin = extractOrigin(startUrl);
         boolean sendAuth = !TextUtils.isEmpty(apiKey);
         for (int hop = 0; hop < 4; hop++) {
+            if (AuraMcpClient.isBlockedSelfMcpUrl(curUrl)) {
+                throw new Exception("Blocked internal port 8765 URL while fetching models");
+            }
             HttpURLConnection conn = (HttpURLConnection) new URL(curUrl).openConnection();
             try {
                 conn.setRequestMethod("GET");
@@ -766,7 +771,7 @@ public final class AuraAiKeyRouter {
                 conn.setConnectTimeout(12000);
                 conn.setReadTimeout(20000);
                 conn.setRequestProperty("Accept", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/42.13");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.14");
                 if (sendAuth && !TextUtils.isEmpty(apiKey)) {
                     conn.setRequestProperty("Authorization", "Bearer " + apiKey);
                 }
@@ -1194,7 +1199,7 @@ public final class AuraAiKeyRouter {
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(60000);
                 conn.setInstanceFollowRedirects(false);
-                conn.setRequestProperty("User-Agent", "AuraGram/42.13");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.14");
                 code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = conn.getHeaderField("Location");
@@ -1251,13 +1256,14 @@ public final class AuraAiKeyRouter {
         try {
             String urlStr = getAiGatewayUrl(ctx) + "/v1/images/generations";
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(60000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/42.13");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.14");
 
             JSONObject body = new JSONObject();
             body.put("prompt", prompt.trim());
@@ -1356,13 +1362,14 @@ public final class AuraAiKeyRouter {
             try {
                 String boundary = "----AuraGramBoundary" + UUID.randomUUID().toString().replace("-", "");
                 conn = (HttpURLConnection) new URL("https://api.groq.com/openai/v1/audio/transcriptions").openConnection();
+                conn.setInstanceFollowRedirects(false);
                 cw = watchCancel(conn, cancelled);
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(60000);
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Authorization", "Bearer " + k.apiKey.trim());
-                conn.setRequestProperty("User-Agent", "AuraGram/42.13");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.14");
                 conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
                 try (OutputStream os = conn.getOutputStream()) {
                     writeMultipartField(os, boundary, "model", "whisper-large-v3-turbo");
@@ -1403,6 +1410,7 @@ public final class AuraAiKeyRouter {
         try {
             String urlStr = getAiGatewayUrl(ctx) + "/v1/audio/transcriptions";
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setInstanceFollowRedirects(false);
             cw2 = watchCancel(conn, cancelled);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(15000);
@@ -1410,7 +1418,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/42.13");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.14");
 
             JSONObject body = new JSONObject();
             body.put("audio", Base64.encodeToString(audioBytes, Base64.NO_WRAP));
@@ -1444,13 +1452,14 @@ public final class AuraAiKeyRouter {
         try {
             String urlStr = getAiGatewayUrl(ctx) + "/v1/audio/speech";
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(35000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/42.13");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.14");
 
             String clean = text.trim();
             if (clean.length() > 1500) clean = clean.substring(0, 1500);
@@ -1498,6 +1507,7 @@ public final class AuraAiKeyRouter {
         try {
             String urlStr = getAiGatewayUrl(ctx) + "/v1/documents/markdown";
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(45000);
@@ -1505,7 +1515,7 @@ public final class AuraAiKeyRouter {
             conn.setChunkedStreamingMode(16384);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/42.13");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.14");
 
             String safeFn = !TextUtils.isEmpty(filename) ? filename : "document.pdf";
             StringBuilder prefix = new StringBuilder();
@@ -1542,11 +1552,12 @@ public final class AuraAiKeyRouter {
         try {
             String urlStr = getHubGatewayUrl(ctx) + path;
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod(method);
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(30000);
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/42.13");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.14");
             if (payload != null) {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -1739,13 +1750,14 @@ public final class AuraAiKeyRouter {
             }
             String urlStr = getAiGatewayUrl(ctx) + "/v1/embeddings";
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(10_000);
             conn.setReadTimeout(20_000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/42.13");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.14");
 
             JSONObject body = new JSONObject().put("input", inputs);
             try (OutputStream os = conn.getOutputStream()) {
@@ -2111,7 +2123,7 @@ public final class AuraAiKeyRouter {
             conn.setReadTimeout(60000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/42.13");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.14");
             if (!TextUtils.isEmpty(key.apiKey)) {
                 conn.setRequestProperty("x-goog-api-key", key.apiKey.trim());
             }
@@ -2299,7 +2311,7 @@ public final class AuraAiKeyRouter {
             conn.setReadTimeout(60000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/42.13");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.14");
             if (!TextUtils.isEmpty(key.apiKey)) {
                 conn.setRequestProperty("Authorization", "Bearer " + key.apiKey.trim());
             }

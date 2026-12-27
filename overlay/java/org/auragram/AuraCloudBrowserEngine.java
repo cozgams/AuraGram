@@ -328,7 +328,8 @@ public final class AuraCloudBrowserEngine {
     public static void setSelfHostedSteelUrl(Context ctx, String url) {
         String u = url != null ? url.trim() : "";
         while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
-        if (!u.isEmpty() && !u.startsWith("http://") && !u.startsWith("https://")) {
+        if (!u.isEmpty() && ((!u.startsWith("http://") && !u.startsWith("https://"))
+                || AuraMcpClient.isBlockedSelfMcpUrl(u))) {
             return;
         }
         prefs(ctx).edit().putString(KEY_SELF_STEEL_URL, u).apply();
@@ -1462,13 +1463,14 @@ public final class AuraCloudBrowserEngine {
         URL u = new URL(hubBase + "/browser/" + subEndpoint);
         HttpURLConnection conn = (HttpURLConnection) u.openConnection();
         try {
+            conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(timeoutMs);
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/42.13");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.14");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -1651,17 +1653,21 @@ public final class AuraCloudBrowserEngine {
                 body.put("useStealth", true);
             }
 
+            if (AuraMcpClient.isBlockedSelfMcpUrl(endpoint)) {
+                return "ERROR: Internal AuraGram port 8765 URLs cannot be used as a Cloud Chrome endpoint.";
+            }
             setAiWorking("Starting " + provLabel + " Chrome...", null);
             HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
             int code;
             String resp;
             try {
+                conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(20000);
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/42.13");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.14");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -1723,7 +1729,9 @@ public final class AuraCloudBrowserEngine {
         if (TextUtils.isEmpty(sid)) return "No active remote Cloud Chrome session.";
         final Context appCtx = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
-            new Thread(() -> releaseRemoteSessionHttp(appCtx, prov, sid), "AuraCbStopRemote").start();
+            Thread stopThread = new Thread(() -> releaseRemoteSessionHttp(appCtx, prov, sid), "AuraCbStopRemote");
+            stopThread.setDaemon(true);
+            stopThread.start();
             return "Releasing " + prov + " session " + sid + "...";
         }
         return releaseRemoteSessionHttp(appCtx, prov, sid);
@@ -1735,18 +1743,24 @@ public final class AuraCloudBrowserEngine {
             String encSid = Uri.encode(sid);
             if ("Steel.dev".equals(prov) || "Self-Hosted Steel".equals(prov)) {
                 String base = "Self-Hosted Steel".equals(prov) ? getSelfHostedSteelUrl(ctx) : "https://api.steel.dev";
+                if (TextUtils.isEmpty(base) || AuraMcpClient.isBlockedSelfMcpUrl(base)) {
+                    return "Cleared local session state (blocked/empty endpoint).";
+                }
                 String key = getProviderKey(ctx, ENGINE_STEEL);
                 c = (HttpURLConnection) new URL(base + "/v1/sessions/" + encSid + "/release").openConnection();
+                c.setInstanceFollowRedirects(false);
                 c.setRequestMethod("POST");
                 c.setDoOutput(true);
                 c.setFixedLengthStreamingMode(0);
                 if (!TextUtils.isEmpty(key)) c.setRequestProperty("Steel-Api-Key", key);
             } else if ("Kernel".equals(prov)) {
                 c = (HttpURLConnection) new URL("https://api.onkernel.com/browsers/" + encSid).openConnection();
+                c.setInstanceFollowRedirects(false);
                 c.setRequestMethod("DELETE");
                 c.setRequestProperty("Authorization", "Bearer " + getProviderKey(ctx, ENGINE_KERNEL));
             } else if ("Hyperbrowser".equals(prov)) {
                 c = (HttpURLConnection) new URL("https://api.hyperbrowser.ai/api/session/" + encSid + "/stop").openConnection();
+                c.setInstanceFollowRedirects(false);
                 c.setRequestMethod("PUT");
                 c.setDoOutput(true);
                 c.setFixedLengthStreamingMode(0);
@@ -1755,7 +1769,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/42.13");
+                c.setRequestProperty("User-Agent", "AuraGram/42.14");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}

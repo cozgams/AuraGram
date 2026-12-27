@@ -191,6 +191,7 @@ public final class AuraUpdateChecker {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(8000);
             conn.setRequestProperty("Accept", isGitHubApi ? "application/vnd.github+json" : "application/json");

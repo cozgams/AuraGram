@@ -200,9 +200,10 @@ public class AuraAccountVaultActivity extends BaseFragment {
                     }
                 });
         searchItem.setSearchFieldHint("Search name, @user, phone, group...");
-        menu.addItem(MENU_DENSITY, R.drawable.aura_ic_density);
         menu.addItem(MENU_ADD, R.drawable.msg_add);
         ActionBarMenuItem more = menu.addItem(0, R.drawable.ic_ab_other);
+        final org.telegram.ui.ActionBar.ActionBarMenuSubItem densitySubItem = more.addSubItem(
+                MENU_DENSITY, R.drawable.aura_ic_density, compactMode ? "Detailed Card View" : "Compact 100+ View");
         more.addSubItem(MENU_SORT, R.drawable.aura_ic_general, "Sort Accounts");
         more.addSubItem(MENU_MONITOR_SETTINGS, R.drawable.aura_ic_monitor, "Auto Monitor Rules & Log");
         more.addSubItem(MENU_KEEP_ALIVE_QUEUE, R.drawable.aura_ic_keepalive, "Start Keep-Alive Queue");
@@ -236,6 +237,9 @@ public class AuraAccountVaultActivity extends BaseFragment {
                     case MENU_DENSITY:
                         compactMode = !compactMode;
                         uiPrefs(act).edit().putBoolean(KEY_COMPACT_MODE, compactMode).apply();
+                        if (densitySubItem != null) {
+                            densitySubItem.setText(compactMode ? "Detailed Card View" : "Compact 100+ View");
+                        }
                         AuraUiHelper.showInfoBulletin(AuraAccountVaultActivity.this,
                                 compactMode ? "Compact 100+ View" : "Detailed Card View");
                         if (adapter != null) adapter.notifyDataSetChanged();

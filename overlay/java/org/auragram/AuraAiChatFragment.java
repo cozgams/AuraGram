@@ -121,6 +121,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private LinearLayout inputDock;
     private LinearLayout liveBrowserBanner;
     private TextView liveBrowserSubTv;
+    private ImageView liveBrowserCloseBtn;
     private AuraCloudBrowserEngine.StateListener browserStateListener;
     private LinearLayout composerPill;
     private EditText inputBox;
@@ -496,6 +497,16 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         lbOpenBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 14));
         lbOpenBtn.setOnClickListener(v -> openCloudBrowser(context));
         liveBrowserBanner.addView(lbOpenBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+
+        liveBrowserCloseBtn = new ImageView(context);
+        liveBrowserCloseBtn.setImageResource(R.drawable.msg_close);
+        liveBrowserCloseBtn.setColorFilter(AuraUiHelper.textSecondary());
+        liveBrowserCloseBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(Color.TRANSPARENT, 0, 14));
+        liveBrowserCloseBtn.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(4), AndroidUtilities.dp(4), AndroidUtilities.dp(4));
+        liveBrowserCloseBtn.setContentDescription("Close browser");
+        liveBrowserCloseBtn.setOnClickListener(v -> AuraCloudBrowserEngine.destroySession(context));
+        liveBrowserBanner.addView(liveBrowserCloseBtn, LayoutHelper.createLinear(28, 28, Gravity.CENTER_VERTICAL, 6, 0, 0, 0));
+
         liveBrowserBanner.setOnClickListener(v -> openCloudBrowser(context));
         root.addView(liveBrowserBanner, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, 12, 48, 12, 0));
 
@@ -507,6 +518,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         : (st.userTookOver ? "You're in control"
                         : ("Browser · " + (!TextUtils.isEmpty(st.statusText) ? st.statusText : "Active")));
                 liveBrowserSubTv.setText(txt);
+                if (liveBrowserCloseBtn != null) {
+                    liveBrowserCloseBtn.setVisibility((st.aiDriving || st.waitingForHuman) ? View.GONE : View.VISIBLE);
+                }
             } else {
                 liveBrowserBanner.setVisibility(View.GONE);
             }
@@ -612,10 +626,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     }
 
     private void syncDockOffsets(int dockH) {
+        boolean bannerOn = liveBrowserBanner != null && liveBrowserBanner.getVisibility() == View.VISIBLE;
         if (recyclerView != null) {
-            int wantTop = (liveBrowserBanner != null && liveBrowserBanner.getVisibility() == View.VISIBLE)
-                    ? AndroidUtilities.dp(106)
-                    : AndroidUtilities.dp(50);
+            int wantTop = bannerOn ? AndroidUtilities.dp(116) : AndroidUtilities.dp(50);
             int wantPad = dockH + AndroidUtilities.dp(10);
             if (recyclerView.getPaddingBottom() != wantPad || recyclerView.getPaddingTop() != wantTop) {
                 recyclerView.setPadding(
@@ -634,11 +647,12 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             }
         }
         if (emptyStateView != null) {
+            int wantEmptyTop = bannerOn ? AndroidUtilities.dp(112) : AndroidUtilities.dp(16);
             int wantEmptyPad = dockH + AndroidUtilities.dp(16);
-            if (emptyStateView.getPaddingBottom() != wantEmptyPad) {
+            if (emptyStateView.getPaddingTop() != wantEmptyTop || emptyStateView.getPaddingBottom() != wantEmptyPad) {
                 emptyStateView.setPadding(
                         AndroidUtilities.dp(28),
-                        AndroidUtilities.dp(16),
+                        wantEmptyTop,
                         AndroidUtilities.dp(28),
                         wantEmptyPad);
             }

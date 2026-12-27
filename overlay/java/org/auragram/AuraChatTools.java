@@ -796,7 +796,9 @@ public final class AuraChatTools {
             }
         } catch (Throwable ignore) {
         }
-        AuraConfig.ensureLoaded();
+        AndroidUtilities.runOnUIThread(() -> {
+            if (chat.getParentActivity() == null || chat.getParentActivity().isFinishing()) return;
+            AuraConfig.ensureLoaded();
         final String[] pickedLang = new String[]{
                 !TextUtils.isEmpty(AuraConfig.outgoingTranslateLang) ? AuraConfig.outgoingTranslateLang : "en"
         };
@@ -932,6 +934,7 @@ public final class AuraChatTools {
             runOutgoing.run(true);
         });
         chat.showDialog(sheet);
+        }, 180);
     }
 
     public static boolean confirmSendBypass = false;

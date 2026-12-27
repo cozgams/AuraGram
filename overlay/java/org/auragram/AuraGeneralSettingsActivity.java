@@ -103,7 +103,7 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asButtonCheck(ID_MINIAPP_MUTE_AUDIO, "Mute Mini App audio", "Silent ads while keep-alive runs.").setChecked(AuraConfig.miniAppMuteAudio));
         items.add(UItem.asCheck(ID_SKIP_MINIAPP_CLOSE, "Skip Mini App close confirm").setChecked(AuraConfig.skipMiniAppCloseConfirm));
         int pIdx = Math.max(0, Math.min(AuraWebAppHelper.PLATFORM_LABELS.length - 1, AuraConfig.miniAppPlatformMode));
-        items.add(UItem.asButton(ID_MINIAPP_PLATFORM, "WebApp platform", AuraWebAppHelper.PLATFORM_LABELS[pIdx]));
+        items.add(UItem.asButton(ID_MINIAPP_PLATFORM, "Platform", AuraWebAppHelper.PLATFORM_LABELS[pIdx]));
         items.add(UItem.asCheck(ID_DISABLE_CAMERA, "Disable instant camera").setChecked(AuraConfig.disableAttachCamera));
         items.add(UItem.asCheck(ID_ASK_CALL, "Ask before calling").setChecked(AuraConfig.confirmBeforeCalls));
         items.add(UItem.asCheck(ID_OPEN_ARCHIVE_PULLDOWN, "Open Archive on pulldown").setChecked(AuraConfig.openArchiveOnPulldown));

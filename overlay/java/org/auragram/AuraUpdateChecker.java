@@ -562,7 +562,9 @@ public final class AuraUpdateChecker {
 
     private static void showNotice(Activity act, BaseFragment host, String msg, boolean isError) {
         AndroidUtilities.runOnUIThread(() -> {
-            if (host != null && !host.isFinishing() && host.getParentActivity() != null) {
+            if (host != null && host.getParentActivity() != null
+                    && !host.getParentActivity().isFinishing()
+                    && (Build.VERSION.SDK_INT < 17 || !host.getParentActivity().isDestroyed())) {
                 if (isError) AuraUiHelper.showErrorBulletin(host, msg);
                 else AuraUiHelper.showInfoBulletin(host, msg);
                 return;

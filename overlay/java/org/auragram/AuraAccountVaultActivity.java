@@ -316,6 +316,12 @@ public class AuraAccountVaultActivity extends BaseFragment {
         root.addView(contentCol, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         fragmentView = root;
+        org.telegram.ui.Components.Bulletin.addDelegate(this, new org.telegram.ui.Components.Bulletin.Delegate() {
+            @Override
+            public int getBottomOffset(int tag) {
+                return AndroidUtilities.navigationBarHeight;
+            }
+        });
         refreshVaultAsync(context);
         return fragmentView;
     }
@@ -355,6 +361,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        org.telegram.ui.Components.Bulletin.removeDelegate(this);
         stopKeepAliveTicker();
         super.onFragmentDestroy();
     }

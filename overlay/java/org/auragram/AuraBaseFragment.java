@@ -11,6 +11,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
+import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UniversalFragment;
@@ -56,6 +57,12 @@ public abstract class AuraBaseFragment extends UniversalFragment {
             listView.setSectionsDrawBackground(true);
             listView.setSectionsDrawingMode(RecyclerListView.SectionsDrawingMode.FULL_BACKGROUND);
         }
+        Bulletin.addDelegate(this, new Bulletin.Delegate() {
+            @Override
+            public int getBottomOffset(int tag) {
+                return AndroidUtilities.navigationBarHeight;
+            }
+        });
         return v;
     }
 
@@ -146,6 +153,7 @@ public abstract class AuraBaseFragment extends UniversalFragment {
 
     @Override
     public void onFragmentDestroy() {
+        Bulletin.removeDelegate(this);
         if (simpleActionBar != null && headerScrimLayoutListener != null) {
             simpleActionBar.removeOnLayoutChangeListener(headerScrimLayoutListener);
         }

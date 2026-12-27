@@ -548,6 +548,12 @@ public class AuraPreviewActivity extends BaseFragment {
         root.addView(consolePanel, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         fragmentView = root;
+        org.telegram.ui.Components.Bulletin.addDelegate(this, new org.telegram.ui.Components.Bulletin.Delegate() {
+            @Override
+            public int getBottomOffset(int tag) {
+                return AndroidUtilities.navigationBarHeight;
+            }
+        });
         loadProject();
         return fragmentView;
     }
@@ -1258,6 +1264,7 @@ public class AuraPreviewActivity extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        org.telegram.ui.Components.Bulletin.removeDelegate(this);
         super.onFragmentDestroy();
         AuraBackgroundService.setMiniAppActive(ApplicationLoader.applicationContext, this, false);
         if (webView != null) {

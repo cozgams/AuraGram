@@ -557,6 +557,16 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         root.getViewTreeObserver().addOnGlobalLayoutListener(keyboardListener);
 
         fragmentView = root;
+        org.telegram.ui.Components.Bulletin.addDelegate(this, new org.telegram.ui.Components.Bulletin.Delegate() {
+            @Override
+            public int getBottomOffset(int tag) {
+                if (inputDock != null && inputDock.getHeight() > 0) {
+                    return inputDock.getHeight() + AndroidUtilities.dp(4);
+                }
+                return AndroidUtilities.navigationBarHeight
+                        + (hasMainTabs ? AndroidUtilities.dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS + 74) : AndroidUtilities.dp(74));
+            }
+        });
         if (!TextUtils.isEmpty(initialPrompt)) {
             final String p = initialPrompt;
             initialPrompt = null;
@@ -2143,6 +2153,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     @Override
     public void onFragmentDestroy() {
+        org.telegram.ui.Components.Bulletin.removeDelegate(this);
         if (browserStateListener != null) {
             AuraCloudBrowserEngine.removeListener(browserStateListener);
             browserStateListener = null;

@@ -284,6 +284,12 @@ public class AuraAiStoreActivity extends BaseFragment {
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         fragmentView = content;
+        org.telegram.ui.Components.Bulletin.addDelegate(this, new org.telegram.ui.Components.Bulletin.Delegate() {
+            @Override
+            public int getBottomOffset(int tag) {
+                return AndroidUtilities.navigationBarHeight;
+            }
+        });
         AuraMcpClient.addServerChangeListener(mcpChangeListener);
         rebuildTabs(context);
         rebuildRows(context);
@@ -299,6 +305,7 @@ public class AuraAiStoreActivity extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        org.telegram.ui.Components.Bulletin.removeDelegate(this);
         AuraMcpClient.removeServerChangeListener(mcpChangeListener);
         super.onFragmentDestroy();
     }

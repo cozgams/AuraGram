@@ -54,13 +54,13 @@ jobs:
           tag_name: v13.4.6-auragram-ci-${{ github.run_number }}
           name: "AuraGram v13.4.6 (Build #${{ github.run_number }})"
           body: |
-            Automated signed build of **AuraGram v42.12 (720px Visual Polish: AI Browser Banner Clearance + Close Button, Untruncated Vault Header & v42.12.0 Sync)** based on official Telegram 13.4.6 (`4a0740dc2a`, versionCode `7421`).
+            Automated signed build of **AuraGram v42.13 (Edge-to-Edge Bulletin Delegates Across All Screens, Full IPv6/SIIT SSRF Parity, Redirect/Self-Port Guards on AI Keys & Bridge, Tool Aliases & v42.13.0 Sync)** based on official Telegram 13.4.6 (`4a0740dc2a`, versionCode `7421`).
             - Package ID: `com.auragram.messenger` (Firebase `aaa-aura`)
-            - **What's New in `v42.12`:**
-              - **Aura AI Chat Browser Banner Polish (`AuraAiChatFragment`):** Added dynamic `112dp`/`116dp` top clearance for `emptyStateView` & `recyclerView` when `liveBrowserBanner` is visible (eliminating `AI` emblem / message overlap on 720px phones) plus a 1-tap `×` close button to dismiss idle Cloud Browser sessions directly from chat
-              - **Account Vault 720px Header Fix (`AuraAccountVaultActivity`):** Moved the Compact/Cards view toggle into the `⋮` overflow menu with dynamic label (`Compact 100+ View` / `Detailed Card View`) so `"Account Vault"` and `"X total · Y/2 RAM"` display completely untruncated on 720px screens
-              - **Full `v42.12.0` Sync:** Unified `AuraGram/42.12` / `42.12.0` across Java and all 3 Cloudflare Workers (`auragram-ai`, `auragram-hub`, `auragram-mcp`)
-            - **Prior `v42.11` Highlights:** `MCP-Protocol-Version` header + CORS, atomic trailing-slash `HTTP 404` URL recovery without wiping `SESSION_CACHE`, `SseRpcSession.sendNotification` redirects, OAuth edit state cleanup, imported catalog enrichment & `safeUpdateList(false)` sweep
+            - **What's New in `v42.13`:**
+              - **Edge-to-Edge Bulletin Delegates (`AuraAiChatFragment`, `AuraBaseFragment`, `AuraAiStoreActivity`, `AuraAccountVaultActivity`, `AuraPreviewActivity`):** Registers `Bulletin.Delegate` (with cleanup in `onFragmentDestroy`) so bulletins float cleanly above the Ask Aura AI composer pill and clear the Android navigation bar across every AuraGram screen
+              - **IPv6/SIIT SSRF Parity & Key/Bridge Redirect Guards (`AuraAiWorkspace`, `AuraAiKeyRouter`):** Blocks `fec0::/10`, SIIT `::ffff:0:0:0/96`, and `240.0.0.0/4` in `AuraAiWorkspace.isPublicAddress` (hardening `webFetch`, `runCustomPlugin`, and MCP OAuth discovery), and blocks internal port-`8765` URLs + cross-origin redirects in `execRemoteBridge`, `fetchGeminiModelsSync`, `callGemini`, and `callOpenAiCompatible`
+              - **Tool Aliases & `v42.13.0` Sync (`AuraAiAgent`, `AuraAppKnowledge`):** Accepts `text` alias on `qr_generate` and `query` alias on `plugin_call`, updates provider count to `25`, and syncs `AuraGram/42.13` / `42.13.0` across Java and all 3 Cloudflare Workers (`auragram-ai`, `auragram-hub`, `auragram-mcp`)
+            - **Prior `v42.12` Highlights:** Fixed Aura AI Chat `Browser · Ready` banner overlap + 1-tap `×` close button and untruncated `"Account Vault"` 720px header
             - **Official Telegram 13.4.6 Unlocks (`v42`):** Telegram Wallet (`@wallet` + native `GramWallet` when enabled), Passkeys, Stars, Gifts, Business, Premium, AI Compose, News Feed, Attach Camera & Trending Stickers
             - **Workstation & AI Capabilities:** 131-tool WebSocket MCP relay, Cloud Browser (`Take over` / `Hand back` + zero-key Cloudflare browser tools), Live Terminal, Encrypted VPS/Instabox SSH2 & SFTP, Cloud Compute Nodes, Opt-In Android Phone Agent, 15 Free Cloudflare models, Live Site Publisher, 24/7 Cloud Crons, and 100+ Account Vault Cloud/Saved Messages sync
           files: dist/AuraGram-v13.4.6-personal.apk

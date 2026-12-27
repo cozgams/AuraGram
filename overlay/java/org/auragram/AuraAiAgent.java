@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v42.12)
+ * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v42.13)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -1669,8 +1669,8 @@ public final class AuraAiAgent {
                 case "plugin_call": {
                     JSONObject pa = args.optJSONObject("args");
                     if (pa == null) pa = args.optJSONObject("arguments");
-                    if (pa == null && args.has("input")) {
-                        pa = new JSONObject().put("query", optStr(args, "input", ""));
+                    if (pa == null && (args.has("input") || args.has("query"))) {
+                        pa = new JSONObject().put("query", optStr(args, "input", optStr(args, "query", "")));
                     }
                     return new ToolOutcome(AuraAiWorkspace.runCustomPlugin(ctx, optStr(args, "name", ""), pa), "", "");
                 }
@@ -1821,9 +1821,11 @@ public final class AuraAiAgent {
                     if (!AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_QR)) {
                         return new ToolOutcome("ERROR: Offline QR plugin is disabled in Aura Store.", "", "");
                     }
+                    String qrContent = optStr(args, "content", "");
+                    if (TextUtils.isEmpty(qrContent)) qrContent = optStr(args, "text", "");
                     String[] qRes = AuraBuiltInPlugins.generateQrCode(
                             ctx,
-                            optStr(args, "content", ""),
+                            qrContent,
                             optStr(args, "filename", ""),
                             args.optInt("size", 512));
                     if (qRes[0].startsWith("ERROR:")) return new ToolOutcome(qRes[0], "", "");

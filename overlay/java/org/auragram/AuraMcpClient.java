@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Universal JSON-RPC 2.0 MCP Client for Aura AI (v42.12):
+ * Universal JSON-RPC 2.0 MCP Client for Aura AI (v42.13):
  * - Supports Streamable-HTTP (2025-03-26, MCP-Protocol-Version header) AND Legacy HTTP+SSE (2024-11-05) with automatic fallback & atomic trailing-slash 404 recovery
  * - Supports keyless, Bearer API Key, Custom HTTP Header, multi-header JSON, and OAuth 2.1 + PKCE (RFC 9728 resource + CIMD fallback)
  * - Imports Claude/Cursor/Antigravity mcpServers JSON, VS Code servers JSON, OpenCode mcp JSON, CLI & URLs
@@ -1513,7 +1513,7 @@ public final class AuraMcpClient {
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
-            conn.setRequestProperty("User-Agent", "AuraGram/42.12");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.13");
             int code = conn.getResponseCode();
             String body = readBody(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
             if (code < 200 || code >= 300) {
@@ -2051,7 +2051,7 @@ public final class AuraMcpClient {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
                 conn.setRequestProperty("Accept", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/42.12");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.13");
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(form.toString().getBytes(StandardCharsets.UTF_8));
                 }
@@ -2136,7 +2136,7 @@ public final class AuraMcpClient {
             postConn.setDoOutput(true);
             postConn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             postConn.setRequestProperty("Accept", "application/json, text/event-stream");
-            postConn.setRequestProperty("User-Agent", "AuraGram/42.12");
+            postConn.setRequestProperty("User-Agent", "AuraGram/42.13");
             try (OutputStream os = postConn.getOutputStream()) {
                 os.write(initBody);
             }
@@ -2158,7 +2158,7 @@ public final class AuraMcpClient {
             conn.setReadTimeout(5000);
             conn.setInstanceFollowRedirects(false);
             conn.setRequestProperty("Accept", "application/json, text/event-stream");
-            conn.setRequestProperty("User-Agent", "AuraGram/42.12");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.13");
             if (conn.getResponseCode() == 401) {
                 ProbeAuthResult res = parseWwwAuthenticate(serverUrl, conn.getHeaderField("WWW-Authenticate"));
                 if (!TextUtils.isEmpty(res.resourceMetadataUrl)) return res;
@@ -2212,7 +2212,7 @@ public final class AuraMcpClient {
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(8000);
                 conn.setRequestProperty("Accept", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/42.12");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.13");
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = conn.getHeaderField("Location");
@@ -2245,7 +2245,7 @@ public final class AuraMcpClient {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("Accept", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/42.12");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.13");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
             }
@@ -2321,7 +2321,7 @@ public final class AuraMcpClient {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
                 conn.setRequestProperty("Accept", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/42.12");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.13");
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(form.toString().getBytes(StandardCharsets.UTF_8));
                 }
@@ -2612,7 +2612,7 @@ public final class AuraMcpClient {
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
         conn.setRequestProperty("Accept", "application/json, text/event-stream");
-        conn.setRequestProperty("User-Agent", "AuraGram/42.12");
+        conn.setRequestProperty("User-Agent", "AuraGram/42.13");
         applyAuthAndExtraHeaders(conn, server, sendAuth);
         return conn;
     }
@@ -2677,7 +2677,7 @@ public final class AuraMcpClient {
                 conn.setReadTimeout(25000);
                 conn.setRequestProperty("Accept", "text/event-stream");
                 conn.setRequestProperty("Cache-Control", "no-cache");
-                conn.setRequestProperty("User-Agent", "AuraGram/42.12");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.13");
                 applyAuthAndExtraHeaders(conn, server, sameOrigin);
                 int code = conn.getResponseCode();
                 if (attempt < 2 && (code == 301 || code == 302 || code == 307 || code == 308)) {

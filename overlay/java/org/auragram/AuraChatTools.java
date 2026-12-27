@@ -810,8 +810,10 @@ public final class AuraChatTools {
         android.widget.ScrollView scroll = new android.widget.ScrollView(ctx);
         android.widget.LinearLayout col = new android.widget.LinearLayout(ctx);
         col.setOrientation(android.widget.LinearLayout.VERTICAL);
-        scroll.addView(col);
-        int maxH = Math.min(AndroidUtilities.dp(290), (int) (ctx.getResources().getDisplayMetrics().heightPixels * 0.42f));
+        scroll.addView(col, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
+        int maxH = Math.min(AndroidUtilities.dp(320), (int) (ctx.getResources().getDisplayMetrics().heightPixels * 0.48f));
         root.addView(scroll, new android.widget.LinearLayout.LayoutParams(
                 android.widget.LinearLayout.LayoutParams.MATCH_PARENT, maxH));
         root.setFlexChild(scroll, maxH);

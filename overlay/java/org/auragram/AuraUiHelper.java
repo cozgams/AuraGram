@@ -380,7 +380,12 @@ public final class AuraUiHelper {
                     View c = getChildAt(i);
                     if (c == flexChild || c.getVisibility() == GONE) continue;
                     LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) c.getLayoutParams();
-                    c.measure(childWSpec, MeasureSpec.makeMeasureSpec(Math.max(0, availH), MeasureSpec.AT_MOST));
+                    int cWSpec = getChildMeasureSpec(widthMeasureSpec,
+                            getPaddingLeft() + getPaddingRight() + lp.leftMargin + lp.rightMargin, lp.width);
+                    int cHSpec = lp.height >= 0
+                            ? MeasureSpec.makeMeasureSpec(lp.height, MeasureSpec.EXACTLY)
+                            : MeasureSpec.makeMeasureSpec(Math.max(0, availH), MeasureSpec.AT_MOST);
+                    c.measure(cWSpec, cHSpec);
                     fixedH += c.getMeasuredHeight() + lp.topMargin + lp.bottomMargin;
                 }
                 LinearLayout.LayoutParams fLp = (LinearLayout.LayoutParams) flexChild.getLayoutParams();

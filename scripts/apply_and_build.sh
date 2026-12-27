@@ -100,7 +100,7 @@ new_tc_chat = """    public boolean isChatTranslateEnabled() {
         if (!org.auragram.AuraConfig.translatorAutoTranslate) {
             return false;
         }
-        if (!getMessagesController().isTranslationsAutoEnabled()) {"""
+        if (!org.auragram.AuraConfig.freeTranslation && !getMessagesController().isTranslationsAutoEnabled()) {"""
 assert old_tc_chat in s, "TranslateController isChatTranslateEnabled hook not found"
 s = s.replace(old_tc_chat, new_tc_chat, 1)
 
@@ -115,6 +115,19 @@ assert old_tc_ctx in s, "TranslateController isContextTranslateEnabled hook not 
 s = s.replace(old_tc_ctx, new_tc_ctx, 1)
 
 # 3a. Unlock FREE whole-chat real-time auto-translation via AuraTranslator (direct route + Saved Messages + target language!)
+old_tc_istr = """    public static boolean isTranslatable(MessageObject messageObject) {
+        return (
+            messageObject != null &&
+            messageObject.messageOwner != null &&
+            !messageObject.isOutOwner() &&"""
+new_tc_istr = """    public static boolean isTranslatable(MessageObject messageObject) {
+        return (
+            messageObject != null &&
+            messageObject.messageOwner != null &&
+            (!messageObject.isOutOwner() || (org.auragram.AuraConfig.freeTranslation && messageObject.getDialogId() == UserConfig.getInstance(messageObject.currentAccount).getClientUserId())) &&"""
+assert old_tc_istr in s, "TranslateController isTranslatable Saved Messages hook not found"
+s = s.replace(old_tc_istr, new_tc_istr, 1)
+
 old_tc_dlg = """        return (
             translatableDialogs.contains(dialogId) &&
             isFeatureAvailable(dialogId) &&
@@ -2205,7 +2218,7 @@ caev_s = caev_s.replace(old_caev_gif, new_caev_gif, 1)
 with open(caev_p, "w", encoding="utf-8") as f:
     f.write(caev_s)
 
-print("Applied AuraGram v43.2 (Outgoing Translate Sheet IME Delay, Zero-Clipping Platform Label & v43.2.0 Sync) cleanly!")
+print("Applied AuraGram v43.3 (SheetRootLayout Fixed-Height Measure Fix, Saved Messages Auto-Translate & v43.3.0 Sync) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

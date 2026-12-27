@@ -52,7 +52,7 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
     private static final int ID_TEST_CF = 12;
     private static final int ID_DEVICE_NAME = 13;
 
-    private static final ExecutorService TEST_EXEC = Executors.newSingleThreadExecutor();
+    private static final ExecutorService TEST_EXEC = Executors.newSingleThreadExecutor(AuraUiHelper.daemonFactory("AuraRemoteTest"));
     private boolean testingCf = false;
     private final Runnable statusListener = () -> {
         if (!isFinished && getParentActivity() != null && listView != null && listView.adapter != null) {

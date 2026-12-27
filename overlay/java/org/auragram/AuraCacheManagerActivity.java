@@ -34,7 +34,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
     private static final int ID_AUTO_WEBVIEW = 9;
     private static final int ID_ACCOUNT_BASE = 1000;
 
-    private static final ExecutorService SIZE_EXEC = Executors.newSingleThreadExecutor();
+    private static final ExecutorService SIZE_EXEC = Executors.newSingleThreadExecutor(AuraUiHelper.daemonFactory("AuraCacheSize"));
     private final ConcurrentHashMap<String, Long> cacheSizeMap = new ConcurrentHashMap<>();
     private volatile long webViewBytes = 0L;
     private volatile long sleepingDbBytes = 0L;

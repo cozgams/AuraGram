@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class AuraAutoBackupJobService extends JobService {
 
-    private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
+    private static final ExecutorService EXEC = Executors.newSingleThreadExecutor(AuraUiHelper.daemonFactory("AuraAutoBackup"));
     private volatile AtomicBoolean cancelled = null;
 
     @Override

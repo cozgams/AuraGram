@@ -44,7 +44,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
     private static final int ID_RECENT_BASE = 600;
     private static final int ID_ROUTINE_BASE = 900;
 
-    private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor();
+    private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor(AuraUiHelper.daemonFactory("AuraMiniAppsIo"));
 
     private List<AuraWebAppHelper.BookmarkEntry> bookmarks = new ArrayList<>();
     private List<AuraWebAppHelper.WebAppEntry> recents = new ArrayList<>();

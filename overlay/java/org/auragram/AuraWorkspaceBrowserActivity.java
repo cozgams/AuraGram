@@ -60,7 +60,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     private static final int MENU_SEARCH = 20;
     private static final int MENU_ADD = 21;
     private static final int ID_FILE_BASE = 100;
-    private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor();
+    private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor(AuraUiHelper.daemonFactory("AuraWsBrowserIo"));
 
     private String currentRelDir;
     private String searchQuery = "";

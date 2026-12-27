@@ -53,6 +53,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 import java.util.Locale;
 
 /**
@@ -1098,7 +1099,15 @@ public final class AuraUiHelper {
         return outer;
     }
 
-    private static final ExecutorService VAULT_SYNC_EXEC = Executors.newSingleThreadExecutor();
+    public static ThreadFactory daemonFactory(final String name) {
+        return r -> {
+            Thread t = new Thread(r, name);
+            t.setDaemon(true);
+            return t;
+        };
+    }
+
+    private static final ExecutorService VAULT_SYNC_EXEC = Executors.newSingleThreadExecutor(daemonFactory("AuraVaultSync"));
     private static volatile long lastVaultSyncMs = 0L;
 
     private static void scheduleThrottledVaultSync(Context ctx) {

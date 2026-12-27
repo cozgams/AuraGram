@@ -123,7 +123,7 @@ public final class AuraStoreCatalog {
                 KIND_MCP, "mcp_pipedream",
                 "Pipedream (2,400+ Apps)", "2,400+ app connectors via Pipedream MCP API key",
                 CAT_EVERYDAY, R.drawable.aura_ic_mcp, "API Key", 0xFF1F2937,
-                "https://remote.mcp.pipedream.net", "bearer", "Authorization", "https://mcp.pipedream.com", ""));
+                "https://remote.mcp.pipedream.net", "bearer", "Authorization", "https://pipedream.com/docs/connect/mcp", ""));
         list.add(new CatalogItem(
                 KIND_MCP, "mcp_todoist",
                 "Todoist", "Create, complete & organize Todoist tasks and projects",

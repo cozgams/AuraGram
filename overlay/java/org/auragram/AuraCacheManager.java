@@ -30,7 +30,8 @@ public final class AuraCacheManager {
     public static final long SLEEPING_DB_TRIM_THRESHOLD_BYTES = 25L * 1024L * 1024L;
     private static final long SWITCH_AVATAR_MAX_FILE_BYTES = 256L * 1024L;
     private static final long SWITCH_AVATAR_BUDGET_BYTES = 8L * 1024L * 1024L;
-    private static final ExecutorService CLEANUP_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final int MAX_WALK_DEPTH = 16;
+    private static final ExecutorService CLEANUP_EXECUTOR = Executors.newSingleThreadExecutor(AuraUiHelper.daemonFactory("AuraCacheClean"));
 
     private static final SparseArray<SparseArray<File>> slotMediaDirsCache = new SparseArray<>();
     private static final AtomicReferenceArray<File[]> fastSlotDirs = new AtomicReferenceArray<>(4);
@@ -154,14 +155,18 @@ public final class AuraCacheManager {
     }
 
     public static long getDirectorySize(File dir) {
-        if (dir == null || !dir.exists()) return 0L;
+        return getDirectorySize(dir, 0);
+    }
+
+    private static long getDirectorySize(File dir, int depth) {
+        if (dir == null || !dir.exists() || depth > MAX_WALK_DEPTH) return 0L;
         if (dir.isFile()) return dir.length();
         long total = 0L;
         File[] children = dir.listFiles();
         if (children != null) {
             for (File c : children) {
                 if (c.isDirectory()) {
-                    total += getDirectorySize(c);
+                    total += getDirectorySize(c, depth + 1);
                 } else {
                     total += c.length();
                 }
@@ -217,14 +222,18 @@ public final class AuraCacheManager {
     }
 
     public static long cleanDirectoryContents(File dir) {
-        if (dir == null || !dir.exists() || isProtectedPath(dir)) return 0L;
+        return cleanDirectoryContents(dir, 0);
+    }
+
+    private static long cleanDirectoryContents(File dir, int depth) {
+        if (dir == null || !dir.exists() || depth > MAX_WALK_DEPTH || isProtectedPath(dir)) return 0L;
         long freed = 0L;
         File[] children = dir.listFiles();
         if (children != null) {
             for (File c : children) {
                 if (".nomedia".equals(c.getName()) || isProtectedPath(c)) continue;
                 if (c.isDirectory()) {
-                    freed += cleanDirectoryContents(c);
+                    freed += cleanDirectoryContents(c, depth + 1);
                 } else {
                     long len = c.length();
                     if (c.delete()) {
@@ -238,12 +247,15 @@ public final class AuraCacheManager {
 
     /**
      * Hardcoded Auto-Clean Firewall: NEVER deletes AI Workspace, Projects, Memory, Skills,
-     * or Vault session credentials under any circumstances.
+     * offline voice packs (TinyASR), encrypted AuraGram configs, or Vault session credentials.
      */
     private static boolean isProtectedPath(File f) {
         if (f == null) return false;
         String p = f.getAbsolutePath().replace('\\', '/');
-        if (p.contains("aura_workspace") || p.contains("auragram_ai") || p.contains("auragram_mcp")) {
+        String pl = p.toLowerCase(Locale.US);
+        if (pl.contains("aura_workspace") || pl.contains("auragram_ai") || pl.contains("auragram_mcp")
+                || pl.contains("auragram_vps") || pl.contains("auragram_cloud") || pl.contains("auragram_compute")
+                || pl.contains("/dictation") || pl.contains("/tinyasr") || pl.contains("/speech_models") || pl.contains("/whisper")) {
             return true;
         }
         if (p.contains("auragram_vault")) {
@@ -510,14 +522,18 @@ public final class AuraCacheManager {
     }
 
     private static long deleteFilesOlderThan(File dir, long cutoffMs) {
-        if (dir == null || !dir.exists() || isProtectedPath(dir)) return 0L;
+        return deleteFilesOlderThan(dir, cutoffMs, 0);
+    }
+
+    private static long deleteFilesOlderThan(File dir, long cutoffMs, int depth) {
+        if (dir == null || !dir.exists() || depth > MAX_WALK_DEPTH || isProtectedPath(dir)) return 0L;
         long freed = 0L;
         File[] children = dir.listFiles();
         if (children != null) {
             for (File c : children) {
                 if (".nomedia".equals(c.getName()) || isProtectedPath(c)) continue;
                 if (c.isDirectory()) {
-                    freed += deleteFilesOlderThan(c, cutoffMs);
+                    freed += deleteFilesOlderThan(c, cutoffMs, depth + 1);
                 } else if (c.lastModified() > 0 && c.lastModified() < cutoffMs) {
                     long len = c.length();
                     if (c.delete()) {
@@ -547,13 +563,17 @@ public final class AuraCacheManager {
     }
 
     private static void collectFiles(File dir, List<File> out) {
-        if (dir == null || !dir.exists() || isProtectedPath(dir)) return;
+        collectFiles(dir, out, 0);
+    }
+
+    private static void collectFiles(File dir, List<File> out, int depth) {
+        if (dir == null || !dir.exists() || depth > MAX_WALK_DEPTH || isProtectedPath(dir)) return;
         File[] children = dir.listFiles();
         if (children != null) {
             for (File c : children) {
                 if (isProtectedPath(c)) continue;
                 if (c.isDirectory()) {
-                    collectFiles(c, out);
+                    collectFiles(c, out, depth + 1);
                 } else {
                     out.add(c);
                 }

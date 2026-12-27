@@ -132,7 +132,8 @@ public final class AuraAiTeam {
                 "currency", "convert ", "wikipedia", "weather", "crypto", "bitcoin", "youtube", "paper",
                 "wallet", "passkey", "stars",
                 "connector", "connect ", "notion", "linear", "asana", "todoist", "zapier", "pipedream",
-                "supabase", "slack", "jira", "figma", "canva", "github", "hubspot", "intercom", "stripe", "paypal"
+                "supabase", "slack", "jira", "figma", "canva", "github", "hubspot", "intercom", "stripe", "paypal",
+                "opentable", "restaurant", "reservation", "arxiv", "pubmed", "tinyasr", "permission", "search "
         };
         for (String tk : toolKeywords) {
             if (lower.contains(tk)) return false;

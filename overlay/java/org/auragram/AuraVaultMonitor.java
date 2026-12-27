@@ -61,7 +61,7 @@ public final class AuraVaultMonitor {
     private static final int NOTIF_ID = 9418;
     private static final int JOB_ID = 94180;
     private static final long ONE_DAY_MS = 24L * 60L * 60L * 1000L;
-    private static final ExecutorService MONITOR_EXEC = Executors.newSingleThreadExecutor();
+    private static final ExecutorService MONITOR_EXEC = Executors.newSingleThreadExecutor(AuraUiHelper.daemonFactory("AuraVaultMon"));
 
     public static final class AccountHealth {
         public String accountId = "";

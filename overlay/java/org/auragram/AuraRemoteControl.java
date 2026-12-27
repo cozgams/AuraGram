@@ -50,7 +50,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v43.14.0):
+ * AuraGram Remote AI Control Engine (v43.15.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -71,7 +71,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "43.14.0";
+    public static final String SERVER_VERSION = "43.15.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -91,8 +91,8 @@ public final class AuraRemoteControl {
     private static Thread cfPollerThread;
     private static final AtomicLong LOCAL_GEN = new AtomicLong(0);
     private static final AtomicLong POLLER_GEN = new AtomicLong(0);
-    private static final ExecutorService LOCAL_CLIENT_POOL = Executors.newFixedThreadPool(8);
-    private static final ExecutorService CF_CMD_POOL = Executors.newFixedThreadPool(4);
+    private static final ExecutorService LOCAL_CLIENT_POOL = Executors.newFixedThreadPool(8, AuraUiHelper.daemonFactory("AuraMcpLocal"));
+    private static final ExecutorService CF_CMD_POOL = Executors.newFixedThreadPool(4, AuraUiHelper.daemonFactory("AuraMcpCf"));
     private static volatile String activeSessionId = "";
     private static final List<String> ACTIVITY_LOG = new ArrayList<>();
 
@@ -692,6 +692,7 @@ public final class AuraRemoteControl {
     private static boolean isToolErrorText(String out) {
         if (TextUtils.isEmpty(out)) return false;
         return out.startsWith("ERROR")
+                || out.startsWith("Error:")
                 || out.startsWith("Blocked:")
                 || out.startsWith("TELEGRAM_ERROR")
                 || out.startsWith("Unknown tool:")
@@ -704,6 +705,13 @@ public final class AuraRemoteControl {
                 || out.startsWith("Unsupported ")
                 || out.startsWith("Failed to ")
                 || out.startsWith("Workspace backup failed:")
+                || out.startsWith("Write failed:")
+                || out.startsWith("Edit failed:")
+                || out.startsWith("Delete failed:")
+                || out.startsWith("Undo failed:")
+                || out.startsWith("YouTube lookup failed:")
+                || out.startsWith("Could not open app/URL:")
+                || out.startsWith("Export failed:")
                 || out.startsWith("INVALID_SELECTOR:")
                 || out.startsWith("Plugin error:")
                 || out.startsWith("Custom plugin not found:")

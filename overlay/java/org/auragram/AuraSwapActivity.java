@@ -211,7 +211,7 @@ public class AuraSwapActivity extends Activity {
 
         final int mainPid = getIntent() != null ? getIntent().getIntExtra(EXTRA_MAIN_PID, -1) : -1;
 
-        new Thread(() -> {
+        Thread swapThread = new Thread(() -> {
             try {
                 // Allow main Activity transition to settle, then cleanly terminate main process
                 Thread.sleep(60);
@@ -243,6 +243,8 @@ public class AuraSwapActivity extends Activity {
                 SWAP_STARTED.set(false);
                 new Handler(Looper.getMainLooper()).postDelayed(() -> Process.killProcess(Process.myPid()), 300);
             });
-        }, "AuraSwapWorker").start();
+        }, "AuraSwapExec");
+        swapThread.setDaemon(true);
+        swapThread.start();
     }
 }

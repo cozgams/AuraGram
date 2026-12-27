@@ -818,10 +818,11 @@ public final class AuraVpsManager {
             }
             return "CONNECTED (" + ms + " ms) -> " + p.name + " (" + p.username + "@" + p.host + ":" + p.port + ")\n" + res.trim();
         } catch (Throwable t) {
+            String friendly = AuraUiHelper.friendlyNetworkError(t, "SSH connection failed");
             if (updateSavedStatus) {
-                updateProfileStatusById(ctx, p.id, 0L, "Error: " + t.getMessage());
+                updateProfileStatusById(ctx, p.id, 0L, "Error: " + friendly);
             }
-            return "ERROR: SSH connection failed for " + p.name + " — " + t.getMessage();
+            return "ERROR: SSH connection failed for " + p.name + " — " + friendly;
         } finally {
             if (ch != null) try { ch.disconnect(); } catch (Throwable ignore) {}
             if (sess != null) try { sess.disconnect(); } catch (Throwable ignore) {}
@@ -960,7 +961,7 @@ public final class AuraVpsManager {
                     return "[SSH command cancelled]";
                 }
                 appendTerminalLine("SSH ERROR: " + t.getMessage(), 2);
-                return "ERROR: SSH exec failed on " + p.name + " — " + t.getMessage();
+                return "ERROR: SSH exec failed on " + p.name + " — " + AuraUiHelper.friendlyNetworkError(t, "Command failed");
             } finally {
                 if (ACTIVE_USER_KILLED == userKilled) ACTIVE_USER_KILLED = null;
                 ACTIVE_SSH_CHAN.compareAndSet(ch, null);
@@ -1038,7 +1039,7 @@ public final class AuraVpsManager {
             appendTerminalLine("[SFTP ↑ " + p.name + "] " + localRelPath + " -> " + resolvedRemote, 3);
             return "Uploaded " + localRelPath + " (" + AuraCacheManager.formatBytes(local.length()) + ") -> " + p.name + ":" + resolvedRemote;
         } catch (Throwable t) {
-            return "ERROR: SFTP upload failed — " + t.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "SFTP upload failed");
         } finally {
             if (sftp != null) try { sftp.disconnect(); } catch (Throwable ignore) {}
             if (sess != null) try { sess.disconnect(); } catch (Throwable ignore) {}
@@ -1094,7 +1095,7 @@ public final class AuraVpsManager {
             appendTerminalLine("[SFTP ↓ " + p.name + "] " + resolvedRemote + " -> " + localRelPath, 3);
             return "Downloaded " + p.name + ":" + resolvedRemote + " (" + AuraCacheManager.formatBytes(total) + ") -> " + localRelPath;
         } catch (Throwable t) {
-            return "ERROR: SFTP download failed — " + t.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "SFTP download failed");
         } finally {
             if (tmp != null && tmp.exists()) try { tmp.delete(); } catch (Throwable ignore) {}
             if (sftp != null) try { sftp.disconnect(); } catch (Throwable ignore) {}

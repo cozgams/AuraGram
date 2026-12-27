@@ -277,23 +277,37 @@ public class AuraAccessibilityService extends AccessibilityService {
 
         AndroidUtilities.runOnUIThread(() -> {
             try {
+                boolean dark = false;
+                int okBg = 0xFF2481CC;
+                try {
+                    dark = AuraUiHelper.isDarkSurface();
+                    okBg = AuraUiHelper.accentBlue();
+                } catch (Throwable ignore) {
+                }
+                int cardBg = dark ? 0xF81E242E : 0xF8FFFFFF;
+                int borderCol = dark ? 0x44FFFFFF : 0x33000000;
+                int titleCol = dark ? 0xFFF1F5F9 : 0xFF0F172A;
+                int bodyCol = dark ? 0xFF94A3B8 : 0xFF475569;
+                int denyBg = dark ? 0xFF3F1D1D : 0xFFFEE2E2;
+                int denyTxt = dark ? 0xFFFCA5A5 : 0xFFDC2626;
+
                 LinearLayout card = new LinearLayout(svc);
                 card.setOrientation(LinearLayout.VERTICAL);
                 card.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(14));
-                card.setBackground(AuraUiHelper.makeRoundedDrawable(0xF8FFFFFF, 0x33000000, 20));
+                card.setBackground(AuraUiHelper.makeRoundedDrawable(cardBg, borderCol, 20));
                 if (Build.VERSION.SDK_INT >= 21) card.setElevation(AndroidUtilities.dp(10));
 
                 TextView title = new TextView(svc);
                 title.setText("Approve Aura AI Phone Action?");
                 title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f);
                 title.setTypeface(AndroidUtilities.bold());
-                title.setTextColor(0xFF0F172A);
+                title.setTextColor(titleCol);
                 card.addView(title);
 
                 TextView body = new TextView(svc);
                 body.setText(actionDesc);
                 body.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f);
-                body.setTextColor(0xFF475569);
+                body.setTextColor(bodyCol);
                 body.setPadding(0, AndroidUtilities.dp(4), 0, AndroidUtilities.dp(12));
                 card.addView(body);
 
@@ -304,10 +318,10 @@ public class AuraAccessibilityService extends AccessibilityService {
                 denyBtn.setText("Deny");
                 denyBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
                 denyBtn.setTypeface(AndroidUtilities.bold());
-                denyBtn.setTextColor(0xFFDC2626);
+                denyBtn.setTextColor(denyTxt);
                 denyBtn.setGravity(Gravity.CENTER);
                 denyBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
-                denyBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(0xFFFEE2E2, 0, 14));
+                denyBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(denyBg, 0, 14));
                 denyBtn.setOnClickListener(v -> {
                     approved.set(false);
                     removeBanner.run();
@@ -321,7 +335,7 @@ public class AuraAccessibilityService extends AccessibilityService {
                 okBtn.setTextColor(Color.WHITE);
                 okBtn.setGravity(Gravity.CENTER);
                 okBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
-                okBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(0xFF2481CC, 0, 14));
+                okBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(okBg, 0, 14));
                 okBtn.setOnClickListener(v -> {
                     approved.set(true);
                     removeBanner.run();
@@ -603,7 +617,7 @@ public class AuraAccessibilityService extends AccessibilityService {
         int dur = Math.max(80, Math.min(1200, durationMs > 0 ? durationMs : 280));
         GestureDescription.Builder gb = new GestureDescription.Builder();
         gb.addStroke(new GestureDescription.StrokeDescription(path, 0, dur));
-        boolean ok = dispatchGestureAndAwait(svc, gb.build());
+        boolean ok = dispatchGestureAndAwait(svc, gb.build(), dur + 1000L);
         logAction("Swipe (" + x1 + "," + y1 + ")->(" + x2 + "," + y2 + ")");
         return ok ? "Swiped (" + x1 + "," + y1 + ") -> (" + x2 + "," + y2 + ")." : "ERROR: Swipe gesture rejected or cancelled.";
     }
@@ -702,7 +716,7 @@ public class AuraAccessibilityService extends AccessibilityService {
             logAction("Opened app: " + resolvedName);
             return "Launched " + resolvedName + " (" + resolvedPkg + ").";
         } catch (Throwable t) {
-            return "ERROR: Could not launch " + resolvedName + " — " + t.getMessage();
+            return "ERROR: Could not launch " + resolvedName + " (" + resolvedPkg + ").";
         }
     }
 
@@ -718,6 +732,10 @@ public class AuraAccessibilityService extends AccessibilityService {
     }
 
     private static boolean dispatchGestureAndAwait(AuraAccessibilityService svc, GestureDescription gd) {
+        return dispatchGestureAndAwait(svc, gd, 1800L);
+    }
+
+    private static boolean dispatchGestureAndAwait(AuraAccessibilityService svc, GestureDescription gd, long timeoutMs) {
         if (Build.VERSION.SDK_INT < 24 || svc == null || gd == null) return false;
         final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
         final boolean[] completed = new boolean[]{false};
@@ -736,7 +754,7 @@ public class AuraAccessibilityService extends AccessibilityService {
         }, null);
         if (!dispatched) return false;
         try {
-            latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+            latch.await(Math.max(1800L, timeoutMs), java.util.concurrent.TimeUnit.MILLISECONDS);
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
         }
@@ -749,7 +767,7 @@ public class AuraAccessibilityService extends AccessibilityService {
         p.moveTo(x, y);
         GestureDescription.Builder gb = new GestureDescription.Builder();
         gb.addStroke(new GestureDescription.StrokeDescription(p, 0, 60));
-        boolean ok = dispatchGestureAndAwait(svc, gb.build());
+        boolean ok = dispatchGestureAndAwait(svc, gb.build(), 1800L);
         logAction(okMsg);
         return ok ? okMsg + "." : "ERROR: Tap gesture rejected or cancelled.";
     }

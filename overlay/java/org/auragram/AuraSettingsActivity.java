@@ -59,7 +59,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
     private static final int ID_DIAGNOSTICS = 12;
     private static final int ID_CHECK_UPDATES = 9;
     private static final int ID_SOURCE_CODE = 7;
-    private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor();
+    private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor(AuraUiHelper.daemonFactory("AuraSettingsIo"));
 
     private View headerView;
     private TextView brandTitleTv;

@@ -71,7 +71,7 @@ public class AuraAiStoreActivity extends BaseFragment {
 
     private static final int MENU_ADD = 1;
     private static final String[] TAB_LABELS = new String[]{"Discover", "Connectors", "Plugins", "Skills"};
-    private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor();
+    private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor(AuraUiHelper.daemonFactory("AuraStoreIo"));
 
     private int currentTab;
     private String activeCategory = null;

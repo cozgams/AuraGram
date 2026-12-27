@@ -1482,7 +1482,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.14");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.15");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -1541,7 +1541,7 @@ public final class AuraCloudBrowserEngine {
                     + ", " + AuraCacheManager.formatBytes(png.length) + ")";
         } catch (Throwable t) {
             setAiIdle("Screenshot error");
-            return "ERROR: Cloud screenshot failed — " + t.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Cloud screenshot failed");
         }
     }
 
@@ -1574,7 +1574,7 @@ public final class AuraCloudBrowserEngine {
             return "Cloudflare Cloud Browser PDF saved -> " + rel + " (" + AuraCacheManager.formatBytes(pdfBytes.length) + ")";
         } catch (Throwable t) {
             setAiIdle("PDF error");
-            return "ERROR: Cloud PDF failed — " + t.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Cloud PDF failed");
         }
     }
 
@@ -1619,7 +1619,7 @@ public final class AuraCloudBrowserEngine {
             return txt.length() > 12000 ? txt.substring(0, 12000) + "\n...[truncated]" : txt;
         } catch (Throwable t) {
             setAiIdle("Extract error");
-            return "ERROR: Cloud Browser extract failed — " + t.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Cloud Browser extract failed");
         }
     }
 
@@ -1681,7 +1681,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/43.14");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.15");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -1714,7 +1714,7 @@ public final class AuraCloudBrowserEngine {
                     + "\nliveViewUrl: " + (TextUtils.isEmpty(liveUrl) ? "(none)" : liveUrl);
         } catch (Throwable t) {
             setAiIdle("Cloud session error");
-            return "ERROR: Cloud Chrome start failed — " + t.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Cloud Chrome start failed");
         }
     }
 
@@ -1783,7 +1783,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/43.14");
+                c.setRequestProperty("User-Agent", "AuraGram/43.15");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}

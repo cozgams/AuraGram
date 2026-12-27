@@ -43,7 +43,7 @@ public final class AuraComputeNodeManager {
     private static final String KEY_NODE_TOKEN = "node_token_v1";
     private static final String KEYSTORE_ALIAS = "auragram_node_aes_v2";
     private static final int MAX_FILE_BYTES = 6 * 1024 * 1024;
-    private static final String USER_AGENT = "AuraGram/43.14";
+    private static final String USER_AGENT = "AuraGram/43.15";
 
     private static String optJsonStr(JSONObject o, String key, String fallback) {
         if (o == null || o.isNull(key)) return fallback;
@@ -171,7 +171,7 @@ public final class AuraComputeNodeManager {
             }
             return "ERROR: " + optJsonStr(res, "error", "Disconnect failed");
         } catch (Throwable t) {
-            return "ERROR: Disconnect failed — " + t.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Disconnect failed");
         }
     }
 
@@ -514,7 +514,7 @@ public final class AuraComputeNodeManager {
                 return "CANCELLED: Compute node command stopped.";
             }
             AuraVpsManager.appendTerminalLine("NODE ERROR: " + t.getMessage(), 2);
-            return "ERROR: Compute node exec failed — " + t.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Compute node exec failed");
         }
     }
 
@@ -573,7 +573,7 @@ public final class AuraComputeNodeManager {
                 return "CANCELLED: Compute node Python stopped.";
             }
             AuraVpsManager.appendTerminalLine("NODE ERROR: " + t.getMessage(), 2);
-            return "ERROR: Compute node Python failed — " + t.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Compute node Python failed");
         }
     }
 
@@ -615,7 +615,7 @@ public final class AuraComputeNodeManager {
             AuraVpsManager.appendTerminalLine("[Node ↑ " + nodeName + "] " + localRelPath + " -> " + resolved, 3);
             return "Uploaded " + localRelPath + " (" + AuraCacheManager.formatBytes(raw.length) + ") -> " + nodeName + ":" + resolved;
         } catch (Throwable t) {
-            return "ERROR: Compute node upload failed — " + t.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Compute node upload failed");
         }
     }
 
@@ -669,7 +669,7 @@ public final class AuraComputeNodeManager {
             AuraVpsManager.appendTerminalLine("[Node ↓ " + nodeName + "] " + resolved + " -> " + localRelPath, 3);
             return "Downloaded " + nodeName + ":" + resolved + " (" + AuraCacheManager.formatBytes(data.length) + ") -> " + localRelPath;
         } catch (Throwable t) {
-            return "ERROR: Compute node download failed — " + t.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Compute node download failed");
         } finally {
             if (tmp != null && tmp.exists()) {
                 try { tmp.delete(); } catch (Throwable ignore) {}

@@ -354,6 +354,10 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                 EXEC.execute(() -> {
                     try {
                         String r = probeHttpGet("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=hi", false);
+                        if (!r.startsWith("Online")) {
+                            String fb = probeHttpGet("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=en&tl=es&q=hi", false);
+                            if (fb.startsWith("Online")) r = fb;
+                        }
                         if (probeGen.get() == gen) translateStatus = r;
                     } finally {
                         latch.countDown();

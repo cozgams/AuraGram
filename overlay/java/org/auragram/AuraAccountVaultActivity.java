@@ -109,8 +109,8 @@ public class AuraAccountVaultActivity extends BaseFragment {
             "Custom Manual Order"
     };
 
-    private static final ExecutorService SCAN_EXEC = Executors.newSingleThreadExecutor();
-    private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor();
+    private static final ExecutorService SCAN_EXEC = Executors.newSingleThreadExecutor(AuraUiHelper.daemonFactory("AuraVaultScan"));
+    private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor(AuraUiHelper.daemonFactory("AuraVaultIo"));
 
     private final boolean openAddOnStart;
     private final boolean resumeKeepAlive;

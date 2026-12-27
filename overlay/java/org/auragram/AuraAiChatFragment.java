@@ -96,8 +96,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private static final int RC_ATTACH = 9602;
     private static final int RC_PERM_AUDIO = 9603;
     private static final Pattern CODE_BLOCK_RE = Pattern.compile("```(?:[a-zA-Z0-9_-]+)?\\n([\\s\\S]*?)```");
-    private static final java.util.concurrent.ExecutorService ATTACH_EXEC = Executors.newSingleThreadExecutor();
-    private static final java.util.concurrent.ExecutorService TTS_EXEC = Executors.newSingleThreadExecutor();
+    private static final java.util.concurrent.ExecutorService ATTACH_EXEC = Executors.newSingleThreadExecutor(AuraUiHelper.daemonFactory("AuraAiAttach"));
+    private static final java.util.concurrent.ExecutorService TTS_EXEC = Executors.newSingleThreadExecutor(AuraUiHelper.daemonFactory("AuraAiTts"));
     private static final LruCache<String, Bitmap> PREVIEW_THUMB_CACHE = new LruCache<>(16);
     private static final Object PAYLOAD_STATUS = new Object();
     private static final Object PAYLOAD_STREAM = new Object();

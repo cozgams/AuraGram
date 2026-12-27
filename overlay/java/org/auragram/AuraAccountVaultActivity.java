@@ -199,9 +199,9 @@ public class AuraAccountVaultActivity extends BaseFragment {
         ArrayList<org.telegram.ui.ActionBar.ThemeDescription> list = super.getThemeDescriptions();
         if (list == null) list = new ArrayList<>();
         list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
-                this::refreshThemeSurface, Theme.key_windowBackgroundGray));
+                this::refreshThemeSurface, org.telegram.ui.ActionBar.Theme.key_windowBackgroundGray));
         list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
-                this::refreshThemeSurface, Theme.key_featuredStickers_addButton));
+                this::refreshThemeSurface, org.telegram.ui.ActionBar.Theme.key_featuredStickers_addButton));
         return list;
     }
 

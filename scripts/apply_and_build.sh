@@ -114,28 +114,7 @@ new_tc_ctx = """    public boolean isContextTranslateEnabled() {
 assert old_tc_ctx in s, "TranslateController isContextTranslateEnabled hook not found"
 s = s.replace(old_tc_ctx, new_tc_ctx, 1)
 
-# 3a. Unlock FREE whole-chat real-time auto-translation via AuraTranslator (no Telegram Premium required!)
-old_tc_avail1 = """    public boolean isFeatureAvailable() {
-        return isChatTranslateEnabled() && UserConfig.getInstance(currentAccount).isPremium();
-    }"""
-new_tc_avail1 = """    public boolean isFeatureAvailable() {
-        return isChatTranslateEnabled() && (org.auragram.AuraConfig.freeTranslation || UserConfig.getInstance(currentAccount).isPremium());
-    }"""
-assert old_tc_avail1 in s, "TranslateController isFeatureAvailable() hook not found"
-s = s.replace(old_tc_avail1, new_tc_avail1, 1)
-
-old_tc_avail2 = """        return (
-            UserConfig.getInstance(currentAccount).isPremium() ||
-            chat != null && chat.autotranslation
-        );"""
-new_tc_avail2 = """        return (
-            org.auragram.AuraConfig.freeTranslation ||
-            UserConfig.getInstance(currentAccount).isPremium() ||
-            chat != null && chat.autotranslation
-        );"""
-assert old_tc_avail2 in s, "TranslateController isFeatureAvailable(dialogId) hook not found"
-s = s.replace(old_tc_avail2, new_tc_avail2, 1)
-
+# 3a. Unlock FREE whole-chat real-time auto-translation via AuraTranslator (direct route + Saved Messages + target language!)
 old_tc_dlg = """        return (
             translatableDialogs.contains(dialogId) &&
             isFeatureAvailable(dialogId) &&

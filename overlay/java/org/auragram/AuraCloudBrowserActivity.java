@@ -662,6 +662,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         root.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxH));
         root.setFlexChild(sv, maxH);
 
+        final BottomSheet[] sheetRef = new BottomSheet[1];
         LinearLayout presetsRow = new LinearLayout(ctx);
         presetsRow.setOrientation(LinearLayout.HORIZONTAL);
         for (String preset : new String[]{"Google #1", "Google #2", "Work"}) {
@@ -676,6 +677,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             presetsRow.addView(chip, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 6, 0));
             chip.setOnClickListener(v -> {
                 AuraCloudBrowserEngine.createProfile(ctx, preset);
+                if (sheetRef[0] != null) sheetRef[0].dismiss();
                 AuraCloudBrowserEngine.switchProfile(ctx, preset, () -> {
                     if (getParentActivity() != null && !isFinishing()) {
                         applyState(AuraCloudBrowserEngine.getState());
@@ -701,6 +703,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
                 .setApplyBottomPadding(false)
                 .setCustomView(root)
                 .create();
+        sheetRef[0] = sheet;
         AuraUiHelper.configureScrollableSheet(sheet, sv, true);
 
         Runnable[] render = new Runnable[1];

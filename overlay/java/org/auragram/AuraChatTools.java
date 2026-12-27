@@ -1020,8 +1020,14 @@ public final class AuraChatTools {
         final java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
         final String[] summaryHolder = new String[]{""};
 
-        AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(
-                act, heading, "Reading last " + fetchLimit + " messages...");
+        AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(act, heading, null);
+        final android.widget.TextView statusTv = new android.widget.TextView(act);
+        statusTv.setText("Reading last " + fetchLimit + " messages...");
+        statusTv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13);
+        statusTv.setTextColor(AuraUiHelper.textSecondary());
+        statusTv.setPadding(0, AndroidUtilities.dp(3), 0, AndroidUtilities.dp(6));
+        root.addView(statusTv, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
         android.widget.ScrollView sv = new android.widget.ScrollView(act);
         sv.setVerticalScrollBarEnabled(false);
         android.widget.TextView bodyTv = new android.widget.TextView(act);
@@ -1092,6 +1098,7 @@ public final class AuraChatTools {
 
         TLRPC.InputPeer peer = mc.getInputPeer(dialogId);
         if (peer == null) {
+            statusTv.setText("Unable to summarize");
             bodyTv.setText("Could not open chat history for summarizing.");
             return;
         }
@@ -1102,7 +1109,10 @@ public final class AuraChatTools {
             if (cancelled.get()) return;
             if (err != null || !(res instanceof TLRPC.messages_Messages)) {
                 AndroidUtilities.runOnUIThread(() -> {
-                    if (!cancelled.get() && chat.getParentActivity() != null && !chat.getParentActivity().isFinishing()) {
+                    android.app.Activity hostAct = chat.getParentActivity();
+                    if (!cancelled.get() && hostAct != null && !hostAct.isFinishing()
+                            && (android.os.Build.VERSION.SDK_INT < 17 || !hostAct.isDestroyed())) {
+                        statusTv.setText("Unable to summarize");
                         bodyTv.setText("Could not load messages from Telegram.");
                     }
                 });
@@ -1144,7 +1154,10 @@ public final class AuraChatTools {
             }
             if (included == 0) {
                 AndroidUtilities.runOnUIThread(() -> {
-                    if (!cancelled.get() && chat.getParentActivity() != null && !chat.getParentActivity().isFinishing()) {
+                    android.app.Activity hostAct = chat.getParentActivity();
+                    if (!cancelled.get() && hostAct != null && !hostAct.isFinishing()
+                            && (android.os.Build.VERSION.SDK_INT < 17 || !hostAct.isDestroyed())) {
+                        statusTv.setText("No recent text messages");
                         bodyTv.setText("No text messages found in the recent history to summarize.");
                     }
                 });
@@ -1152,6 +1165,13 @@ public final class AuraChatTools {
             }
             final String finalTranscript = transcript.toString();
             final int msgCount = included;
+            AndroidUtilities.runOnUIThread(() -> {
+                android.app.Activity hostAct = chat.getParentActivity();
+                if (!cancelled.get() && hostAct != null && !hostAct.isFinishing()
+                        && (android.os.Build.VERSION.SDK_INT < 17 || !hostAct.isDestroyed())) {
+                    statusTv.setText("Summarizing " + msgCount + " messages...");
+                }
+            });
             Thread sumT = new Thread(() -> {
                 java.util.List<AuraAiKeyRouter.ChatMsg> aiMsgs = new ArrayList<>();
                 aiMsgs.add(new AuraAiKeyRouter.ChatMsg("system",
@@ -1162,10 +1182,13 @@ public final class AuraChatTools {
                         appCtx, aiMsgs, AuraAiKeyRouter.TIER_FAST, false, null, cancelled);
                 if (cancelled.get()) return;
                 AndroidUtilities.runOnUIThread(() -> {
-                    if (cancelled.get() || chat.getParentActivity() == null || chat.getParentActivity().isFinishing()) return;
+                    android.app.Activity hostAct = chat.getParentActivity();
+                    if (cancelled.get() || hostAct == null || hostAct.isFinishing()
+                            || (android.os.Build.VERSION.SDK_INT >= 17 && hostAct.isDestroyed())) return;
                     if (cr != null && cr.ok && !TextUtils.isEmpty(cr.text)) {
                         String sum = cr.text.trim();
                         summaryHolder[0] = sum;
+                        statusTv.setText("Summarized " + msgCount + " messages");
                         bodyTv.setText(sum);
                         copyBtn.setEnabled(true);
                         copyBtn.setAlpha(1f);
@@ -1173,6 +1196,7 @@ public final class AuraChatTools {
                         askBtn.setAlpha(1f);
                     } else {
                         String errMsg = cr != null && !TextUtils.isEmpty(cr.error) ? cr.error : "AI summary unavailable right now.";
+                        statusTv.setText("Unable to summarize");
                         bodyTv.setText("Could not summarize: " + errMsg);
                     }
                 });

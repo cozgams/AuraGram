@@ -320,7 +320,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 showLoopsManagerDialog(ctx);
                 break;
             case ID_WORKFLOWS:
-                AuraWorkflowManager.showWorkflowsSheet(this, ctx, null);
+                AuraWorkflowManager.showWorkflowsSheet(this, ctx, null, () -> safeUpdateList(true));
                 break;
             case ID_TRIGGERS:
                 AuraTriggerEngine.showTriggersSheet(this, ctx, () -> safeUpdateList(true));

@@ -9,6 +9,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -30,7 +31,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 1-Tap AI Workflow Recipes for AuraGram v44.0.
+ * 1-Tap AI Workflow Recipes for AuraGram v44.1.
  * Saves reusable multi-step prompts with optional {{topic}} / {{input}} placeholders.
  */
 public final class AuraWorkflowManager {
@@ -208,9 +209,13 @@ public final class AuraWorkflowManager {
     }
 
     public static void showWorkflowsSheet(BaseFragment host, Context ctx, OnRunWorkflow callback) {
+        showWorkflowsSheet(host, ctx, callback, null);
+    }
+
+    public static void showWorkflowsSheet(BaseFragment host, Context ctx, OnRunWorkflow callback, Runnable onChanged) {
         if (host == null || ctx == null) return;
         AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(
-                ctx, "AI Workflows", "1-tap reusable recipes. Long-press any recipe to edit or delete.");
+                ctx, "AI Workflows", "1-tap reusable recipes. Tap Run or \u22EE to edit.");
 
         ScrollView sv = new ScrollView(ctx);
         sv.setVerticalScrollBarEnabled(false);
@@ -307,24 +312,46 @@ public final class AuraWorkflowManager {
                 };
                 runBtn.setOnClickListener(runClick);
                 row.addView(runBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
-                row.setOnClickListener(runClick);
-                row.setOnLongClickListener(v -> {
-                    AuraUiHelper.hapticLongPress(v);
-                    ItemOptions o = ItemOptions.makeOptions(host, v);
-                    o.add(R.drawable.msg_edit, "Edit Recipe", () -> showEditDialog(host, ctx, r, render[0]));
+                Runnable openMenu = () -> {
+                    ItemOptions o = ItemOptions.makeOptions(host, row);
+                    o.add(R.drawable.msg_edit, "Edit Recipe", () -> showEditDialog(host, ctx, r, () -> {
+                        render[0].run();
+                        if (onChanged != null) onChanged.run();
+                    }));
                     o.add(R.drawable.msg_delete, "Delete Recipe", true, () -> {
                         List<WorkflowRecipe> cur = loadRecipes(ctx);
                         cur.removeIf(x -> x.id.equals(r.id));
                         saveRecipes(ctx, cur);
                         render[0].run();
+                        if (onChanged != null) onChanged.run();
                     });
                     o.setGravity(Gravity.RIGHT).show();
+                };
+                ImageView moreBtn = new ImageView(ctx);
+                moreBtn.setImageResource(R.drawable.ic_ab_other);
+                moreBtn.setColorFilter(AuraUiHelper.textSecondary());
+                moreBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                moreBtn.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(4), AndroidUtilities.dp(4), AndroidUtilities.dp(4));
+                moreBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(Color.TRANSPARENT, 0, 16));
+                moreBtn.setContentDescription("Recipe options");
+                moreBtn.setOnClickListener(v -> {
+                    AuraUiHelper.hapticTap(v);
+                    openMenu.run();
+                });
+                row.addView(moreBtn, LayoutHelper.createLinear(32, 32, Gravity.CENTER_VERTICAL, 4, 0, 0, 0));
+                row.setOnClickListener(runClick);
+                row.setOnLongClickListener(v -> {
+                    AuraUiHelper.hapticLongPress(v);
+                    openMenu.run();
                     return true;
                 });
                 listCol.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
             }
         };
-        addBtn.setOnClickListener(v -> showEditDialog(host, ctx, null, render[0]));
+        addBtn.setOnClickListener(v -> showEditDialog(host, ctx, null, () -> {
+            render[0].run();
+            if (onChanged != null) onChanged.run();
+        }));
         render[0].run();
         host.showDialog(sheet);
     }

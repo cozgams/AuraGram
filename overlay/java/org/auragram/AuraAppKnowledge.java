@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Full AuraGram Self-Awareness & Personal Knowledge Base Engine (v38):
  * - Gives Aura AI and Remote Antigravity a live snapshot of AuraGram's exact build,
  *   active account, 100+ Vault, phone RAM/storage, Daily Bot Routine, AI modes,
- *   25 providers + OpenCode Free + Pollinations Free + 16 Cloudflare models, scheduled /loop & 24/7 Cloud crons, Workflows, Triggers, and 134 tools. (v44.0)
+ *   25 providers + OpenCode Free + Pollinations Free + 16 Cloudflare models, scheduled /loop & 24/7 Cloud crons, Workflows, Triggers, and 134 tools. (v44.1)
  * - Recursively searches personal notes/docs/chat exports inside aura_workspace/knowledge/.
  */
 public final class AuraAppKnowledge {

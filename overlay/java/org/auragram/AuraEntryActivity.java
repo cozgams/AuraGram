@@ -1,6 +1,7 @@
 package org.auragram;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -39,6 +40,7 @@ public class AuraEntryActivity extends Activity {
     private static final String KEY_FILE = "share_file";
     private static final String KEY_MIME = "share_mime";
     private static final String KEY_NAME = "share_name";
+    private static final String KEY_ERROR = "share_error";
     private static final String KEY_TS = "pending_ts";
 
     private static final long MAX_IMAGE_BYTES = 8L * 1024L * 1024L;
@@ -65,7 +67,12 @@ public class AuraEntryActivity extends Activity {
         if (intent == null) return;
         String action = intent.getAction();
         Context app = getApplicationContext();
-        SharedPreferences.Editor ed = app.getSharedPreferences(PREFS, MODE_PRIVATE).edit().clear();
+        SharedPreferences prefs = app.getSharedPreferences(PREFS, MODE_PRIVATE);
+        String prevFile = prefs.getString(KEY_FILE, "");
+        if (!TextUtils.isEmpty(prevFile)) {
+            deleteCachedSharedFileQuietly(app, prevFile);
+        }
+        SharedPreferences.Editor ed = prefs.edit().clear();
         boolean hasPayload = false;
 
         if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
@@ -100,23 +107,38 @@ public class AuraEntryActivity extends Activity {
             }
 
             Uri streamUri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (streamUri == null && intent.getClipData() != null && intent.getClipData().getItemCount() > 0) {
+                ClipData.Item item = intent.getClipData().getItemAt(0);
+                if (item != null) {
+                    streamUri = item.getUri();
+                    if (TextUtils.isEmpty(text) && item.getText() != null) {
+                        text = item.getText().toString().trim();
+                        if (text.length() > 16_000) text = text.substring(0, 16_000);
+                    }
+                }
+            }
             String savedPath = "";
             String savedMime = mime;
             String savedName = "";
+            String shareError = "";
             if (streamUri != null) {
-                String[] meta = copySharedStreamToCache(app, streamUri, mime);
+                String[] errorOut = new String[1];
+                String[] meta = copySharedStreamToCache(app, streamUri, mime, errorOut);
                 if (meta != null) {
                     savedPath = meta[0];
                     savedMime = meta[1];
                     savedName = meta[2];
+                } else if (!TextUtils.isEmpty(errorOut[0])) {
+                    shareError = errorOut[0];
                 }
             }
-            if (!TextUtils.isEmpty(text) || !TextUtils.isEmpty(savedPath)) {
+            if (!TextUtils.isEmpty(text) || !TextUtils.isEmpty(savedPath) || !TextUtils.isEmpty(shareError)) {
                 ed.putString(KEY_TYPE, "share")
                         .putString(KEY_TEXT, text)
                         .putString(KEY_FILE, savedPath)
                         .putString(KEY_MIME, savedMime)
                         .putString(KEY_NAME, savedName)
+                        .putString(KEY_ERROR, shareError)
                         .putLong(KEY_TS, System.currentTimeMillis());
                 hasPayload = true;
             }
@@ -133,7 +155,19 @@ public class AuraEntryActivity extends Activity {
         }
     }
 
-    private static String[] copySharedStreamToCache(Context app, Uri uri, String fallbackMime) {
+    private static void deleteCachedSharedFileQuietly(Context app, String path) {
+        try {
+            File pf = new File(path);
+            File cacheDir = app.getCacheDir().getCanonicalFile();
+            if (pf.exists() && pf.getName().startsWith("aura_shared_")
+                    && pf.getCanonicalPath().startsWith(cacheDir.getPath() + File.separator)) {
+                pf.delete();
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
+    private static String[] copySharedStreamToCache(Context app, Uri uri, String fallbackMime, String[] errorOut) {
         try {
             ContentResolver cr = app.getContentResolver();
             String mime = cr.getType(uri);
@@ -149,13 +183,19 @@ public class AuraEntryActivity extends Activity {
             long total = 0L;
             try (InputStream is = cr.openInputStream(uri);
                  FileOutputStream fos = new FileOutputStream(out)) {
-                if (is == null) return null;
+                if (is == null) {
+                    if (errorOut != null && errorOut.length > 0) errorOut[0] = "Could not read shared file";
+                    return null;
+                }
                 byte[] buf = new byte[16384];
                 int n;
                 while ((n = is.read(buf)) > 0) {
                     total += n;
                     if (total > cap) {
                         try { out.delete(); } catch (Throwable ignore) {}
+                        if (errorOut != null && errorOut.length > 0) {
+                            errorOut[0] = isImage ? "Shared image exceeds 8 MB limit" : "Shared file exceeds 4.5 MB limit";
+                        }
                         return null;
                     }
                     fos.write(buf, 0, n);
@@ -163,10 +203,12 @@ public class AuraEntryActivity extends Activity {
             }
             if (total <= 0L) {
                 try { out.delete(); } catch (Throwable ignore) {}
+                if (errorOut != null && errorOut.length > 0) errorOut[0] = "Could not read shared file";
                 return null;
             }
             return new String[]{out.getAbsolutePath(), mime, name};
         } catch (Throwable ignore) {
+            if (errorOut != null && errorOut.length > 0) errorOut[0] = "Could not read shared file";
             return null;
         }
     }
@@ -234,6 +276,7 @@ public class AuraEntryActivity extends Activity {
         String filePath = prefs.getString(KEY_FILE, "");
         String fileMime = prefs.getString(KEY_MIME, "");
         String fileName = prefs.getString(KEY_NAME, "");
+        String shareError = prefs.getString(KEY_ERROR, "");
         prefs.edit().clear().apply();
 
         if (System.currentTimeMillis() - ts > MAX_HANDOFF_AGE_MS) {
@@ -266,6 +309,9 @@ public class AuraEntryActivity extends Activity {
                         b.putString("sharedFilePath", filePath);
                         b.putString("sharedFileMime", fileMime);
                         b.putString("sharedFileName", fileName);
+                    }
+                    if (!TextUtils.isEmpty(shareError)) {
+                        b.putString("shareError", shareError);
                     }
                     act.presentFragment(new AuraAiChatFragment(b));
                 }

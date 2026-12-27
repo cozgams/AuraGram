@@ -55,6 +55,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import javax.crypto.Cipher;
@@ -79,6 +80,7 @@ public final class AuraCloudBrowserEngine {
     private static final String KEY_SELF_STEEL_URL = "self_steel_url";
     private static final String KEY_BROWSER_PROFILES = "browser_profiles_json";
     private static final String KEY_ACTIVE_PROFILE = "active_browser_profile";
+    private static final AtomicLong PROFILE_SWITCH_GEN = new AtomicLong(0L);
     private static final String KEY_PROFILE_ORIGINS_PREFIX = "prof_origins_";
     private static final String KEY_PROFILE_COOKIES_PREFIX = "enc_prof_cookies_";
     private static final String KEY_PROFILE_LAST_URL_PREFIX = "prof_url_";
@@ -989,6 +991,19 @@ public final class AuraCloudBrowserEngine {
     }
 
     public static void clearBrowserData(Context ctx) {
+        if (ctx != null) {
+            try {
+                Context app = ctx.getApplicationContext();
+                SharedPreferences p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                String suf = profileKeySuffix(getActiveProfileName(app));
+                p.edit()
+                        .remove(KEY_PROFILE_COOKIES_PREFIX + suf)
+                        .remove(KEY_PROFILE_ORIGINS_PREFIX + suf)
+                        .remove(KEY_PROFILE_LAST_URL_PREFIX + suf)
+                        .apply();
+            } catch (Throwable ignore) {
+            }
+        }
         AndroidUtilities.runOnUIThread(() -> {
             try {
                 CookieManager cm = CookieManager.getInstance();
@@ -1289,7 +1304,7 @@ public final class AuraCloudBrowserEngine {
                     latch.countDown();
                 });
             } catch (Throwable t) {
-                out.set("ERROR: " + t.getMessage());
+                out.set("ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Browser script failed"));
                 latch.countDown();
             }
         });
@@ -1469,7 +1484,8 @@ public final class AuraCloudBrowserEngine {
         if (raw == null || "null".equals(raw)) return "";
         if (raw.length() >= 2 && raw.startsWith("\"") && raw.endsWith("\"")) {
             try {
-                return new JSONObject("{\"v\":" + raw + "}").optString("v", raw);
+                JSONObject o = new JSONObject("{\"v\":" + raw + "}");
+                return o.isNull("v") ? "" : o.optString("v", raw);
             } catch (Throwable ignore) {
             }
         }
@@ -1491,7 +1507,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.1");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -1690,7 +1706,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/44.0");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.1");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -1792,7 +1808,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/44.0");
+                c.setRequestProperty("User-Agent", "AuraGram/44.1");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}
@@ -1845,7 +1861,12 @@ public final class AuraCloudBrowserEngine {
         if (ctx == null) return DEFAULT_PROFILE;
         SharedPreferences p = ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String name = p.getString(KEY_ACTIVE_PROFILE, DEFAULT_PROFILE);
-        return TextUtils.isEmpty(name) ? DEFAULT_PROFILE : name;
+        if (TextUtils.isEmpty(name)) return DEFAULT_PROFILE;
+        for (String existing : listProfileNames(ctx)) {
+            if (existing.equalsIgnoreCase(name)) return existing;
+        }
+        p.edit().putString(KEY_ACTIVE_PROFILE, DEFAULT_PROFILE).apply();
+        return DEFAULT_PROFILE;
     }
 
     public static synchronized List<String> listProfileNames(Context ctx) {
@@ -2000,9 +2021,11 @@ public final class AuraCloudBrowserEngine {
 
     public static boolean deleteProfile(Context ctx, String rawName) {
         if (ctx == null) return false;
+        Context app = ctx.getApplicationContext();
         String name = sanitizeProfileName(rawName);
         if (TextUtils.isEmpty(name) || DEFAULT_PROFILE.equalsIgnoreCase(name)) return false;
-        List<String> list = listProfileNames(ctx);
+        boolean wasActive = getActiveProfileName(app).equalsIgnoreCase(name);
+        List<String> list = listProfileNames(app);
         boolean removed = false;
         for (int i = list.size() - 1; i >= 0; i--) {
             if (list.get(i).equalsIgnoreCase(name)) {
@@ -2011,18 +2034,83 @@ public final class AuraCloudBrowserEngine {
             }
         }
         if (!removed) return false;
-        saveProfileList(ctx, list);
-        SharedPreferences p = ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        saveProfileList(app, list);
+        SharedPreferences p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String suf = profileKeySuffix(name);
         p.edit()
                 .remove(KEY_PROFILE_COOKIES_PREFIX + suf)
                 .remove(KEY_PROFILE_ORIGINS_PREFIX + suf)
                 .remove(KEY_PROFILE_LAST_URL_PREFIX + suf)
                 .apply();
-        if (getActiveProfileName(ctx).equalsIgnoreCase(name)) {
-            switchProfile(ctx, DEFAULT_PROFILE, null);
+        if (wasActive) {
+            long gen = PROFILE_SWITCH_GEN.incrementAndGet();
+            p.edit().putString(KEY_ACTIVE_PROFILE, DEFAULT_PROFILE).apply();
+            notifyListeners();
+            swapCookiesToProfileAsync(app, DEFAULT_PROFILE, gen, null);
         }
         return true;
+    }
+
+    private static void swapCookiesToProfileAsync(Context app, String targetName, long gen, Runnable onDone) {
+        final SharedPreferences p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        final String nextSuf = profileKeySuffix(targetName);
+        final String stored = p.getString(KEY_PROFILE_COOKIES_PREFIX + nextSuf, "");
+        final String savedLastUrl = p.getString(KEY_PROFILE_LAST_URL_PREFIX + nextSuf, "");
+        final String jsonStr = AuraSecretStore.isEncryptedV2(stored)
+                ? AuraSecretStore.decryptV2(KEYSTORE_ALIAS, stored)
+                : "";
+
+        AndroidUtilities.runOnUIThread(() -> {
+            if (gen != PROFILE_SWITCH_GEN.get()) {
+                if (onDone != null) onDone.run();
+                return;
+            }
+            try {
+                CookieManager cm = CookieManager.getInstance();
+                cm.removeAllCookies(ignored -> {
+                    if (gen != PROFILE_SWITCH_GEN.get()) {
+                        if (onDone != null) onDone.run();
+                        return;
+                    }
+                    try {
+                        WebStorage.getInstance().deleteAllData();
+                    } catch (Throwable ignore) {
+                    }
+                    if (!TextUtils.isEmpty(jsonStr)) {
+                        try {
+                            JSONObject jar = new JSONObject(jsonStr);
+                            java.util.Iterator<String> keys = jar.keys();
+                            while (keys.hasNext()) {
+                                String origin = keys.next();
+                                if (jar.isNull(origin)) continue;
+                                String cookieBlob = jar.optString(origin, "");
+                                if (TextUtils.isEmpty(cookieBlob)) continue;
+                                for (String pair : cookieBlob.split(";")) {
+                                    String trimmed = pair.trim();
+                                    if (trimmed.contains("=")) {
+                                        cm.setCookie(origin, trimmed + "; Path=/; Max-Age=2592000");
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignore) {
+                        }
+                    }
+                    cm.flush();
+                    if (PERSISTENT_WEBVIEW != null) {
+                        if (!TextUtils.isEmpty(savedLastUrl) && isSafePublicUrl(savedLastUrl)) {
+                            PERSISTENT_WEBVIEW.loadUrl(savedLastUrl);
+                        } else {
+                            PERSISTENT_WEBVIEW.reload();
+                        }
+                    }
+                    notifyListeners();
+                    if (onDone != null) onDone.run();
+                });
+            } catch (Throwable ignore) {
+                notifyListeners();
+                if (onDone != null) onDone.run();
+            }
+        });
     }
 
     public static void switchProfile(Context ctx, String rawTarget, Runnable onDone) {
@@ -2050,62 +2138,39 @@ public final class AuraCloudBrowserEngine {
             if (onDone != null) AndroidUtilities.runOnUIThread(onDone);
             return;
         }
-        // Snapshot current cookies before clearing
+        // Snapshot current cookies before updating active profile
         saveActiveProfileCookiesSync(app);
 
-        final SharedPreferences p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        final String nextSuf = profileKeySuffix(targetName);
-        final String stored = p.getString(KEY_PROFILE_COOKIES_PREFIX + nextSuf, "");
-        final String savedLastUrl = p.getString(KEY_PROFILE_LAST_URL_PREFIX + nextSuf, "");
-        final String jsonStr = AuraSecretStore.isEncryptedV2(stored)
-                ? AuraSecretStore.decryptV2(KEYSTORE_ALIAS, stored)
-                : "";
+        final long gen = PROFILE_SWITCH_GEN.incrementAndGet();
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(KEY_ACTIVE_PROFILE, targetName).apply();
+        notifyListeners();
+        swapCookiesToProfileAsync(app, targetName, gen, onDone);
+    }
 
-        AndroidUtilities.runOnUIThread(() -> {
-            try {
-                CookieManager cm = CookieManager.getInstance();
-                cm.removeAllCookies(ignored -> {
-                    try {
-                        WebStorage.getInstance().deleteAllData();
-                    } catch (Throwable ignore) {
-                    }
-                    if (!TextUtils.isEmpty(jsonStr)) {
-                        try {
-                            JSONObject jar = new JSONObject(jsonStr);
-                            java.util.Iterator<String> keys = jar.keys();
-                            while (keys.hasNext()) {
-                                String origin = keys.next();
-                                if (jar.isNull(origin)) continue;
-                                String cookieBlob = jar.optString(origin, "");
-                                if (TextUtils.isEmpty(cookieBlob)) continue;
-                                for (String pair : cookieBlob.split(";")) {
-                                    String trimmed = pair.trim();
-                                    if (trimmed.contains("=")) {
-                                        cm.setCookie(origin, trimmed + "; Path=/; Max-Age=2592000");
-                                    }
-                                }
-                            }
-                        } catch (Throwable ignore) {
-                        }
-                    }
-                    cm.flush();
-                    p.edit().putString(KEY_ACTIVE_PROFILE, targetName).apply();
-                    if (PERSISTENT_WEBVIEW != null) {
-                        if (!TextUtils.isEmpty(savedLastUrl) && isSafePublicUrl(savedLastUrl)) {
-                            PERSISTENT_WEBVIEW.loadUrl(savedLastUrl);
-                        } else {
-                            PERSISTENT_WEBVIEW.reload();
-                        }
-                    }
-                    notifyListeners();
-                    if (onDone != null) onDone.run();
-                });
-            } catch (Throwable ignore) {
-                p.edit().putString(KEY_ACTIVE_PROFILE, targetName).apply();
-                notifyListeners();
-                if (onDone != null) onDone.run();
-            }
-        });
+    public static boolean switchProfileSync(Context ctx, String rawTarget, long timeoutMs) {
+        if (ctx == null) return false;
+        Context app = ctx.getApplicationContext();
+        String cleanTarget = sanitizeProfileName(rawTarget);
+        if (TextUtils.isEmpty(cleanTarget)) cleanTarget = DEFAULT_PROFILE;
+        List<String> list = listProfileNames(app);
+        boolean found = false;
+        for (String n : list) {
+            if (n.equalsIgnoreCase(cleanTarget)) { found = true; break; }
+        }
+        if (!found && list.size() >= MAX_PROFILES) return false;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            switchProfile(app, rawTarget, null);
+            return true;
+        }
+        CountDownLatch latch = new CountDownLatch(1);
+        switchProfile(app, rawTarget, latch::countDown);
+        try {
+            latch.await(Math.max(1000L, timeoutMs), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return true;
     }
 
     public static String handleProfileTool(Context ctx, String action, String name) {
@@ -2132,8 +2197,10 @@ public final class AuraCloudBrowserEngine {
             }
             case "switch": {
                 if (TextUtils.isEmpty(name)) return "ERROR: Provide profile name to switch to.";
-                switchProfile(ctx, name, null);
-                return "Switched Cloud Browser profile to '" + sanitizeProfileName(name) + "'.";
+                if (!switchProfileSync(ctx, name, 4000L)) {
+                    return "ERROR: Could not switch profile (max " + MAX_PROFILES + " profiles reached).";
+                }
+                return "Switched Cloud Browser profile to '" + getActiveProfileName(ctx) + "'.";
             }
             case "delete": {
                 if (TextUtils.isEmpty(name)) return "ERROR: Provide profile name to delete.";

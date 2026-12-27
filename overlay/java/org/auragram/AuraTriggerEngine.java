@@ -15,6 +15,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
@@ -36,13 +37,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 /**
- * Smart Message Trigger Rules for AuraGram v44.0.
+ * Smart Message Trigger Rules for AuraGram v44.1.
  * Zero-overhead when no rules are enabled (<1 us fast path).
  * Protects 777000, secret chats, own outgoing messages, and enforces per-rule + global rate limits.
  */
@@ -62,6 +64,7 @@ public final class AuraTriggerEngine {
     private static final AtomicInteger PENDING = new AtomicInteger(0);
     private static final Set<String> SEEN_IDS = Collections.synchronizedSet(new LinkedHashSet<>());
     private static final Deque<Long> RUN_TIMESTAMPS = new ArrayDeque<>();
+    private static final ConcurrentHashMap<String, Long> LAST_FIRE_MS = new ConcurrentHashMap<>();
     private static volatile Boolean HAS_ENABLED_CACHE = null;
 
     public static final String ACTION_AI_NOTIFY = "ai_notify";
@@ -249,6 +252,12 @@ public final class AuraTriggerEngine {
         return out;
     }
 
+    public static synchronized void clearLogs(Context ctx) {
+        if (ctx == null) return;
+        ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(KEY_LOGS, "[]").apply();
+    }
+
     public static void onIncomingMessages(int account, long dialogId, ArrayList<MessageObject> messages) {
         Context app = ApplicationLoader.applicationContext;
         if (app == null || !hasEnabledRules(app)) return;
@@ -283,18 +292,21 @@ public final class AuraTriggerEngine {
                 if (!rule.enabled) continue;
                 if (!matchesChat(rule.chatFilter, dialogId, chatTitle, chatUsername)) continue;
                 if (!matchesKeyword(rule.keywordFilter, text)) continue;
-                if (now - rule.lastTriggeredMs < Math.max(15, rule.cooldownSec) * 1000L) continue;
+                Long prevTs = LAST_FIRE_MS.get(rule.id);
+                long lastTs = prevTs != null ? Math.max(rule.lastTriggeredMs, prevTs) : rule.lastTriggeredMs;
+                if (now - lastTs < Math.max(15, rule.cooldownSec) * 1000L) continue;
                 if (!reserveGlobalSlot(now)) break;
                 if (PENDING.get() >= MAX_PENDING) break;
 
+                LAST_FIRE_MS.put(rule.id, now);
                 rule.lastTriggeredMs = now;
                 rule.triggerCount++;
-                updateRuleStats(app, rule.id, rule.triggerCount, rule.lastTriggeredMs);
                 final TriggerRule snap = TriggerRule.fromJson(rule.toJson());
                 final String msgText = text.length() > 2500 ? text.substring(0, 2500) : text;
                 PENDING.incrementAndGet();
                 TRIGGER_EXEC.execute(() -> {
                     try {
+                        updateRuleStats(app, snap.id, snap.triggerCount, snap.lastTriggeredMs);
                         executeRule(app, account, dialogId, chatTitle, msgText, snap);
                     } finally {
                         PENDING.decrementAndGet();
@@ -410,6 +422,14 @@ public final class AuraTriggerEngine {
             if (ACTION_AI_REPLY.equals(rule.actionType)) {
                 if (AuraAiAgent.isProtectSecrets(app) && (dialogId == 777000L || DialogObject.isEncryptedDialog(dialogId))) {
                     return;
+                }
+                if (dialogId < 0) {
+                    TLRPC.Chat ch = MessagesController.getInstance(account).getChat(-dialogId);
+                    if (ch != null && ChatObject.isChannel(ch) && !ch.megagroup
+                            && !ch.creator && (ch.admin_rights == null || !ch.admin_rights.post_messages)) {
+                        appendLog(app, rule.name + " [ai_reply] skipped read-only channel " + chatTitle);
+                        return;
+                    }
                 }
                 msgs.add(new AuraAiKeyRouter.ChatMsg("system",
                         "You are replying automatically to a Telegram message. Be concise, natural, and helpful. Output only the reply text."));
@@ -606,6 +626,12 @@ public final class AuraTriggerEngine {
             AlertDialog.Builder db = new AlertDialog.Builder(ctx);
             db.setTitle("Trigger Activity Logs");
             db.setMessage(logs.isEmpty() ? "No trigger executions recorded yet." : TextUtils.join("\n", logs));
+            if (!logs.isEmpty()) {
+                db.setNeutralButton("Clear Logs", (d, w) -> {
+                    clearLogs(ctx);
+                    AuraUiHelper.showSuccessBulletin(host, "Trigger logs cleared");
+                });
+            }
             db.setPositiveButton("Close", null);
             host.showDialog(db.create());
         });
@@ -662,11 +688,13 @@ public final class AuraTriggerEngine {
                 return;
             }
             List<TriggerRule> list = loadRules(ctx);
+            String cf = chatEt.getText().toString().trim();
+            String normChat = TextUtils.isEmpty(cf) ? "*" : cf;
             if (existing != null) {
                 for (TriggerRule r : list) {
                     if (r.id.equals(existing.id)) {
                         r.name = name;
-                        r.chatFilter = chatEt.getText().toString().trim();
+                        r.chatFilter = normChat;
                         r.keywordFilter = kwEt.getText().toString().trim();
                         r.actionType = ACTION_TYPES[actionIdx[0]];
                         r.instruction = instEt.getText().toString().trim();
@@ -678,7 +706,7 @@ public final class AuraTriggerEngine {
                 r.id = shortId();
                 r.name = name;
                 r.enabled = true;
-                r.chatFilter = chatEt.getText().toString().trim();
+                r.chatFilter = normChat;
                 r.keywordFilter = kwEt.getText().toString().trim();
                 r.actionType = ACTION_TYPES[actionIdx[0]];
                 r.instruction = instEt.getText().toString().trim();
@@ -755,8 +783,12 @@ public final class AuraTriggerEngine {
                 if (logs.isEmpty()) return "No trigger logs recorded yet.";
                 return TextUtils.join("\n", logs);
             }
+            case "clear_logs": {
+                clearLogs(ctx);
+                return "Cleared trigger activity logs.";
+            }
             default:
-                return "ERROR: Unknown trigger action '" + act + "'. Use: list, create, toggle, delete, logs.";
+                return "ERROR: Unknown trigger action '" + act + "'. Use: list, create, toggle, delete, logs, clear_logs.";
         }
     }
 }

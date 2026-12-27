@@ -106,9 +106,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private String sharedFilePath;
     private String sharedFileMime;
     private String sharedFileName;
+    private String shareErrorMessage;
     private boolean autoSendInitialPrompt;
     private boolean pendingStartVoiceTalk;
     private volatile boolean voiceTalkMode = false;
+    private volatile boolean requestingAudioPermission = false;
     private LinearLayout voiceTalkBanner;
     private TextView voiceTalkStatusTv;
     private TextView voiceTalkSendBtn;
@@ -188,6 +190,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         this.sharedFilePath = args != null ? args.getString("sharedFilePath", null) : null;
         this.sharedFileMime = args != null ? args.getString("sharedFileMime", null) : null;
         this.sharedFileName = args != null ? args.getString("sharedFileName", null) : null;
+        this.shareErrorMessage = args != null ? args.getString("shareError", null) : null;
         this.autoSendInitialPrompt = args != null && args.getBoolean("autoSendPrompt", false);
         this.pendingStartVoiceTalk = args != null && args.getBoolean("startVoiceTalk", false);
     }
@@ -499,6 +502,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             if (voiceRecording) {
                 stopAndTranscribeMic(context);
             } else if (voiceTalkMode) {
+                stopAudioPlayback();
                 toggleWhisperMicRecording(context);
             }
         });
@@ -730,6 +734,13 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         + (hasMainTabs ? AndroidUtilities.dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS + 74) : AndroidUtilities.dp(74));
             }
         });
+        if (!TextUtils.isEmpty(shareErrorMessage)) {
+            final String err = shareErrorMessage;
+            shareErrorMessage = null;
+            AndroidUtilities.runOnUIThread(() -> {
+                if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, err);
+            }, 260);
+        }
         if (!TextUtils.isEmpty(sharedFilePath)) {
             final File sf = new File(sharedFilePath);
             final String sm = sharedFileMime;
@@ -968,6 +979,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     AuraAiAgent.saveMessages(ctx, currentWorkspace, sessionId, messages);
                     if (adapter != null) adapter.notifyDataSetChanged();
                 }
+            }
+            if (voiceTalkMode) {
+                updateVoiceTalkStatus("Stopped · Tap Speak to continue", false);
             }
             return;
         }
@@ -1434,8 +1448,10 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         if (act == null || ctx == null) return;
         if (Build.VERSION.SDK_INT >= 23 && act.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             try {
+                requestingAudioPermission = true;
                 act.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, RC_PERM_AUDIO);
             } catch (Throwable ignore) {
+                requestingAudioPermission = false;
             }
             AuraUiHelper.showInfoBulletin(this, "Grant Microphone permission to record voice");
             return;
@@ -1649,9 +1665,16 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         super.onRequestPermissionsResultFragment(requestCode, permissions, grantResults);
         Activity act = getParentActivity();
         if (act == null && parentTabsActivity != null) act = parentTabsActivity.getParentActivity();
-        if (requestCode == RC_PERM_AUDIO && grantResults != null && grantResults.length > 0
-                && grantResults[0] == PackageManager.PERMISSION_GRANTED && act != null) {
-            startWhisperRecordingWithPermission(act);
+        if (requestCode == RC_PERM_AUDIO) {
+            requestingAudioPermission = false;
+            boolean granted = grantResults != null && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (granted && act != null) {
+                startWhisperRecordingWithPermission(act);
+            } else if (voiceTalkMode) {
+                stopVoiceTalkMode();
+                AuraUiHelper.showErrorBulletin(this, "Microphone permission denied \u2014 Voice Talk stopped");
+            }
         }
     }
 
@@ -2052,8 +2075,19 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
                     Bitmap bmp = BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
                     if (bmp == null) return;
+                    int exifOrient = ExifInterface.ORIENTATION_NORMAL;
+                    try {
+                        exifOrient = new ExifInterface(file.getAbsolutePath()).getAttributeInt(
+                                ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+                    } catch (Throwable ignore) {
+                    }
                     final int rw = origW > 0 ? origW : bmp.getWidth();
                     final int rh = origH > 0 ? origH : bmp.getHeight();
+                    Bitmap rotated = applyExifOrientation(bmp, exifOrient);
+                    if (rotated != bmp) {
+                        bmp.recycle();
+                        bmp = rotated;
+                    }
                     if (bmp.getWidth() > max || bmp.getHeight() > max) {
                         float scale = Math.min((float) max / bmp.getWidth(), (float) max / bmp.getHeight());
                         Bitmap scaled = Bitmap.createScaledBitmap(bmp, Math.max(1, (int) (bmp.getWidth() * scale)), Math.max(1, (int) (bmp.getHeight() * scale)), true);
@@ -2460,6 +2494,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                             abandonSpeechAudioFocus();
                             AndroidUtilities.runOnUIThread(() -> {
                                 if (adapter != null && !isFinished) adapter.notifyDataSetChanged();
+                                if (voiceTalkMode && !isFinished) updateVoiceTalkStatus("Voice unavailable · Tap Speak to continue", false);
                                 AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Text-to-speech failed to start");
                             });
                             return;
@@ -2485,6 +2520,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     }
                     AndroidUtilities.runOnUIThread(() -> {
                         if (adapter != null && !isFinished) adapter.notifyDataSetChanged();
+                        if (voiceTalkMode && !isFinished) updateVoiceTalkStatus("Voice unavailable · Tap Speak to continue", false);
                     });
                 }
             });
@@ -2505,6 +2541,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 if (msgId != null && msgId.equals(speakingMessageId)) speakingMessageId = null;
                 abandonSpeechAudioFocus();
                 if (adapter != null && !isFinished) adapter.notifyDataSetChanged();
+                if (voiceTalkMode && !isFinished) updateVoiceTalkStatus("Voice unavailable · Tap Speak to continue", false);
                 AuraUiHelper.showErrorBulletin(this, "Text-to-speech failed to start");
                 return;
             }
@@ -2567,7 +2604,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     public void onPause() {
         super.onPause();
         if (voiceTalkMode) {
-            stopVoiceTalkMode();
+            if (!requestingAudioPermission) {
+                stopVoiceTalkMode();
+            }
         } else {
             stopMicRecordingQuietly();
         }

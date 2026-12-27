@@ -227,14 +227,17 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         }
 
         org.telegram.ui.ActionBar.ActionBarMenu menu = actionBar.createMenu();
-        menu.addItem(MENU_NEW_CHAT, R.drawable.msg_edit);
+        final View newChatItem = menu.addItem(MENU_NEW_CHAT, R.drawable.msg_edit);
+        if (newChatItem != null) newChatItem.setContentDescription("New chat");
         final View moreItem = menu.addItem(MENU_MORE, R.drawable.ic_ab_other);
+        if (moreItem != null) moreItem.setContentDescription("More options");
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
                     finishFragment();
                 } else if (id == MENU_NEW_CHAT) {
+                    AuraUiHelper.hapticTap(newChatItem);
                     cancelActiveTurnIfAny(context);
                     sessionId = AuraAiAgent.createNewSession(context);
                     reloadSession(context);
@@ -393,10 +396,14 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         // Smart '+' Context Picker (Attach Photo/File, Last Mini App URL, Mini App Hub, Workspace File, Providers)
         ImageView attachBtn = new ImageView(context);
         attachBtn.setImageResource(R.drawable.msg_add);
+        attachBtn.setContentDescription("Attach or tools");
         attachBtn.setColorFilter(AuraUiHelper.textSecondary());
         attachBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(Color.TRANSPARENT, 0, 18));
         attachBtn.setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(7), AndroidUtilities.dp(7), AndroidUtilities.dp(7));
-        attachBtn.setOnClickListener(v -> showSmartContextMenu(context, v));
+        attachBtn.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
+            showSmartContextMenu(context, v);
+        });
         composerPill.addView(attachBtn, LayoutHelper.createLinear(36, 36, Gravity.BOTTOM));
 
         // Borderless clean text input inside floating composer pill
@@ -419,10 +426,12 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         // Voice Mic button (tap = system voice w/ Whisper fallback, long-press = direct Free Whisper recorder)
         micBtn = new ImageView(context);
         micBtn.setImageResource(R.drawable.aura_ic_mic);
+        micBtn.setContentDescription("Voice input");
         micBtn.setColorFilter(AuraUiHelper.textSecondary());
         micBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(Color.TRANSPARENT, 0, 18));
         micBtn.setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(7), AndroidUtilities.dp(7), AndroidUtilities.dp(7));
         micBtn.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
             if (voiceRecording) {
                 stopAndTranscribeMic(context);
             } else {
@@ -430,6 +439,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             }
         });
         micBtn.setOnLongClickListener(v -> {
+            AuraUiHelper.hapticLongPress(v);
             toggleWhisperMicRecording(context);
             return true;
         });
@@ -438,9 +448,13 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         // Send / Stop circular button
         sendBtn = new ImageView(context);
         sendBtn.setImageResource(R.drawable.aura_ic_send);
+        sendBtn.setContentDescription("Send message");
         sendBtn.setColorFilter(0xFFFFFFFF);
         sendBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
-        sendBtn.setOnClickListener(v -> onSendOrStopClicked(context));
+        sendBtn.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
+            onSendOrStopClicked(context);
+        });
         composerPill.addView(sendBtn, LayoutHelper.createLinear(36, 36, Gravity.BOTTOM, 2, 0, 2, 0));
 
         inputDock.addView(composerPill, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 10, 4, 10, 8));
@@ -448,6 +462,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
         scrollBottomBtn = new TextView(context);
         scrollBottomBtn.setText("\u2193");
+        scrollBottomBtn.setContentDescription("Scroll to bottom");
         scrollBottomBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
         scrollBottomBtn.setTypeface(AndroidUtilities.bold());
         scrollBottomBtn.setTextColor(AuraUiHelper.textPrimary());
@@ -460,6 +475,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         scrollBottomBtn.setElevation(AndroidUtilities.dp(4));
         scrollBottomBtn.setVisibility(View.GONE);
         scrollBottomBtn.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
             if (!messages.isEmpty()) {
                 recyclerView.smoothScrollToPosition(messages.size() - 1);
             }

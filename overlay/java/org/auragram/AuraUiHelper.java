@@ -18,6 +18,7 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewOutlineProvider;
@@ -327,6 +328,23 @@ public final class AuraUiHelper {
 
     public static void showDeleteBulletin(BaseFragment frag, String msg) {
         showBulletin(frag, R.raw.ic_delete, msg);
+    }
+
+    /** Subtle native Android tactile feedback that respects the phone's system haptic preference. */
+    public static void hapticTap(View v) {
+        if (v == null) return;
+        try {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+        } catch (Throwable ignore) {
+        }
+    }
+
+    public static void hapticLongPress(View v) {
+        if (v == null) return;
+        try {
+            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        } catch (Throwable ignore) {
+        }
     }
 
     /**

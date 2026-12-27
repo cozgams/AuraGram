@@ -105,6 +105,7 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
         topBar.setBackgroundColor(0xFF0F172A);
 
         FrameLayout closeBtn = makeDarkCircleBtn(context, R.drawable.msg_close);
+        closeBtn.setContentDescription("Close terminal");
         closeBtn.setOnClickListener(v -> finishFragment());
         topBar.addView(closeBtn, LayoutHelper.createLinear(42, 42));
 
@@ -234,6 +235,7 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
         runBtn.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(11), AndroidUtilities.dp(18), AndroidUtilities.dp(11));
         runBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 22));
         runBtn.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
             if (AuraVpsManager.getTerminalSnapshot().running) {
                 AuraVpsManager.killActiveCommand();
             } else {

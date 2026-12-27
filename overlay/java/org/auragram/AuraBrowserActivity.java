@@ -125,9 +125,12 @@ public class AuraBrowserActivity extends BaseFragment {
         actionBar.setItemsColor(AuraUiHelper.textPrimary(), false);
 
         org.telegram.ui.ActionBar.ActionBarMenu menu = actionBar.createMenu();
-        menu.addItem(MENU_RELOAD, R.drawable.msg_retry);
-        menu.addItem(MENU_SHARE, R.drawable.msg_share);
+        View reloadItem = menu.addItem(MENU_RELOAD, R.drawable.msg_retry);
+        if (reloadItem != null) reloadItem.setContentDescription("Reload page");
+        View shareItem = menu.addItem(MENU_SHARE, R.drawable.msg_share);
+        if (shareItem != null) shareItem.setContentDescription("Share URL");
         org.telegram.ui.ActionBar.ActionBarMenuItem more = menu.addItem(0, R.drawable.ic_ab_other);
+        if (more != null) more.setContentDescription("More options");
         more.addSubItem(MENU_HOME, R.drawable.aura_ic_globe, "Home");
         more.addSubItem(MENU_BOOKMARK, R.drawable.msg_saved, "Bookmark Page");
         more.addSubItem(MENU_BOOKMARKS, R.drawable.msg_folders, "Bookmarks");
@@ -532,7 +535,10 @@ public class AuraBrowserActivity extends BaseFragment {
         controlButton.setSingleLine(true);
         controlButton.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(9), AndroidUtilities.dp(16), AndroidUtilities.dp(9));
         controlButton.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 22));
-        controlButton.setOnClickListener(v -> toggleControl());
+        controlButton.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
+            toggleControl();
+        });
         controlBar.addView(controlButton, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
 
         root.addView(webWrap, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));

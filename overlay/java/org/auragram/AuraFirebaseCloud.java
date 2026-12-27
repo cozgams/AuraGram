@@ -424,7 +424,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-            conn.setRequestProperty("User-Agent", "AuraGram/42.15");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.16");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(form.getBytes(StandardCharsets.UTF_8));
             }
@@ -2169,7 +2169,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/42.15");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.16");
             if (!TextUtils.isEmpty(bearerToken)) {
                 conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
             }

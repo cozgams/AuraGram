@@ -309,6 +309,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         controlBtnTv.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(9), AndroidUtilities.dp(18), AndroidUtilities.dp(9));
         controlBtnTv.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 22));
         controlBtnTv.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
             AuraCloudBrowserEngine.SessionState st = AuraCloudBrowserEngine.getState();
             if (st.userTookOver) {
                 AuraCloudBrowserEngine.handBack(context);

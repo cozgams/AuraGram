@@ -763,7 +763,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                     row.addView(idTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
                     tagTv = new TextView(ctx);
-                    tagTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f);
+                    tagTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
                     tagTv.setTypeface(AndroidUtilities.bold());
                     tagTv.setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(2), AndroidUtilities.dp(7), AndroidUtilities.dp(2));
                     LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(

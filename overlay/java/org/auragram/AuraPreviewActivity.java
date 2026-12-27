@@ -139,12 +139,17 @@ public class AuraPreviewActivity extends BaseFragment {
 
         org.telegram.ui.ActionBar.ActionBarMenu menu = actionBar.createMenu();
         if (isRasterMode) {
-            menu.addItem(MENU_SHARE, R.drawable.msg_openin);
-            menu.addItem(MENU_EXPORT, R.drawable.msg_download);
+            View shareItem = menu.addItem(MENU_SHARE, R.drawable.msg_openin);
+            if (shareItem != null) shareItem.setContentDescription("Share image");
+            View expItem = menu.addItem(MENU_EXPORT, R.drawable.msg_download);
+            if (expItem != null) expItem.setContentDescription("Save image");
         } else {
-            menu.addItem(MENU_PUBLISH, R.drawable.aura_ic_cloud_upload);
-            menu.addItem(MENU_CONSOLE, R.drawable.aura_ic_terminal);
+            View pubItem = menu.addItem(MENU_PUBLISH, R.drawable.aura_ic_cloud_upload);
+            if (pubItem != null) pubItem.setContentDescription("Publish live HTTPS site");
+            View conItem = menu.addItem(MENU_CONSOLE, R.drawable.aura_ic_terminal);
+            if (conItem != null) conItem.setContentDescription("Toggle console");
             org.telegram.ui.ActionBar.ActionBarMenuItem more = menu.addItem(0, R.drawable.ic_ab_other);
+            if (more != null) more.setContentDescription("More options");
             more.addSubItem(MENU_SHARE, R.drawable.msg_openin, "Share HTML File");
             more.addSubItem(MENU_EXPORT, R.drawable.msg_download, "Export to Downloads");
             more.addSubItem(MENU_WORKSPACE, R.drawable.msg_folders, "Open Workspace Browser");
@@ -197,8 +202,14 @@ public class AuraPreviewActivity extends BaseFragment {
 
             tabPreviewBtn = makeToolbarPill(context, "Preview", true);
             tabSourceBtn = makeToolbarPill(context, "Source", false);
-            tabPreviewBtn.setOnClickListener(v -> setSourceMode(context, false));
-            tabSourceBtn.setOnClickListener(v -> setSourceMode(context, true));
+            tabPreviewBtn.setOnClickListener(v -> {
+                AuraUiHelper.hapticTap(v);
+                setSourceMode(context, false);
+            });
+            tabSourceBtn.setOnClickListener(v -> {
+                AuraUiHelper.hapticTap(v);
+                setSourceMode(context, true);
+            });
             segWrap.addView(tabPreviewBtn);
             segWrap.addView(tabSourceBtn);
             studioBar.addView(segWrap, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
@@ -207,25 +218,31 @@ public class AuraPreviewActivity extends BaseFragment {
 
             TextView reloadBtn = new TextView(context);
             reloadBtn.setText("Reload");
-            reloadBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            reloadBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
             reloadBtn.setTypeface(AndroidUtilities.bold());
             reloadBtn.setTextColor(AuraUiHelper.textPrimary());
             reloadBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 10));
-            reloadBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(5), AndroidUtilities.dp(10), AndroidUtilities.dp(5));
-            reloadBtn.setOnClickListener(v -> loadProject());
+            reloadBtn.setPadding(AndroidUtilities.dp(11), AndroidUtilities.dp(7), AndroidUtilities.dp(11), AndroidUtilities.dp(7));
+            reloadBtn.setOnClickListener(v -> {
+                AuraUiHelper.hapticTap(v);
+                loadProject();
+            });
             studioBar.addView(reloadBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
 
             viewportBtn = new TextView(context);
             viewportBtn.setText("Full");
-            viewportBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            viewportBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
             viewportBtn.setTypeface(AndroidUtilities.bold());
             viewportBtn.setTextColor(AuraUiHelper.softBlueText());
             viewportBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 10));
-            viewportBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(5), AndroidUtilities.dp(10), AndroidUtilities.dp(5));
-            viewportBtn.setOnClickListener(v -> cycleViewport(context));
+            viewportBtn.setPadding(AndroidUtilities.dp(11), AndroidUtilities.dp(7), AndroidUtilities.dp(11), AndroidUtilities.dp(7));
+            viewportBtn.setOnClickListener(v -> {
+                AuraUiHelper.hapticTap(v);
+                cycleViewport(context);
+            });
             studioBar.addView(viewportBtn);
 
-            root.addView(studioBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 38));
+            root.addView(studioBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 44));
 
             View barDiv = new View(context);
             barDiv.setBackgroundColor(AuraUiHelper.dividerCol());

@@ -310,6 +310,14 @@ public class AuraAccountVaultActivity extends BaseFragment {
         recyclerView.setPadding(0, AndroidUtilities.dp(8), 0, AndroidUtilities.dp(18) + AndroidUtilities.navigationBarHeight);
         adapter = new VaultAdapter();
         recyclerView.setAdapter(adapter);
+        recyclerView.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(RecyclerView rv, int newState) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING && searchExpanded) {
+                    AndroidUtilities.hideKeyboard(rv);
+                }
+            }
+        });
         contentCol.addView(recyclerView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -1256,7 +1264,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
         TextView lTv = new TextView(ctx);
         lTv.setText(label);
-        lTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f);
+        lTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
         lTv.setTextColor(AuraUiHelper.textSecondary());
         lTv.setSingleLine(true);
         lTv.setEllipsize(TextUtils.TruncateAt.END);
@@ -1394,6 +1402,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
             moreBtn = new TextView(ctx);
             moreBtn.setText("\u22EE");
+            moreBtn.setContentDescription("Account options");
             moreBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
             moreBtn.setTypeface(AndroidUtilities.bold());
             moreBtn.setTextColor(AuraUiHelper.textSecondary());
@@ -1583,7 +1592,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
             row.addView(nameTv, nLp);
 
             statusPill = new TextView(ctx);
-            statusPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f);
+            statusPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
             statusPill.setTypeface(AndroidUtilities.bold());
             statusPill.setSingleLine(true);
             statusPill.setMaxWidth(AndroidUtilities.dp(92));
@@ -1605,6 +1614,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
             moreBtn = new TextView(ctx);
             moreBtn.setText("\u22EE");
+            moreBtn.setContentDescription("Account options");
             moreBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
             moreBtn.setTextColor(AuraUiHelper.textSecondary());
             moreBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(Color.TRANSPARENT, 0, 12));
@@ -1673,10 +1683,22 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 actionBtn.setTextColor(AuraUiHelper.softBlueText());
                 actionBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 8));
             }
-            actionBtn.setOnClickListener(v -> handleCardClick(rec));
-            moreBtn.setOnClickListener(v -> showAccountItemOptions(moreBtn, rec));
-            row.setOnClickListener(v -> handleCardClick(rec));
-            row.setOnLongClickListener(v -> handleCardLongClick(rec));
+            actionBtn.setOnClickListener(v -> {
+                AuraUiHelper.hapticTap(v);
+                handleCardClick(rec);
+            });
+            moreBtn.setOnClickListener(v -> {
+                AuraUiHelper.hapticTap(v);
+                showAccountItemOptions(moreBtn, rec);
+            });
+            row.setOnClickListener(v -> {
+                AuraUiHelper.hapticTap(v);
+                handleCardClick(rec);
+            });
+            row.setOnLongClickListener(v -> {
+                AuraUiHelper.hapticLongPress(v);
+                return handleCardLongClick(rec);
+            });
         }
     }
 
@@ -1701,7 +1723,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
     private void addMetaPill(Context ctx, LinearLayout row, String text, int bgCol, int txtCol) {
         TextView tv = new TextView(ctx);
         tv.setText(text);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
         tv.setTypeface(AndroidUtilities.bold());
         tv.setTextColor(txtCol);
         tv.setSingleLine(true);

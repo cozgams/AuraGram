@@ -170,6 +170,7 @@ public class AuraAiStoreActivity extends BaseFragment {
 
         ActionBarMenu menu = actionBar.createMenu();
         final View addAnchor = menu.addItem(MENU_ADD, R.drawable.msg_add);
+        if (addAnchor != null) addAnchor.setContentDescription("Add custom MCP, plugin, or skill");
 
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
@@ -227,6 +228,15 @@ public class AuraAiStoreActivity extends BaseFragment {
         searchBox.setHintTextColor(AuraUiHelper.textSecondary());
         searchBox.setBackground(null);
         searchBox.setSingleLine(true);
+        searchBox.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        searchBox.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                AndroidUtilities.hideKeyboard(searchBox);
+                searchBox.clearFocus();
+                return true;
+            }
+            return false;
+        });
         searchBox.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8));
         searchBox.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -249,15 +259,17 @@ public class AuraAiStoreActivity extends BaseFragment {
 
         clearSearchBtn = new TextView(context);
         clearSearchBtn.setText("\u2715");
-        clearSearchBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        clearSearchBtn.setContentDescription("Clear search");
+        clearSearchBtn.setGravity(Gravity.CENTER);
+        clearSearchBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
         clearSearchBtn.setTextColor(AuraUiHelper.textSecondary());
-        clearSearchBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(Color.TRANSPARENT, 0, 12));
-        clearSearchBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(4), AndroidUtilities.dp(8), AndroidUtilities.dp(4));
+        clearSearchBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(Color.TRANSPARENT, 0, 18));
         clearSearchBtn.setVisibility(View.GONE);
         clearSearchBtn.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
             if (searchBox != null) searchBox.setText("");
         });
-        searchPill.addView(clearSearchBtn);
+        searchPill.addView(clearSearchBtn, LayoutHelper.createLinear(36, 36, Gravity.CENTER_VERTICAL));
         searchWrap.addView(searchPill, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         content.addView(searchWrap, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
@@ -280,6 +292,15 @@ public class AuraAiStoreActivity extends BaseFragment {
         recyclerView.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(18) + navH);
         adapter = new StoreAdapter();
         recyclerView.setAdapter(adapter);
+        recyclerView.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(RecyclerView rv, int newState) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING && searchBox != null && searchBox.hasFocus()) {
+                    AndroidUtilities.hideKeyboard(searchBox);
+                    searchBox.clearFocus();
+                }
+            }
+        });
         content.addView(recyclerView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -366,6 +387,11 @@ public class AuraAiStoreActivity extends BaseFragment {
                     sel ? AuraUiHelper.accentBlue() : Color.TRANSPARENT, 0, 18));
             pill.setPadding(AndroidUtilities.dp(15), AndroidUtilities.dp(7), AndroidUtilities.dp(15), AndroidUtilities.dp(7));
             pill.setOnClickListener(v -> {
+                AuraUiHelper.hapticTap(v);
+                if (searchBox != null && searchBox.hasFocus()) {
+                    AndroidUtilities.hideKeyboard(searchBox);
+                    searchBox.clearFocus();
+                }
                 currentTab = idx;
                 rebuildTabs(ctx);
                 rebuildRows(ctx);
@@ -448,7 +474,7 @@ public class AuraAiStoreActivity extends BaseFragment {
                 }
             }
             for (AuraMcpClient.McpServer s : installedMcps) {
-                if (!catalogUrls.contains(s.url != null ? s.url.trim().toLowerCase(Locale.US) : "")
+                if (!catalogUrls.contains(AuraMcpClient.normalizeServerUrl(s.url))
                         && matchesSearch(s.name, s.description + " " + s.url, "", q)) {
                     addCustomMcpRow(s);
                     matches++;
@@ -869,7 +895,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             top.addView(titleTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
             tagPill = new TextView(ctx);
-            tagPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f);
+            tagPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
             tagPill.setTypeface(AndroidUtilities.bold());
             tagPill.setSingleLine(true);
             tagPill.setMaxWidth(AndroidUtilities.dp(92));

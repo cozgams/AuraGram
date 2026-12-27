@@ -960,7 +960,7 @@ public final class AuraVpsManager {
                 if (cancelled != null && cancelled.get()) {
                     return "[SSH command cancelled]";
                 }
-                appendTerminalLine("SSH ERROR: " + t.getMessage(), 2);
+                appendTerminalLine("SSH ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Command failed"), 2);
                 return "ERROR: SSH exec failed on " + p.name + " — " + AuraUiHelper.friendlyNetworkError(t, "Command failed");
             } finally {
                 if (ACTIVE_USER_KILLED == userKilled) ACTIVE_USER_KILLED = null;

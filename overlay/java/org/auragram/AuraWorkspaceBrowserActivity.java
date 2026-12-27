@@ -659,20 +659,29 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     }
 
     private void promptRenameFile(Context ctx, String relPath, String oldName) {
-        EditText nameEt = AuraUiHelper.createStyledInput(ctx, "New filename", oldName, false);
+        boolean isDirInit = false;
+        try {
+            File target = AuraAiWorkspace.resolveSafe(ctx, relPath);
+            isDirInit = target != null && target.isDirectory();
+        } catch (Throwable ignore) {
+        }
+        final boolean isDir = isDirInit;
+        EditText nameEt = AuraUiHelper.createStyledInput(ctx, isDir ? "New folder name" : "New filename", oldName, false);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-        b.setTitle("Rename File");
+        b.setTitle(isDir ? "Rename Folder" : "Rename File");
         b.setView(AuraUiHelper.wrapDialogField(ctx, nameEt));
         b.setPositiveButton("Rename", (d, w) -> {
             String nextName = nameEt.getText().toString().trim().replace('/', '_').replace('\\', '_');
             while (nextName.startsWith(".")) nextName = nextName.substring(1);
             if (TextUtils.isEmpty(nextName) || nextName.equals(oldName)) return;
             try {
-                String nextRel = TextUtils.isEmpty(currentRelDir) ? nextName : (currentRelDir + "/" + nextName);
+                int slash = relPath != null ? relPath.lastIndexOf('/') : -1;
+                String parentRel = slash > 0 ? relPath.substring(0, slash) : "";
+                String nextRel = TextUtils.isEmpty(parentRel) ? nextName : (parentRel + "/" + nextName);
                 File src = AuraAiWorkspace.resolveSafe(ctx, relPath);
                 File dst = AuraAiWorkspace.resolveSafe(ctx, nextRel);
                 if (dst.exists()) {
-                    AuraUiHelper.showErrorBulletin(this, "Target file already exists");
+                    AuraUiHelper.showErrorBulletin(this, isDir ? "Target folder already exists" : "Target file already exists");
                     return;
                 }
                 if (src.renameTo(dst)) {

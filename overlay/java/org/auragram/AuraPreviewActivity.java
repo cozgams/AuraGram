@@ -117,6 +117,12 @@ public class AuraPreviewActivity extends BaseFragment {
 
     private AuraUiHelper.FrostedHeaderScrim headerScrim;
     private LinearLayout rootCol;
+    private LinearLayout studioBarRef;
+    private LinearLayout segWrapRef;
+    private TextView reloadBtnRef;
+    private LinearLayout imgPillRef;
+    private final List<TextView> imgPillSecondaryBtns = new ArrayList<>();
+    private TextView imgPillAccentBtn;
 
     @Override
     protected boolean useFadeDrawableForActionBar() {
@@ -140,6 +146,48 @@ public class AuraPreviewActivity extends BaseFragment {
         if (fragmentView != null) fragmentView.setBackgroundColor(AuraUiHelper.pageBg());
         if (rootCol != null) rootCol.setBackgroundColor(AuraUiHelper.pageBg());
         if (webWrap != null) webWrap.setBackgroundColor(AuraUiHelper.pageBg());
+        if (studioBarRef != null) studioBarRef.setBackgroundColor(AuraUiHelper.pageBg());
+        if (segWrapRef != null) segWrapRef.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 14));
+        if (tabPreviewBtn != null) {
+            tabPreviewBtn.setTextColor(!sourceMode ? Color.WHITE : AuraUiHelper.textSecondary());
+            tabPreviewBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(
+                    !sourceMode ? AuraUiHelper.accentBlue() : Color.TRANSPARENT, 0, 11));
+        }
+        if (tabSourceBtn != null) {
+            tabSourceBtn.setTextColor(sourceMode ? Color.WHITE : AuraUiHelper.textSecondary());
+            tabSourceBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(
+                    sourceMode ? AuraUiHelper.accentBlue() : Color.TRANSPARENT, 0, 11));
+        }
+        if (reloadBtnRef != null) {
+            reloadBtnRef.setTextColor(AuraUiHelper.textPrimary());
+            reloadBtnRef.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.cardBg(), 0, 14));
+        }
+        if (viewportBtn != null) {
+            viewportBtn.setTextColor(AuraUiHelper.softBlueText());
+            viewportBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 14));
+        }
+        if (webFrame != null) {
+            if (viewportMode == VIEWPORT_FULL) {
+                webFrame.setBackgroundColor(AuraUiHelper.cardBg());
+            } else {
+                webFrame.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 14));
+            }
+        }
+        if (imgPillRef != null) {
+            imgPillRef.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 24));
+        }
+        for (TextView btn : imgPillSecondaryBtns) {
+            if (btn != null) {
+                btn.setTextColor(AuraUiHelper.textPrimary());
+                btn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.surfaceAltBg(), 0, 18));
+            }
+        }
+        if (imgPillAccentBtn != null) {
+            imgPillAccentBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 18));
+        }
+        if (loadProgress != null && loadProgress.getProgressDrawable() != null) {
+            loadProgress.getProgressDrawable().setColorFilter(AuraUiHelper.accentBlue(), PorterDuff.Mode.SRC_IN);
+        }
         if (actionBar != null) {
             actionBar.setTitleColor(AuraUiHelper.textPrimary());
             actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
@@ -170,6 +218,12 @@ public class AuraPreviewActivity extends BaseFragment {
         } catch (Throwable ignore) {
         }
         final boolean isRasterMode = resolvedRaster;
+        studioBarRef = null;
+        segWrapRef = null;
+        reloadBtnRef = null;
+        imgPillRef = null;
+        imgPillSecondaryBtns.clear();
+        imgPillAccentBtn = null;
         actionBar.setAddToContainer(false);
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setAllowOverlayTitle(false);
@@ -239,12 +293,14 @@ public class AuraPreviewActivity extends BaseFragment {
         // Contextual 44dp Floating Studio Toolbar for HTML / Mini App / SVG mode
         if (!isRasterMode) {
             LinearLayout studioBar = new LinearLayout(context);
+            studioBarRef = studioBar;
             studioBar.setOrientation(LinearLayout.HORIZONTAL);
             studioBar.setGravity(Gravity.CENTER_VERTICAL);
             studioBar.setBackgroundColor(AuraUiHelper.pageBg());
             studioBar.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(2), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
 
             LinearLayout segWrap = new LinearLayout(context);
+            segWrapRef = segWrap;
             segWrap.setOrientation(LinearLayout.HORIZONTAL);
             segWrap.setGravity(Gravity.CENTER_VERTICAL);
             segWrap.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 14));
@@ -268,6 +324,7 @@ public class AuraPreviewActivity extends BaseFragment {
             studioBar.addView(new View(context), new LinearLayout.LayoutParams(0, 1, 1f));
 
             TextView reloadBtn = new TextView(context);
+            reloadBtnRef = reloadBtn;
             reloadBtn.setText("Reload");
             reloadBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
             reloadBtn.setTypeface(AndroidUtilities.bold());
@@ -442,24 +499,33 @@ public class AuraPreviewActivity extends BaseFragment {
         // Contextual Floating Image Studio Pill
         if (isRasterMode) {
             LinearLayout imgPill = new LinearLayout(context);
+            imgPillRef = imgPill;
             imgPill.setOrientation(LinearLayout.HORIZONTAL);
             imgPill.setGravity(Gravity.CENTER_VERTICAL);
             imgPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 24));
             imgPill.setElevation(AndroidUtilities.dp(4));
             imgPill.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(5), AndroidUtilities.dp(8), AndroidUtilities.dp(5));
 
-            imgPill.addView(makeImageStudioPillBtn(context, "Details", false, v -> showImageDetailsSheet(context)));
-            imgPill.addView(makeImageStudioPillBtn(context, "Canvas", false, v -> {
+            TextView detailsBtn = makeImageStudioPillBtn(context, "Details", false, v -> showImageDetailsSheet(context));
+            TextView canvasBtn = makeImageStudioPillBtn(context, "Canvas", false, v -> {
                 imageCanvasMode = (imageCanvasMode + 1) % 4;
                 String[] modeNames = new String[]{"Theme", "Dark", "Light", "Checker"};
                 loadProject();
                 AuraUiHelper.showInfoBulletin(this, "Canvas: " + modeNames[imageCanvasMode]);
-            }));
-            imgPill.addView(makeImageStudioPillBtn(context, "Reset", false, v -> {
+            });
+            TextView resetBtn = makeImageStudioPillBtn(context, "Reset", false, v -> {
                 loadProject();
                 AuraUiHelper.showInfoBulletin(this, "Zoom reset");
-            }));
-            imgPill.addView(makeImageStudioPillBtn(context, "Share", true, v -> shareHtml(context)));
+            });
+            TextView shareBtn = makeImageStudioPillBtn(context, "Share", true, v -> shareHtml(context));
+            imgPillSecondaryBtns.add(detailsBtn);
+            imgPillSecondaryBtns.add(canvasBtn);
+            imgPillSecondaryBtns.add(resetBtn);
+            imgPillAccentBtn = shareBtn;
+            imgPill.addView(detailsBtn);
+            imgPill.addView(canvasBtn);
+            imgPill.addView(resetBtn);
+            imgPill.addView(shareBtn);
 
             FrameLayout.LayoutParams ipLp = LayoutHelper.createFrame(
                     LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT,

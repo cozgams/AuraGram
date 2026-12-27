@@ -30,7 +30,7 @@ import java.util.regex.Pattern;
  *         3. Cross-Model Reviewer (a DIFFERENT model!) inspects and requests fixes automatically
  *         4. Clean unified final answer + collapsible "Team Discussion" trace + Live Preview button!
  * - Works out of the box with ZERO external API keys using your 3 built-in free Cloudflare
- *   specialists (GPT-OSS 120B / Gemma 4 26B / Qwen 3.8 27B), and automatically
+ *   specialists (Llama 3.3 70B / Qwen 2.5 Coder 32B / Mistral Small 3.1 24B), and automatically
  *   promotes stronger user-added keys (Gemini 2.5 Pro, SambaNova DeepSeek-R1 671B, etc.).
  */
 public final class AuraAiTeam {
@@ -202,13 +202,28 @@ public final class AuraAiTeam {
         for (AuraAiKeyRouter.KeyEntry k : active) {
             if (isAvoided(k, avoidPipe)) continue;
             String m = k.model != null ? k.model.toLowerCase(Locale.US) : "";
-            if ("builder".equals(role) && (m.contains("coder") || m.contains("gpt-4") || m.contains("gemini-2.5") || k.tier == AuraAiKeyRouter.TIER_SMART)) {
+            if ("builder".equals(role) && (m.contains("coder") || m.contains("codestral") || m.contains("devstral")
+                    || m.contains("gpt-4") || m.contains("gpt-5") || m.contains("gpt-oss")
+                    || m.contains("gemini-2.5") || m.contains("gemini-3") || m.contains("claude")
+                    || m.contains("sonnet") || m.contains("opus") || m.contains("qwen3")
+                    || m.contains("qwen-3") || m.contains("glm-4") || m.contains("deepseek")
+                    || m.contains("muse") || k.tier == AuraAiKeyRouter.TIER_SMART)) {
                 return k;
             }
-            if (("architect".equals(role) || "reviewer".equals(role)) && (m.contains("r1") || m.contains("o3") || m.contains("pro") || m.contains("70b") || k.tier == AuraAiKeyRouter.TIER_SMART)) {
+            if (("architect".equals(role) || "reviewer".equals(role)) && (m.contains("r1") || m.contains("o1")
+                    || m.contains("o3") || m.contains("o4") || m.contains("pro") || m.contains("thinking")
+                    || m.contains("reasoner") || m.contains("gpt-5") || m.contains("gpt-oss")
+                    || m.contains("claude") || m.contains("opus") || m.contains("sonnet")
+                    || m.contains("gemma-4") || m.contains("qwen3") || m.contains("glm-4")
+                    || m.contains("deepseek") || m.contains("llama-4") || m.contains("70b")
+                    || m.contains("120b") || k.tier == AuraAiKeyRouter.TIER_SMART)) {
                 return k;
             }
-            if ("fast".equals(role) && (m.contains("flash") || m.contains("groq") || m.contains("70b") || k.tier == AuraAiKeyRouter.TIER_FAST)) {
+            if ("fast".equals(role) && (m.contains("flash") || m.contains("mini") || m.contains("nano")
+                    || m.contains("haiku") || m.contains("groq") || m.contains("instant")
+                    || m.contains("scout") || m.contains("maverick") || m.contains("gemma-4")
+                    || m.contains("24b") || m.contains("26b") || m.contains("70b")
+                    || k.tier == AuraAiKeyRouter.TIER_FAST)) {
                 return k;
             }
         }
@@ -599,6 +614,11 @@ public final class AuraAiTeam {
                 return fut.get(200, TimeUnit.MILLISECONDS);
             } catch (java.util.concurrent.TimeoutException te) {
                 // poll until deadline or cancellation
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                if (stageCancel != null) stageCancel.set(true);
+                fut.cancel(true);
+                return null;
             } catch (Throwable ignore) {
                 if (stageCancel != null) stageCancel.set(true);
                 fut.cancel(true);

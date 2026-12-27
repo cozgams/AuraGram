@@ -22,7 +22,6 @@ import org.telegram.messenger.ApplicationLoader;
 
 import java.io.File;
 import java.lang.ref.WeakReference;
-import java.net.URLDecoder;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -889,6 +888,7 @@ public final class AuraWebAppHelper {
         try {
             JSONArray arr = new JSONArray(p.getString("r_" + accountId + "_" + dayKey, "[]"));
             for (int i = 0; i < arr.length(); i++) {
+                if (arr.isNull(i)) continue;
                 String u = arr.optString(i, "");
                 if (!TextUtils.isEmpty(u)) urls.add(u);
             }

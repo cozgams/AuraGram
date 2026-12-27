@@ -93,6 +93,7 @@ public class AuraBrowserActivity extends BaseFragment {
     private TextView goBtn;
     private TextView controlLabel;
     private TextView controlButton;
+    private TextView avatarView;
     private LinearLayout bottomControlBar;
     private ValueCallback<Uri[]> filePathCallback;
     private AuraUiHelper.FrostedHeaderScrim headerScrim;
@@ -130,6 +131,27 @@ public class AuraBrowserActivity extends BaseFragment {
         }
         if (topDividerRef != null) topDividerRef.setBackgroundColor(AuraUiHelper.dividerCol());
         if (barDivRef != null) barDivRef.setBackgroundColor(AuraUiHelper.dividerCol());
+        if (backBtn != null) {
+            backBtn.setTextColor(AuraUiHelper.textPrimary());
+            backBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 10));
+        }
+        if (forwardBtn != null) {
+            forwardBtn.setTextColor(AuraUiHelper.textPrimary());
+            forwardBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 10));
+        }
+        if (goBtn != null) {
+            goBtn.setTextColor(AuraUiHelper.softBlueText());
+            goBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 14));
+        }
+        if (avatarView != null) {
+            avatarView.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.accentBlue(), 0, 16));
+        }
+        if (controlButton != null) {
+            controlButton.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 22));
+        }
+        if (loadProgress != null && loadProgress.getProgressDrawable() != null) {
+            loadProgress.getProgressDrawable().setColorFilter(AuraUiHelper.accentBlue(), PorterDuff.Mode.SRC_IN);
+        }
         if (bottomControlBar != null) bottomControlBar.setBackgroundColor(AuraUiHelper.cardBg());
         if (controlLabel != null) controlLabel.setTextColor(AuraUiHelper.textPrimary());
         if (actionBar != null) {
@@ -581,6 +603,7 @@ public class AuraBrowserActivity extends BaseFragment {
                 AndroidUtilities.dp(8) + AndroidUtilities.navigationBarHeight);
 
         TextView avatar = new TextView(context);
+        avatarView = avatar;
         avatar.setText("A");
         avatar.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         avatar.setTypeface(AndroidUtilities.bold());

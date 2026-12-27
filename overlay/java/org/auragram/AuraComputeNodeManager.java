@@ -2,7 +2,6 @@ package org.auragram;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.os.Build;
 import android.text.TextUtils;
 import android.util.Base64;
 
@@ -26,9 +25,6 @@ import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import javax.crypto.AEADBadTagException;
-import javax.crypto.Cipher;
-import javax.crypto.spec.GCMParameterSpec;
 
 /**
  * AuraGram v41 Cloud Compute Nodes Bridge (Colab · Cloud Shell · Kaggle · Codespaces · VPS).
@@ -43,7 +39,7 @@ public final class AuraComputeNodeManager {
     private static final String KEY_NODE_TOKEN = "node_token_v1";
     private static final String KEYSTORE_ALIAS = "auragram_node_aes_v2";
     private static final int MAX_FILE_BYTES = 6 * 1024 * 1024;
-    private static final String USER_AGENT = "AuraGram/43.18";
+    private static final String USER_AGENT = "AuraGram/43.19";
 
     private static String optJsonStr(JSONObject o, String key, String fallback) {
         if (o == null || o.isNull(key)) return fallback;
@@ -513,7 +509,7 @@ public final class AuraComputeNodeManager {
                     || (t.getMessage() != null && t.getMessage().startsWith("CANCELLED:"))) {
                 return "CANCELLED: Compute node command stopped.";
             }
-            AuraVpsManager.appendTerminalLine("NODE ERROR: " + t.getMessage(), 2);
+            AuraVpsManager.appendTerminalLine("NODE ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Compute node exec failed"), 2);
             return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Compute node exec failed");
         }
     }
@@ -572,7 +568,7 @@ public final class AuraComputeNodeManager {
                     || (t.getMessage() != null && t.getMessage().startsWith("CANCELLED:"))) {
                 return "CANCELLED: Compute node Python stopped.";
             }
-            AuraVpsManager.appendTerminalLine("NODE ERROR: " + t.getMessage(), 2);
+            AuraVpsManager.appendTerminalLine("NODE ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Compute node Python failed"), 2);
             return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Compute node Python failed");
         }
     }

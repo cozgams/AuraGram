@@ -213,7 +213,11 @@ public class AuraSwapActivity extends Activity {
         Thread swapThread = new Thread(() -> {
             try {
                 // Allow main Activity transition to settle, then cleanly terminate main process
-                Thread.sleep(60);
+                try {
+                    Thread.sleep(60);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                }
                 if (mainPid > 0 && mainPid != Process.myPid()) {
                     try {
                         Process.killProcess(mainPid);
@@ -221,7 +225,12 @@ public class AuraSwapActivity extends Activity {
                     }
                     java.io.File procDir = new java.io.File("/proc/" + mainPid);
                     for (int w = 0; w < 80 && procDir.exists(); w++) {
-                        Thread.sleep(15);
+                        try {
+                            Thread.sleep(15);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
                     }
                 }
 

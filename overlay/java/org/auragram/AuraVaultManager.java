@@ -666,7 +666,11 @@ public final class AuraVaultManager {
                         latch.countDown();
                     }
                 });
-                latch.await(400, TimeUnit.MILLISECONDS);
+                try {
+                    latch.await(400, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                }
             }
             return out[0];
         } catch (Throwable ignore) {

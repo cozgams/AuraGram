@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v44.2)
+ * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v44.3)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -1557,7 +1557,8 @@ public final class AuraAiAgent {
                 case "aura_cloud_restore":
                     return new ToolOutcome(toolCloudSync(ctx, true), "", "");
                 case "shell_exec": {
-                    String cmd = optStr(args, "cmd", "");
+                    String cmd = optStr(args, "cmd", optStr(args, "command", "")).trim();
+                    if (cmd.isEmpty()) return new ToolOutcome("ERROR: cmd is required.", "", "");
                     boolean remote = args.optBoolean("remote", false);
                     if (!remote) {
                         return new ToolOutcome(AuraVpsManager.execLocalShell(ctx, cmd, 45, cancelled), "", "__AURA_TERMINAL__");
@@ -1574,8 +1575,10 @@ public final class AuraAiAgent {
                             : AuraAiWorkspace.readFile(ctx, optStr(args, "path", ""));
                     return new ToolOutcome(fr, "", "");
                 }
-                case "file_grep":
-                    return new ToolOutcome(AuraAiWorkspace.fileGrep(ctx, optStr(args, "query", ""), optStr(args, "path", ""), args.optInt("maxResults", 40)), "", "");
+                case "file_grep": {
+                    String q = optStr(args, "query", optStr(args, "pattern", ""));
+                    return new ToolOutcome(AuraAiWorkspace.fileGrep(ctx, q, optStr(args, "path", ""), args.optInt("maxResults", 40)), "", "");
+                }
                 case "file_write": {
                     String p = optStr(args, "path", "");
                     AuraAiWorkspace.EditResult r = AuraAiWorkspace.writeFile(ctx, p, optStr(args, "content", ""));
@@ -1584,7 +1587,9 @@ public final class AuraAiAgent {
                 }
                 case "file_edit": {
                     String p = optStr(args, "path", "");
-                    AuraAiWorkspace.EditResult r = AuraAiWorkspace.editFile(ctx, p, optStr(args, "target", ""), optStr(args, "replacement", ""));
+                    String target = optStr(args, "target", optStr(args, "oldText", ""));
+                    String rep = optStr(args, "replacement", optStr(args, "newText", ""));
+                    AuraAiWorkspace.EditResult r = AuraAiWorkspace.editFile(ctx, p, target, rep);
                     String prev = (r.ok && isPreviewablePath(p)) ? p : "";
                     return new ToolOutcome(r.message, r.diff, prev);
                 }
@@ -1625,8 +1630,10 @@ public final class AuraAiAgent {
                     return new ToolOutcome(AuraAiWorkspace.readWorkspaceMemory(ctx, AuraAiWorkspace.getActiveWorkspace(ctx)), "", "");
                 case "memory_save":
                     return new ToolOutcome(AuraAiWorkspace.appendWorkspaceMemory(ctx, AuraAiWorkspace.getActiveWorkspace(ctx), optStr(args, "file", "MEMORY.md"), optStr(args, "note", "")), "", "");
-                case "memory_forget":
-                    return new ToolOutcome(AuraAiWorkspace.forgetWorkspaceMemory(ctx, AuraAiWorkspace.getActiveWorkspace(ctx), optStr(args, "keyword", "")), "", "");
+                case "memory_forget": {
+                    String kw = optStr(args, "keyword", optStr(args, "query", ""));
+                    return new ToolOutcome(AuraAiWorkspace.forgetWorkspaceMemory(ctx, AuraAiWorkspace.getActiveWorkspace(ctx), kw), "", "");
+                }
                 case "skill_list": {
                     StringBuilder sb = new StringBuilder();
                     for (File f : AuraAiWorkspace.listSkillFiles(ctx)) {
@@ -1635,7 +1642,7 @@ public final class AuraAiAgent {
                     return new ToolOutcome(sb.length() > 0 ? sb.toString().trim() : "No skills.", "", "");
                 }
                 case "skill_read": {
-                    String n = optStr(args, "name", "").replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("^\\.+", "");
+                    String n = resolveSkillFilename(ctx, optStr(args, "name", ""));
                     if (n.isEmpty()) return new ToolOutcome("ERROR: Provide valid skill filename.", "", "");
                     return new ToolOutcome(AuraAiWorkspace.readFile(ctx, "skills/" + n), "", "");
                 }
@@ -1647,7 +1654,7 @@ public final class AuraAiAgent {
                     return new ToolOutcome(r.message, r.diff, "");
                 }
                 case "skill_delete": {
-                    String n = optStr(args, "name", "").replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("^\\.+", "");
+                    String n = resolveSkillFilename(ctx, optStr(args, "name", ""));
                     if (n.isEmpty()) return new ToolOutcome("ERROR: Provide valid skill filename.", "", "");
                     return new ToolOutcome(AuraAiWorkspace.deleteFile(ctx, "skills/" + n), "", "");
                 }
@@ -1773,6 +1780,9 @@ public final class AuraAiAgent {
                             ctx, optStr(args, "text", ""), optStr(args, "voice", ""), optStr(args, "lang", "en")), "", "");
                 case "site_publish": {
                     String html = optStr(args, "html", "");
+                    if (!TextUtils.isEmpty(html) && html.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 524_288) {
+                        return new ToolOutcome("ERROR: HTML exceeds 512 KB publish limit.", "", "");
+                    }
                     if (TextUtils.isEmpty(html)) {
                         String p = optStr(args, "path", "");
                         if (TextUtils.isEmpty(p)) {
@@ -2049,6 +2059,22 @@ public final class AuraAiAgent {
         }
     }
 
+    private static String resolveSkillFilename(Context ctx, String rawName) {
+        String n = (rawName != null ? rawName : "").replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("^\\.+", "");
+        if (n.isEmpty()) return "";
+        if (!n.endsWith(".md")) {
+            try {
+                File exact = AuraAiWorkspace.resolveSafe(ctx, "skills/" + n);
+                if (!exact.isFile()) {
+                    File withMd = AuraAiWorkspace.resolveSafe(ctx, "skills/" + n + ".md");
+                    if (withMd.isFile()) return n + ".md";
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+        return n;
+    }
+
     private static boolean hasAllowedDocExtension(String name) {
         if (name == null) return false;
         String lower = name.toLowerCase(Locale.US);
@@ -2176,6 +2202,8 @@ public final class AuraAiAgent {
                     }
                 });
                 latch.await(3, TimeUnit.SECONDS);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
             } catch (Throwable ignore) {
             }
             peer = mc.getInputPeer(did);
@@ -2456,6 +2484,8 @@ public final class AuraAiAgent {
                     sb.append(dbTextRef.get());
                     count = dbCountRef.get();
                 }
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
             } catch (Throwable ignore) {
             }
         }
@@ -2686,6 +2716,8 @@ public final class AuraAiAgent {
                         }
                     });
                     latch.await(4, TimeUnit.SECONDS);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
                 } catch (Throwable ignore) {
                 }
                 for (String h : dbHits) {
@@ -4630,6 +4662,14 @@ public final class AuraAiAgent {
 
         String rawUrl = optStr(args, "url", "").trim();
         String name = optStr(args, "name", "").trim();
+        if (TextUtils.isEmpty(rawUrl) && TextUtils.isEmpty(name)) {
+            String nameOrUrl = optStr(args, "nameOrUrl", "").trim();
+            if (nameOrUrl.startsWith("http://") || nameOrUrl.startsWith("https://")) {
+                rawUrl = nameOrUrl;
+            } else if (!nameOrUrl.isEmpty()) {
+                name = nameOrUrl;
+            }
+        }
         AuraStoreCatalog.CatalogItem catMatch = null;
         if (TextUtils.isEmpty(rawUrl) && !TextUtils.isEmpty(name)) {
             List<AuraStoreCatalog.CatalogItem> matches = AuraStoreCatalog.searchMcpCatalog(name);

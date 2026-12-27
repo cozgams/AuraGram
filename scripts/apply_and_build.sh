@@ -116,6 +116,28 @@ s = s.replace(old_tc_ctx, new_tc_ctx, 1)
 with open(tc, "w", encoding="utf-8") as f:
     f.write(s)
 
+# 3b. Replace heavy ML Kit TFLite LanguageDetector with zero-RAM pure-Java AuraTranslator.detectLanguageFast()
+# (fixes ARM64 ndk_translation SIGABRT crash on message tap & saves ~20 MB RAM on 4 GB phones!)
+ld = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/messenger/LanguageDetector.java")
+with open(ld, "r", encoding="utf-8") as f:
+    s = f.read()
+old_ld = """    public static void detectLanguage(String text, StringCallback onSuccess, ExceptionCallback onFail, boolean initializeFirst) {
+        try {"""
+new_ld = """    public static void detectLanguage(String text, StringCallback onSuccess, ExceptionCallback onFail, boolean initializeFirst) {
+        if (org.auragram.AuraTranslator.shouldUseFastDetector()) {
+            final String fastLang = org.auragram.AuraTranslator.detectLanguageFast(text);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (onSuccess != null) {
+                    onSuccess.run(fastLang);
+                }
+            });
+            return;
+        }
+        try {"""
+assert old_ld in s, "LanguageDetector detectLanguage hook not found"
+with open(ld, "w", encoding="utf-8") as f:
+    f.write(s.replace(old_ld, new_ld, 1))
+
 mo = os.path.join(src, "TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java")
 with open(mo, "r", encoding="utf-8") as f:
     s = f.read()
@@ -1921,7 +1943,7 @@ na_s = na_s.replace("DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS", "(auraStand
 with open(na_p, "w", encoding="utf-8") as f:
     f.write(na_s)
 
-print("Applied AuraGram v42.16 (Flagship Phone Ergonomics, Native Tactile Haptics, 720px Typography & Accessibility Polish, Store Search Dedup & v42.16.0 Sync) cleanly!")
+print("Applied AuraGram v42.17 (Zero-Crash Fast Language Detector, Fixed Yandex/SimplyTranslate, Aura Free AI Cloudflare Translator & v42.17.0 Sync) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

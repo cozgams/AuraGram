@@ -1,11 +1,14 @@
 package org.auragram;
 
+import android.content.Context;
+import android.os.Build;
 import android.text.TextUtils;
 import android.util.LruCache;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.Utilities;
@@ -18,19 +21,22 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
  * Multi-provider free translator engine inspired by Nekogram & Nagram.
- * Supports Google Translate, Yandex Translate, and Microsoft Translator for free on all accounts,
- * with automatic fallback to Google Translate and optional "With original text" formatting.
+ * Supports Google Translate, Yandex Translate, Aura Free AI (Cloudflare), Lingva, SimplyTranslate,
+ * and Telegram with automatic multi-engine fallback and zero-RAM fast Unicode/Latin language detection
+ * (eliminating native ML Kit TFLite crashes on x86_64/ndk_translation and saving ~20 MB RAM).
  */
 public final class AuraTranslator {
 
     public static final int PROVIDER_GOOGLE = 0;
     public static final int PROVIDER_YANDEX = 1;
-    public static final int PROVIDER_MICROSOFT = 2;
+    public static final int PROVIDER_MICROSOFT = 2; // Upgraded to Aura Free AI (Cloudflare) after Edge auth 404 retirement
+    public static final int PROVIDER_CLOUDFLARE_AI = 2;
     public static final int PROVIDER_LINGVA = 3;
     public static final int PROVIDER_SIMPLY = 4;
     public static final int PROVIDER_TELEGRAM = 5;
@@ -38,7 +44,7 @@ public final class AuraTranslator {
     public static final String[] PROVIDER_NAMES = new String[]{
             "Google Translate",
             "Yandex Translate",
-            "Microsoft Translator",
+            "Aura Free AI (Cloudflare)",
             "Lingva Translate",
             "SimplyTranslate",
             "Telegram"
@@ -56,8 +62,102 @@ public final class AuraTranslator {
 
     private static final ExecutorService EXEC = Executors.newFixedThreadPool(2);
     private static final LruCache<String, String> TRANSLATION_CACHE = new LruCache<>(256);
-    private static volatile String cachedMsToken = null;
-    private static volatile long cachedMsTokenExpiry = 0L;
+
+    /**
+     * Returns true when AuraGram should use its pure-Java zero-RAM language detector instead of
+     * native ML Kit TensorFlow Lite (saves ~20 MB RAM and avoids ARM64 ndk_translation SIGABRT).
+     */
+    public static boolean shouldUseFastDetector() {
+        AuraConfig.ensureLoaded();
+        if (AuraConfig.freeTranslation || AuraConfig.lowRamMode) return true;
+        try {
+            if (Build.SUPPORTED_ABIS != null) {
+                for (String abi : Build.SUPPORTED_ABIS) {
+                    if (abi != null && (abi.startsWith("x86") || abi.contains("x86"))) return true;
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+        return false;
+    }
+
+    /**
+     * Zero-RAM, <0.1ms pure-Java language detector for chat popup & auto-translate gating.
+     * Detects major Unicode scripts accurately and high-signal Latin languages; returns "und"
+     * for short/ambiguous Latin messages so Telegram still offers the Translate option.
+     */
+    public static String detectLanguageFast(String text) {
+        if (TextUtils.isEmpty(text)) return "und";
+        int len = Math.min(text.length(), 600);
+        int bn = 0, ar = 0, faExtra = 0, urExtra = 0, hi = 0, cyr = 0, cjk = 0, ja = 0, ko = 0, th = 0, el = 0, he = 0, vi = 0, lat = 0;
+        for (int i = 0; i < len; i++) {
+            char c = text.charAt(i);
+            if (c >= 0x0980 && c <= 0x09FF) bn++;
+            else if (c >= 0x0600 && c <= 0x06FF) {
+                ar++;
+                if (c == 0x067E || c == 0x0686 || c == 0x0698 || c == 0x06AF) faExtra++;
+                if (c == 0x0679 || c == 0x0688 || c == 0x0691 || c == 0x06BA || c == 0x06C1 || c == 0x06D2) urExtra++;
+            } else if (c >= 0x0900 && c <= 0x097F) hi++;
+            else if (c >= 0x0400 && c <= 0x04FF) cyr++;
+            else if ((c >= 0x3040 && c <= 0x30FF) || (c >= 0x31F0 && c <= 0x31FF)) ja++;
+            else if ((c >= 0xAC00 && c <= 0xD7AF) || (c >= 0x1100 && c <= 0x11FF)) ko++;
+            else if (c >= 0x4E00 && c <= 0x9FFF) cjk++;
+            else if (c >= 0x0E00 && c <= 0x0E7F) th++;
+            else if (c >= 0x0370 && c <= 0x03FF) el++;
+            else if (c >= 0x0590 && c <= 0x05FF) he++;
+            else if (c >= 0x1E00 && c <= 0x1EFF) { vi++; lat++; }
+            else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= 0x00C0 && c <= 0x024F)) lat++;
+        }
+        int nonLatMax = Math.max(Math.max(bn, ar), Math.max(Math.max(hi, cyr), Math.max(Math.max(ja, ko), Math.max(Math.max(cjk, th), Math.max(el, he)))));
+        if (nonLatMax >= 2 && nonLatMax * 3 >= lat) {
+            if (ja >= 2) return "ja";
+            if (ko >= 2) return "ko";
+            if (bn == nonLatMax) return "bn";
+            if (ar == nonLatMax) return urExtra >= 2 ? "ur" : (faExtra >= 2 ? "fa" : "ar");
+            if (hi == nonLatMax) return "hi";
+            if (cyr == nonLatMax) return "ru";
+            if (cjk == nonLatMax) return "zh";
+            if (th == nonLatMax) return "th";
+            if (el == nonLatMax) return "el";
+            if (he == nonLatMax) return "he";
+        }
+        if (vi >= 2) return "vi";
+        if (lat < 4) return "und";
+
+        String padded = " " + text.substring(0, len).toLowerCase(Locale.US).replaceAll("[^\\p{L}']+", " ") + " ";
+        int en = countHits(padded, " the ", " and ", " is ", " are ", " you ", " that ", " with ", " for ", " this ", " have ", " from ", " hello ", " thanks ");
+        int fr = countHits(padded, " bonjour ", " merci ", " vous ", " est ", " les ", " des ", " une ", " pour ", " avec ", " dans ", " comment ", " mon ", " ami ", " incroyable ", " aujourd'hui ");
+        int es = countHits(padded, " hola ", " gracias ", " que ", " para ", " con ", " una ", " los ", " las ", " esta ", " amigo ", " prueba ", " vivo ", " como ", " por ");
+        int de = countHits(padded, " guten ", " danke ", " und ", " ist ", " ein ", " eine ", " mein ", " freund ", " dies ", " nicht ", " mit ", " von ", " der ", " die ", " das ");
+        int it = countHits(padded, " ciao ", " grazie ", " amico ", " mio ", " questo ", " sono ", " con ", " per ", " una ", " che ", " non ", " della ", " buongiorno ");
+        int pt = countHits(padded, " ola ", " obrigado ", " voce ", " para ", " com ", " uma ", " nao ", " isso ", " tudo ", " bem ", " amigo ");
+        int tr = countHits(padded, " merhaba ", " tesekkur ", " bir ", " icin ", " cok ", " degil ", " benim ", " nasilsin ");
+        int id = countHits(padded, " halo ", " terima ", " kasih ", " yang ", " dan ", " ini ", " untuk ", " dengan ", " saya ", " tidak ");
+
+        int bestScore = 0;
+        String bestLang = "und";
+        Object[][] langs = new Object[][]{
+                {"fr", fr}, {"es", es}, {"de", de}, {"it", it}, {"pt", pt}, {"tr", tr}, {"id", id}, {"en", en}
+        };
+        for (Object[] row : langs) {
+            int sc = (Integer) row[1];
+            if (sc > bestScore) {
+                bestScore = sc;
+                bestLang = (String) row[0];
+            }
+        }
+        if (bestScore >= 2) return bestLang;
+        if (bestScore == 1 && !"en".equals(bestLang)) return bestLang;
+        return "und";
+    }
+
+    private static int countHits(String padded, String... needles) {
+        int c = 0;
+        for (String n : needles) {
+            if (padded.contains(n)) c++;
+        }
+        return c;
+    }
 
     public static void clearCache() {
         synchronized (TRANSLATION_CACHE) {
@@ -158,9 +258,9 @@ public final class AuraTranslator {
         EXEC.execute(() -> {
             String translated = null;
             boolean rateLimited = false;
-            if (provider == PROVIDER_MICROSOFT) {
+            if (provider == PROVIDER_CLOUDFLARE_AI) {
                 try {
-                    translated = translateMicrosoft(text, targetLang);
+                    translated = translateCloudflareAi(text, fromLng, targetLang);
                 } catch (Throwable e) {
                     FileLog.e(e);
                 }
@@ -175,7 +275,7 @@ public final class AuraTranslator {
             } else if (provider == PROVIDER_SIMPLY) {
                 translated = translateSimply(text, fromLng, targetLang);
             }
-            // Automatic multi-engine fallback chain (Google -> Lingva -> Yandex), each isolated
+            // Automatic multi-engine fallback chain (Google -> Yandex -> Aura Free AI Cloudflare)
             if (TextUtils.isEmpty(translated)) {
                 try {
                     translated = translateGoogle(text, fromLng, targetLang);
@@ -185,12 +285,16 @@ public final class AuraTranslator {
                     FileLog.e(e);
                 }
             }
-            if (TextUtils.isEmpty(translated) && provider != PROVIDER_LINGVA) {
-                translated = translateLingva(text, fromLng, targetLang);
-            }
             if (TextUtils.isEmpty(translated) && provider != PROVIDER_YANDEX) {
                 try {
                     translated = translateYandex(text, fromLng, targetLang);
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                }
+            }
+            if (TextUtils.isEmpty(translated) && provider != PROVIDER_CLOUDFLARE_AI) {
+                try {
+                    translated = translateCloudflareAi(text, fromLng, targetLang);
                 } catch (Throwable e) {
                     FileLog.e(e);
                 }
@@ -227,6 +331,7 @@ public final class AuraTranslator {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         String body;
         try {
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
             conn.setConnectTimeout(8000);
@@ -267,11 +372,15 @@ public final class AuraTranslator {
         String yTo = normalizeYandexLang(toLng);
         String yFrom = isAutoLang(fromLng) ? "" : normalizeYandexLang(fromLng);
         String langParam = isAutoLang(yFrom) ? yTo : (yFrom + "-" + yTo);
-        String urlStr = "https://translate.yandex.net/api/v1/tr.json/translate?srv=android&lang="
+        String reqId = UUID.randomUUID().toString().replace("-", "") + "-0-0";
+        String urlStr = "https://translate.yandex.net/api/v1/tr.json/translate?id="
+                + URLEncoder.encode(reqId, "UTF-8")
+                + "&srv=android&lang="
                 + URLEncoder.encode(langParam, "UTF-8");
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         JSONObject obj;
         try {
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
             conn.setConnectTimeout(8000);
@@ -298,75 +407,51 @@ public final class AuraTranslator {
         return sb.length() > 0 ? sb.toString() : null;
     }
 
-    private static String translateMicrosoft(String text, String toLng) throws Exception {
-        String msTarget = "zh-CN".equalsIgnoreCase(toLng) ? "zh-Hans" : toLng;
-        for (int attempt = 0; attempt < 2; attempt++) {
-            String token = getMicrosoftToken();
-            if (TextUtils.isEmpty(token)) return null;
-            String urlStr = "https://api-edge.cognitive.microsofttranslator.com/translate?api-version=3.0&to="
-                    + URLEncoder.encode(msTarget, "UTF-8");
-            HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-            JSONArray resp = null;
-            int code;
-            try {
-                conn.setInstanceFollowRedirects(false);
-                conn.setRequestMethod("POST");
-                conn.setDoOutput(true);
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(10000);
-                conn.setRequestProperty("Authorization", "Bearer " + token);
-                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-                conn.setRequestProperty("User-Agent", "AuraGram/42.16");
-                JSONArray payload = new JSONArray();
-                JSONObject item = new JSONObject();
-                item.put("Text", text);
-                payload.put(item);
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
-                }
-                code = conn.getResponseCode();
-                if (code == 200) {
-                    resp = new JSONArray(readAll(conn));
-                }
-            } finally {
-                conn.disconnect();
-            }
-            if (code == 401 && attempt == 0) {
-                cachedMsToken = null;
-                cachedMsTokenExpiry = 0L;
-                continue;
-            }
-            if (code != 200 || resp == null || resp.length() == 0) return null;
-            JSONArray translations = resp.getJSONObject(0).optJSONArray("translations");
-            if (translations == null || translations.length() == 0) return null;
-            JSONObject t0 = translations.optJSONObject(0);
-            return (t0 != null && !t0.isNull("text")) ? t0.optString("text", null) : null;
-        }
-        return null;
-    }
-
-    private static synchronized String getMicrosoftToken() throws Exception {
-        long now = System.currentTimeMillis();
-        if (!TextUtils.isEmpty(cachedMsToken) && now < cachedMsTokenExpiry) {
-            return cachedMsToken;
-        }
-        HttpURLConnection conn = (HttpURLConnection) new URL("https://edge.microsoft.com/translate/auth").openConnection();
-        String tok;
+    private static String translateCloudflareAi(String text, String fromLng, String toLng) throws Exception {
+        if (TextUtils.isEmpty(text)) return null;
+        Context ctx = ApplicationLoader.applicationContext;
+        if (ctx == null) return null;
+        String base = AuraAiKeyRouter.getAiGatewayUrl(ctx);
+        String tok = AuraAiKeyRouter.getOrCreateAiGatewayToken(ctx);
+        if (TextUtils.isEmpty(base) || TextUtils.isEmpty(tok)) return null;
+        String targetName = getLanguageDisplayName(toLng);
+        if (TextUtils.isEmpty(targetName) || "Follow app".equals(targetName)) targetName = toLng;
+        String clipped = text.length() > 2500 ? text.substring(0, 2500) : text;
+        HttpURLConnection conn = (HttpURLConnection) new URL(base + "/v1/chat/completions").openConnection();
         try {
             conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(6000);
-            conn.setReadTimeout(6000);
-            conn.setRequestProperty("User-Agent", "AuraGram/42.16");
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(18000);
+            conn.setRequestProperty("Authorization", "Bearer " + tok);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.17");
+            JSONArray msgs = new JSONArray();
+            msgs.put(new JSONObject()
+                    .put("role", "system")
+                    .put("content", "You are a precise translator. Translate the user's message naturally into " + targetName
+                            + ". Output ONLY the translated text without quotes, labels, or explanations."));
+            msgs.put(new JSONObject().put("role", "user").put("content", clipped));
+            JSONObject body = new JSONObject()
+                    .put("model", "@cf/meta/llama-3.1-8b-instruct-fast")
+                    .put("messages", msgs)
+                    .put("max_tokens", 512)
+                    .put("temperature", 0.1);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
             if (conn.getResponseCode() != 200) return null;
-            tok = readAll(conn).trim();
+            JSONObject root = new JSONObject(readAll(conn));
+            JSONArray choices = root.optJSONArray("choices");
+            if (choices == null || choices.length() == 0) return null;
+            JSONObject c0 = choices.optJSONObject(0);
+            JSONObject msg = c0 != null ? c0.optJSONObject("message") : null;
+            String out = (msg != null && !msg.isNull("content")) ? msg.optString("content", "").trim() : "";
+            return !TextUtils.isEmpty(out) ? out : null;
         } finally {
             conn.disconnect();
         }
-        if (!TextUtils.isEmpty(tok)) {
-            cachedMsToken = tok;
-            cachedMsTokenExpiry = now + 8L * 60L * 1000L;
-        }
-        return cachedMsToken;
     }
 
     private static String translateLingva(String text, String fromLng, String toLng) {
@@ -380,9 +465,10 @@ public final class AuraTranslator {
                         + "/" + URLEncoder.encode(toLng, "UTF-8")
                         + "/" + URLEncoder.encode(text, "UTF-8").replace("+", "%20");
                 conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(8000);
-                conn.setRequestProperty("User-Agent", "AuraGram/42.16");
+                conn.setRequestProperty("User-Agent", "AuraGram/42.17");
                 if (conn.getResponseCode() == 200) {
                     JSONObject j = new JSONObject(readAll(conn));
                     String out = !j.isNull("translation") ? j.optString("translation", "") : "";
@@ -406,12 +492,16 @@ public final class AuraTranslator {
                     + "&to=" + URLEncoder.encode(toLng, "UTF-8")
                     + "&text=" + URLEncoder.encode(text, "UTF-8");
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(8000);
-            conn.setRequestProperty("User-Agent", "AuraGram/42.16");
+            conn.setRequestProperty("User-Agent", "AuraGram/42.17");
             if (conn.getResponseCode() == 200) {
                 JSONObject j = new JSONObject(readAll(conn));
-                String out = !j.isNull("translated-text") ? j.optString("translated-text", "") : "";
+                String out = !j.isNull("translated_text") ? j.optString("translated_text", "") : "";
+                if (TextUtils.isEmpty(out) && !j.isNull("translated-text")) {
+                    out = j.optString("translated-text", "");
+                }
                 if (!TextUtils.isEmpty(out)) return out;
             }
         } catch (Throwable ignore) {

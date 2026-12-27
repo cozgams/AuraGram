@@ -163,7 +163,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         items.add(UItem.asHeader("Safety & Context"));
         items.add(UItem.asButtonCheck(ID_FULL_ACCESS, "Full App Access", "Run actions without confirm.").setChecked(AuraAiAgent.isFullAccess(ctx)));
         items.add(UItem.asButtonCheck(ID_PROTECT_SECRETS, "Protect Secret Chats", "Block 777000 & secret chats.").setChecked(AuraAiAgent.isProtectSecrets(ctx)));
-        items.add(UItem.asButtonCheck(ID_AUTO_COMPACT, "Auto-Compress AI Context", "Checkpoint context at ~9k tok.").setChecked(AuraAiAgent.isAutoCompact(ctx)));
+        items.add(UItem.asButtonCheck(ID_AUTO_COMPACT, "Auto-Compress AI Context", "Keeps long chats fast and focused.").setChecked(AuraAiAgent.isAutoCompact(ctx)));
         items.add(UItem.asShadow(null));
 
         // 3. Extensions & Compute
@@ -221,10 +221,10 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
 
         // 5. Encrypted AI Cloud Backup
         items.add(UItem.asHeader("Encrypted AI Cloud Backup"));
-        items.add(AuraUiHelper.colorRow(ID_CLOUD_BACKUP, IconBackgroundColors.BLUE, R.drawable.aura_ic_cloud_upload, "Backup AI Cloud", busyCloudRowId == ID_CLOUD_BACKUP ? "Loading..." : "AES-256"));
-        items.add(AuraUiHelper.colorRow(ID_CLOUD_RESTORE, IconBackgroundColors.GREEN, R.drawable.aura_ic_cloud_download, "Restore AI Cloud", busyCloudRowId == ID_CLOUD_RESTORE ? "Loading..." : "Decrypt"));
-        items.add(AuraUiHelper.colorRow(ID_WS_CLOUD_BACKUP, IconBackgroundColors.CYAN, R.drawable.aura_ic_cloud_upload, "Backup Workspace", busyCloudRowId == ID_WS_CLOUD_BACKUP ? "Loading..." : "GZIP+AES"));
-        items.add(AuraUiHelper.colorRow(ID_WS_CLOUD_RESTORE, IconBackgroundColors.PURPLE, R.drawable.aura_ic_cloud_download, "Restore Workspace", busyCloudRowId == ID_WS_CLOUD_RESTORE ? "Loading..." : "Decrypt"));
+        items.add(AuraUiHelper.colorRow(ID_CLOUD_BACKUP, IconBackgroundColors.BLUE, R.drawable.aura_ic_cloud_upload, "Backup AI Cloud", busyCloudRowId == ID_CLOUD_BACKUP ? "Loading..." : "Encrypted"));
+        items.add(AuraUiHelper.colorRow(ID_CLOUD_RESTORE, IconBackgroundColors.GREEN, R.drawable.aura_ic_cloud_download, "Restore AI Cloud", busyCloudRowId == ID_CLOUD_RESTORE ? "Loading..." : "Restore"));
+        items.add(AuraUiHelper.colorRow(ID_WS_CLOUD_BACKUP, IconBackgroundColors.CYAN, R.drawable.aura_ic_cloud_upload, "Backup Workspace", busyCloudRowId == ID_WS_CLOUD_BACKUP ? "Loading..." : "Encrypted"));
+        items.add(AuraUiHelper.colorRow(ID_WS_CLOUD_RESTORE, IconBackgroundColors.PURPLE, R.drawable.aura_ic_cloud_download, "Restore Workspace", busyCloudRowId == ID_WS_CLOUD_RESTORE ? "Loading..." : "Restore"));
         items.add(UItem.asShadow("Encrypts API keys, MCP servers, skills, plugins, loops, memory, and workspace files locally before uploading to Firebase."));
     }
 
@@ -355,7 +355,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 if (cur.startsWith("File not found")) cur = "# Project Memory (" + ws + ")\n";
                 showEditTextDialog(ctx, "Edit " + rel, cur, "Memory notes...", text -> {
                     AuraAiWorkspace.writeFileInternal(ctx, rel, text, false);
-                    Toast.makeText(ctx, "Saved " + rel, Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showSuccessBulletin(this, "Saved " + rel);
                 });
                 break;
             }
@@ -363,7 +363,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 String cur = AuraAiWorkspace.readFile(ctx, "memory/USER.md");
                 showEditTextDialog(ctx, "Edit Global USER.md", cur, "Your preferences...", text -> {
                     AuraAiWorkspace.writeFileInternal(ctx, "memory/USER.md", text, false);
-                    Toast.makeText(ctx, "Saved USER.md", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showSuccessBulletin(this, "Saved USER.md");
                 });
                 break;
             }
@@ -373,8 +373,10 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 safeUpdateList();
                 AuraFirebaseCloud.syncAiBackupToCloud(ctx, (ok, msg) -> {
                     busyCloudRowId = 0;
-                    Activity act = activeParent(this);
-                    if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+                    if (activeParent(this) != null) {
+                        if (ok) AuraUiHelper.showSuccessBulletin(this, msg);
+                        else AuraUiHelper.showErrorBulletin(this, msg);
+                    }
                     safeUpdateList();
                 });
                 break;
@@ -384,8 +386,10 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 safeUpdateList();
                 AuraFirebaseCloud.restoreAiBackupFromCloud(ctx, (ok, msg) -> {
                     busyCloudRowId = 0;
-                    Activity act = activeParent(this);
-                    if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+                    if (activeParent(this) != null) {
+                        if (ok) AuraUiHelper.showSuccessBulletin(this, msg);
+                        else AuraUiHelper.showErrorBulletin(this, msg);
+                    }
                     safeUpdateList();
                 });
                 break;
@@ -395,8 +399,10 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 safeUpdateList();
                 AuraFirebaseCloud.syncWorkspaceFilesToCloud(ctx, (ok, msg) -> {
                     busyCloudRowId = 0;
-                    Activity act = activeParent(this);
-                    if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+                    if (activeParent(this) != null) {
+                        if (ok) AuraUiHelper.showSuccessBulletin(this, msg);
+                        else AuraUiHelper.showErrorBulletin(this, msg);
+                    }
                     safeUpdateList();
                 });
                 break;
@@ -406,8 +412,10 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 safeUpdateList();
                 AuraFirebaseCloud.restoreWorkspaceFilesFromCloud(ctx, (ok, msg) -> {
                     busyCloudRowId = 0;
-                    Activity act = activeParent(this);
-                    if (act != null) Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+                    if (activeParent(this) != null) {
+                        if (ok) AuraUiHelper.showSuccessBulletin(this, msg);
+                        else AuraUiHelper.showErrorBulletin(this, msg);
+                    }
                     if (ok) refreshWorkspaceSizeAsync();
                     safeUpdateList();
                 });
@@ -423,7 +431,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     picker.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
                     startActivityForResult(picker, RC_WS_IMPORT_ZIP);
                 } catch (Throwable e) {
-                    Toast.makeText(ctx, "File picker unavailable on this device", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showErrorBulletin(this, "File picker unavailable on this device");
                 }
                 break;
         }
@@ -481,11 +489,11 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             if (which == 0) {
                 AuraAiWorkspace.LoopTask toggled = AuraAiWorkspace.toggleLoopEnabled(ctx, loopId);
                 boolean nextEnabled = toggled != null && toggled.enabled;
-                Toast.makeText(ctx, nextEnabled ? "Automation resumed (JobScheduler active)" : "Automation paused", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(this, nextEnabled ? "Automation resumed (runs in background)" : "Automation paused");
                 safeUpdateList(true);
                 showLoopsManagerDialog(ctx);
             } else if (which == 1) {
-                Toast.makeText(ctx, "Running automation " + task.id + "...", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showInfoBulletin(this, "Running automation " + task.id + "...");
                 new Thread(() -> {
                     String runRes = AuraAiAgent.runSpecificLoopSync(ctx.getApplicationContext(), task.id);
                     AndroidUtilities.runOnUIThread(() -> {
@@ -514,7 +522,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 showDialog(rb.create());
             } else if (which == 4) {
                 AuraAiWorkspace.deleteLoop(ctx, loopId);
-                Toast.makeText(ctx, "Deleted automation", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showDeleteBulletin(this, "Deleted automation");
                 safeUpdateList(true);
                 showLoopsManagerDialog(ctx);
             }
@@ -550,7 +558,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         b.setPositiveButton("Save", (d, w) -> {
             String p = promptEt.getText().toString().trim();
             if (TextUtils.isEmpty(p)) {
-                Toast.makeText(ctx, "Prompt cannot be empty", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showErrorBulletin(this, "Prompt cannot be empty");
                 return;
             }
             int mins = Math.max(5, task.intervalMinutes);
@@ -569,7 +577,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 }
             }
             AuraAiWorkspace.saveLoops(ctx, latest);
-            Toast.makeText(ctx, "Updated automation", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showSuccessBulletin(this, "Updated automation");
             safeUpdateList(true);
             showLoopsManagerDialog(ctx);
         });
@@ -594,7 +602,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             lpPos.setOnClickListener(v -> {
                 String p = promptEt.getText().toString().trim();
                 if (TextUtils.isEmpty(p)) {
-                    Toast.makeText(ctx, "Enter an automation prompt", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showErrorBulletin(this, "Enter an automation prompt");
                     return;
                 }
                 int mins = 60;
@@ -604,7 +612,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 }
                 lpDlg.dismiss();
                 AuraAiWorkspace.addLoop(ctx, p, mins, AuraAiWorkspace.getActiveWorkspace(ctx), true);
-                Toast.makeText(ctx, "Scheduled every " + mins + "m (background JobScheduler active)", Toast.LENGTH_LONG).show();
+                AuraUiHelper.showSuccessBulletin(this, "Scheduled every " + mins + "m");
                 safeUpdateList(true);
             });
         }
@@ -612,7 +620,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
 
     private void exportWorkspaceZipAsync(Context ctx) {
         final Context app = ctx.getApplicationContext();
-        Toast.makeText(ctx, "Exporting AI workspace ZIP...", Toast.LENGTH_SHORT).show();
+        AuraUiHelper.showInfoBulletin(this, "Exporting AI workspace ZIP...");
         new Thread(() -> {
             try {
                 File zip = AuraAiWorkspace.exportWorkspaceZip(app);
@@ -628,13 +636,13 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                         act.startActivity(Intent.createChooser(send, "Share AI Workspace ZIP"));
                     } catch (Throwable e) {
-                        Toast.makeText(act, "ZIP saved: " + zip.getAbsolutePath(), Toast.LENGTH_LONG).show();
+                        AuraUiHelper.showSuccessBulletin(AuraAiSettingsActivity.this, "ZIP saved: " + zip.getName());
                     }
                 });
             } catch (Throwable e) {
                 AndroidUtilities.runOnUIThread(() -> {
                     Context act = activeParent(AuraAiSettingsActivity.this);
-                    if (act != null) Toast.makeText(act, "Export failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    if (act != null) AuraUiHelper.showErrorBulletin(AuraAiSettingsActivity.this, "Export failed: " + AuraUiHelper.friendlyNetworkError(e, "Please try again."));
                 });
             }
         }).start();
@@ -647,14 +655,15 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             Context ctx = getParentActivity();
             final Context app = ctx.getApplicationContext();
             final Uri uri = data.getData();
-            Toast.makeText(ctx, "Importing workspace ZIP...", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(this, "Importing workspace ZIP...");
             new Thread(() -> {
                 try (InputStream in = app.getContentResolver().openInputStream(uri)) {
                     int count = AuraAiWorkspace.importWorkspaceZip(app, in);
                     AndroidUtilities.runOnUIThread(() -> {
                         Context act = activeParent(AuraAiSettingsActivity.this);
                         if (act != null) {
-                            Toast.makeText(act, count > 0 ? ("Imported " + count + " workspace file(s)") : "No valid workspace files found in ZIP", Toast.LENGTH_LONG).show();
+                            if (count > 0) AuraUiHelper.showSuccessBulletin(AuraAiSettingsActivity.this, "Imported " + count + " workspace file(s)");
+                            else AuraUiHelper.showErrorBulletin(AuraAiSettingsActivity.this, "No valid workspace files found in ZIP");
                         }
                         if (count > 0 && !isFinished) refreshWorkspaceSizeAsync();
                         safeUpdateList(true);
@@ -662,7 +671,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 } catch (Throwable e) {
                     AndroidUtilities.runOnUIThread(() -> {
                         Context act = activeParent(AuraAiSettingsActivity.this);
-                        if (act != null) Toast.makeText(act, "Import failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                        if (act != null) AuraUiHelper.showErrorBulletin(AuraAiSettingsActivity.this, "Import failed: " + AuraUiHelper.friendlyNetworkError(e, "Please try again."));
                     });
                 }
             }).start();
@@ -715,16 +724,16 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     String srv = srvEt.getText() != null ? srvEt.getText().toString().trim() : "";
                     String top = topEt.getText() != null ? topEt.getText().toString().trim() : "";
                     if (!srv.isEmpty() && !AuraBuiltInPlugins.isValidNtfyServerUrl(srv)) {
-                        Toast.makeText(ctx, "Invalid server URL (use http:// or https:// without query/auth)", Toast.LENGTH_LONG).show();
+                        AuraUiHelper.showErrorBulletin(frag, "Invalid server URL (use http:// or https:// without query/auth)");
                         return;
                     }
                     if (!top.isEmpty() && !AuraBuiltInPlugins.isValidNtfyTopic(top)) {
-                        Toast.makeText(ctx, "Topic must be 2-64 letters/numbers/._- (no '..')", Toast.LENGTH_LONG).show();
+                        AuraUiHelper.showErrorBulletin(frag, "Topic must be 2-64 letters/numbers/._- (no '..')");
                         return;
                     }
                     nDlg.dismiss();
                     AuraBuiltInPlugins.setNtfyConfig(ctx, srv.isEmpty() ? AuraBuiltInPlugins.DEFAULT_NTFY_SERVER : srv, top);
-                    Toast.makeText(ctx, top.isEmpty() ? "Push alerts turned off" : ("Saved ntfy topic: " + top), Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showSuccessBulletin(frag, top.isEmpty() ? "Push alerts turned off" : ("Saved ntfy topic: " + top));
                     if (onUpdated != null) onUpdated.run();
                 });
             }
@@ -734,24 +743,25 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     String srv = srvEt.getText() != null ? srvEt.getText().toString().trim() : "";
                     String top = topEt.getText() != null ? topEt.getText().toString().trim() : "";
                     if (!srv.isEmpty() && !AuraBuiltInPlugins.isValidNtfyServerUrl(srv)) {
-                        Toast.makeText(ctx, "Invalid server URL (use http:// or https://)", Toast.LENGTH_LONG).show();
+                        AuraUiHelper.showErrorBulletin(frag, "Invalid server URL (use http:// or https://)");
                         return;
                     }
                     if (!AuraBuiltInPlugins.isValidNtfyTopic(top)) {
-                        Toast.makeText(ctx, "Enter a valid ntfy topic (2-64 chars) before testing", Toast.LENGTH_LONG).show();
+                        AuraUiHelper.showErrorBulletin(frag, "Enter a valid ntfy topic (2-64 chars) before testing");
                         return;
                     }
                     nDlg.dismiss();
                     AuraBuiltInPlugins.setNtfyConfig(ctx, srv.isEmpty() ? AuraBuiltInPlugins.DEFAULT_NTFY_SERVER : srv, top);
                     if (onUpdated != null) onUpdated.run();
-                    Toast.makeText(ctx, "Sending test push...", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showInfoBulletin(frag, "Sending test push...");
                     final Context app = ctx.getApplicationContext();
                     new Thread(() -> {
                         String res = AuraBuiltInPlugins.sendNtfyPush(app, top, "AuraGram AI Test", "Cross-device ntfy push alerts active!", "default");
                         AndroidUtilities.runOnUIThread(() -> {
                             Activity act = activeParent(frag);
                             if (act != null) {
-                                Toast.makeText(act, res, Toast.LENGTH_LONG).show();
+                                if (res.startsWith("ERROR") || res.startsWith("Push failed")) AuraUiHelper.showErrorBulletin(frag, res);
+                                else AuraUiHelper.showSuccessBulletin(frag, res);
                             }
                         });
                     }, "AuraNtfyTest").start();
@@ -785,7 +795,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         b.setPositiveButton("Save", null);
         b.setNeutralButton("Copy Modal Script", (d, w) -> {
             AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Modal Sandbox", AuraAiWorkspace.getModalBridgeScript());
-            Toast.makeText(ctx, "Copied aura_modal_bridge.py ($30/mo free) to clipboard", Toast.LENGTH_LONG).show();
+            AuraUiHelper.showCopyBulletin(frag, "Copied aura_modal_bridge.py ($30/mo free)");
         });
         b.setNegativeButton("Cancel", null);
         if (frag != null) {
@@ -799,14 +809,14 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     String eKey = e2bKeyEt.getText() != null ? e2bKeyEt.getText().toString().trim() : "";
                     String ocKey = ocKeyEt.getText() != null ? ocKeyEt.getText().toString().trim() : "";
                     if (!mUrl.isEmpty() && !mUrl.startsWith("http://") && !mUrl.startsWith("https://")) {
-                        Toast.makeText(ctx, "Modal URL must start with http:// or https://", Toast.LENGTH_LONG).show();
+                        AuraUiHelper.showErrorBulletin(frag, "Modal URL must start with http:// or https://");
                         return;
                     }
                     sbDlg.dismiss();
                     AuraAiWorkspace.setModalSandbox(ctx, mUrl, mTok);
                     AuraAiWorkspace.setE2bApiKey(ctx, eKey);
                     AuraBuiltInPlugins.setOnlineCompilerApiKey(ctx, ocKey);
-                    Toast.makeText(ctx, (mUrl.isEmpty() && eKey.isEmpty() && ocKey.isEmpty()) ? "Cleared cloud sandbox credentials" : "Saved cloud sandbox settings", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showSuccessBulletin(frag, (mUrl.isEmpty() && eKey.isEmpty() && ocKey.isEmpty()) ? "Cleared cloud sandbox credentials" : "Saved cloud sandbox settings");
                     if (onUpdated != null) onUpdated.run();
                 });
             }
@@ -822,7 +832,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     public static void showCloudCronsManagerDialog(final BaseFragment frag, final Context ctx) {
         if (frag == null || ctx == null || loadingCrons) return;
         loadingCrons = true;
-        Toast.makeText(ctx, "Loading 24/7 Cloud Automations...", Toast.LENGTH_SHORT).show();
+        AuraUiHelper.showInfoBulletin(frag, "Loading 24/7 Cloud Automations...");
         final Context app = ctx.getApplicationContext();
         new Thread(() -> {
             org.json.JSONArray arr = null;
@@ -875,7 +885,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                         ab.setTitle(cname);
                         ab.setItems(acts, (d2, w2) -> {
                             if (w2 == 0) {
-                                Toast.makeText(act, "Running " + cname + "...", Toast.LENGTH_SHORT).show();
+                                AuraUiHelper.showInfoBulletin(frag, "Running " + cname + "...");
                                 new Thread(() -> {
                                     String res = AuraAiKeyRouter.runCloudCronSync(app, cid);
                                     AndroidUtilities.runOnUIThread(() -> {
@@ -898,7 +908,8 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                                         AndroidUtilities.runOnUIThread(() -> {
                                             Activity a2 = activeParent(frag);
                                             if (a2 == null) return;
-                                            Toast.makeText(a2, res, Toast.LENGTH_LONG).show();
+                                            if (res.startsWith("ERROR:")) AuraUiHelper.showErrorBulletin(frag, res);
+                                            else AuraUiHelper.showDeleteBulletin(frag, res);
                                             if (!res.startsWith("ERROR:")) {
                                                 showCloudCronsManagerDialog(frag, a2);
                                             }
@@ -968,26 +979,26 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 String jType = types[typeIdx[0]];
 
                 if (n.isEmpty()) {
-                    Toast.makeText(ctx, "Enter a trigger name", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showErrorBulletin(frag, "Enter a trigger name");
                     return;
                 }
                 if (tg.isEmpty()) {
-                    Toast.makeText(ctx, "Enter a target (coin ID, URL, or digest topic)", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showErrorBulletin(frag, "Enter a target (coin ID, URL, or digest topic)");
                     return;
                 }
                 if ("url_watch".equals(jType) && !tg.startsWith("http://") && !tg.startsWith("https://")) {
-                    Toast.makeText(ctx, "url_watch target must start with http:// or https://", Toast.LENGTH_LONG).show();
+                    AuraUiHelper.showErrorBulletin(frag, "url_watch target must start with http:// or https://");
                     return;
                 }
                 if ("url_watch".equals(jType) && !cd.isEmpty() && cd.toLowerCase(java.util.Locale.US).startsWith("contains:")
                         && cd.substring(9).trim().isEmpty()) {
-                    Toast.makeText(ctx, "Enter search text after 'contains:' (or leave condition blank)", Toast.LENGTH_LONG).show();
+                    AuraUiHelper.showErrorBulletin(frag, "Enter search text after 'contains:' (or leave condition blank)");
                     return;
                 }
                 if ("crypto_alert".equals(jType) && !cd.isEmpty()) {
                     String lowerCd = cd.toLowerCase(java.util.Locale.US);
                     if (!lowerCd.startsWith("above:") && !lowerCd.startsWith("below:")) {
-                        Toast.makeText(ctx, "Condition must be empty or 'above:<price>' / 'below:<price>'", Toast.LENGTH_LONG).show();
+                        AuraUiHelper.showErrorBulletin(frag, "Condition must be empty or 'above:<price>' / 'below:<price>'");
                         return;
                     }
                     String numPart = lowerCd.substring(6).trim();
@@ -995,12 +1006,12 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                         double vNum = Double.parseDouble(numPart);
                         if (Double.isNaN(vNum) || Double.isInfinite(vNum) || vNum <= 0d) throw new NumberFormatException();
                     } catch (Throwable ex) {
-                        Toast.makeText(ctx, "Enter a valid positive number after above:/below:", Toast.LENGTH_LONG).show();
+                        AuraUiHelper.showErrorBulletin(frag, "Enter a valid positive number after above:/below:");
                         return;
                     }
                 }
                 if (!tp.isEmpty() && !AuraBuiltInPlugins.isValidNtfyTopic(tp)) {
-                    Toast.makeText(ctx, "ntfy topic must be 2-64 letters/numbers/._- (no '..')", Toast.LENGTH_LONG).show();
+                    AuraUiHelper.showErrorBulletin(frag, "ntfy topic must be 2-64 letters/numbers/._- (no '..')");
                     return;
                 }
                 crDlg.dismiss();
@@ -1016,7 +1027,8 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     AndroidUtilities.runOnUIThread(() -> {
                         Activity act = activeParent(frag);
                         if (act == null) return;
-                        Toast.makeText(act, res, Toast.LENGTH_LONG).show();
+                        if (res.startsWith("ERROR:")) AuraUiHelper.showErrorBulletin(frag, res);
+                        else AuraUiHelper.showSuccessBulletin(frag, res);
                         if (!res.startsWith("ERROR:")) {
                             showCloudCronsManagerDialog(frag, act);
                         }
@@ -1029,7 +1041,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     public static void showPublishedSitesManagerDialog(final BaseFragment frag, final Context ctx) {
         if (frag == null || ctx == null || loadingSites) return;
         loadingSites = true;
-        Toast.makeText(ctx, "Loading Published Sites...", Toast.LENGTH_SHORT).show();
+        AuraUiHelper.showInfoBulletin(frag, "Loading Published Sites...");
         final Context app = ctx.getApplicationContext();
         new Thread(() -> {
             org.json.JSONArray arr = null;
@@ -1081,11 +1093,11 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                                 try {
                                     act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(siteUrl)));
                                 } catch (Throwable ignore) {
-                                    Toast.makeText(act, "No browser available to open URL", Toast.LENGTH_SHORT).show();
+                                    AuraUiHelper.showErrorBulletin(frag, "No browser available to open URL");
                                 }
                             } else if (w2 == 1) {
                                 AuraWebAppHelper.copyToClipboard(act, "Published URL", siteUrl);
-                                Toast.makeText(act, "Copied: " + siteUrl, Toast.LENGTH_SHORT).show();
+                                AuraUiHelper.showCopyBulletin(frag, "Copied live site URL");
                             } else {
                                 AlertDialog.Builder cb = new AlertDialog.Builder(act);
                                 cb.setTitle("Delete Published Site?");
@@ -1096,7 +1108,8 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                                         AndroidUtilities.runOnUIThread(() -> {
                                             Activity a2 = activeParent(frag);
                                             if (a2 == null) return;
-                                            Toast.makeText(a2, res, Toast.LENGTH_LONG).show();
+                                            if (res.startsWith("ERROR:")) AuraUiHelper.showErrorBulletin(frag, res);
+                                            else AuraUiHelper.showDeleteBulletin(frag, res);
                                             if (!res.startsWith("ERROR:")) {
                                                 showPublishedSitesManagerDialog(frag, a2);
                                             }
@@ -1121,7 +1134,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     private void showProjectsDialog(Context ctx) {
         List<File> projs = AuraAiWorkspace.listProjects(ctx);
         if (projs.isEmpty()) {
-            Toast.makeText(ctx, "No projects built yet. Ask Aura AI to build a Mini App or website!", Toast.LENGTH_LONG).show();
+            AuraUiHelper.showInfoBulletin(this, "No projects built yet — ask Aura AI to build a Mini App or site!");
             return;
         }
         String[] names = new String[projs.size()];
@@ -1154,7 +1167,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
             ctx.startActivity(i);
         } catch (Throwable e) {
-            Toast.makeText(ctx, "Could not open browser", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showErrorBulletin(this, "Could not open browser");
         }
     }
 

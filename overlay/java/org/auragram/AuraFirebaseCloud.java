@@ -304,7 +304,7 @@ public final class AuraFirebaseCloud {
                 }
             } catch (Throwable e) {
                 FileLog.e(e);
-                post(cb, false, "Reset error: " + e.getMessage());
+                post(cb, false, "Could not send reset email: " + AuraUiHelper.friendlyNetworkError(e, "Please try again."));
             }
         });
     }
@@ -344,7 +344,7 @@ public final class AuraFirebaseCloud {
                 }
             } catch (Throwable e) {
                 FileLog.e(e);
-                post(cb, false, "Network error: " + e.getMessage());
+                post(cb, false, AuraUiHelper.friendlyNetworkError(e, "Could not connect. Please try again."));
             }
         });
     }
@@ -374,7 +374,7 @@ public final class AuraFirebaseCloud {
                 }
             } catch (Throwable e) {
                 FileLog.e(e);
-                post(cb, false, "Google Sign-In error: " + e.getMessage());
+                post(cb, false, "Google Sign-In failed: " + AuraUiHelper.friendlyNetworkError(e, "Please try again or use Email."));
             }
         });
     }
@@ -424,7 +424,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.6");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.7");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(form.getBytes(StandardCharsets.UTF_8));
             }
@@ -465,7 +465,7 @@ public final class AuraFirebaseCloud {
                 post(cb, true, summary);
             } catch (Throwable e) {
                 FileLog.e(e);
-                post(cb, false, "Cloud sync failed: " + e.getMessage());
+                post(cb, false, "Cloud sync failed: " + AuraUiHelper.friendlyNetworkError(e, "Please check your connection and retry."));
             }
         });
     }
@@ -2175,7 +2175,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.6");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.7");
             if (!TextUtils.isEmpty(bearerToken)) {
                 conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
             }
@@ -2216,7 +2216,43 @@ public final class AuraFirebaseCloud {
             JSONObject err = o.optJSONObject("error");
             if (err != null) {
                 String msg = err.optString("message", "");
-                if (!TextUtils.isEmpty(msg)) return msg;
+                if (!TextUtils.isEmpty(msg)) {
+                    String up = msg.trim().toUpperCase(Locale.US);
+                    if (up.startsWith("INVALID_LOGIN_CREDENTIALS") || up.startsWith("INVALID_PASSWORD")) {
+                        return "Incorrect email or password.";
+                    }
+                    if (up.startsWith("EMAIL_NOT_FOUND")) {
+                        return "No account found for that email address.";
+                    }
+                    if (up.startsWith("EMAIL_EXISTS")) {
+                        return "An account already exists with that email.";
+                    }
+                    if (up.startsWith("INVALID_EMAIL")) {
+                        return "Please enter a valid email address.";
+                    }
+                    if (up.startsWith("WEAK_PASSWORD")) {
+                        return "Password is too weak \u2014 use at least 6 characters.";
+                    }
+                    if (up.startsWith("TOO_MANY_ATTEMPTS_TRY_LATER")) {
+                        return "Too many attempts \u2014 please wait a few minutes and try again.";
+                    }
+                    if (up.startsWith("USER_DISABLED")) {
+                        return "This account has been disabled.";
+                    }
+                    if (up.startsWith("OPERATION_NOT_ALLOWED")) {
+                        return "This sign-in method isn't enabled right now.";
+                    }
+                    if (up.startsWith("PERMISSION_DENIED")) {
+                        return "Access denied \u2014 please sign in again.";
+                    }
+                    if (up.startsWith("UNAUTHENTICATED")) {
+                        return "Your session expired \u2014 please sign in again.";
+                    }
+                    if (up.startsWith("QUOTA_EXCEEDED")) {
+                        return "Cloud daily limit reached \u2014 please try again later.";
+                    }
+                    return msg;
+                }
             }
         } catch (Throwable ignore) {
         }

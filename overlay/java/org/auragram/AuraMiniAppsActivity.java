@@ -113,7 +113,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
         items.add(UItem.asButtonCheck(ID_KEEP_ALIVE, "Mini App keep-alive", "Ads keep running in other apps.").setChecked(AuraConfig.miniAppBackgroundKeepAlive));
         items.add(UItem.asButtonCheck(ID_MUTE_AUDIO, "Mute Mini App audio", "Silent ads while keep-alive runs.").setChecked(AuraConfig.miniAppMuteAudio));
         items.add(UItem.asButtonCheck(ID_SKIP_CLOSE, "Skip Mini App close confirm", "Close bots in 1 tap.").setChecked(AuraConfig.skipMiniAppCloseConfirm));
-        items.add(AuraUiHelper.colorRow(ID_PLATFORM, IconBackgroundColors.CYAN, R.drawable.aura_ic_globe, "Platform spoof", AuraWebAppHelper.PLATFORM_LABELS[pIdx]));
+        items.add(AuraUiHelper.colorRow(ID_PLATFORM, IconBackgroundColors.CYAN, R.drawable.aura_ic_globe, "Device Mode", AuraWebAppHelper.PLATFORM_LABELS[pIdx]));
         items.add(AuraUiHelper.colorRow(ID_CLEAR_WEBVIEW, IconBackgroundColors.ORANGE, R.drawable.msg_clear, "Clear WebView Cache", AuraCacheManager.formatBytes(webViewBytes)));
         items.add(UItem.asShadow("Bookmarks stay synced across all accounts in your Vault and can be opened anytime."));
 
@@ -138,7 +138,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
         items.add(UItem.asHeader("Pinned Bookmarks (" + bookmarks.size() + ")"));
         items.add(AuraUiHelper.colorRow(ID_ADD_BOOKMARK, IconBackgroundColors.BLUE, R.drawable.msg_add, "Add Bookmark", "Title & URL").accent());
         if (bookmarks.isEmpty()) {
-            items.add(UItem.asShadow("No pinned Mini Apps yet. Tap '+ Add Mini App Bookmark' or pin from any Mini App 3-dot menu."));
+            items.add(UItem.asShadow("No pinned Mini Apps yet. Tap 'Add Bookmark' above or pin from any Mini App's 3-dot menu."));
         } else {
             for (int i = 0; i < bookmarks.size(); i++) {
                 AuraWebAppHelper.BookmarkEntry b = bookmarks.get(i);
@@ -300,7 +300,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
             o.add(R.drawable.msg_pin, "Pin to Bookmarks", () -> {
                 AuraWebAppHelper.addBookmark(ctx, title, url);
                 safeUpdateList(true);
-                Toast.makeText(ctx, "Pinned " + title, Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showSuccessBulletin(this, "Pinned " + title);
             });
         }
         o.add(R.drawable.msg_copy, "Copy Full WebApp URL", () -> {
@@ -319,7 +319,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
         o.add(R.drawable.aura_ic_skill, "Add to Daily Routine", () -> {
             if (AuraWebAppHelper.addRoutineBot(ctx, title, url)) {
                 safeUpdateList(true);
-                Toast.makeText(ctx, "Added " + title + " to Daily Bot Routine", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showSuccessBulletin(this, "Added " + title + " to Daily Bot Routine");
             }
         });
         if (isBookmark) {
@@ -341,12 +341,12 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
             String t = titleEt.getText().toString().trim();
             String u = urlEt.getText().toString().trim();
             if (TextUtils.isEmpty(u)) {
-                Toast.makeText(ctx, "URL is required", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showErrorBulletin(this, "URL is required");
                 return;
             }
             if (TextUtils.isEmpty(t)) t = "Mini App";
             if (!AuraWebAppHelper.addBookmark(ctx, t, u)) {
-                Toast.makeText(ctx, "Enter a valid http://, https://, or tg:// URL", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showErrorBulletin(this, "Enter a valid http://, https://, or tg:// URL");
                 return;
             }
             safeUpdateList(true);
@@ -369,7 +369,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
 
     private void runNextRoutineBotForActive(Context ctx) {
         if (routineBots.isEmpty()) {
-            Toast.makeText(ctx, "Add at least one Routine Bot first", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(this, "Add at least one Routine Bot first");
             return;
         }
         String accId = getActiveAccountRecordId(ctx);
@@ -381,7 +381,7 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
             }
         }
         if (next == null) {
-            Toast.makeText(ctx, "All Daily Routine bots are already done today", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showSuccessBulletin(this, "All Daily Routine bots are already done today");
             return;
         }
         Context host = LaunchActivity.instance != null ? LaunchActivity.instance : ctx;
@@ -483,12 +483,12 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
             String t = titleEt.getText().toString().trim();
             String u = urlEt.getText().toString().trim();
             if (TextUtils.isEmpty(u)) {
-                Toast.makeText(ctx, "Bot URL is required", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showErrorBulletin(this, "Bot URL is required");
                 return;
             }
             if (TextUtils.isEmpty(t)) t = "Routine Bot";
             if (!AuraWebAppHelper.addRoutineBot(ctx, t, u)) {
-                Toast.makeText(ctx, "Enter a valid http://, https://, or tg:// URL", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showErrorBulletin(this, "Enter a valid http://, https://, or tg:// URL");
                 return;
             }
             safeUpdateList(true);

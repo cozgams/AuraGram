@@ -175,7 +175,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                             AndroidUtilities.runOnUIThread(() -> {
                                 Context act = getParentActivity();
                                 if (!isFinished && act != null) {
-                                    Toast.makeText(act, "Cleaned WebView: " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
+                                    AuraUiHelper.showSuccessBulletin(this, "Cleaned WebView: " + AuraCacheManager.formatBytes(freed));
                                     refreshSizesAsync(act);
                                 }
                             });
@@ -195,7 +195,7 @@ public class AuraCacheManagerActivity extends AuraBaseFragment {
                             AndroidUtilities.runOnUIThread(() -> {
                                 Context act = getParentActivity();
                                 if (!isFinished && act != null) {
-                                    Toast.makeText(act, "Trimmed DBs: " + AuraCacheManager.formatBytes(freed), Toast.LENGTH_SHORT).show();
+                                    AuraUiHelper.showSuccessBulletin(this, "Trimmed DBs: " + AuraCacheManager.formatBytes(freed));
                                     refreshSizesAsync(act);
                                 }
                             });

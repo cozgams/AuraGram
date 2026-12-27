@@ -466,6 +466,149 @@ public final class AuraUiHelper {
         }
     }
 
+    /** Turns raw Java/Android network exceptions into clear, plain-English messages for users. */
+    public static String friendlyNetworkError(Throwable e, String fallback) {
+        Throwable cur = e;
+        String rawMsg = "";
+        int depth = 0;
+        while (cur != null && depth < 5) {
+            if (cur instanceof java.net.UnknownHostException) {
+                return "No internet connection \u2014 check Wi-Fi or mobile data.";
+            }
+            if (cur instanceof java.net.SocketTimeoutException) {
+                return "Connection timed out \u2014 please try again.";
+            }
+            if (cur instanceof java.net.ConnectException) {
+                return "Server unreachable right now \u2014 please try again.";
+            }
+            if (cur instanceof javax.net.ssl.SSLException) {
+                return "Secure connection failed \u2014 check device date & time.";
+            }
+            String m = cur.getMessage();
+            if (!TextUtils.isEmpty(m)) {
+                String low = m.toLowerCase(Locale.US);
+                if (low.contains("unable to resolve host") || low.contains("no address associated")) {
+                    return "No internet connection \u2014 check Wi-Fi or mobile data.";
+                }
+                if (low.contains("timed out") || low.contains("timeout")) {
+                    return "Connection timed out \u2014 please try again.";
+                }
+                if (low.contains("connection refused") || low.contains("failed to connect")) {
+                    return "Server unreachable right now \u2014 please try again.";
+                }
+                if (low.contains("trust anchor") || low.contains("ssl handshake") || low.contains("handshake aborted")) {
+                    return "Secure connection failed \u2014 check device date & time.";
+                }
+                if (TextUtils.isEmpty(rawMsg)) {
+                    rawMsg = m.trim();
+                }
+            }
+            cur = cur.getCause();
+            depth++;
+        }
+        if (!TextUtils.isEmpty(rawMsg)) {
+            rawMsg = rawMsg.replaceFirst("^(?:java|javax|android|org\\.json)\\.[A-Za-z0-9_.]+(?:Exception|Error):\\s*", "").trim();
+            if (!TextUtils.isEmpty(rawMsg)) {
+                return rawMsg;
+            }
+        }
+        return !TextUtils.isEmpty(fallback) ? fallback : "Something went wrong \u2014 please try again.";
+    }
+
+    /** Borderless Telegram 13.4.6-style guided empty-state card with circular icon badge and 1-2 action buttons. */
+    public static View createEmptyStateCard(Context ctx, int iconRes, String title, String subtitle,
+                                            String primaryLabel, Runnable onPrimary,
+                                            String secondaryLabel, Runnable onSecondary) {
+        FrameLayout outer = new FrameLayout(ctx);
+        outer.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
+
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setBackground(makeRoundedDrawable(cardBg(), 0, 16));
+        card.setPadding(AndroidUtilities.dp(22), AndroidUtilities.dp(26), AndroidUtilities.dp(22), AndroidUtilities.dp(26));
+
+        FrameLayout badge = new FrameLayout(ctx);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setShape(GradientDrawable.OVAL);
+        badgeBg.setColor(softBlueBg());
+        badge.setBackground(badgeBg);
+
+        ImageView iv = new ImageView(ctx);
+        iv.setImageResource(iconRes);
+        iv.setColorFilter(accentBlue());
+        badge.addView(iv, LayoutHelper.createFrame(26, 26, Gravity.CENTER));
+        card.addView(badge, LayoutHelper.createLinear(54, 54, Gravity.CENTER_HORIZONTAL));
+
+        if (!TextUtils.isEmpty(title)) {
+            TextView titleTv = new TextView(ctx);
+            titleTv.setText(title);
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16.5f);
+            titleTv.setTypeface(AndroidUtilities.bold());
+            titleTv.setTextColor(textPrimary());
+            titleTv.setGravity(Gravity.CENTER);
+            card.addView(titleTv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 14, 0, 0));
+        }
+
+        if (!TextUtils.isEmpty(subtitle)) {
+            TextView subTv = new TextView(ctx);
+            subTv.setText(subtitle);
+            subTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+            subTv.setTextColor(textSecondary());
+            subTv.setGravity(Gravity.CENTER);
+            subTv.setLineSpacing(AndroidUtilities.dp(2), 1.05f);
+            card.addView(subTv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 6, 0, 0));
+        }
+
+        boolean hasPrimary = !TextUtils.isEmpty(primaryLabel);
+        boolean hasSecondary = !TextUtils.isEmpty(secondaryLabel);
+        if (hasPrimary || hasSecondary) {
+            LinearLayout btnRow = new LinearLayout(ctx);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            btnRow.setGravity(Gravity.CENTER);
+            if (hasPrimary) {
+                TextView pBtn = new TextView(ctx);
+                pBtn.setText(primaryLabel);
+                pBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+                pBtn.setTypeface(AndroidUtilities.bold());
+                pBtn.setTextColor(Color.WHITE);
+                pBtn.setGravity(Gravity.CENTER);
+                pBtn.setSingleLine(true);
+                pBtn.setEllipsize(TextUtils.TruncateAt.END);
+                pBtn.setBackground(makeRippleRoundedDrawable(accentBlue(), 0, 14));
+                pBtn.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(10), AndroidUtilities.dp(16), AndroidUtilities.dp(10));
+                pBtn.setOnClickListener(v -> {
+                    hapticTap(v);
+                    if (onPrimary != null) onPrimary.run();
+                });
+                btnRow.addView(pBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+            }
+            if (hasSecondary) {
+                TextView sBtn = new TextView(ctx);
+                sBtn.setText(secondaryLabel);
+                sBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+                sBtn.setTypeface(AndroidUtilities.bold());
+                sBtn.setTextColor(softBlueText());
+                sBtn.setGravity(Gravity.CENTER);
+                sBtn.setSingleLine(true);
+                sBtn.setEllipsize(TextUtils.TruncateAt.END);
+                sBtn.setBackground(makeRippleRoundedDrawable(softBlueBg(), 0, 14));
+                sBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
+                sBtn.setOnClickListener(v -> {
+                    hapticTap(v);
+                    if (onSecondary != null) onSecondary.run();
+                });
+                LinearLayout.LayoutParams sLp = LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT);
+                if (hasPrimary) sLp.leftMargin = AndroidUtilities.dp(8);
+                btnRow.addView(sBtn, sLp);
+            }
+            card.addView(btnRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 16, 0, 0));
+        }
+
+        outer.addView(card, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        return outer;
+    }
+
     /**
      * Vertical BottomSheet container that shrinks a marked scrollable/editor child dynamically
      * whenever the soft keyboard reduces available height on 720x1280 displays, so footers stay visible.

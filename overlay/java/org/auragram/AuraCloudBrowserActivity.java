@@ -145,6 +145,26 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         }
     }
 
+    private void refreshThemeSurface() {
+        if (rootView != null) rootView.setBackgroundColor(AuraUiHelper.pageBg());
+        if (webViewSlot != null) webViewSlot.setBackgroundColor(AuraUiHelper.cardBg());
+        if (topTitleTv != null) topTitleTv.setTextColor(AuraUiHelper.textPrimary());
+        if (topSubTv != null) topSubTv.setTextColor(AuraUiHelper.textSecondary());
+        if (controlStatusTv != null) controlStatusTv.setTextColor(AuraUiHelper.textPrimary());
+        applyState(AuraCloudBrowserEngine.getState());
+    }
+
+    @Override
+    public java.util.ArrayList<org.telegram.ui.ActionBar.ThemeDescription> getThemeDescriptions() {
+        java.util.ArrayList<org.telegram.ui.ActionBar.ThemeDescription> list = super.getThemeDescriptions();
+        if (list == null) list = new java.util.ArrayList<>();
+        list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
+                this::refreshThemeSurface, org.telegram.ui.ActionBar.Theme.key_windowBackgroundGray));
+        list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
+                this::refreshThemeSurface, org.telegram.ui.ActionBar.Theme.key_featuredStickers_addButton));
+        return list;
+    }
+
     @Override
     public void onResume() {
         super.onResume();

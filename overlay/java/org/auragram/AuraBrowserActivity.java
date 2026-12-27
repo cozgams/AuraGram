@@ -95,6 +95,61 @@ public class AuraBrowserActivity extends BaseFragment {
     private TextView controlButton;
     private LinearLayout bottomControlBar;
     private ValueCallback<Uri[]> filePathCallback;
+    private AuraUiHelper.FrostedHeaderScrim headerScrim;
+    private LinearLayout rootCol;
+    private LinearLayout navBarRef;
+    private View topDividerRef;
+    private View barDivRef;
+
+    @Override
+    protected boolean useFadeDrawableForActionBar() {
+        return false;
+    }
+
+    @Override
+    protected void onViewCreated(View view) {
+        super.onViewCreated(view);
+        if (view instanceof FrameLayout && actionBar != null) {
+            actionBar.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+            getBaseSimpleGlass().setViews((FrameLayout) view, actionBar, getResourceProvider());
+            actionBar.setCenterTitleAndGlass(false);
+            if (headerScrim != null) headerScrim.detach();
+            headerScrim = AuraUiHelper.attachFrostedHeaderScrim((FrameLayout) view, actionBar);
+        }
+    }
+
+    private void refreshThemeSurface() {
+        if (headerScrim != null) headerScrim.refresh();
+        if (fragmentView != null) fragmentView.setBackgroundColor(AuraUiHelper.pageBg());
+        if (rootCol != null) rootCol.setBackgroundColor(AuraUiHelper.pageBg());
+        if (navBarRef != null) navBarRef.setBackgroundColor(AuraUiHelper.pageBg());
+        if (urlInput != null) {
+            urlInput.setTextColor(AuraUiHelper.textPrimary());
+            urlInput.setHintTextColor(AuraUiHelper.textSecondary());
+            urlInput.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 18));
+        }
+        if (topDividerRef != null) topDividerRef.setBackgroundColor(AuraUiHelper.dividerCol());
+        if (barDivRef != null) barDivRef.setBackgroundColor(AuraUiHelper.dividerCol());
+        if (bottomControlBar != null) bottomControlBar.setBackgroundColor(AuraUiHelper.cardBg());
+        if (controlLabel != null) controlLabel.setTextColor(AuraUiHelper.textPrimary());
+        if (actionBar != null) {
+            actionBar.setTitleColor(AuraUiHelper.textPrimary());
+            actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
+            actionBar.setItemsColor(AuraUiHelper.textPrimary(), false);
+        }
+        updateControlUi();
+    }
+
+    @Override
+    public ArrayList<org.telegram.ui.ActionBar.ThemeDescription> getThemeDescriptions() {
+        ArrayList<org.telegram.ui.ActionBar.ThemeDescription> list = super.getThemeDescriptions();
+        if (list == null) list = new ArrayList<>();
+        list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
+                this::refreshThemeSurface, org.telegram.ui.ActionBar.Theme.key_windowBackgroundGray));
+        list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
+                this::refreshThemeSurface, org.telegram.ui.ActionBar.Theme.key_featuredStickers_addButton));
+        return list;
+    }
 
     public AuraBrowserActivity() {
         this("", false);
@@ -114,12 +169,13 @@ public class AuraBrowserActivity extends BaseFragment {
     public View createView(Context context) {
         hostContext = context;
         CURRENT = new WeakReference<>(this);
+        actionBar.setAddToContainer(false);
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setAllowOverlayTitle(false);
         actionBar.setCastShadows(false);
         actionBar.setTitle("Browser");
         actionBar.setSubtitle("Aura AI can control this page");
-        actionBar.setBackgroundColor(AuraUiHelper.cardBg());
+        actionBar.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         actionBar.setTitleColor(AuraUiHelper.textPrimary());
         actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
         actionBar.setItemsColor(AuraUiHelper.textPrimary(), false);
@@ -160,9 +216,15 @@ public class AuraBrowserActivity extends BaseFragment {
             }
         });
 
+        FrameLayout outerRoot = new FrameLayout(context);
+        outerRoot.setBackgroundColor(AuraUiHelper.pageBg());
+        final int headerTopInset = AndroidUtilities.statusBarHeight + ActionBar.getCurrentActionBarHeight() + AndroidUtilities.dp(6);
+
         LinearLayout root = new LinearLayout(context);
+        rootCol = root;
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(AuraUiHelper.pageBg());
+        root.setPadding(0, headerTopInset, 0, 0);
 
         loadProgress = new ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal);
         loadProgress.setMax(100);
@@ -173,22 +235,25 @@ public class AuraBrowserActivity extends BaseFragment {
         root.addView(loadProgress, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 2));
 
         LinearLayout navBar = new LinearLayout(context);
+        navBarRef = navBar;
         navBar.setOrientation(LinearLayout.HORIZONTAL);
         navBar.setGravity(Gravity.CENTER_VERTICAL);
-        navBar.setBackgroundColor(AuraUiHelper.cardBg());
-        navBar.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8), AndroidUtilities.dp(6));
+        navBar.setBackgroundColor(AuraUiHelper.pageBg());
+        navBar.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(8));
 
         backBtn = makeNavButton(context, "Back");
         backBtn.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
             if (webView != null && webView.canGoBack()) webView.goBack();
         });
         navBar.addView(backBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 34));
 
         forwardBtn = makeNavButton(context, "Fwd");
         forwardBtn.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
             if (webView != null && webView.canGoForward()) webView.goForward();
         });
-        navBar.addView(forwardBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 34, 0, 0, 4, 0));
+        navBar.addView(forwardBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 34, 0, 0, 6, 0));
 
         urlInput = new EditText(context);
         urlInput.setSingleLine(true);
@@ -196,8 +261,9 @@ public class AuraBrowserActivity extends BaseFragment {
         urlInput.setTextColor(AuraUiHelper.textPrimary());
         urlInput.setHintTextColor(AuraUiHelper.textSecondary());
         urlInput.setHint("Search or enter URL");
-        urlInput.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 10));
-        urlInput.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(5), AndroidUtilities.dp(10), AndroidUtilities.dp(5));
+        urlInput.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 18));
+        urlInput.setElevation(AndroidUtilities.dp(1));
+        urlInput.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(5), AndroidUtilities.dp(12), AndroidUtilities.dp(5));
         urlInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         urlInput.setImeOptions(EditorInfo.IME_ACTION_GO);
         urlInput.setOnEditorActionListener((v, actionId, event) -> {
@@ -207,17 +273,21 @@ public class AuraBrowserActivity extends BaseFragment {
             }
             return false;
         });
-        navBar.addView(urlInput, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(34), 1f));
+        navBar.addView(urlInput, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(36), 1f));
 
         goBtn = makeNavButton(context, "Go");
         goBtn.setTextColor(AuraUiHelper.softBlueText());
-        goBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 10));
-        goBtn.setOnClickListener(v -> loadUrlFromInput());
+        goBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 14));
+        goBtn.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
+            loadUrlFromInput();
+        });
         navBar.addView(goBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 34, 0, 0, 6, 0));
 
         root.addView(navBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         View divider = new View(context);
+        topDividerRef = divider;
         divider.setBackgroundColor(AuraUiHelper.dividerCol());
         root.addView(divider, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1));
 
@@ -543,9 +613,12 @@ public class AuraBrowserActivity extends BaseFragment {
 
         root.addView(webWrap, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         View barDiv = new View(context);
+        barDivRef = barDiv;
         barDiv.setBackgroundColor(AuraUiHelper.dividerCol());
         root.addView(barDiv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1));
         root.addView(controlBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        outerRoot.addView(root, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         updateControlUi();
         AuraWebAppHelper.setActiveWebView(webView);
@@ -559,7 +632,7 @@ public class AuraBrowserActivity extends BaseFragment {
                 return AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(56);
             }
         });
-        fragmentView = root;
+        fragmentView = outerRoot;
         return fragmentView;
     }
 
@@ -840,6 +913,7 @@ public class AuraBrowserActivity extends BaseFragment {
     @Override
     public void onResume() {
         super.onResume();
+        if (headerScrim != null) headerScrim.refresh();
         CURRENT = new WeakReference<>(this);
         if (webView != null) {
             try {
@@ -896,6 +970,10 @@ public class AuraBrowserActivity extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        if (headerScrim != null) {
+            headerScrim.detach();
+            headerScrim = null;
+        }
         Bulletin.removeDelegate(this);
         super.onFragmentDestroy();
         if (filePathCallback != null) {

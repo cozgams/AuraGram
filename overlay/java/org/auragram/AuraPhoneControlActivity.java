@@ -65,7 +65,7 @@ public class AuraPhoneControlActivity extends AuraBaseFragment {
                 active ? "Ready" : (connected ? "Paused" : "Off"),
                 active ? AuraUiHelper.softGreenBg() : AuraUiHelper.softGrayBg(),
                 active ? AuraUiHelper.softGreenText() : AuraUiHelper.softGrayText(),
-                "Official Android Accessibility API for opt-in cross-app AI actions."
+                "Let Aura AI tap and read other apps with your permission."
         )));
 
         items.add(UItem.asHeader("Permission & Safety"));
@@ -178,7 +178,7 @@ public class AuraPhoneControlActivity extends AuraBaseFragment {
 
     private void showTextSheet(Context ctx, String title, String content, boolean allowClear) {
         BottomSheet.Builder b = new BottomSheet.Builder(ctx, true);
-        AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(ctx, title, "Official Android Accessibility telemetry");
+        AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(ctx, title, "Live Android Accessibility view");
 
         ScrollView sv = new ScrollView(ctx);
         sv.setBackground(AuraUiHelper.makeRoundedDrawable(0xFF0F172A, 0x22FFFFFF, 14));

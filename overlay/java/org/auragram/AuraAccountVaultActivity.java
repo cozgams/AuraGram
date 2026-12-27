@@ -260,8 +260,10 @@ public class AuraAccountVaultActivity extends BaseFragment {
         ActionBarMenu menu = actionBar.createMenu();
         View searchBtn = menu.addItem(MENU_SEARCH, R.drawable.msg_search);
         if (searchBtn != null) searchBtn.setContentDescription("Search accounts");
-        menu.addItem(MENU_ADD, R.drawable.msg_add);
+        View addBtn = menu.addItem(MENU_ADD, R.drawable.msg_add);
+        if (addBtn != null) addBtn.setContentDescription("Add Telegram account");
         ActionBarMenuItem more = menu.addItem(0, R.drawable.ic_ab_other);
+        if (more != null) more.setContentDescription("More vault options");
         final org.telegram.ui.ActionBar.ActionBarMenuSubItem densitySubItem = more.addSubItem(
                 MENU_DENSITY, R.drawable.aura_ic_density, compactMode ? "Detailed Card View" : "Compact 100+ View");
         more.addSubItem(MENU_SORT, R.drawable.aura_ic_general, "Sort Accounts");
@@ -778,7 +780,8 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 allAccounts = loaded;
                 monitorSummary = sum;
                 if (actionBar != null) {
-                    String sub = sum.totalCount + " total \u00B7 " + sum.activeCount + "/" + AuraConfig.maxActiveSlots + " RAM";
+                    String sub = sum.totalCount + (sum.totalCount == 1 ? " account \u00B7 " : " accounts \u00B7 ")
+                            + sum.activeCount + "/" + AuraConfig.maxActiveSlots + " active";
                     actionBar.setSubtitle(sub);
                 }
                 rebuildGroupTabs(act);
@@ -1110,7 +1113,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 tile.setOnClickListener(v -> activateAccount(slotRec));
             } else {
                 TextView emptyTv = new TextView(ctx);
-                emptyTv.setText("+ Slot " + (slotIdx + 1) + " Empty\nTap to login");
+                emptyTv.setText("+ Slot " + (slotIdx + 1) + " \u00B7 Empty\nTap to sign in");
                 emptyTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
                 emptyTv.setTextColor(AuraUiHelper.textSecondary());
                 tile.addView(emptyTv);
@@ -1409,34 +1412,40 @@ public class AuraAccountVaultActivity extends BaseFragment {
     private View buildEmptyView(Context ctx) {
         LinearLayout empty = new LinearLayout(ctx);
         empty.setOrientation(LinearLayout.VERTICAL);
-        empty.setGravity(Gravity.CENTER_HORIZONTAL);
-        empty.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(36), AndroidUtilities.dp(24), AndroidUtilities.dp(24));
-
-        TextView t1 = new TextView(ctx);
-        t1.setText("No matching accounts");
-        t1.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-        t1.setTypeface(AndroidUtilities.bold());
-        t1.setTextColor(AuraUiHelper.textPrimary());
-        empty.addView(t1);
-
-        TextView t2 = new TextView(ctx);
-        t2.setText("Clear your search or filter tabs above, or tap + to add a Telegram account.");
-        t2.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
-        t2.setTextColor(AuraUiHelper.textSecondary());
-        t2.setGravity(Gravity.CENTER);
-        t2.setPadding(0, AndroidUtilities.dp(6), 0, 0);
-        empty.addView(t2);
+        empty.setLayoutParams(new RecyclerView.LayoutParams(
+                RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT));
         return empty;
     }
 
     private void bindEmptyView(LinearLayout empty) {
-        TextView t1 = (TextView) empty.getChildAt(0);
+        empty.removeAllViews();
+        final Context ctx = empty.getContext();
         if (allAccounts.isEmpty()) {
-            t1.setText("No accounts in Vault yet");
-        } else if (!TextUtils.isEmpty(searchQuery)) {
-            t1.setText("No accounts match \"" + searchQuery.trim() + "\"");
+            empty.addView(AuraUiHelper.createEmptyStateCard(
+                    ctx,
+                    R.drawable.aura_ic_vault,
+                    "Your Account Vault is empty",
+                    "Manage 100+ Telegram accounts smoothly while only keeping " + AuraConfig.maxActiveSlots + " active in memory.",
+                    "Add Telegram Account", this::showAddAccountDialog,
+                    "Restore from Cloud", () -> triggerCloudRestore(ctx)
+            ));
         } else {
-            t1.setText("No accounts match \"" + selectedGroup + "\"");
+            String title = !TextUtils.isEmpty(searchQuery)
+                    ? ("No accounts match \"" + searchQuery.trim() + "\"")
+                    : ("No accounts in \"" + selectedGroup + "\"");
+            empty.addView(AuraUiHelper.createEmptyStateCard(
+                    ctx,
+                    R.drawable.msg_search,
+                    title,
+                    "Try another search term or switch back to all accounts.",
+                    "Show All Accounts", () -> {
+                        selectedGroup = "All";
+                        setVaultSearchOpen(false);
+                        rebuildGroupTabs(ctx);
+                        applyFiltersAndNotify();
+                    },
+                    null, null
+            ));
         }
     }
 

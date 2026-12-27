@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v43.6)
+ * - 131 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v43.7)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -95,12 +95,12 @@ public final class AuraAiAgent {
     };
 
     public static final String[] MODE_DESCRIPTIONS = new String[]{
-            "Smart Plan + Build merged",
-            "Read-only architect (no edits/sends)",
-            "Full autonomous execution",
-            "Fast pure streaming chat",
-            "Telegram & Vault manager",
-            "Deep web & MCP research"
+            "Smart balance of planning & doing",
+            "Plan safely first (no edits or sends)",
+            "Build apps & run tools automatically",
+            "Fast everyday chat without tools",
+            "Manage chats, groups & Account Vault",
+            "Search the web & connected tools"
     };
 
     public static final class UiMessage {

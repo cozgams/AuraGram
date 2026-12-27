@@ -3,15 +3,21 @@ package org.auragram;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Environment;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -21,9 +27,10 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BottomSheet;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
@@ -57,6 +64,10 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     private String currentRelDir;
     private String searchQuery = "";
     private boolean searchExpanded = false;
+    private LinearLayout wsSearchWrap;
+    private LinearLayout wsSearchPill;
+    private EditText wsSearchEdit;
+    private int baseListTopPad = -1;
     private View cachedBreadcrumbView;
     private String cachedBreadcrumbRelDir;
     private final List<File> entries = new ArrayList<>();
@@ -69,40 +80,159 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         this.currentRelDir = relDir != null ? relDir : "";
     }
 
+    private void setWorkspaceSearchOpen(boolean open) {
+        searchExpanded = open;
+        if (wsSearchWrap != null) {
+            wsSearchWrap.setVisibility(open ? View.VISIBLE : View.GONE);
+        }
+        if (listView != null && baseListTopPad >= 0) {
+            listView.setPadding(
+                    listView.getPaddingLeft(),
+                    baseListTopPad + (open ? AndroidUtilities.dp(52) : 0),
+                    listView.getPaddingRight(),
+                    listView.getPaddingBottom()
+            );
+        }
+        if (open) {
+            if (wsSearchEdit != null) {
+                wsSearchEdit.requestFocus();
+                AndroidUtilities.showKeyboard(wsSearchEdit);
+            }
+        } else {
+            if (wsSearchEdit != null) {
+                wsSearchEdit.setText("");
+                wsSearchEdit.clearFocus();
+                AndroidUtilities.hideKeyboard(wsSearchEdit);
+            }
+            if (!TextUtils.isEmpty(searchQuery)) {
+                searchQuery = "";
+                safeUpdateList(false);
+            }
+        }
+    }
+
+    private void refreshSearchTheme() {
+        if (wsSearchPill != null) {
+            wsSearchPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 22));
+        }
+        if (wsSearchEdit != null) {
+            wsSearchEdit.setTextColor(AuraUiHelper.textPrimary());
+            wsSearchEdit.setHintTextColor(AuraUiHelper.textSecondary());
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        refreshSearchTheme();
+    }
+
+    @Override
+    public ArrayList<ThemeDescription> getThemeDescriptions() {
+        ArrayList<ThemeDescription> list = super.getThemeDescriptions();
+        if (list == null) list = new ArrayList<>();
+        list.add(new ThemeDescription(null, 0, null, null, null,
+                this::refreshSearchTheme, Theme.key_windowBackgroundWhite));
+        list.add(new ThemeDescription(null, 0, null, null, null,
+                this::refreshSearchTheme, Theme.key_windowBackgroundGray));
+        return list;
+    }
+
     @Override
     public View createView(Context context) {
         View v = super.createView(context);
+        if (listView != null) {
+            baseListTopPad = listView.getPaddingTop();
+            listView.addOnScrollListener(new androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
+                @Override
+                public void onScrollStateChanged(androidx.recyclerview.widget.RecyclerView rv, int newState) {
+                    if (newState == androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_DRAGGING && searchExpanded) {
+                        AndroidUtilities.hideKeyboard(rv);
+                    }
+                }
+            });
+        }
+        if (v instanceof FrameLayout) {
+            wsSearchWrap = new LinearLayout(context);
+            wsSearchWrap.setOrientation(LinearLayout.VERTICAL);
+            wsSearchWrap.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(2), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
+            wsSearchWrap.setVisibility(View.GONE);
+
+            wsSearchPill = new LinearLayout(context);
+            wsSearchPill.setOrientation(LinearLayout.HORIZONTAL);
+            wsSearchPill.setGravity(Gravity.CENTER_VERTICAL);
+            wsSearchPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 22));
+            wsSearchPill.setElevation(AndroidUtilities.dp(2));
+            wsSearchPill.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(2), AndroidUtilities.dp(8), AndroidUtilities.dp(2));
+
+            ImageView sIv = new ImageView(context);
+            sIv.setImageResource(R.drawable.msg_search);
+            sIv.setColorFilter(AuraUiHelper.textSecondary(), PorterDuff.Mode.SRC_IN);
+            wsSearchPill.addView(sIv, LayoutHelper.createLinear(18, 18, Gravity.CENTER_VERTICAL));
+
+            wsSearchEdit = new EditText(context);
+            wsSearchEdit.setHint("Search workspace files...");
+            wsSearchEdit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+            wsSearchEdit.setTextColor(AuraUiHelper.textPrimary());
+            wsSearchEdit.setHintTextColor(AuraUiHelper.textSecondary());
+            wsSearchEdit.setBackground(null);
+            wsSearchEdit.setSingleLine(true);
+            wsSearchEdit.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            wsSearchEdit.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8));
+            wsSearchEdit.setOnEditorActionListener((tv, actionId, event) -> {
+                if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                    AndroidUtilities.hideKeyboard(wsSearchEdit);
+                    wsSearchEdit.clearFocus();
+                    return true;
+                }
+                return false;
+            });
+            wsSearchEdit.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                @Override public void afterTextChanged(Editable s) {
+                    String next = s != null ? s.toString().trim() : "";
+                    if (!TextUtils.equals(next, searchQuery)) {
+                        searchQuery = next;
+                        safeUpdateList(false);
+                    }
+                }
+            });
+            wsSearchPill.addView(wsSearchEdit, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView closeSearchBtn = new TextView(context);
+            closeSearchBtn.setText("\u2715");
+            closeSearchBtn.setContentDescription("Close search");
+            closeSearchBtn.setGravity(Gravity.CENTER);
+            closeSearchBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+            closeSearchBtn.setTextColor(AuraUiHelper.textSecondary());
+            closeSearchBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(Color.TRANSPARENT, 0, 18));
+            closeSearchBtn.setOnClickListener(btn -> {
+                AuraUiHelper.hapticTap(btn);
+                if (!TextUtils.isEmpty(searchQuery) && wsSearchEdit != null) {
+                    wsSearchEdit.setText("");
+                } else {
+                    setWorkspaceSearchOpen(false);
+                }
+            });
+            wsSearchPill.addView(closeSearchBtn, LayoutHelper.createLinear(36, 36, Gravity.CENTER_VERTICAL));
+            wsSearchWrap.addView(wsSearchPill, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            FrameLayout.LayoutParams swLp = LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP);
+            swLp.topMargin = AndroidUtilities.statusBarHeight + ActionBar.getCurrentActionBarHeight() + AndroidUtilities.dp(4);
+            ((FrameLayout) v).addView(wsSearchWrap, swLp);
+        }
         if (simpleActionBar != null) {
-            ActionBarMenuItem searchItem = simpleActionBar.createMenu().addItem(MENU_SEARCH, R.drawable.msg_search)
-                    .setIsSearchField(true)
-                    .setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
-                        @Override
-                        public void onSearchExpand() {
-                            searchExpanded = true;
-                        }
-
-                        @Override
-                        public void onSearchCollapse() {
-                            searchExpanded = false;
-                            searchQuery = "";
-                            safeUpdateList(true);
-                        }
-
-                        @Override
-                        public void onTextChanged(EditText editText) {
-                            searchQuery = editText != null && editText.getText() != null
-                                    ? editText.getText().toString().trim() : "";
-                            safeUpdateList(true);
-                        }
-                    });
-            searchItem.setSearchFieldHint("Filter files...");
+            View searchBtn = simpleActionBar.createMenu().addItem(MENU_SEARCH, R.drawable.msg_search);
+            if (searchBtn != null) searchBtn.setContentDescription("Search files");
             final View addAnchor = simpleActionBar.createMenu().addItem(MENU_ADD, R.drawable.msg_add);
+            if (addAnchor != null) addAnchor.setContentDescription("Add file or folder");
             simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
                 @Override
                 public void onItemClick(int id) {
                     if (id == -1) {
-                        if (searchExpanded || (simpleActionBar != null && simpleActionBar.isSearchFieldVisible())) {
-                            simpleActionBar.closeSearchField(true);
+                        if (searchExpanded) {
+                            setWorkspaceSearchOpen(false);
                             return;
                         }
                         if (!TextUtils.isEmpty(currentRelDir)) {
@@ -110,6 +240,8 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                         } else {
                             finishFragment();
                         }
+                    } else if (id == MENU_SEARCH) {
+                        setWorkspaceSearchOpen(!searchExpanded);
                     } else if (id == MENU_ADD) {
                         showAddMenu(context, addAnchor);
                     }
@@ -141,9 +273,9 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
 
     @Override
     public boolean onBackPressed(boolean invoked) {
-        if (searchExpanded || (simpleActionBar != null && simpleActionBar.isSearchFieldVisible())) {
-            if (invoked && simpleActionBar != null) {
-                simpleActionBar.closeSearchField(true);
+        if (searchExpanded) {
+            if (invoked) {
+                setWorkspaceSearchOpen(false);
             }
             return false;
         }
@@ -187,12 +319,12 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
 
     private void navigateToRelDir(String nextRel) {
         currentRelDir = nextRel != null ? nextRel : "";
-        searchQuery = "";
-        searchExpanded = false;
+        if (searchExpanded) {
+            setWorkspaceSearchOpen(false);
+        } else {
+            searchQuery = "";
+        }
         if (simpleActionBar != null) {
-            if (simpleActionBar.isSearchFieldVisible()) {
-                simpleActionBar.closeSearchField(false);
-            }
             simpleActionBar.setTitle(getTitle());
         }
         safeUpdateList(true);
@@ -329,7 +461,25 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         }
 
         if (entries.isEmpty()) {
-            items.add(UItem.asShadow(TextUtils.isEmpty(searchQuery) ? "This folder is empty. Tap + above to create a file or folder." : ("No files matching \"" + searchQuery + "\".")));
+            if (TextUtils.isEmpty(searchQuery)) {
+                items.add(UItem.asCustomShadow(AuraUiHelper.createEmptyStateCard(
+                        ctx,
+                        R.drawable.msg_folders,
+                        "This folder is empty",
+                        "Create a file or folder here, or ask Aura AI to build a Mini App.",
+                        "New File", () -> promptNewFile(ctx),
+                        "New Folder", () -> promptNewFolder(ctx)
+                )));
+            } else {
+                items.add(UItem.asCustomShadow(AuraUiHelper.createEmptyStateCard(
+                        ctx,
+                        R.drawable.msg_search,
+                        "No files match \"" + searchQuery + "\"",
+                        "Try a different name or clear the search filter.",
+                        "Clear Search", () -> setWorkspaceSearchOpen(false),
+                        null, null
+                )));
+            }
         } else {
             File rootDir = AuraAiWorkspace.getRoot(ctx);
             boolean searching = !TextUtils.isEmpty(searchQuery);

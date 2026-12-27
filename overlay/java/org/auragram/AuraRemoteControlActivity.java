@@ -123,16 +123,16 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
         items.add(AuraUiHelper.colorRow(ID_DEVICE_NAME, IconBackgroundColors.BLUE, R.drawable.aura_ic_general, "Device Name", devLabel));
         int mins = AuraRemoteControl.getAutoOffMinutes(ctx);
         items.add(AuraUiHelper.colorRow(ID_AUTO_OFF, IconBackgroundColors.ORANGE, R.drawable.aura_ic_timer, "Auto-Off Timer", mins == 0 ? "Never" : (mins + " min")));
-        items.add(AuraUiHelper.colorRow(ID_COPY_CF_CONFIG, IconBackgroundColors.BLUE_ALT, R.drawable.msg_copy, "Copy Cloudflare MCP", "JSON").accent());
+        items.add(AuraUiHelper.colorRow(ID_COPY_CF_CONFIG, IconBackgroundColors.BLUE_ALT, R.drawable.msg_copy, "Copy Cloud Config", "JSON").accent());
         items.add(AuraUiHelper.colorRow(ID_TEST_CF, IconBackgroundColors.CYAN, R.drawable.aura_ic_remote, "Test Connection", "Ping"));
         items.add(AuraUiHelper.colorRow(ID_CF_URL, IconBackgroundColors.PURPLE, R.drawable.aura_ic_globe, "Worker URL", "Edit"));
-        items.add(AuraUiHelper.colorRow(ID_COPY_LOCAL_CONFIG, IconBackgroundColors.BLUE_DEEP, R.drawable.msg_link2, "Copy Local MCP", AuraRemoteControl.getLocalIpAddress()));
+        items.add(AuraUiHelper.colorRow(ID_COPY_LOCAL_CONFIG, IconBackgroundColors.BLUE_DEEP, R.drawable.msg_link2, "Copy Local Config", AuraRemoteControl.getLocalIpAddress()));
         items.add(UItem.asShadow("Global Endpoint: " + AuraRemoteControl.getCloudflareUrl(ctx) + "/mcp"));
 
         // 3. Security & Activity (native Telegram gradient squircles)
         items.add(UItem.asHeader("Security & Activity"));
-        items.add(AuraUiHelper.colorRow(ID_TOKEN, IconBackgroundColors.ORANGE_DEEP, R.drawable.aura_ic_key, "Copy Bearer Token", masked));
-        items.add(AuraUiHelper.colorRow(ID_REGEN_TOKEN, IconBackgroundColors.RED, R.drawable.msg_retry, "Regenerate Secret Token", null));
+        items.add(AuraUiHelper.colorRow(ID_TOKEN, IconBackgroundColors.ORANGE_DEEP, R.drawable.aura_ic_key, "Copy Access Token", masked));
+        items.add(AuraUiHelper.colorRow(ID_REGEN_TOKEN, IconBackgroundColors.RED, R.drawable.msg_retry, "Reset Access Token", null));
         List<String> logs = AuraRemoteControl.getActivityLog();
         items.add(AuraUiHelper.colorRow(ID_VIEW_LOG, IconBackgroundColors.GRAY, R.drawable.aura_ic_terminal, "Remote Activity Log", logs.size() + " event(s)"));
         items.add(UItem.asShadow("Each device keeps its own unique Bearer Token (never overwritten by Cloud Restore across multiple phones)."));
@@ -261,16 +261,16 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                 showCopyClientConfigMenu(ctx, view, false);
                 break;
             case ID_TOKEN:
-                AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Bearer Token", AuraRemoteControl.getOrCreateToken(ctx));
-                AuraUiHelper.showCopyBulletin(this, "Copied Bearer Token");
+                AuraWebAppHelper.copyToClipboard(ctx, "AuraGram Access Token", AuraRemoteControl.getOrCreateToken(ctx));
+                AuraUiHelper.showCopyBulletin(this, "Copied access token");
                 break;
             case ID_REGEN_TOKEN: {
                 AlertDialog.Builder b = new AlertDialog.Builder(ctx);
-                b.setTitle("Regenerate Secret Token?");
-                b.setMessage("Connected MCP clients using the current token will immediately lose access until you copy the new config.");
-                b.setPositiveButton("Regenerate", (d, w) -> {
+                b.setTitle("Reset Access Token?");
+                b.setMessage("Connected AI apps using the current token will immediately lose access until you copy the new config.");
+                b.setPositiveButton("Reset Token", (d, w) -> {
                     AuraRemoteControl.regenerateToken(ctx);
-                    AuraUiHelper.showSuccessBulletin(this, "Generated new Bearer Token");
+                    AuraUiHelper.showSuccessBulletin(this, "Created new access token");
                     safeUpdateList(true);
                 });
                 b.setNegativeButton("Cancel", null);

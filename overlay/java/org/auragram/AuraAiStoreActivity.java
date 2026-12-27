@@ -611,23 +611,23 @@ public class AuraAiStoreActivity extends BaseFragment {
                     appMcps.add(ci);
                 }
             }
-            addHeaderRow("Free Zero-Key Official MCPs (" + freeMcps.size() + ")", null);
+            addHeaderRow("Free Ready-to-Use Connectors (" + freeMcps.size() + ")", null);
             for (AuraStoreCatalog.CatalogItem ci : freeMcps) addCatalogRow(ci);
             if (!routerMcps.isEmpty()) {
                 addHeaderRow("Multi-App MCP Routers (Connect 8,000+ Apps)", null);
                 for (AuraStoreCatalog.CatalogItem ci : routerMcps) addCatalogRow(ci);
             }
-            addHeaderRow("Official App Connectors · OAuth / Key (" + appMcps.size() + ")", null);
+            addHeaderRow("Official App Connectors \u00B7 OAuth / Key (" + appMcps.size() + ")", null);
             for (AuraStoreCatalog.CatalogItem ci : appMcps) addCatalogRow(ci);
             appendRegistrySection();
         } else if (currentTab == TAB_PLUGINS) {
-            addHeaderRow("Built-In Free Plugins (Zero Key)", null);
+            addHeaderRow("Built-In Free Plugins (No Key Needed)", null);
             for (AuraStoreCatalog.CatalogItem ci : catalog) {
                 if (ci.kind == AuraStoreCatalog.KIND_PLUGIN) addCatalogRow(ci);
             }
             addHeaderRow("Custom HTTP & Webhook Plugins (" + customPlugins.size() + ")", null);
             if (customPlugins.isEmpty()) {
-                addInfoRow("Tap + in the top right to add any HTTP API or paste a cURL command as a custom plugin.");
+                addInfoRow("Tap + in the top right to connect any web API or paste a cURL command.");
             } else {
                 for (AuraAiWorkspace.CustomPlugin cp : customPlugins) addCustomPluginRow(cp);
             }
@@ -646,7 +646,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             }
             addHeaderRow("Saved /loop Automations (" + loops.size() + ")", null);
             if (loops.isEmpty()) {
-                addInfoRow("Tap + in the top right to schedule recurring AI prompts with /loop.");
+                addInfoRow("Tap + in the top right to schedule automatic AI tasks.");
             } else {
                 for (AuraAiWorkspace.LoopTask lt : loops) addLoopRow(lt);
             }
@@ -662,13 +662,13 @@ public class AuraAiStoreActivity extends BaseFragment {
     }
 
     private void appendRegistrySection() {
-        addHeaderRow("Official MCP Registry (Remote HTTP & SSE)", null);
+        addHeaderRow("Official MCP Directory (Live Online)", null);
         StoreRow btnRow = new StoreRow();
         btnRow.type = StoreRow.TYPE_REGISTRY_BTN;
         btnRow.title = registryLoading ? "Searching registry.modelcontextprotocol.io..."
-                : (TextUtils.isEmpty(searchQuery) ? "Live MCP Registry" : ("Registry: \"" + searchQuery + "\""));
+                : (TextUtils.isEmpty(searchQuery) ? "Live MCP Directory" : ("Directory: \"" + searchQuery + "\""));
         btnRow.subtitle = TextUtils.isEmpty(registryError)
-                ? "Finds phone-ready remote HTTP & SSE MCP servers (filters out desktop stdio)"
+                ? "Browse phone-compatible online tools from the official MCP directory"
                 : ("Last check: " + registryError);
         rows.add(btnRow);
         for (AuraMcpClient.RegistryItem ri : registryResults) {
@@ -793,13 +793,13 @@ public class AuraAiStoreActivity extends BaseFragment {
             card.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(12));
 
             titleTv = new TextView(ctx);
-            titleTv.setText("Universal MCP Hub · HTTP & SSE");
+            titleTv.setText("Connect External Tools (MCP)");
             titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f);
             titleTv.setTypeface(AndroidUtilities.bold());
             card.addView(titleTv);
 
             subTv = new TextView(ctx);
-            subTv.setText("Paste mcpServers JSON, CLI commands, or URLs — or add 5 free MCPs in 1 tap.");
+            subTv.setText("Add 5 free tools in 1 tap, or paste any server link or config.");
             subTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.2f);
             subTv.setPadding(0, AndroidUtilities.dp(3), 0, AndroidUtilities.dp(10));
             card.addView(subTv);
@@ -808,7 +808,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             btnRow.setOrientation(LinearLayout.HORIZONTAL);
             btnRow.setGravity(Gravity.CENTER_VERTICAL);
 
-            importBtn = makeQuickPill(ctx, "Paste JSON / URL");
+            importBtn = makeQuickPill(ctx, "Paste Link / JSON");
             starterBtn = makeQuickPill(ctx, "Free Starter");
             testBtn = makeQuickPill(ctx, "Test All");
 
@@ -843,13 +843,22 @@ public class AuraAiStoreActivity extends BaseFragment {
             subTv.setTextColor(AuraUiHelper.textSecondary());
             importBtn.setTextColor(Color.WHITE);
             importBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 11));
-            importBtn.setOnClickListener(v -> showImportMcpDialog(ctx));
+            importBtn.setOnClickListener(v -> {
+                AuraUiHelper.hapticTap(v);
+                showImportMcpDialog(ctx);
+            });
             starterBtn.setTextColor(AuraUiHelper.softGreenText());
             starterBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softGreenBg(), 0, 11));
-            starterBtn.setOnClickListener(v -> installFreeStarterPack(ctx));
+            starterBtn.setOnClickListener(v -> {
+                AuraUiHelper.hapticTap(v);
+                installFreeStarterPack(ctx);
+            });
             testBtn.setTextColor(AuraUiHelper.softBlueText());
             testBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 11));
-            testBtn.setOnClickListener(v -> runTestAllMcps(ctx));
+            testBtn.setOnClickListener(v -> {
+                AuraUiHelper.hapticTap(v);
+                runTestAllMcps(ctx);
+            });
         }
     }
 
@@ -1367,7 +1376,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         final int total = toAdd.size();
         final java.util.concurrent.atomic.AtomicInteger remaining = new java.util.concurrent.atomic.AtomicInteger(total);
         final java.util.concurrent.atomic.AtomicInteger okCount = new java.util.concurrent.atomic.AtomicInteger(0);
-        AuraUiHelper.showInfoBulletin(this, "Connecting " + total + " free zero-key MCPs...");
+        AuraUiHelper.showInfoBulletin(this, "Connecting " + total + " free connectors...");
         for (AuraMcpClient.McpServer s : toAdd) {
             AuraMcpClient.discoverToolsAsync(ctx, s, (ok, summary, tools) -> {
                 if (ok) okCount.incrementAndGet();

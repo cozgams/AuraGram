@@ -91,12 +91,12 @@ public final class AuraStoreCatalog {
         // ---- 1. EVERYDAY TOOLS ----
         list.add(new CatalogItem(
                 KIND_PLUGIN, AuraBuiltInPlugins.ID_WEB_SEARCH,
-                "Live Web Search", "DuckDuckGo + optional free Tavily / Brave search",
+                "Live Web Search", "Search the web free with DuckDuckGo, Tavily, or Brave",
                 CAT_EVERYDAY, R.drawable.aura_ic_globe, "Free", 0xFF2563EB,
                 AuraBuiltInPlugins.ID_WEB_SEARCH, "none", "", "", ""));
         list.add(new CatalogItem(
                 KIND_PLUGIN, AuraBuiltInPlugins.ID_WEB_FETCH,
-                "Web Page Reader", "Read clean Markdown via Jina Reader / Cloud Browser",
+                "Web Page Reader", "Read any webpage cleanly with Cloud Browser",
                 CAT_EVERYDAY, R.drawable.aura_ic_plugin, "Free", 0xFF0EA5E9,
                 AuraBuiltInPlugins.ID_WEB_FETCH, "none", "", "", ""));
         list.add(new CatalogItem(
@@ -106,7 +106,7 @@ public final class AuraStoreCatalog {
                 AuraBuiltInPlugins.ID_CURRENCY, "none", "", "", ""));
         list.add(new CatalogItem(
                 KIND_PLUGIN, AuraBuiltInPlugins.ID_QR,
-                "Offline QR Generator", "Generate crisp local PNG QR codes zero-key",
+                "Offline QR Generator", "Create crisp QR codes offline \u2014 no account needed",
                 CAT_EVERYDAY, R.drawable.aura_ic_sparkle, "Free", 0xFF1E88E5,
                 AuraBuiltInPlugins.ID_QR, "none", "", "", ""));
         list.add(new CatalogItem(
@@ -280,7 +280,7 @@ public final class AuraStoreCatalog {
                 "https://knowledge-mcp.global.api.aws", "none", "", "https://aws.amazon.com", ""));
         list.add(new CatalogItem(
                 KIND_MCP, "mcp_astro_docs",
-                "Astro Docs", "Official Astro web framework documentation zero-key",
+                "Astro Docs", "Official Astro web framework docs \u2014 ready to use",
                 CAT_DEVELOPER, R.drawable.aura_ic_mcp, "Free", 0xFFFF5D01,
                 "https://mcp.docs.astro.build/mcp", "none", "", "https://docs.astro.build", ""));
         list.add(new CatalogItem(
@@ -384,12 +384,12 @@ public final class AuraStoreCatalog {
                 "https://mcp.exa.ai/mcp", "none", "", "https://exa.ai", ""));
         list.add(new CatalogItem(
                 KIND_MCP, "mcp_coingecko",
-                "CoinGecko MCP", "Live crypto prices, token data & market docs zero-key",
+                "CoinGecko MCP", "Live crypto prices & token data \u2014 no API key needed",
                 CAT_RESEARCH, R.drawable.aura_ic_general, "Free", 0xFF8DC63F,
                 "https://mcp.api.coingecko.com/mcp", "none", "", "https://docs.coingecko.com", ""));
         list.add(new CatalogItem(
                 KIND_PLUGIN, AuraBuiltInPlugins.ID_WIKIPEDIA,
-                "Wikipedia Research", "Encyclopedia articles & summaries in any language zero-key",
+                "Wikipedia Research", "Search Wikipedia articles & summaries in any language",
                 CAT_RESEARCH, R.drawable.aura_ic_plugin, "Free", 0xFF475569,
                 AuraBuiltInPlugins.ID_WIKIPEDIA, "none", "", "", ""));
         list.add(new CatalogItem(

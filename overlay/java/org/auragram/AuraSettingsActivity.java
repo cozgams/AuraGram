@@ -189,8 +189,8 @@ public class AuraSettingsActivity extends AuraBaseFragment {
         items.add(AuraUiHelper.colorRow(ID_EXPORT_ALL, IconBackgroundColors.BLUE_ALT, R.drawable.aura_ic_cloud_upload, "Export All Sessions", "ZIP"));
         items.add(AuraUiHelper.colorRow(ID_IMPORT_SESSIONS, IconBackgroundColors.BLUE_LIGHT, R.drawable.aura_ic_cloud_download, "Import Sessions", "Restore"));
         items.add(AuraUiHelper.colorRow(ID_DIAGNOSTICS, IconBackgroundColors.CYAN, R.drawable.aura_ic_monitor, "System Diagnostics", ctx != null ? AuraCacheManager.formatDeviceFreeStorage(ctx) : "Health"));
-        items.add(AuraUiHelper.colorRow(ID_CHECK_UPDATES, IconBackgroundColors.GREEN, R.drawable.msg_download, "Check for Updates", "CDN"));
-        items.add(AuraUiHelper.colorRow(ID_SOURCE_CODE, IconBackgroundColors.GRAY, R.drawable.msg_link2, "View source code", "GitHub"));
+        items.add(AuraUiHelper.colorRow(ID_CHECK_UPDATES, IconBackgroundColors.GREEN, R.drawable.msg_download, "Check for Updates", "Check"));
+        items.add(AuraUiHelper.colorRow(ID_SOURCE_CODE, IconBackgroundColors.GRAY, R.drawable.msg_link2, "Open Source", "GitHub"));
         items.add(UItem.asShadow(null));
     }
 
@@ -341,10 +341,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
             intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
             startActivityForResult(intent, RC_IMPORT_ZIP);
         } catch (Throwable e) {
-            Activity act = getParentActivity();
-            if (act != null && !act.isFinishing()) {
-                Toast.makeText(act, "File picker unavailable on this device", Toast.LENGTH_SHORT).show();
-            }
+            AuraUiHelper.showErrorBulletin(this, "File picker unavailable on this device");
         }
     }
 
@@ -354,21 +351,25 @@ public class AuraSettingsActivity extends AuraBaseFragment {
             Context ctx = getParentActivity();
             final Context app = ctx.getApplicationContext();
             final Uri uri = data.getData();
-            Toast.makeText(ctx, "Importing session backup...", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(this, "Importing session backup...");
             IO_EXEC.execute(() -> {
                 try (InputStream in = app.getContentResolver().openInputStream(uri)) {
                     int count = AuraVaultManager.importVaultBackupStream(app, in);
                     AndroidUtilities.runOnUIThread(() -> {
                         Activity act = getParentActivity();
                         if (isFinished || act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
-                        Toast.makeText(act, count > 0 ? ("Imported " + count + " account session(s)") : "No valid AuraGram sessions found in ZIP", Toast.LENGTH_LONG).show();
+                        if (count > 0) {
+                            AuraUiHelper.showSuccessBulletin(AuraSettingsActivity.this, "Imported " + count + " account session(s)");
+                        } else {
+                            AuraUiHelper.showErrorBulletin(AuraSettingsActivity.this, "No valid AuraGram sessions found in ZIP");
+                        }
                         safeUpdateList(true);
                     });
                 } catch (Throwable e) {
                     AndroidUtilities.runOnUIThread(() -> {
                         Activity act = getParentActivity();
                         if (isFinished || act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
-                        Toast.makeText(act, "Import failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                        AuraUiHelper.showErrorBulletin(AuraSettingsActivity.this, "Import failed: " + AuraUiHelper.friendlyNetworkError(e, "Please try again."));
                     });
                 }
             });
@@ -403,7 +404,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
             AndroidUtilities.runOnUIThread(() -> {
                 if (isFinished || act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
                 if (finalErr != null) {
-                    Toast.makeText(act, "Share failed: " + finalErr.getMessage(), Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showErrorBulletin(AuraSettingsActivity.this, "Share failed: " + AuraUiHelper.friendlyNetworkError(finalErr, "Please try again."));
                     return;
                 }
                 try {
@@ -415,7 +416,7 @@ public class AuraSettingsActivity extends AuraBaseFragment {
                     i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     act.startActivity(Intent.createChooser(i, "Share " + finalTarget.getName()));
                 } catch (Throwable e) {
-                    Toast.makeText(act, "Share failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showErrorBulletin(AuraSettingsActivity.this, "Share failed: " + AuraUiHelper.friendlyNetworkError(e, "Please try again."));
                 }
             });
         });

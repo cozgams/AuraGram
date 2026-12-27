@@ -368,11 +368,14 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
         emptyModelBadge = createControlPill(context, AuraUiHelper.softBlueBg(), 0, AuraUiHelper.softBlueText());
         emptyModelBadge.setElevation(AndroidUtilities.dp(1));
-        emptyModelBadge.setOnClickListener(v -> openSubFragment(new AuraAiKeysActivity()));
+        emptyModelBadge.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
+            openSubFragment(new AuraAiKeysActivity());
+        });
         emptyStateView.addView(emptyModelBadge, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 8, 0, 0));
 
         TextView heroSub = new TextView(context);
-        heroSub.setText("Ask naturally, build Mini Apps, or manage Telegram.\nType /help for workspace and context tools.");
+        heroSub.setText("Ask anything, build Mini Apps, browse the web, or manage Telegram.\nTap a mode above or type /help to explore commands.");
         heroSub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
         heroSub.setTextColor(AuraUiHelper.textSecondary());
         heroSub.setLineSpacing(AndroidUtilities.dp(3), 1.08f);
@@ -397,14 +400,20 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         workspacePill.setElevation(AndroidUtilities.dp(2));
         workspacePill.setMaxWidth(AndroidUtilities.dp(120));
         workspacePill.setEllipsize(TextUtils.TruncateAt.END);
-        workspacePill.setOnClickListener(v -> showWorkspacePicker(context));
+        workspacePill.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
+            showWorkspacePicker(context);
+        });
         controlBar.addView(workspacePill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 8, 0));
 
         modePill = createControlPill(context, AuraUiHelper.softBlueBg(), 0, AuraUiHelper.softBlueText());
         modePill.setElevation(AndroidUtilities.dp(1));
         modePill.setMaxWidth(AndroidUtilities.dp(116));
         modePill.setEllipsize(TextUtils.TruncateAt.END);
-        modePill.setOnClickListener(v -> showModePicker(context));
+        modePill.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
+            showModePicker(context);
+        });
         controlBar.addView(modePill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 8, 0));
 
         View spacer = new View(context);
@@ -413,7 +422,10 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         projectsBtn = createControlPill(context, AuraUiHelper.cardBg(), 0, AuraUiHelper.accentBlue());
         projectsBtn.setElevation(AndroidUtilities.dp(2));
         projectsBtn.setText("Preview");
-        projectsBtn.setOnClickListener(v -> showProjectsPicker(context));
+        projectsBtn.setOnClickListener(v -> {
+            AuraUiHelper.hapticTap(v);
+            showProjectsPicker(context);
+        });
         controlBar.addView(projectsBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
         FrameLayout.LayoutParams cbLp = LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP);
         cbLp.topMargin = headerTopInset;
@@ -750,15 +762,16 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         if (ctx == null) return;
         String summary = AuraAiKeyRouter.getActiveSummary(ctx);
         String ws = AuraAiWorkspace.getActiveWorkspace(ctx);
+        String wsLabel = AuraAiWorkspace.DEFAULT_WORKSPACE.equals(ws) ? "General" : ws;
         String mode = AuraAiAgent.MODE_NAMES[AuraAiAgent.getMode(ctx)];
         if (actionBar != null) {
-            actionBar.setSubtitle(messages.isEmpty() ? (ws + " · " + mode) : summary);
+            actionBar.setSubtitle(messages.isEmpty() ? (wsLabel + " \u00B7 " + mode) : summary);
         }
         if (emptyModelBadge != null) {
             emptyModelBadge.setText(summary + " \u203A");
         }
         if (workspacePill != null) {
-            workspacePill.setText(ws + " \u25BE");
+            workspacePill.setText(wsLabel + " \u25BE");
         }
         if (modePill != null) {
             modePill.setText(mode + " \u25BE");
@@ -1048,7 +1061,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         String active = AuraAiWorkspace.getActiveWorkspace(ctx);
         ItemOptions o = ItemOptions.makeOptions(this, workspacePill != null ? workspacePill : fragmentView);
         for (final String w : workspaces) {
-            o.addChecked(w.equals(active), w, () -> {
+            String wLabel = AuraAiWorkspace.DEFAULT_WORKSPACE.equals(w) ? "General" : w;
+            o.addChecked(w.equals(active), wLabel, () -> {
                 cancelActiveTurnIfAny(ctx);
                 AuraAiWorkspace.setActiveWorkspace(ctx, w);
                 sessionId = AuraAiAgent.getActiveSessionId(ctx);

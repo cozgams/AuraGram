@@ -337,7 +337,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         b.setNeutralButton("Reset Default", (d, w) -> {
             AuraAiKeyRouter.setAiGatewayUrl(ctx, "");
             AuraAiKeyRouter.setAiGatewayToken(ctx, "");
-            Toast.makeText(ctx, "Reset AI Gateway & regenerated per-device token", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(this, "Reset AI Gateway & created new device token");
             safeUpdateList(true);
         });
         b.setPositiveButton("Save", null);
@@ -349,12 +349,12 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             gwPos.setOnClickListener(v -> {
                 String rawUrl = urlEt.getText() != null ? urlEt.getText().toString().trim() : "";
                 if (!rawUrl.isEmpty() && !rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
-                    Toast.makeText(ctx, "AI Gateway URL must start with http:// or https://", Toast.LENGTH_LONG).show();
+                    AuraUiHelper.showErrorBulletin(this, "AI Gateway URL must start with http:// or https://");
                     return;
                 }
                 String customTok = tokEt.getText() != null ? tokEt.getText().toString().trim() : "";
                 if (!customTok.isEmpty() && customTok.length() < 12) {
-                    Toast.makeText(ctx, "Custom token needs 12+ characters (or leave blank)", Toast.LENGTH_LONG).show();
+                    AuraUiHelper.showErrorBulletin(this, "Custom token needs 12+ characters (or leave blank)");
                     return;
                 }
                 AuraAiKeyRouter.setAiGatewayUrl(ctx, rawUrl);
@@ -363,7 +363,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 }
                 gwDlg.dismiss();
                 safeUpdateList(true);
-                Toast.makeText(ctx, "Saved AI Gateway", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showSuccessBulletin(this, "Saved AI Gateway");
             });
         }
     }
@@ -379,31 +379,32 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
     private void showKeyActionsMenu(Context ctx, View anchor, AuraAiKeyRouter.KeyEntry entry) {
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.aura_ic_sync, "Test Key Now", () -> {
-            Toast.makeText(ctx, "Testing " + entry.displayName() + "...", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(this, "Testing " + entry.displayName() + "...");
             AuraAiKeyRouter.testKeyAsync(ctx, entry, (ok, ms, msg) -> {
                 Activity act = getParentActivity();
                 if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
-                Toast.makeText(act, entry.displayName() + ": " + msg, Toast.LENGTH_LONG).show();
+                if (ok) AuraUiHelper.showSuccessBulletin(this, entry.displayName() + ": " + msg);
+                else AuraUiHelper.showErrorBulletin(this, entry.displayName() + ": " + msg);
                 safeUpdateList(true);
             });
         });
         o.add(R.drawable.aura_ic_ai, "Switch Live Model", () -> {
             final Context app = ctx.getApplicationContext();
-            Toast.makeText(ctx, "Fetching latest models from " + entry.providerId + "...", Toast.LENGTH_SHORT).show();
+            AuraUiHelper.showInfoBulletin(this, "Fetching latest models from " + entry.providerId + "...");
             AuraAiKeyRouter.fetchModelsAsync(app, entry.providerId, entry.baseUrl, entry.apiKey, entry.isGemini, (ok, models, msg) -> {
                 Activity act = getParentActivity();
                 if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
                 if (!ok || models.isEmpty()) {
-                    Toast.makeText(act, "Fetch failed: " + msg, Toast.LENGTH_LONG).show();
+                    AuraUiHelper.showErrorBulletin(this, "Fetch failed: " + msg);
                     return;
                 }
-                showSearchableModelPicker(act, entry.displayName() + " · Live Models (" + models.size() + ")", models, picked -> {
+                showSearchableModelPicker(act, entry.displayName() + " \u00B7 Live Models (" + models.size() + ")", models, picked -> {
                     AuraAiKeyRouter.updateKeyModel(app, entry.id, picked, true);
                     entry.model = picked;
                     Activity cur = getParentActivity();
                     if (cur == null || cur.isFinishing() || (Build.VERSION.SDK_INT >= 17 && cur.isDestroyed())) return;
                     safeUpdateList(true);
-                    Toast.makeText(cur, "Updated model to " + picked, Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showSuccessBulletin(this, "Updated model to " + picked);
                 });
             });
         });
@@ -538,7 +539,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
             }
             if (TextUtils.isEmpty(curUrl) && !entry.isGemini && !isOpenCode) {
                 if (openPickerAfter) {
-                    Toast.makeText(ctx, "Enter a valid Base URL first", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showErrorBulletin(this, "Enter a valid Base URL first");
                 }
                 return;
             }
@@ -546,7 +547,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                     && !AuraAiKeyRouter.supportsPublicModelList(entry.providerId)
                     && !AuraAiKeyRouter.isKeylessAllowed(entry.providerId, curUrl)) {
                 if (openPickerAfter) {
-                    Toast.makeText(ctx, "Paste your API key first to fetch live models", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showErrorBulletin(this, "Paste your API key first to fetch live models");
                 }
                 return;
             }
@@ -576,7 +577,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 } else {
                     fetchModelBtn.setText("Retry Fetch Live Models (" + msg + ")");
                     if (openPickerAfter) {
-                        Toast.makeText(act, msg, Toast.LENGTH_LONG).show();
+                        AuraUiHelper.showErrorBulletin(this, msg);
                     }
                 }
             });
@@ -664,20 +665,20 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                         : rawBaseUrl;
                 int nextTier = selectedTier[0];
                 if (TextUtils.isEmpty(nextBaseUrl) && !entry.isGemini && !isOpenCode) {
-                    Toast.makeText(ctx, "Base URL is required", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showErrorBulletin(this, "Base URL is required");
                     return;
                 }
                 if (!TextUtils.isEmpty(nextBaseUrl) && !nextBaseUrl.startsWith("http://") && !nextBaseUrl.startsWith("https://")) {
-                    Toast.makeText(ctx, "Base URL must start with http:// or https://", Toast.LENGTH_LONG).show();
+                    AuraUiHelper.showErrorBulletin(this, "Base URL must start with http:// or https://");
                     return;
                 }
                 if (TextUtils.isEmpty(nextApiKey) && !AuraAiKeyRouter.isKeylessAllowed(entry.providerId, nextBaseUrl)) {
-                    Toast.makeText(ctx, "API Key is required (unless using localhost / OpenCode / Pollinations)", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showErrorBulletin(this, "API Key is required (unless using localhost / OpenCode / Pollinations)");
                     return;
                 }
                 if (TextUtils.isEmpty(nextModel) && !isOpenCode) {
                     posBtn.setEnabled(false);
-                    Toast.makeText(ctx, "Fetching latest live model from provider...", Toast.LENGTH_SHORT).show();
+                    AuraUiHelper.showInfoBulletin(this, "Fetching latest live model from provider...");
                     AuraAiKeyRouter.fetchModelsAsync(ctx, entry.providerId, nextBaseUrl, nextApiKey, entry.isGemini, (ok, models, msg) -> {
                         posBtn.setEnabled(true);
                         Activity act = getParentActivity();
@@ -693,7 +694,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                             if (dlg.isShowing()) dlg.dismiss();
                             saveAndTestKey(act, entry);
                         } else {
-                            Toast.makeText(act, "Could not auto-detect model: " + msg, Toast.LENGTH_LONG).show();
+                            AuraUiHelper.showErrorBulletin(this, "Could not auto-detect model: " + msg);
                         }
                     });
                     return;
@@ -720,7 +721,8 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         AuraAiKeyRouter.testKeyAsync(ctx, entry, (ok, ms, msg) -> {
             Activity act = getParentActivity();
             if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
-            Toast.makeText(act, entry.displayName() + " (" + entry.model + "): " + msg, Toast.LENGTH_LONG).show();
+            if (ok) AuraUiHelper.showSuccessBulletin(this, entry.displayName() + " (" + entry.model + "): " + msg);
+            else AuraUiHelper.showErrorBulletin(this, entry.displayName() + " (" + entry.model + "): " + msg);
             safeUpdateList(true);
         });
     }

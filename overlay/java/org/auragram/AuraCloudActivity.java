@@ -96,7 +96,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
             items.add(UItem.asShadow(null));
             items.add(UItem.asHeader("Unlimited Free Backup (Saved Messages)"));
             items.add(AuraUiHelper.colorRow(ID_SAVED_BACKUP, IconBackgroundColors.CYAN, R.drawable.aura_ic_cloud_upload, busyActionId == ID_SAVED_BACKUP ? "Backing up..." : "Backup to Saved Messages", "Free").accent());
-            items.add(AuraUiHelper.colorRow(ID_SAVED_RESTORE, IconBackgroundColors.PURPLE, R.drawable.aura_ic_cloud_download, busyActionId == ID_SAVED_RESTORE ? "Restoring..." : "Restore Saved Messages", "Decrypt"));
+            items.add(AuraUiHelper.colorRow(ID_SAVED_RESTORE, IconBackgroundColors.PURPLE, R.drawable.aura_ic_cloud_download, busyActionId == ID_SAVED_RESTORE ? "Restoring..." : "Restore Saved Messages", "Restore"));
             items.add(UItem.asShadow("Encrypted backups lock your sessions strictly to your private Firebase account, or save AI keys, MCPs & skills to Telegram Saved Messages ($0 unlimited)."));
         } else {
             String email = AuraFirebaseCloud.getSignedInEmail(ctx);
@@ -136,7 +136,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
 
             items.add(UItem.asHeader("Unlimited Free Backup (Saved Messages)"));
             items.add(AuraUiHelper.colorRow(ID_SAVED_BACKUP, IconBackgroundColors.CYAN, R.drawable.aura_ic_cloud_upload, busyActionId == ID_SAVED_BACKUP ? "Backing up..." : "Backup to Saved Messages", "Free").accent());
-            items.add(AuraUiHelper.colorRow(ID_SAVED_RESTORE, IconBackgroundColors.PURPLE, R.drawable.aura_ic_cloud_download, busyActionId == ID_SAVED_RESTORE ? "Restoring..." : "Restore Saved Messages", "Decrypt"));
+            items.add(AuraUiHelper.colorRow(ID_SAVED_RESTORE, IconBackgroundColors.PURPLE, R.drawable.aura_ic_cloud_download, busyActionId == ID_SAVED_RESTORE ? "Restoring..." : "Restore Saved Messages", "Restore"));
             items.add(UItem.asShadow("Stores AES-256 encrypted AI keys, MCPs, skills & memory directly in your Telegram Saved Messages (unlimited storage, $0)."));
 
             items.add(AuraUiHelper.colorRow(ID_SIGN_OUT, IconBackgroundColors.RED, R.drawable.msg_leave, "Sign Out of AuraGram Cloud").red());
@@ -279,7 +279,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(isRestore ? "Restore Saved Messages" : "Backup to Saved Messages");
-        b.setSubtitle("Leave blank to encrypt with your current Telegram account UID key.");
+        b.setSubtitle("Leave blank to automatically lock the backup to your current Telegram account.");
         b.setView(body);
         b.setPositiveButton(isRestore ? "Restore" : "Backup Now", null);
         b.setNegativeButton("Cancel", null);
@@ -387,7 +387,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
         try {
             int webClientIdRes = act.getResources().getIdentifier("default_web_client_id", "string", act.getPackageName());
             if (webClientIdRes == 0) {
-                Toast.makeText(act, "Enable Google provider in Firebase Console (aaa-aura) to activate Google Sign-In, or use Email Sign-In right now.", Toast.LENGTH_LONG).show();
+                AuraUiHelper.showInfoBulletin(this, "Google Sign-In isn't enabled yet — use Email Sign-In instead.");
                 return;
             }
             String webClientId = act.getString(webClientIdRes);
@@ -398,7 +398,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
             GoogleSignInClient client = GoogleSignIn.getClient(act, gso);
             startActivityForResult(client.getSignInIntent(), RC_GOOGLE_SIGN_IN);
         } catch (Throwable e) {
-            Toast.makeText(act, "Google Sign-In unavailable on this device. Use Email Sign-In.", Toast.LENGTH_LONG).show();
+            AuraUiHelper.showErrorBulletin(this, "Google Sign-In unavailable on this device. Use Email Sign-In.");
         }
     }
 
@@ -419,14 +419,14 @@ public class AuraCloudActivity extends AuraBaseFragment {
                         safeUpdateList();
                     });
                 } else {
-                    Toast.makeText(act, "Google Sign-In did not return an ID token. Use Email Sign-In.", Toast.LENGTH_LONG).show();
+                    AuraUiHelper.showErrorBulletin(this, "Google Sign-In did not return a token. Use Email Sign-In.");
                 }
             } catch (ApiException e) {
                 int code = e.getStatusCode();
-                String detail = code == 12501 ? "Google Sign-In cancelled" : ("Google Sign-In failed (code " + code + "). You can use Email Sign-In.");
-                Toast.makeText(act, detail, Toast.LENGTH_LONG).show();
+                String detail = code == 12501 ? "Google Sign-In cancelled" : ("Google Sign-In failed (code " + code + "). Try Email Sign-In.");
+                AuraUiHelper.showErrorBulletin(this, detail);
             } catch (Throwable e) {
-                Toast.makeText(act, "Google Sign-In unavailable. Use Email Sign-In.", Toast.LENGTH_SHORT).show();
+                AuraUiHelper.showErrorBulletin(this, "Google Sign-In unavailable. Use Email Sign-In.");
             }
         }
     }

@@ -50,7 +50,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v43.9.0):
+ * AuraGram Remote AI Control Engine (v43.10.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -71,7 +71,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "43.9.0";
+    public static final String SERVER_VERSION = "43.10.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -678,7 +678,13 @@ public final class AuraRemoteControl {
             }
             int next = bis.read();
             if (next < 0) throw new EOFException("Missing CRLF after chunk");
-            if (next == '\r' && bis.read() < 0) throw new EOFException("Missing LF after chunk CR");
+            if (next == '\r') {
+                int lf = bis.read();
+                if (lf < 0) throw new EOFException("Missing LF after chunk CR");
+                if (lf != '\n') throw new IllegalArgumentException("Invalid CRLF after chunk");
+            } else if (next != '\n') {
+                throw new IllegalArgumentException("Invalid delimiter after chunk");
+            }
         }
         return new String(bos.toByteArray(), StandardCharsets.UTF_8);
     }

@@ -233,14 +233,16 @@ public final class AuraVaultMonitor {
                 || (preloaded != null && cached.totalCount != preloaded.size());
         if (stale && ctx != null && LIGHT_REFRESHING.compareAndSet(false, true)) {
             final Context app = ctx.getApplicationContext();
-            new Thread(() -> {
+            Thread scanT = new Thread(() -> {
                 try {
                     scanLightSync(app, null);
                     CACHED_LIGHT_AT_MS = System.currentTimeMillis();
                 } finally {
                     LIGHT_REFRESHING.set(false);
                 }
-            }, "AuraVaultLightScan").start();
+            }, "AuraVaultLightScan");
+            scanT.setDaemon(true);
+            scanT.start();
         }
         if (cached != null) return cached;
         VaultSummary fast = new VaultSummary();

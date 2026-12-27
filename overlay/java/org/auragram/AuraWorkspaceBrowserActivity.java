@@ -746,7 +746,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                     }
                 }
             } catch (Throwable e) {
-                err = e.getMessage() != null ? e.getMessage() : "Share failed";
+                err = "Could not prepare file for sharing";
             }
             final File shareTarget = tmp;
             final String finalErr = err;

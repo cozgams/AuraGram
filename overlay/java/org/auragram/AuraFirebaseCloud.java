@@ -424,7 +424,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.9");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.10");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(form.getBytes(StandardCharsets.UTF_8));
             }
@@ -710,7 +710,7 @@ public final class AuraFirebaseCloud {
                 post(cb, true, "Restored " + restored + " new account(s) (" + totalCloudDocs + " in Cloud), settings & AI" + aiNote);
             } catch (Throwable e) {
                 FileLog.e(e);
-                post(cb, false, "Cloud restore failed: " + e.getMessage());
+                post(cb, false, friendlyCloudError(e, "Cloud restore failed"));
             } finally {
                 FULL_SYNC_IN_PROGRESS.set(false);
             }
@@ -736,7 +736,7 @@ public final class AuraFirebaseCloud {
                 post(cb, true, summary);
             } catch (Throwable e) {
                 FileLog.e(e);
-                post(cb, false, "AI cloud backup failed: " + e.getMessage());
+                post(cb, false, friendlyCloudError(e, "AI cloud backup failed"));
             }
         });
     }
@@ -756,9 +756,35 @@ public final class AuraFirebaseCloud {
                 post(cb, true, summary);
             } catch (Throwable e) {
                 FileLog.e(e);
-                post(cb, false, "AI cloud restore failed: " + e.getMessage());
+                post(cb, false, friendlyCloudError(e, "AI cloud restore failed"));
             }
         });
+    }
+
+    private static String friendlyCloudError(Throwable e, String fallback) {
+        Throwable cur = e;
+        while (cur != null) {
+            if (cur instanceof javax.crypto.AEADBadTagException
+                    || cur instanceof javax.crypto.BadPaddingException) {
+                return "Wrong passphrase or corrupted backup \u2014 check your password and try again.";
+            }
+            cur = cur.getCause();
+        }
+        if (e != null) {
+            String msg = e.getMessage();
+            if (!TextUtils.isEmpty(msg)
+                    && (msg.startsWith("Sign in ")
+                    || msg.startsWith("Wrong ")
+                    || msg.startsWith("No ")
+                    || msg.startsWith("Encrypted workspace exceeds")
+                    || msg.startsWith("Backup too large")
+                    || msg.startsWith("Firebase ")
+                    || msg.startsWith("Incorrect ")
+                    || msg.startsWith("Invalid "))) {
+                return msg;
+            }
+        }
+        return AuraUiHelper.friendlyNetworkError(e, fallback);
     }
 
     private static JSONObject buildAiBackupBundleJson(Context app) throws Exception {
@@ -1155,7 +1181,7 @@ public final class AuraFirebaseCloud {
         final int account = UserConfig.selectedAccount;
         LIGHT_EXEC.execute(() -> {
             String res = backupToSavedMessagesSync(app, account, passphrase);
-            post(cb, !res.startsWith("ERROR") && !res.startsWith("Saved backup failed:"), res);
+            post(cb, !res.startsWith("ERROR"), res);
         });
     }
 
@@ -1164,14 +1190,14 @@ public final class AuraFirebaseCloud {
         final int account = UserConfig.selectedAccount;
         LIGHT_EXEC.execute(() -> {
             String res = restoreFromSavedMessagesSync(app, account, passphrase);
-            post(cb, !res.startsWith("ERROR") && !res.startsWith("Saved backup failed:"), res);
+            post(cb, !res.startsWith("ERROR"), res);
         });
     }
 
     public static String backupToSavedMessagesSync(Context ctx, int account, String passphrase) {
         try {
             Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
-            if (app == null) return "Saved backup failed: missing context.";
+            if (app == null) return "ERROR: Saved Messages backup failed \u2014 missing context.";
             UserConfig uc = UserConfig.getInstance(account);
             if (uc == null || !uc.isClientActivated()) {
                 return "ERROR: Log in to a Telegram account first.";
@@ -1219,7 +1245,7 @@ public final class AuraFirebaseCloud {
                 int chunkSize = 3500;
                 int total = (tokenPayload.length() + chunkSize - 1) / chunkSize;
                 if (total > 25) {
-                    return "Saved backup failed: Backup too large (" + total + " parts, max 25).";
+                    return "ERROR: Saved Messages backup failed \u2014 Backup too large (" + total + " parts, max 25).";
                 }
                 for (int i = 0; i < total; i++) {
                     int start = i * chunkSize;
@@ -1255,10 +1281,10 @@ public final class AuraFirebaseCloud {
                 });
                 if (!latch.await(12, TimeUnit.SECONDS)) {
                     if (reqId[0] != 0) cm.cancelRequest(reqId[0], true);
-                    return "Saved backup failed: Timed out sending to Saved Messages.";
+                    return "ERROR: Saved Messages backup failed \u2014 Timed out sending to Saved Messages.";
                 }
                 if (!TextUtils.isEmpty(sendErr[0])) {
-                    return "Saved backup failed: " + sendErr[0];
+                    return "ERROR: Saved Messages backup failed \u2014 " + sendErr[0];
                 }
                 if (msgs.size() > 1 && i + 1 < msgs.size()) {
                     try { Thread.sleep(350); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
@@ -1266,14 +1292,14 @@ public final class AuraFirebaseCloud {
             }
             return "Saved encrypted backup to Telegram Saved Messages (" + keys + " key(s), " + mcps + " MCP, " + skills + " skill(s), " + msgs.size() + " msg).";
         } catch (Throwable e) {
-            return "Saved backup failed: " + e.getMessage();
+            return "ERROR: " + friendlyCloudError(e, "Saved Messages backup failed");
         }
     }
 
     public static String restoreFromSavedMessagesSync(Context ctx, int account, String passphrase) {
         try {
             Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
-            if (app == null) return "Saved backup failed: missing context.";
+            if (app == null) return "ERROR: Saved Messages restore failed \u2014 missing context.";
             UserConfig uc = UserConfig.getInstance(account);
             if (uc == null || !uc.isClientActivated()) {
                 return "ERROR: Log in to a Telegram account first.";
@@ -1459,7 +1485,7 @@ public final class AuraFirebaseCloud {
             }
             return "Restored encrypted backup from Telegram Saved Messages: " + applyAiBackupBundleJson(app, bundle);
         } catch (Throwable e) {
-            return "Saved backup failed: " + e.getMessage();
+            return "ERROR: " + friendlyCloudError(e, "Saved Messages restore failed");
         }
     }
 
@@ -1528,7 +1554,7 @@ public final class AuraFirebaseCloud {
                 post(cb, true, msg);
             } catch (Throwable e) {
                 FileLog.e(e);
-                post(cb, false, "Workspace cloud backup failed: " + e.getMessage());
+                post(cb, false, friendlyCloudError(e, "Workspace cloud backup failed"));
             }
         });
     }
@@ -1606,7 +1632,7 @@ public final class AuraFirebaseCloud {
                 post(cb, true, msg);
             } catch (Throwable e) {
                 FileLog.e(e);
-                post(cb, false, "Workspace cloud restore failed: " + e.getMessage());
+                post(cb, false, friendlyCloudError(e, "Workspace cloud restore failed"));
             }
         });
     }
@@ -2175,7 +2201,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.9");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.10");
             if (!TextUtils.isEmpty(bearerToken)) {
                 conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
             }

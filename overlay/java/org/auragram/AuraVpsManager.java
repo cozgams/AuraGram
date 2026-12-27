@@ -536,6 +536,7 @@ public final class AuraVpsManager {
                 }
             }, "AuraKillCmd");
             t.setDaemon(true);
+            t.setDaemon(true);
             t.start();
         }
         if (TERM_RUNNING) {

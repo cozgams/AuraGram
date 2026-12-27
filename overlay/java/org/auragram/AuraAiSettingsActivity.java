@@ -840,7 +840,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             try {
                 arr = AuraAiKeyRouter.listCloudCronsJsonSync(app);
             } catch (Throwable e) {
-                err = e.getMessage() != null ? e.getMessage() : "Error";
+                err = AuraUiHelper.friendlyNetworkError(e, "Could not load cloud automations");
             }
             final org.json.JSONArray fArr = arr;
             final String fErr = err;
@@ -1049,7 +1049,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
             try {
                 arr = AuraAiKeyRouter.listSitesJsonSync(app);
             } catch (Throwable e) {
-                err = e.getMessage() != null ? e.getMessage() : "Error";
+                err = AuraUiHelper.friendlyNetworkError(e, "Could not load published sites");
             }
             final org.json.JSONArray fArr = arr;
             final String fErr = err;

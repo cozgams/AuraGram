@@ -1143,7 +1143,7 @@ public class AuraPreviewActivity extends BaseFragment {
 
     private void exportHtml(Context ctx) {
         final Context app = ctx.getApplicationContext();
-        new Thread(() -> {
+        Thread expT = new Thread(() -> {
             try {
                 File out = writeExportFile(app);
                 AndroidUtilities.runOnUIThread(() -> {
@@ -1152,19 +1152,20 @@ public class AuraPreviewActivity extends BaseFragment {
                     }
                 });
             } catch (Throwable e) {
-                final String msg = e.getMessage();
                 AndroidUtilities.runOnUIThread(() -> {
                     if (!isFinished && getParentActivity() != null) {
-                        AuraUiHelper.showErrorBulletin(this, "Export failed: " + msg);
+                        AuraUiHelper.showErrorBulletin(this, "Could not export file");
                     }
                 });
             }
-        }, "AuraPreviewExport").start();
+        }, "AuraPreviewExport");
+        expT.setDaemon(true);
+        expT.start();
     }
 
     private void shareHtml(Context ctx) {
         final Context app = ctx.getApplicationContext();
-        new Thread(() -> {
+        Thread shareT = new Thread(() -> {
             try {
                 File out = writeExportFile(app);
                 AndroidUtilities.runOnUIThread(() -> {
@@ -1186,14 +1187,15 @@ public class AuraPreviewActivity extends BaseFragment {
                     }
                 });
             } catch (Throwable e) {
-                final String msg = e.getMessage();
                 AndroidUtilities.runOnUIThread(() -> {
                     if (!isFinished && getParentActivity() != null) {
-                        AuraUiHelper.showErrorBulletin(this, "Share failed: " + msg);
+                        AuraUiHelper.showErrorBulletin(this, "Could not share file");
                     }
                 });
             }
-        }, "AuraPreviewShare").start();
+        }, "AuraPreviewShare");
+        shareT.setDaemon(true);
+        shareT.start();
     }
 
     private void promptPublishLive(final Context ctx) {
@@ -1216,7 +1218,7 @@ public class AuraPreviewActivity extends BaseFragment {
                 return;
             }
         } catch (Throwable err) {
-            AuraUiHelper.showErrorBulletin(this, "Cannot read project file: " + err.getMessage());
+            AuraUiHelper.showErrorBulletin(this, "Cannot read project file");
             return;
         }
         final String html = readResolvedPreviewText(ctx);
@@ -1256,12 +1258,12 @@ public class AuraPreviewActivity extends BaseFragment {
                 publishing = true;
                 final Context app = ctx.getApplicationContext();
                 AuraUiHelper.showInfoBulletin(this, "Publishing to Cloudflare Hub...");
-                new Thread(() -> {
+                Thread pubT = new Thread(() -> {
                     String res;
                     try {
                         res = AuraAiKeyRouter.publishSiteSync(app, html, title, slug);
                     } catch (Throwable err) {
-                        res = "ERROR: " + err.getMessage();
+                        res = "ERROR: " + AuraUiHelper.friendlyNetworkError(err, "Could not publish live site");
                     }
                     final String finalRes = res;
                     AndroidUtilities.runOnUIThread(() -> {
@@ -1301,7 +1303,9 @@ public class AuraPreviewActivity extends BaseFragment {
                         okDlg.setNegativeButton("Close", null);
                         showDialog(okDlg.create());
                     });
-                }, "AuraSitePublish").start();
+                }, "AuraSitePublish");
+                pubT.setDaemon(true);
+                pubT.start();
             });
         }
     }

@@ -150,14 +150,16 @@ public class AuraPhoneControlActivity extends AuraBaseFragment {
             }
             case ID_TEST_READ: {
                 final Context app = ctx.getApplicationContext();
-                new Thread(() -> {
+                Thread inspT = new Thread(() -> {
                     String dump = AuraAccessibilityService.dumpUiTree(app, 25);
                     AndroidUtilities.runOnUIThread(() -> {
                         if (!isFinishing() && getParentActivity() != null) {
                             showTextSheet(getParentActivity(), "Screen UI Inspection", dump, false);
                         }
                     });
-                }, "AuraPhoneInspect").start();
+                }, "AuraPhoneInspect");
+                inspT.setDaemon(true);
+                inspT.start();
                 break;
             }
             case ID_VIEW_LOG: {

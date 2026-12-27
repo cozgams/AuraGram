@@ -268,7 +268,7 @@ public final class AuraBuiltInPlugins {
             conn.setReadTimeout(12000);
             conn.setInstanceFollowRedirects(false);
             conn.setDoOutput(true);
-            conn.setRequestProperty("User-Agent", "AuraGram/43.9");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.10");
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
 
             String cleanTitle = !TextUtils.isEmpty(title) ? title.replaceAll("[\\r\\n]+", " ").trim() : "AuraGram AI";
@@ -308,7 +308,7 @@ public final class AuraBuiltInPlugins {
             }
             return "Push failed (HTTP " + code + "): " + eb;
         } catch (Throwable e) {
-            return "Push failed: " + e.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Push notification failed");
         } finally {
             if (conn != null) conn.disconnect();
         }
@@ -410,9 +410,9 @@ public final class AuraBuiltInPlugins {
             JSONObject oe = new JSONObject(oeRaw);
             StringBuilder sb = new StringBuilder();
             sb.append("YouTube Video:\n");
-            sb.append("- Title: ").append(oe.optString("title", "Unknown")).append("\n");
-            sb.append("- Channel: ").append(oe.optString("author_name", "")).append("\n");
-            sb.append("- Channel URL: ").append(oe.optString("author_url", "")).append("\n");
+            sb.append("- Title: ").append(optJsonStr(oe, "title", "Unknown")).append("\n");
+            sb.append("- Channel: ").append(optJsonStr(oe, "author_name", "")).append("\n");
+            sb.append("- Channel URL: ").append(optJsonStr(oe, "author_url", "")).append("\n");
 
             // Try extracting shortDescription cleanly from watch HTML
             try {
@@ -427,7 +427,7 @@ public final class AuraBuiltInPlugins {
             }
             return sb.toString().trim();
         } catch (Throwable e) {
-            return "YouTube lookup failed: " + e.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(e, "YouTube lookup failed");
         }
     }
 
@@ -482,9 +482,9 @@ public final class AuraBuiltInPlugins {
                         String pid = ids.optString(i);
                         JSONObject item = sumObj != null ? sumObj.optJSONObject(pid) : null;
                         if (item == null) continue;
-                        sb.append(i + 1).append(". ").append(item.optString("title", "Untitled"))
-                                .append(" (").append(item.optString("source", "")).append(" ")
-                                .append(item.optString("pubdate", "")).append(")")
+                        sb.append(i + 1).append(". ").append(optJsonStr(item, "title", "Untitled"))
+                                .append(" (").append(optJsonStr(item, "source", "")).append(" ")
+                                .append(optJsonStr(item, "pubdate", "")).append(")")
                                 .append("\n   https://pubmed.ncbi.nlm.nih.gov/").append(pid).append("/\n");
                     }
                 }
@@ -530,7 +530,7 @@ public final class AuraBuiltInPlugins {
             }
             return sb.toString().trim();
         } catch (Throwable e) {
-            return "CoinGecko error: " + e.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Crypto price lookup failed");
         }
     }
 
@@ -546,7 +546,9 @@ public final class AuraBuiltInPlugins {
             JSONObject loc = results.getJSONObject(0);
             double lat = loc.getDouble("latitude");
             double lon = loc.getDouble("longitude");
-            String place = loc.optString("name", city) + ", " + loc.optString("country", "");
+            String cityName = optJsonStr(loc, "name", city);
+            String countryName = optJsonStr(loc, "country", "");
+            String place = !countryName.isEmpty() ? (cityName + ", " + countryName) : cityName;
 
             String fcUrl = String.format(Locale.US,
                     "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current_weather=true&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&timezone=auto&forecast_days=3",
@@ -581,7 +583,7 @@ public final class AuraBuiltInPlugins {
             }
             return sb.toString().trim();
         } catch (Throwable e) {
-            return "Weather lookup failed: " + e.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Weather lookup failed");
         }
     }
 
@@ -643,7 +645,7 @@ public final class AuraBuiltInPlugins {
             }
             return sb.toString().trim();
         } catch (Throwable e) {
-            return "GitHub query failed: " + e.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(e, "GitHub query failed");
         }
     }
 
@@ -665,7 +667,7 @@ public final class AuraBuiltInPlugins {
             if (rates != null && rates.has(to)) {
                 double rate = rates.getDouble(to);
                 double converted = amt * rate;
-                String updated = obj.optString("time_last_update_utc", "");
+                String updated = optJsonStr(obj, "time_last_update_utc", "");
                 String fmt = converted >= 1.0 ? "%.2f" : "%.6f";
                 String rateFmt = rate >= 1.0 ? "%.4f" : "%.6f";
                 return String.format(Locale.US, "%.2f %s = " + fmt + " %s\nRate: 1 %s = " + rateFmt + " %s%s",
@@ -684,11 +686,11 @@ public final class AuraBuiltInPlugins {
                 String fmt = converted >= 1.0 ? "%.2f" : "%.6f";
                 String rateFmt = rate >= 1.0 ? "%.4f" : "%.6f";
                 return String.format(Locale.US, "%.2f %s = " + fmt + " %s\nRate: 1 %s = " + rateFmt + " %s (ECB %s)",
-                        amt, from, converted, to, from, rate, to, fObj.optString("date", ""));
+                        amt, from, converted, to, from, rate, to, optJsonStr(fObj, "date", ""));
             }
             return "ERROR: Currency pair not supported: " + from + " -> " + to;
         } catch (Throwable e) {
-            return "ERROR: Currency lookup failed: " + e.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Currency lookup failed");
         }
     }
 
@@ -701,38 +703,62 @@ public final class AuraBuiltInPlugins {
             String opUrl = "https://" + cleanLang + ".wikipedia.org/w/api.php?action=opensearch&limit=5&format=json&search="
                     + URLEncoder.encode(query.trim(), "UTF-8");
             JSONArray arr = new JSONArray(httpGet(opUrl, 32_768, null));
-            JSONArray titles = arr.optJSONArray(1);
-            if (titles == null || titles.length() == 0) {
+            JSONArray titlesArr = arr.optJSONArray(1);
+            java.util.List<String> titles = new java.util.ArrayList<>();
+            if (titlesArr != null) {
+                for (int i = 0; i < titlesArr.length(); i++) {
+                    if (!titlesArr.isNull(i)) {
+                        String t = titlesArr.optString(i, "").trim();
+                        if (!t.isEmpty()) titles.add(t);
+                    }
+                }
+            }
+            // Fallback to full-text search when title-prefix OpenSearch misses natural-language queries
+            if (titles.isEmpty()) {
+                String ftUrl = "https://" + cleanLang + ".wikipedia.org/w/api.php?action=query&list=search&srsearch="
+                        + URLEncoder.encode(query.trim(), "UTF-8") + "&utf8=&format=json&srlimit=5";
+                JSONObject ftRoot = new JSONObject(httpGet(ftUrl, 49_152, null));
+                JSONObject qObj = ftRoot.optJSONObject("query");
+                JSONArray searchArr = qObj != null ? qObj.optJSONArray("search") : null;
+                if (searchArr != null) {
+                    for (int i = 0; i < searchArr.length(); i++) {
+                        JSONObject it = searchArr.optJSONObject(i);
+                        String t = optJsonStr(it, "title", "").trim();
+                        if (!t.isEmpty()) titles.add(t);
+                    }
+                }
+            }
+            if (titles.isEmpty()) {
                 return "No Wikipedia articles found for: " + query;
             }
-            String topTitle = titles.optString(0, "");
+            String topTitle = titles.get(0);
             StringBuilder sb = new StringBuilder();
             if (!topTitle.isEmpty()) {
                 try {
-                    String slug = URLEncoder.encode(topTitle.replace(' ', '_'), "UTF-8");
+                    String slug = URLEncoder.encode(topTitle.replace(' ', '_'), "UTF-8").replace("+", "%20");
                     JSONObject sum = new JSONObject(httpGet("https://" + cleanLang + ".wikipedia.org/api/rest_v1/page/summary/" + slug, 32_768, null));
-                    sb.append(sum.optString("title", topTitle));
-                    String desc = sum.optString("description", "");
+                    sb.append(optJsonStr(sum, "title", topTitle));
+                    String desc = optJsonStr(sum, "description", "");
                     if (!desc.isEmpty()) sb.append(" — ").append(desc);
                     sb.append("\n");
-                    String extract = sum.optString("extract", "").trim();
+                    String extract = optJsonStr(sum, "extract", "").trim();
                     if (!extract.isEmpty()) sb.append(extract).append("\n");
                     JSONObject urls = sum.optJSONObject("content_urls");
                     JSONObject desk = urls != null ? urls.optJSONObject("desktop") : null;
-                    String pageUrl = desk != null ? desk.optString("page", "") : "";
+                    String pageUrl = optJsonStr(desk, "page", "");
                     if (!pageUrl.isEmpty()) sb.append("URL: ").append(pageUrl).append("\n");
                 } catch (Throwable ignore) {
                 }
             }
-            if (titles.length() > 1) {
+            if (titles.size() > 1) {
                 sb.append("\nRelated results:");
-                for (int i = 1; i < titles.length(); i++) {
-                    sb.append("\n- ").append(titles.optString(i));
+                for (int i = 1; i < titles.size(); i++) {
+                    sb.append("\n- ").append(titles.get(i));
                 }
             }
             return sb.length() > 0 ? sb.toString().trim() : ("Top Wikipedia hit: " + topTitle);
         } catch (Throwable e) {
-            return "ERROR: Wikipedia lookup failed: " + e.getMessage();
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Wikipedia lookup failed");
         }
     }
 
@@ -773,7 +799,7 @@ public final class AuraBuiltInPlugins {
             conn.setReadTimeout(20000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/43.9");
+            conn.setRequestProperty("User-Agent", "AuraGram/43.10");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(req.toString().getBytes(StandardCharsets.UTF_8));
             }
@@ -812,7 +838,7 @@ public final class AuraBuiltInPlugins {
             AuraAiWorkspace.writeFileInternal(ctx, "projects/charts/index.html", html, false);
             return new String[]{pngRel, htmlRel};
         } catch (Throwable e) {
-            return new String[]{"ERROR: Chart generation failed: " + e.getMessage(), ""};
+            return new String[]{"ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Chart generation failed"), ""};
         } finally {
             if (conn != null) conn.disconnect();
         }
@@ -860,7 +886,7 @@ public final class AuraBuiltInPlugins {
             AuraAiWorkspace.writeFileInternal(ctx, "projects/qr/index.html", html, false);
             return new String[]{pngRel, htmlRel};
         } catch (Throwable e) {
-            return new String[]{"ERROR: QR generation failed: " + e.getMessage(), ""};
+            return new String[]{"ERROR: " + AuraUiHelper.friendlyNetworkError(e, "QR generation failed"), ""};
         }
     }
 
@@ -908,7 +934,7 @@ public final class AuraBuiltInPlugins {
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
                 conn.setInstanceFollowRedirects(false);
-                conn.setRequestProperty("User-Agent", "AuraGram/43.9");
+                conn.setRequestProperty("User-Agent", "AuraGram/43.10");
                 int tPort = targetUrl.getPort() != -1 ? targetUrl.getPort() : targetUrl.getDefaultPort();
                 if (!TextUtils.isEmpty(bearerPat)
                         && "https".equals(tScheme)

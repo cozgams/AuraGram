@@ -39,7 +39,8 @@ public final class AuraComputeNodeManager {
     private static final String KEY_NODE_TOKEN = "node_token_v1";
     private static final String KEYSTORE_ALIAS = "auragram_node_aes_v2";
     private static final int MAX_FILE_BYTES = 6 * 1024 * 1024;
-    private static final String USER_AGENT = "AuraGram/44.3";
+    private static final long NODE_LIST_CACHE_TTL_MS = 15_000L;
+    private static final String USER_AGENT = "AuraGram/44.4";
 
     private static String optJsonStr(JSONObject o, String key, String fallback) {
         if (o == null || o.isNull(key)) return fallback;
@@ -406,9 +407,13 @@ public final class AuraComputeNodeManager {
     }
 
     public static List<NodeInfo> fetchNodesSync(Context ctx) {
+        return fetchNodesSync(ctx, 12000);
+    }
+
+    public static List<NodeInfo> fetchNodesSync(Context ctx, int timeoutMs) {
         List<NodeInfo> list = new ArrayList<>();
         try {
-            JSONObject res = httpJson(ctx, "GET", "/nodes/list", null, 12000);
+            JSONObject res = httpJson(ctx, "GET", "/nodes/list", null, Math.max(1500, timeoutMs));
             if (res.optBoolean("ok", false)) {
                 JSONArray arr = res.optJSONArray("nodes");
                 if (arr != null) {
@@ -427,6 +432,225 @@ public final class AuraComputeNodeManager {
             LAST_FETCH_OK = false;
         }
         return list;
+    }
+
+    /**
+     * Returns the first online, non-busy Compute Node advertising Chromium/Playwright browser capability.
+     * Never performs network calls on the Android UI thread.
+     */
+    public static NodeInfo findOnlineBrowserNodeSync(Context ctx) {
+        if (ctx == null || android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            return null;
+        }
+        List<NodeInfo> list = (LAST_FETCH_MS > 0L && (System.currentTimeMillis() - LAST_FETCH_MS) < NODE_LIST_CACHE_TTL_MS)
+                ? CACHED_NODES
+                : fetchNodesSync(ctx, 3500);
+        if (list == null || list.isEmpty()) return null;
+        for (NodeInfo n : list) {
+            if (n == null || n.busy || n.capabilities == null) continue;
+            for (String cap : n.capabilities) {
+                if ("browser".equalsIgnoreCase(cap)) return n;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Executes a headless Chromium/Playwright browser task ("screenshot", "pdf", "extract") on a connected Compute Node.
+     * All parameters are Base64-encoded JSON to prevent shell/Python injection.
+     * Returns JSONObject with ok=true on success, or null to fall back cleanly to Tier 2 (On-Device Chromium).
+     */
+    public static JSONObject runBrowserTaskOnNodeSync(Context ctx, NodeInfo node, String taskType, JSONObject params, String localDestRelPath) {
+        if (ctx == null || node == null || TextUtils.isEmpty(node.nodeId) || TextUtils.isEmpty(taskType)) {
+            return null;
+        }
+        try {
+            JSONObject cfg = new JSONObject();
+            cfg.put("task", taskType.trim().toLowerCase(Locale.US));
+            if (params != null) {
+                java.util.Iterator<String> it = params.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    cfg.put(k, params.get(k));
+                }
+            }
+            String cfgB64 = Base64.encodeToString(cfg.toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+            String pyScript = "import base64, json, os, re, shutil, subprocess, tempfile, time\n"
+                    + "cfg = json.loads(base64.b64decode('" + cfgB64 + "').decode('utf-8'))\n"
+                    + "task = str(cfg.get('task','')).lower()\n"
+                    + "url = str(cfg.get('url','')).strip()\n"
+                    + "html_in = str(cfg.get('html',''))\n"
+                    + "mode = str(cfg.get('mode','markdown')).lower()\n"
+                    + "w = max(320, min(1920, int(cfg.get('width') or 1280)))\n"
+                    + "h = max(320, min(2000, int(cfg.get('height') or 800)))\n"
+                    + "full = bool(cfg.get('fullPage', False))\n"
+                    + "land = bool(cfg.get('landscape', False))\n"
+                    + "sels = cfg.get('selectors') or []\n"
+                    + "def find_chrome():\n"
+                    + "    for b in ('chromium','chromium-browser','google-chrome','chrome'):\n"
+                    + "        p = shutil.which(b)\n"
+                    + "        if p: return p\n"
+                    + "    return None\n"
+                    + "def valid_pdf(p):\n"
+                    + "    if not os.path.isfile(p) or os.path.getsize(p) < 500: return False\n"
+                    + "    with open(p,'rb') as f: return f.read(5) == b'%PDF-'\n"
+                    + "def valid_png(p):\n"
+                    + "    if not os.path.isfile(p) or os.path.getsize(p) < 500: return False\n"
+                    + "    with open(p,'rb') as f: return f.read(8) == b'\\x89PNG\\r\\n\\x1a\\n'\n"
+                    + "def html_to_md(src):\n"
+                    + "    src = re.sub(r'<(script|style|noscript|svg)[^>]*>.*?</\\1>', ' ', src, flags=re.S|re.I)\n"
+                    + "    src = re.sub(r'<h([1-6])[^>]*>(.*?)</h\\1>', lambda m: '\\n' + '#'*int(m.group(1)) + ' ' + re.sub(r'<[^>]+>','',m.group(2)).strip() + '\\n', src, flags=re.S|re.I)\n"
+                    + "    src = re.sub(r'<li[^>]*>(.*?)</li>', lambda m: '\\n- ' + re.sub(r'<[^>]+>','',m.group(1)).strip(), src, flags=re.S|re.I)\n"
+                    + "    src = re.sub(r'<(br|p|div|tr)[^>]*>', '\\n', src, flags=re.I)\n"
+                    + "    src = re.sub(r'<[^>]+>', ' ', src)\n"
+                    + "    import html as _h\n"
+                    + "    lines = [re.sub(r'\\s+',' ',ln).strip() for ln in _h.unescape(src).splitlines()]\n"
+                    + "    return '\\n'.join([ln for ln in lines if ln])[:12000]\n"
+                    + "def run_pw():\n"
+                    + "    from playwright.sync_api import sync_playwright\n"
+                    + "    with sync_playwright() as p:\n"
+                    + "        br = p.chromium.launch(headless=True, args=['--no-sandbox','--disable-dev-shm-usage'])\n"
+                    + "        try:\n"
+                    + "            pg = br.new_page(viewport={'width': w, 'height': h})\n"
+                    + "            if html_in and task == 'pdf':\n"
+                    + "                pg.set_content(html_in, wait_until='load', timeout=15000)\n"
+                    + "            else:\n"
+                    + "                pg.goto(url, wait_until='networkidle', timeout=20000)\n"
+                    + "            if task == 'screenshot':\n"
+                    + "                out = os.path.join(tempfile.gettempdir(), f'aura_shot_{int(time.time()*1000)}.png')\n"
+                    + "                pg.screenshot(path=out, full_page=full)\n"
+                    + "                if valid_png(out):\n"
+                    + "                    print('__AURA_NODE_FILE__:' + out + ':' + str(w) + ':' + str(h))\n"
+                    + "                    return True\n"
+                    + "            elif task == 'pdf':\n"
+                    + "                out = os.path.join(tempfile.gettempdir(), f'aura_pdf_{int(time.time()*1000)}.pdf')\n"
+                    + "                pg.pdf(path=out, format='A4', landscape=land, print_background=True)\n"
+                    + "                if valid_pdf(out):\n"
+                    + "                    print('__AURA_NODE_FILE__:' + out + ':0:0')\n"
+                    + "                    return True\n"
+                    + "            elif task == 'extract':\n"
+                    + "                if mode in ('content','html'):\n"
+                    + "                    res = {'html': pg.content()[:12000]}\n"
+                    + "                elif mode == 'links':\n"
+                    + "                    links = pg.evaluate(r'''() => Array.from(new Set(Array.from(document.querySelectorAll('a[href]')).map(a=>a.href).filter(u=>/^https?:\\/\\//i.test(u)))).slice(0,80)''')\n"
+                    + "                    res = {'links': links}\n"
+                    + "                elif mode == 'scrape':\n"
+                    + "                    data = {}\n"
+                    + "                    for s in sels[:20]:\n"
+                    + "                        ss = str(s).strip()\n"
+                    + "                        if not ss: continue\n"
+                    + "                        data[ss] = pg.evaluate('(sel) => Array.from(document.querySelectorAll(sel)).slice(0,30).map(e=>(e.innerText||e.textContent||\"\").trim()).filter(Boolean)', ss)\n"
+                    + "                    res = {'result': data}\n"
+                    + "                else:\n"
+                    + "                    md = html_to_md(pg.content())\n"
+                    + "                    res = {'markdown': md}\n"
+                    + "                print('__AURA_NODE_JSON__:' + json.dumps(res)[:12500])\n"
+                    + "                return True\n"
+                    + "        finally:\n"
+                    + "            br.close()\n"
+                    + "    return False\n"
+                    + "def run_cli():\n"
+                    + "    ch = find_chrome()\n"
+                    + "    if not ch: return False\n"
+                    + "    base = [ch, '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage']\n"
+                    + "    tmp_html = None\n"
+                    + "    target = url\n"
+                    + "    try:\n"
+                    + "        if html_in and task == 'pdf':\n"
+                    + "            tf = tempfile.NamedTemporaryFile('w', suffix='.html', delete=False, encoding='utf-8')\n"
+                    + "            tf.write(html_in); tf.close(); tmp_html = tf.name; target = 'file://' + tmp_html\n"
+                    + "        if task == 'screenshot':\n"
+                    + "            out = os.path.join(tempfile.gettempdir(), f'aura_shot_{int(time.time()*1000)}.png')\n"
+                    + "            subprocess.run(base + [f'--window-size={w},{h}', f'--screenshot={out}', target], timeout=25, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+                    + "            if valid_png(out):\n"
+                    + "                print('__AURA_NODE_FILE__:' + out + ':' + str(w) + ':' + str(h))\n"
+                    + "                return True\n"
+                    + "        elif task == 'pdf':\n"
+                    + "            out = os.path.join(tempfile.gettempdir(), f'aura_pdf_{int(time.time()*1000)}.pdf')\n"
+                    + "            subprocess.run(base + ['--no-pdf-header-footer', f'--print-to-pdf={out}', target], timeout=25, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+                    + "            if valid_pdf(out):\n"
+                    + "                print('__AURA_NODE_FILE__:' + out + ':0:0')\n"
+                    + "                return True\n"
+                    + "        elif task == 'extract' and mode in ('markdown','content','html','links'):\n"
+                    + "            r = subprocess.run(base + ['--dump-dom', target], timeout=25, capture_output=True, text=True)\n"
+                    + "            dom = r.stdout or ''\n"
+                    + "            if len(dom) < 20: return False\n"
+                    + "            if mode in ('content','html'):\n"
+                    + "                print('__AURA_NODE_JSON__:' + json.dumps({'html': dom[:12000]})[:12500])\n"
+                    + "            elif mode == 'links':\n"
+                    + "                links = []\n"
+                    + "                for m in re.findall(r'''href=[\"\'](https?://[^\"\'\\s>]+)[\"\']''', dom, flags=re.I):\n"
+                    + "                    if m not in links: links.append(m)\n"
+                    + "                    if len(links) >= 80: break\n"
+                    + "                print('__AURA_NODE_JSON__:' + json.dumps({'links': links})[:12500])\n"
+                    + "            else:\n"
+                    + "                print('__AURA_NODE_JSON__:' + json.dumps({'markdown': html_to_md(dom)})[:12500])\n"
+                    + "            return True\n"
+                    + "    finally:\n"
+                    + "        if tmp_html and os.path.exists(tmp_html):\n"
+                    + "            try: os.unlink(tmp_html)\n"
+                    + "            except Exception: pass\n"
+                    + "    return False\n"
+                    + "ok = False\n"
+                    + "try:\n"
+                    + "    ok = run_pw()\n"
+                    + "except Exception:\n"
+                    + "    ok = False\n"
+                    + "if not ok:\n"
+                    + "    try:\n"
+                    + "        ok = run_cli()\n"
+                    + "    except Exception:\n"
+                    + "        ok = False\n"
+                    + "if not ok:\n"
+                    + "    print('__AURA_NODE_MISS__')\n";
+
+            String out = execPythonSync(ctx, node.nodeId, pyScript, 40);
+            if (TextUtils.isEmpty(out) || out.startsWith("ERROR:") || out.startsWith("CANCELLED:")) {
+                return null;
+            }
+            for (String rawLine : out.split("\n")) {
+                String line = rawLine.trim();
+                if (line.startsWith("__AURA_NODE_FILE__:")) {
+                    String payload = line.substring("__AURA_NODE_FILE__:".length());
+                    int lastColon = payload.lastIndexOf(':');
+                    if (lastColon <= 0) return null;
+                    int prevColon = payload.lastIndexOf(':', lastColon - 1);
+                    if (prevColon <= 0) return null;
+                    String remotePath = payload.substring(0, prevColon).trim();
+                    int pw = 1280;
+                    int ph = 800;
+                    try {
+                        pw = Integer.parseInt(payload.substring(prevColon + 1, lastColon).trim());
+                        ph = Integer.parseInt(payload.substring(lastColon + 1).trim());
+                    } catch (Throwable ignore) {
+                    }
+                    if (TextUtils.isEmpty(remotePath) || TextUtils.isEmpty(localDestRelPath)) return null;
+                    String dl = downloadFileSync(ctx, node.nodeId, remotePath, localDestRelPath);
+                    try {
+                        execCommandSync(ctx, node.nodeId, "rm -f " + shQuote(remotePath), 8);
+                    } catch (Throwable ignore) {
+                    }
+                    if (TextUtils.isEmpty(dl) || dl.startsWith("ERROR:")) return null;
+                    JSONObject res = new JSONObject();
+                    res.put("ok", true);
+                    res.put("nodeName", node.name);
+                    res.put("width", pw);
+                    res.put("height", ph);
+                    res.put("localPath", localDestRelPath);
+                    return res;
+                }
+                if (line.startsWith("__AURA_NODE_JSON__:")) {
+                    String jsonStr = line.substring("__AURA_NODE_JSON__:".length()).trim();
+                    JSONObject res = new JSONObject(jsonStr);
+                    res.put("ok", true);
+                    res.put("nodeName", node.name);
+                    return res;
+                }
+            }
+            return null;
+        } catch (Throwable ignore) {
+            return null;
+        }
     }
 
     public static String describeNodesSync(Context ctx) {

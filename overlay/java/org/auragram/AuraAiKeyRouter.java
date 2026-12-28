@@ -2,6 +2,8 @@ package org.auragram;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -370,7 +372,7 @@ public final class AuraAiKeyRouter {
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(20000);
             conn.setRequestProperty("x-goog-api-key", apiKey.trim());
-            conn.setRequestProperty("User-Agent", "AuraGram/44.3");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
             int code = conn.getResponseCode();
             String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 3_500_000);
             if (code < 200 || code >= 300) {
@@ -777,7 +779,7 @@ public final class AuraAiKeyRouter {
                 conn.setConnectTimeout(12000);
                 conn.setReadTimeout(20000);
                 conn.setRequestProperty("Accept", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/44.3");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.4");
                 if (sendAuth && !TextUtils.isEmpty(apiKey)) {
                     conn.setRequestProperty("Authorization", "Bearer " + apiKey);
                 }
@@ -1156,111 +1158,593 @@ public final class AuraAiKeyRouter {
     }
 
     /**
-     * Generates a free image using Cloudflare Workers AI Flux 1 Schnell or Pollinations Flux fallback,
-     * saving into aura_workspace/projects/images/.
+     * Routes image generation across real flagship AI providers using any configured user API key first:
+     *   1) Enabled user keys (Google Gemini Nano Banana 2.1 / 3.1 / 2.5 Flash Image, OpenRouter,
+     *      HuggingFace FLUX.1-dev, OpenAI / Together / SiliconFlow / Nebius / Custom, keyed Pollinations)
+     *   2) Cloudflare Flux 2 Klein 4B ($0 zero-key upgraded default)
+     *   3) Cloudflare Flux 1 Schnell ($0 fallback)
+     *   4) Pollinations Flux ($0 fallback)
+     *
      * Returns String[]{relPathOrError, engineUsed}.
      */
     public static String[] generateFreeImageWithFallback(Context ctx, String prompt, String provider) {
+        return generateImageWithRouting(ctx, prompt, provider, "", "auto");
+    }
+
+    public static String[] generateImageWithRouting(Context ctx, String prompt, String provider, String aspectRatio, String format) {
+        String cleanPrompt = prompt != null ? prompt.trim() : "";
+        if (TextUtils.isEmpty(cleanPrompt)) return new String[]{"ERROR: Prompt is required.", ""};
         String mode = provider != null ? provider.trim().toLowerCase(Locale.US) : "auto";
+        String ar = aspectRatio != null ? aspectRatio.trim() : "";
+        String fmt = format != null ? format.trim().toLowerCase(Locale.US) : "auto";
+
+        if ("gemini".equals(mode) || "nano_banana".equals(mode) || "imagen".equals(mode)) {
+            KeyEntry k = findImageKey(ctx, "gemini");
+            if (k == null) return new String[]{"ERROR: No enabled Google Gemini API key configured in Aura AI Keys.", ""};
+            return generateGeminiImage(ctx, k, cleanPrompt, ar, fmt);
+        }
+        if ("openrouter".equals(mode)) {
+            KeyEntry k = findImageKey(ctx, "openrouter");
+            if (k == null) return new String[]{"ERROR: No enabled OpenRouter API key configured in Aura AI Keys.", ""};
+            return generateOpenRouterImage(ctx, k, cleanPrompt, ar, fmt);
+        }
+        if ("huggingface".equals(mode) || "hf".equals(mode)) {
+            KeyEntry k = findImageKey(ctx, "huggingface");
+            if (k == null) return new String[]{"ERROR: No enabled HuggingFace API key configured in Aura AI Keys.", ""};
+            return generateHuggingFaceImage(ctx, k, cleanPrompt, fmt);
+        }
+        if ("openai".equals(mode) || "custom".equals(mode) || "together".equals(mode)
+                || "siliconflow".equals(mode) || "nebius".equals(mode)) {
+            String targetPid = "openai".equals(mode) ? "custom" : mode;
+            KeyEntry k = findImageKey(ctx, targetPid);
+            if (k == null && "openai".equals(mode)) k = findOpenAiKeyInAnyCustom(ctx);
+            if (k == null) {
+                String label = "openai".equals(mode) ? "OpenAI / Custom" : mode;
+                return new String[]{"ERROR: No enabled " + label + " API key configured in Aura AI Keys.", ""};
+            }
+            return generateOpenAiCompatImage(ctx, k, cleanPrompt, ar, fmt);
+        }
         if ("pollinations".equals(mode)) {
-            String pRes = generatePollinationsImage(ctx, prompt);
-            return new String[]{pRes, "Pollinations Flux"};
+            KeyEntry pk = findImageKey(ctx, "pollinations");
+            String pRes = generatePollinationsImage(ctx, cleanPrompt, pk != null ? pk.apiKey : null, ar, fmt);
+            return new String[]{pRes, pk != null ? "Pollinations Flux (API Key)" : "Pollinations Flux"};
         }
         if ("flux2".equals(mode) || "flux-2".equals(mode)) {
-            String f2Res = generateCloudflareImage(ctx, prompt, "@cf/black-forest-labs/flux-2-klein-4b");
+            String f2Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-2-klein-4b", fmt);
+            return new String[]{f2Res, f2Res.startsWith("ERROR:") ? "" : "Cloudflare Flux 2 Klein 4B"};
+        }
+        if ("flux1".equals(mode) || "flux-1".equals(mode) || "schnell".equals(mode)) {
+            String f1Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-1-schnell", fmt);
+            return new String[]{f1Res, f1Res.startsWith("ERROR:") ? "" : "Cloudflare Flux 1 Schnell"};
+        }
+        if ("cloudflare".equals(mode)) {
+            String f2Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-2-klein-4b", fmt);
             if (!f2Res.startsWith("ERROR:")) {
                 return new String[]{f2Res, "Cloudflare Flux 2 Klein 4B"};
             }
-            return new String[]{f2Res, ""};
+            String f1Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-1-schnell", fmt);
+            if (!f1Res.startsWith("ERROR:")) {
+                return new String[]{f1Res, "Cloudflare Flux 1 Schnell"};
+            }
+            return new String[]{f2Res + " | Fallback: " + f1Res, ""};
         }
-        if ("cloudflare".equals(mode)) {
-            String cRes = generateCloudflareImage(ctx, prompt);
-            return new String[]{cRes, "Cloudflare Flux 1 Schnell"};
+
+        // AUTO routing: 1) User's own flagship API keys in priority order
+        StringBuilder errs = new StringBuilder();
+        long now = System.currentTimeMillis();
+        for (KeyEntry e : loadKeys(ctx)) {
+            if (e == null || !e.enabled || TextUtils.isEmpty(e.apiKey) || e.cooldownUntilMs > now) continue;
+            String pid = e.providerId != null ? e.providerId.trim().toLowerCase(Locale.US) : "";
+            String[] attempt = null;
+            if ("gemini".equals(pid)) {
+                attempt = generateGeminiImage(ctx, e, cleanPrompt, ar, fmt);
+            } else if ("openrouter".equals(pid)) {
+                attempt = generateOpenRouterImage(ctx, e, cleanPrompt, ar, fmt);
+            } else if ("huggingface".equals(pid)) {
+                attempt = generateHuggingFaceImage(ctx, e, cleanPrompt, fmt);
+            } else if ("together".equals(pid) || "siliconflow".equals(pid) || "nebius".equals(pid) || "custom".equals(pid)) {
+                if ("custom".equals(pid) && !isLikelyImageCapableCustomKey(e)) continue;
+                attempt = generateOpenAiCompatImage(ctx, e, cleanPrompt, ar, fmt);
+            } else if ("pollinations".equals(pid)) {
+                String pr = generatePollinationsImage(ctx, cleanPrompt, e.apiKey, ar, fmt);
+                attempt = new String[]{pr, "Pollinations Flux (API Key)"};
+            }
+            if (attempt != null) {
+                if (!attempt[0].startsWith("ERROR:")) return attempt;
+                if (errs.length() > 0) errs.append(" | ");
+                errs.append(attempt[0]);
+            }
         }
-        String cRes = generateCloudflareImage(ctx, prompt);
-        if (!cRes.startsWith("ERROR:")) {
-            return new String[]{cRes, "Cloudflare Flux 1 Schnell"};
+
+        // 2) Upgraded $0 zero-key default: Cloudflare Flux 2 Klein 4B
+        String f2Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-2-klein-4b", fmt);
+        if (!f2Res.startsWith("ERROR:")) {
+            return new String[]{f2Res, "Cloudflare Flux 2 Klein 4B"};
         }
-        String pRes = generatePollinationsImage(ctx, prompt);
+        // 3) $0 fallback: Cloudflare Flux 1 Schnell
+        String f1Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-1-schnell", fmt);
+        if (!f1Res.startsWith("ERROR:")) {
+            return new String[]{f1Res, "Cloudflare Flux 1 Schnell"};
+        }
+        // 4) $0 fallback: Pollinations Flux
+        String pRes = generatePollinationsImage(ctx, cleanPrompt, null, ar, fmt);
         if (!pRes.startsWith("ERROR:")) {
             return new String[]{pRes, "Pollinations Flux"};
         }
-        return new String[]{cRes + " | Fallback: " + pRes, ""};
+        String allErr = f2Res + " | " + f1Res + " | " + pRes;
+        if (errs.length() > 0) allErr = errs + " | " + allErr;
+        return new String[]{allErr, ""};
     }
 
-    /**
-     * Zero-key free AI image generation via Pollinations Flux.
-     */
-    public static String generatePollinationsImage(Context ctx, String prompt) {
-        if (TextUtils.isEmpty(prompt)) return "ERROR: Prompt is required.";
+    private static boolean isLikelyImageCapableCustomKey(KeyEntry e) {
+        if (e == null || TextUtils.isEmpty(e.baseUrl)) return false;
+        String l = e.baseUrl.toLowerCase(Locale.US);
+        if (AuraMcpClient.isBlockedSelfMcpUrl(e.baseUrl)) return false;
+        return l.contains("api.openai.com") || l.contains("/images/generations")
+                || l.contains("together") || l.contains("siliconflow") || l.contains("nebius");
+    }
+
+    private static KeyEntry findImageKey(Context ctx, String providerId) {
+        for (KeyEntry e : loadKeys(ctx)) {
+            if (e != null && e.enabled && !TextUtils.isEmpty(e.apiKey) && providerId.equalsIgnoreCase(e.providerId)) {
+                return e;
+            }
+        }
+        return null;
+    }
+
+    private static KeyEntry findOpenAiKeyInAnyCustom(Context ctx) {
+        for (KeyEntry e : loadKeys(ctx)) {
+            if (e != null && e.enabled && !TextUtils.isEmpty(e.apiKey) && e.baseUrl != null
+                    && e.baseUrl.toLowerCase(Locale.US).contains("api.openai.com")) {
+                return e;
+            }
+        }
+        return null;
+    }
+
+    private static int[] dimensionsForAspect(String ar) {
+        if ("16:9".equals(ar)) return new int[]{1280, 720};
+        if ("9:16".equals(ar)) return new int[]{720, 1280};
+        if ("4:3".equals(ar)) return new int[]{1024, 768};
+        if ("3:4".equals(ar)) return new int[]{768, 1024};
+        return new int[]{1024, 1024};
+    }
+
+    private static String openAiSizeForAspect(String ar, boolean isOpenAiOfficial) {
+        if ("16:9".equals(ar)) return isOpenAiOfficial ? "1536x1024" : "1024x576";
+        if ("9:16".equals(ar)) return isOpenAiOfficial ? "1024x1536" : "576x1024";
+        return "1024x1024";
+    }
+
+    private static String deriveImagesUrl(String baseUrl) {
+        if (TextUtils.isEmpty(baseUrl)) return "";
+        String trimmed = baseUrl.trim();
+        int qIdx = trimmed.indexOf('?');
+        String base = (qIdx >= 0 ? trimmed.substring(0, qIdx) : trimmed).replaceAll("/+$", "");
+        if (base.endsWith("/images/generations")) return base;
+        if (base.endsWith("/chat/completions")) {
+            return base.substring(0, base.length() - "/chat/completions".length()) + "/images/generations";
+        }
+        if (base.endsWith("/completions")) {
+            return base.substring(0, base.length() - "/completions".length()) + "/images/generations";
+        }
+        if (base.endsWith("/v1")) return base + "/images/generations";
+        try {
+            String path = new URL(base).getPath();
+            if (TextUtils.isEmpty(path) || "/".equals(path)) return base + "/v1/images/generations";
+        } catch (Throwable ignore) {
+        }
+        return base + "/images/generations";
+    }
+
+    private static String[] generateGeminiImage(Context ctx, KeyEntry key, String prompt, String aspectRatio, String format) {
+        String base = TextUtils.isEmpty(key.baseUrl) ? "https://generativelanguage.googleapis.com/v1beta" : key.baseUrl.replaceAll("/+$", "");
+        String apiKey = key.apiKey != null ? key.apiKey.trim() : "";
+        if (TextUtils.isEmpty(apiKey) || AuraMcpClient.isBlockedSelfMcpUrl(base)) {
+            return new String[]{"ERROR: Invalid Google Gemini key or endpoint.", ""};
+        }
+        String lastErr = "Gemini image request failed";
+        // Attempt 1: Modern Gemini Interactions API (Nano Banana 2.1)
         HttpURLConnection conn = null;
         try {
-            long seed = Math.abs(System.currentTimeMillis() % 1_000_000L);
-            String encodedPrompt = URLEncoder.encode(prompt.trim(), "UTF-8").replace("+", "%20");
-            String curUrl = "https://image.pollinations.ai/prompt/" + encodedPrompt
-                    + "?model=flux&width=1024&height=1024&nologo=true&seed=" + seed;
+            String urlStr = base + "/interactions";
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(60000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("x-goog-api-key", apiKey);
+            conn.setRequestProperty("Api-Revision", "2026-05-20");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+
+            JSONObject fmtObj = new JSONObject();
+            fmtObj.put("type", "image");
+            fmtObj.put("mime_type", ("jpg".equals(format) || "jpeg".equals(format)) ? "image/jpeg" : "image/png");
+            if (!TextUtils.isEmpty(aspectRatio) && aspectRatio.matches("^\\d+:\\d+$")) {
+                fmtObj.put("aspect_ratio", aspectRatio);
+            }
+            JSONObject body = new JSONObject();
+            body.put("model", "gemini-nano-banana-2.1");
+            body.put("input", new JSONArray().put(new JSONObject().put("type", "text").put("text", prompt)));
+            body.put("response_format", fmtObj);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 8_000_000);
+            if (code >= 200 && code < 300) {
+                String b64 = extractGeminiInteractionImageB64(new JSONObject(raw));
+                if (!TextUtils.isEmpty(b64)) {
+                    byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+                    String rel = saveImageBytesFormatted(ctx, bytes, prompt, format);
+                    return new String[]{rel, "Google Gemini (gemini-nano-banana-2.1)"};
+                }
+                lastErr = "Gemini Nano Banana returned empty image";
+            } else {
+                lastErr = extractShortError(code, raw);
+            }
+        } catch (Throwable e) {
+            lastErr = AuraUiHelper.friendlyNetworkError(e, "Gemini Nano Banana failed");
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+
+        // Attempt 2 & 3: Classic generateContent fallback (gemini-3.1-flash-image -> gemini-2.5-flash-image)
+        String[] models = new String[]{"gemini-3.1-flash-image", "gemini-2.5-flash-image"};
+        for (String model : models) {
+            HttpURLConnection c2 = null;
+            try {
+                String urlStr = base + "/models/" + model + ":generateContent";
+                c2 = (HttpURLConnection) new URL(urlStr).openConnection();
+                c2.setInstanceFollowRedirects(false);
+                c2.setRequestMethod("POST");
+                c2.setConnectTimeout(15000);
+                c2.setReadTimeout(60000);
+                c2.setDoOutput(true);
+                c2.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                c2.setRequestProperty("x-goog-api-key", apiKey);
+                c2.setRequestProperty("User-Agent", "AuraGram/44.4");
+
+                JSONObject body = new JSONObject();
+                body.put("contents", new JSONArray().put(
+                        new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", prompt)))));
+                JSONObject genCfg = new JSONObject();
+                genCfg.put("responseModalities", new JSONArray().put("IMAGE").put("TEXT"));
+                body.put("generationConfig", genCfg);
+                try (OutputStream os = c2.getOutputStream()) {
+                    os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                int code = c2.getResponseCode();
+                String raw = readAllLimited(code >= 200 && code < 300 ? c2.getInputStream() : c2.getErrorStream(), 8_000_000);
+                if (code >= 200 && code < 300) {
+                    String b64 = extractGeminiGenerateContentImageB64(new JSONObject(raw));
+                    if (!TextUtils.isEmpty(b64)) {
+                        byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+                        String rel = saveImageBytesFormatted(ctx, bytes, prompt, format);
+                        return new String[]{rel, "Google Gemini (" + model + ")"};
+                    }
+                    lastErr = "Gemini " + model + " returned empty image";
+                } else {
+                    lastErr = extractShortError(code, raw);
+                }
+            } catch (Throwable e) {
+                lastErr = AuraUiHelper.friendlyNetworkError(e, "Gemini " + model + " failed");
+            } finally {
+                if (c2 != null) c2.disconnect();
+            }
+        }
+        return new String[]{"ERROR: " + lastErr, ""};
+    }
+
+    private static String extractGeminiInteractionImageB64(JSONObject root) {
+        if (root == null) return "";
+        JSONArray steps = root.optJSONArray("steps");
+        if (steps != null) {
+            for (int i = steps.length() - 1; i >= 0; i--) {
+                JSONObject st = steps.optJSONObject(i);
+                if (st == null) continue;
+                JSONArray content = st.optJSONArray("content");
+                if (content != null) {
+                    for (int j = content.length() - 1; j >= 0; j--) {
+                        JSONObject item = content.optJSONObject(j);
+                        if (item != null && "image".equalsIgnoreCase(optJsonStr(item, "type", ""))) {
+                            String d = optJsonStr(item, "data", "");
+                            if (!TextUtils.isEmpty(d)) return d;
+                        }
+                    }
+                }
+            }
+        }
+        JSONArray outputs = root.optJSONArray("outputs");
+        if (outputs != null) {
+            for (int i = outputs.length() - 1; i >= 0; i--) {
+                JSONObject item = outputs.optJSONObject(i);
+                if (item != null && "image".equalsIgnoreCase(optJsonStr(item, "type", ""))) {
+                    String d = optJsonStr(item, "data", "");
+                    if (!TextUtils.isEmpty(d)) return d;
+                }
+            }
+        }
+        return "";
+    }
+
+    private static String extractGeminiGenerateContentImageB64(JSONObject root) {
+        if (root == null) return "";
+        JSONArray cands = root.optJSONArray("candidates");
+        if (cands == null || cands.length() == 0) return "";
+        JSONObject content = cands.optJSONObject(0) != null ? cands.optJSONObject(0).optJSONObject("content") : null;
+        JSONArray parts = content != null ? content.optJSONArray("parts") : null;
+        if (parts == null) return "";
+        for (int i = 0; i < parts.length(); i++) {
+            JSONObject p = parts.optJSONObject(i);
+            if (p == null) continue;
+            JSONObject inline = p.optJSONObject("inlineData");
+            if (inline == null) inline = p.optJSONObject("inline_data");
+            if (inline != null) {
+                String d = optJsonStr(inline, "data", "");
+                if (!TextUtils.isEmpty(d)) return d;
+            }
+        }
+        return "";
+    }
+
+    private static String[] generateOpenRouterImage(Context ctx, KeyEntry key, String prompt, String aspectRatio, String format) {
+        HttpURLConnection conn = null;
+        try {
+            String apiKey = key.apiKey != null ? key.apiKey.trim() : "";
+            conn = (HttpURLConnection) new URL("https://openrouter.ai/api/v1/chat/completions").openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(60000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("Authorization", "Bearer " + apiKey);
+            conn.setRequestProperty("HTTP-Referer", "https://github.com/cozgams/AuraGram");
+            conn.setRequestProperty("X-Title", "AuraGram AI");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+
+            JSONObject body = new JSONObject();
+            body.put("model", "google/gemini-2.5-flash-image");
+            body.put("modalities", new JSONArray().put("image").put("text"));
+            body.put("messages", new JSONArray().put(
+                    new JSONObject().put("role", "user").put("content", prompt)));
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 8_000_000);
+            if (code < 200 || code >= 300) {
+                return new String[]{"ERROR: OpenRouter " + extractShortError(code, raw), ""};
+            }
+            JSONObject root = new JSONObject(raw);
+            JSONArray choices = root.optJSONArray("choices");
+            JSONObject msg = (choices != null && choices.length() > 0 && choices.optJSONObject(0) != null)
+                    ? choices.optJSONObject(0).optJSONObject("message") : null;
+            JSONArray images = msg != null ? msg.optJSONArray("images") : null;
+            String dataUrl = "";
+            if (images != null && images.length() > 0) {
+                JSONObject first = images.optJSONObject(0);
+                JSONObject iu = first != null ? first.optJSONObject("image_url") : null;
+                dataUrl = optJsonStr(iu, "url", "");
+            }
+            if (TextUtils.isEmpty(dataUrl)) {
+                return new String[]{"ERROR: OpenRouter returned no image payload.", ""};
+            }
+            byte[] bytes;
+            if (dataUrl.startsWith("data:") && dataUrl.contains("base64,")) {
+                String b64 = dataUrl.substring(dataUrl.indexOf("base64,") + 7).trim();
+                bytes = Base64.decode(b64, Base64.DEFAULT);
+            } else {
+                String dl = downloadImageUrlSafe(ctx, dataUrl, null, prompt, format, "OpenRouter");
+                if (dl.startsWith("ERROR:")) return new String[]{dl, ""};
+                return new String[]{dl, "OpenRouter (gemini-2.5-flash-image)"};
+            }
+            String rel = saveImageBytesFormatted(ctx, bytes, prompt, format);
+            return new String[]{rel, "OpenRouter (gemini-2.5-flash-image)"};
+        } catch (Throwable e) {
+            return new String[]{"ERROR: " + AuraUiHelper.friendlyNetworkError(e, "OpenRouter image failed"), ""};
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String[] generateHuggingFaceImage(Context ctx, KeyEntry key, String prompt, String format) {
+        String apiKey = key.apiKey != null ? key.apiKey.trim() : "";
+        String[] models = new String[]{"black-forest-labs/FLUX.1-dev", "black-forest-labs/FLUX.1-schnell"};
+        String lastErr = "HuggingFace image failed";
+        for (String model : models) {
+            HttpURLConnection conn = null;
+            try {
+                String urlStr = "https://router.huggingface.co/hf-inference/models/" + model;
+                conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(60000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                conn.setRequestProperty("Authorization", "Bearer " + apiKey);
+                conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+
+                JSONObject body = new JSONObject();
+                body.put("inputs", prompt);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    String errRaw = readAllLimited(conn.getErrorStream(), 4096);
+                    lastErr = "HuggingFace " + extractShortError(code, errRaw);
+                    continue;
+                }
+                byte[] bytes = readBytesLimited(conn.getInputStream(), 8_000_000);
+                if (bytes.length >= 8_000_000) {
+                    lastErr = "HuggingFace image exceeded 8 MB limit.";
+                    continue;
+                }
+                String rel = saveImageBytesFormatted(ctx, bytes, prompt, format);
+                return new String[]{rel, "HuggingFace (" + model + ")"};
+            } catch (Throwable e) {
+                lastErr = AuraUiHelper.friendlyNetworkError(e, "HuggingFace image failed");
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        return new String[]{"ERROR: " + lastErr, ""};
+    }
+
+    private static String[] generateOpenAiCompatImage(Context ctx, KeyEntry key, String prompt, String aspectRatio, String format) {
+        HttpURLConnection conn = null;
+        try {
+            String urlStr = deriveImagesUrl(key.baseUrl);
+            if (TextUtils.isEmpty(urlStr) || AuraMcpClient.isBlockedSelfMcpUrl(urlStr)) {
+                return new String[]{"ERROR: Invalid OpenAI-compatible image endpoint.", ""};
+            }
+            String lowUrl = urlStr.toLowerCase(Locale.US);
+            String pid = key.providerId != null ? key.providerId.trim().toLowerCase(Locale.US) : "custom";
+            boolean isOpenAi = lowUrl.contains("api.openai.com");
+            String model = isOpenAi ? "gpt-image-1"
+                    : ("together".equals(pid) ? "black-forest-labs/FLUX.1-dev"
+                    : ("siliconflow".equals(pid) ? "black-forest-labs/FLUX.1-schnell"
+                    : ("nebius".equals(pid) ? "black-forest-labs/flux-dev" : "gpt-image-1")));
+            String label = isOpenAi ? "OpenAI (" + model + ")" : (key.displayName() + " (" + model + ")");
+
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(60000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("Authorization", "Bearer " + (key.apiKey != null ? key.apiKey.trim() : ""));
+            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+
+            JSONObject body = new JSONObject();
+            body.put("model", model);
+            body.put("prompt", prompt);
+            body.put("n", 1);
+            body.put("size", openAiSizeForAspect(aspectRatio, isOpenAi));
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 8_000_000);
+            if (code < 200 || code >= 300) {
+                return new String[]{"ERROR: " + extractShortError(code, raw), ""};
+            }
+            JSONObject root = new JSONObject(raw);
+            JSONArray data = root.optJSONArray("data");
+            JSONObject first = (data != null && data.length() > 0) ? data.optJSONObject(0) : null;
+            String b64 = optJsonStr(first, "b64_json", "");
+            if (!TextUtils.isEmpty(b64)) {
+                byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+                String rel = saveImageBytesFormatted(ctx, bytes, prompt, format);
+                return new String[]{rel, label};
+            }
+            String imgUrl = optJsonStr(first, "url", "");
+            if (!TextUtils.isEmpty(imgUrl)) {
+                String rel = downloadImageUrlSafe(ctx, imgUrl, null, prompt, format, label);
+                if (rel.startsWith("ERROR:")) return new String[]{rel, ""};
+                return new String[]{rel, label};
+            }
+            return new String[]{"ERROR: Image endpoint returned neither b64_json nor url.", ""};
+        } catch (Throwable e) {
+            return new String[]{"ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Image generation failed"), ""};
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String downloadImageUrlSafe(Context ctx, String startUrl, String bearerToken, String prompt, String format, String label) {
+        HttpURLConnection conn = null;
+        try {
+            String curUrl = startUrl;
+            String origOrigin = extractOrigin(startUrl);
+            boolean sendAuth = !TextUtils.isEmpty(bearerToken);
             int code = 0;
             for (int hop = 0; hop < 4; hop++) {
-                if (!curUrl.startsWith("http://") && !curUrl.startsWith("https://")) {
-                    return "ERROR: Pollinations Flux unsafe redirect scheme";
+                if (!AuraCloudBrowserEngine.isSafePublicUrlResolved(curUrl)) {
+                    return "ERROR: " + label + " blocked unsafe URL/redirect";
                 }
                 conn = (HttpURLConnection) new URL(curUrl).openConnection();
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(60000);
                 conn.setInstanceFollowRedirects(false);
-                conn.setRequestProperty("User-Agent", "AuraGram/44.3");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+                if (sendAuth && !TextUtils.isEmpty(bearerToken)) {
+                    conn.setRequestProperty("Authorization", "Bearer " + bearerToken.trim());
+                }
                 code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = conn.getHeaderField("Location");
                     conn.disconnect();
                     conn = null;
-                    if (TextUtils.isEmpty(loc)) return "ERROR: Pollinations empty redirect";
+                    if (TextUtils.isEmpty(loc)) return "ERROR: " + label + " empty redirect";
                     String nextUrl = new URL(new URL(curUrl), loc).toString();
-                    if (!AuraCloudBrowserEngine.isSafePublicUrl(nextUrl)) {
-                        return "ERROR: Pollinations Flux blocked unsafe redirect";
-                    }
+                    if (!origOrigin.equals(extractOrigin(nextUrl))) sendAuth = false;
                     curUrl = nextUrl;
                     continue;
                 }
                 break;
             }
             if (conn == null || code < 200 || code >= 300) {
-                return "ERROR: Pollinations Flux HTTP " + code;
+                return "ERROR: " + label + " HTTP " + code;
             }
             byte[] bytes = readBytesLimited(conn.getInputStream(), 8_000_000);
             if (bytes.length >= 8_000_000) {
-                return "ERROR: Pollinations Flux image exceeded 8 MB limit (truncated).";
+                return "ERROR: " + label + " image exceeded 8 MB limit (truncated).";
             }
-            if (bytes.length < 1024) {
-                return "ERROR: Pollinations Flux returned invalid/tiny payload (" + bytes.length + " bytes)";
-            }
-            boolean isJpg = (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8;
-            boolean isPng = (bytes[0] & 0xFF) == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47;
-            boolean isWebp = bytes.length >= 12
-                    && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
-                    && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P';
-            if (!isJpg && !isPng && !isWebp) {
-                return "ERROR: Pollinations Flux did not return a JPEG/PNG/WebP image.";
-            }
-            String ext = isPng ? ".png" : (isWebp ? ".webp" : ".jpg");
-            return saveImageBytesToWorkspace(ctx, bytes, ext, prompt);
+            return saveImageBytesFormatted(ctx, bytes, prompt, format);
         } catch (Throwable e) {
-            return "ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Pollinations Flux failed");
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(e, label + " failed");
         } finally {
             if (conn != null) conn.disconnect();
         }
     }
 
     /**
-     * Generates a free image using Cloudflare Workers AI Flux 1 Schnell and saves it into aura_workspace/projects/images/.
-     * Returns relative path (e.g. "projects/images/img_12345.jpg") on success, or "ERROR: ..." on failure.
+     * Free or keyed AI image generation via Pollinations Flux.
+     */
+    public static String generatePollinationsImage(Context ctx, String prompt) {
+        return generatePollinationsImage(ctx, prompt, null, "", "auto");
+    }
+
+    public static String generatePollinationsImage(Context ctx, String prompt, String apiKey, String aspectRatio, String format) {
+        if (TextUtils.isEmpty(prompt)) return "ERROR: Prompt is required.";
+        try {
+            long seed = Math.abs(System.currentTimeMillis() % 1_000_000L);
+            int[] dims = dimensionsForAspect(aspectRatio);
+            String encodedPrompt = URLEncoder.encode(prompt.trim(), "UTF-8").replace("+", "%20");
+            boolean hasKey = !TextUtils.isEmpty(apiKey);
+            String url = (hasKey
+                    ? "https://gen.pollinations.ai/image/"
+                    : "https://image.pollinations.ai/prompt/")
+                    + encodedPrompt
+                    + "?model=flux&width=" + dims[0] + "&height=" + dims[1] + "&nologo=true&seed=" + seed;
+            return downloadImageUrlSafe(ctx, url, hasKey ? apiKey : null, prompt, format, "Pollinations Flux");
+        } catch (Throwable e) {
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Pollinations Flux failed");
+        }
+    }
+
+    /**
+     * Generates a free image using Cloudflare Workers AI (defaults to upgraded Flux 2 Klein 4B)
+     * and saves it into aura_workspace/projects/images/.
      */
     public static String generateCloudflareImage(Context ctx, String prompt) {
-        return generateCloudflareImage(ctx, prompt, "@cf/black-forest-labs/flux-1-schnell");
+        return generateCloudflareImage(ctx, prompt, "@cf/black-forest-labs/flux-2-klein-4b", "auto");
     }
 
     public static String generateCloudflareImage(Context ctx, String prompt, String modelId) {
+        return generateCloudflareImage(ctx, prompt, modelId, "auto");
+    }
+
+    public static String generateCloudflareImage(Context ctx, String prompt, String modelId, String format) {
         if (TextUtils.isEmpty(prompt)) return "ERROR: Prompt is required.";
         HttpURLConnection conn = null;
         try {
@@ -1273,7 +1757,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.3");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
 
             JSONObject body = new JSONObject();
             body.put("prompt", prompt.trim());
@@ -1296,19 +1780,56 @@ public final class AuraAiKeyRouter {
                 return "ERROR: Empty image returned by Cloudflare Flux.";
             }
             byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
-            String imgExt = ".jpg";
-            if (bytes.length >= 4 && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') {
-                imgExt = ".png";
-            } else if (bytes.length >= 12 && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
-                    && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P') {
-                imgExt = ".webp";
-            }
-            return saveImageBytesToWorkspace(ctx, bytes, imgExt, prompt);
+            return saveImageBytesFormatted(ctx, bytes, prompt, format);
         } catch (Throwable e) {
             return "ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Image generation failed");
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    private static String saveImageBytesFormatted(Context ctx, byte[] bytes, String prompt, String format) throws Exception {
+        if (bytes == null || bytes.length < 512) {
+            throw new Exception("Returned invalid/tiny image payload (" + (bytes != null ? bytes.length : 0) + " bytes).");
+        }
+        boolean isJpg = (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8;
+        boolean isPng = bytes.length >= 4 && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G';
+        boolean isWebp = bytes.length >= 12 && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+                && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P';
+        if (!isJpg && !isPng && !isWebp) {
+            throw new Exception("Provider did not return a JPEG/PNG/WebP image.");
+        }
+        String fmt = format != null ? format.trim().toLowerCase(Locale.US) : "auto";
+        String ext = isPng ? ".png" : (isWebp ? ".webp" : ".jpg");
+        byte[] finalBytes = bytes;
+        if ("png".equals(fmt) && !isPng) {
+            Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            if (bmp != null) {
+                try {
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    if (bmp.compress(Bitmap.CompressFormat.PNG, 100, baos) && baos.size() > 512) {
+                        finalBytes = baos.toByteArray();
+                        ext = ".png";
+                    }
+                } finally {
+                    if (!bmp.isRecycled()) bmp.recycle();
+                }
+            }
+        } else if (("jpg".equals(fmt) || "jpeg".equals(fmt)) && !isJpg) {
+            Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            if (bmp != null) {
+                try {
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    if (bmp.compress(Bitmap.CompressFormat.JPEG, 92, baos) && baos.size() > 512) {
+                        finalBytes = baos.toByteArray();
+                        ext = ".jpg";
+                    }
+                } finally {
+                    if (!bmp.isRecycled()) bmp.recycle();
+                }
+            }
+        }
+        return saveImageBytesToWorkspace(ctx, finalBytes, ext, prompt);
     }
 
     private static String saveImageBytesToWorkspace(Context ctx, byte[] bytes, String ext, String prompt) throws Exception {
@@ -1503,7 +2024,7 @@ public final class AuraAiKeyRouter {
                 conn.setReadTimeout(60000);
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Authorization", "Bearer " + k.apiKey.trim());
-                conn.setRequestProperty("User-Agent", "AuraGram/44.3");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.4");
                 conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
                 try (OutputStream os = conn.getOutputStream()) {
                     writeMultipartField(os, boundary, "model", "whisper-large-v3-turbo");
@@ -1552,7 +2073,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.3");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
 
             JSONObject body = new JSONObject();
             body.put("audio", Base64.encodeToString(audioBytes, Base64.NO_WRAP));
@@ -1593,7 +2114,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.3");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
 
             String clean = text.trim();
             if (clean.length() > 1500) clean = clean.substring(0, 1500);
@@ -1649,7 +2170,7 @@ public final class AuraAiKeyRouter {
             conn.setChunkedStreamingMode(16384);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.3");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
 
             String safeFn = !TextUtils.isEmpty(filename) ? filename : "document.pdf";
             StringBuilder prefix = new StringBuilder();
@@ -1691,7 +2212,7 @@ public final class AuraAiKeyRouter {
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(30000);
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.3");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
             if (payload != null) {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -1891,7 +2412,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.3");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
 
             JSONObject body = new JSONObject().put("input", inputs);
             try (OutputStream os = conn.getOutputStream()) {
@@ -1932,6 +2453,11 @@ public final class AuraAiKeyRouter {
 
     public static String renderBrowserMarkdownSync(Context ctx, String url) {
         if (TextUtils.isEmpty(url)) return "";
+        try {
+            String localMd = AuraCloudBrowserEngine.extractLocalMarkdownSync(ctx, url);
+            if (!TextUtils.isEmpty(localMd)) return localMd;
+        } catch (Throwable ignore) {
+        }
         try {
             JSONObject res = hubRequestJson(ctx, "POST", "/browser/render", new JSONObject().put("url", url.trim()));
             if (res.optBoolean("_httpOk", false) && res.optBoolean("ok", false)) {
@@ -2257,7 +2783,7 @@ public final class AuraAiKeyRouter {
             conn.setReadTimeout(60000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.3");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
             if (!TextUtils.isEmpty(key.apiKey)) {
                 conn.setRequestProperty("x-goog-api-key", key.apiKey.trim());
             }
@@ -2445,7 +2971,7 @@ public final class AuraAiKeyRouter {
             conn.setReadTimeout(60000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.3");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
             if (!TextUtils.isEmpty(key.apiKey)) {
                 conn.setRequestProperty("Authorization", "Bearer " + key.apiKey.trim());
             }

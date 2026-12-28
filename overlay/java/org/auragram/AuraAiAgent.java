@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v44.3)
+ * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v44.4)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -554,17 +554,17 @@ public final class AuraAiAgent {
                 }
                 if (trimmed.toLowerCase(Locale.US).startsWith("/imagine ")) {
                     String imgPrompt = trimmed.substring(9).trim();
-                    postStatus(cb, "Generating free image (Cloudflare Flux / Pollinations)...");
-                    String[] imgOut = AuraAiKeyRouter.generateFreeImageWithFallback(ctx, imgPrompt, "auto");
+                    postStatus(cb, "Generating image (AI Key / Flux 2 Klein)...");
+                    String[] imgOut = AuraAiKeyRouter.generateImageWithRouting(ctx, imgPrompt, "auto", "", "auto");
                     String imgRes = imgOut[0];
-                    String imgEngine = !TextUtils.isEmpty(imgOut[1]) ? imgOut[1] : "Flux Image";
+                    String imgEngine = !TextUtils.isEmpty(imgOut[1]) ? imgOut[1] : "Image Generator";
                     if (imgRes.startsWith("ERROR:")) {
                         reply.text = imgRes;
-                        reply.meta = "Flux Image Error";
+                        reply.meta = "Image Error";
                     } else {
                         reply.text = "Generated image via " + imgEngine + " saved to `" + imgRes + "`.\nTap Open Live Preview below to view it.";
                         reply.previewRelPath = imgRes;
-                        reply.meta = imgEngine + " · Free";
+                        reply.meta = imgEngine;
                     }
                     finish(cb, reply);
                     return;
@@ -996,7 +996,7 @@ public final class AuraAiAgent {
             sb.append("- aura_clean_cache {cleanNow?:boolean}, aura_cloud_sync {}, aura_cloud_restore {}\n");
             sb.append("- aura_routine_list {accountId?:string}, aura_routine_manage {action:\"add\"|\"remove\"|\"mark_done\"|\"reset_today\", title?:string, url?:string, accountId?:string}, aura_routine_run {accountId?:string, url?:string, resetToday?:boolean}\n");
             sb.append("- aura_workspace_backup {action:\"export_zip\"|\"cloud_backup\"|\"cloud_restore\"}\n");
-            sb.append("- knowledge_search {query:string}, image_generate {prompt:string, provider?:\"auto\"|\"cloudflare\"|\"pollinations\"}, workspace_switch {name:string}, shell_exec {cmd:string, remote?:boolean}\n");
+            sb.append("- knowledge_search {query:string}, image_generate {prompt:string, provider?:\"auto\"|\"gemini\"|\"openai\"|\"openrouter\"|\"huggingface\"|\"together\"|\"flux2\"|\"flux1\"|\"cloudflare\"|\"pollinations\", aspectRatio?:\"1:1\"|\"16:9\"|\"9:16\"|\"4:3\"|\"3:4\", format?:\"auto\"|\"png\"|\"jpg\"}, workspace_switch {name:string}, shell_exec {cmd:string, remote?:boolean}\n");
             sb.append("- file_list {path?:string}, file_read {path:string, startLine?:number, endLine?:number}, file_grep {query:string, path?:string, maxResults?:number}, file_write {path:string, content:string}, file_edit {path:string, target:string, replacement:string}, file_delete {path:string}, file_undo {}, preview_open {path:string}\n");
             sb.append("- web_search {query:string}").append(AuraAiWorkspace.isWebSearchEnabled(ctx) ? "" : " (disabled in Store)").append("\n");
             sb.append("- web_fetch {url:string, reader?:boolean}").append(AuraAiWorkspace.isWebFetchEnabled(ctx) ? "" : " (disabled in Store)").append("\n");
@@ -1021,7 +1021,7 @@ public final class AuraAiAgent {
             sb.append("- aura_notify_push {message:string, title?:string, topic?:string, priority?:string}, cloud_sandbox_run {code:string, language?:string, provider?:string}, aura_saved_backup {action:\"backup\"|\"restore\", passphrase?:string}\n");
             sb.append("- cloud_browser_open {url:string, engine?:string, status?:string, openUi?:boolean}, cloud_browser_action {action:\"inspect\"|\"click\"|\"type\"|\"scroll\"|\"back\"|\"reload\"|\"eval_js\"|\"wait_for_human\"|\"close\", selector?:string, text?:string, direction?:string, script?:string, prompt?:string, submit?:boolean, timeoutSeconds?:number}, cloud_browser_profile {action:\"list\"|\"create\"|\"switch\"|\"delete\", name?:string}\n");
             sb.append("- workflow_manage {action:\"list\"|\"create\"|\"run\"|\"delete\", name?:string, description?:string, prompt?:string, input?:string}, trigger_manage {action:\"list\"|\"create\"|\"toggle\"|\"delete\"|\"logs\"|\"clear_logs\", name?:string, chatFilter?:string, keywordFilter?:string, actionType?:\"ai_notify\"|\"save_note\"|\"ai_reply\"|\"ai_run\", instruction?:string, cooldownSec?:number, enabled?:boolean}\n");
-            sb.append("- cloud_browser_screenshot {url?:string, fullPage?:boolean, width?:number, height?:number}, cloud_browser_pdf {url?:string, html?:string, landscape?:boolean}, cloud_browser_extract {url:string, mode?:\"markdown\"|\"scrape\"|\"links\"|\"json\"|\"content\", selectors?:string[], prompt?:string}, cloud_browser_session {action:\"start\"|\"status\"|\"stop\"|\"providers\", provider?:string}\n");
+            sb.append("- cloud_browser_screenshot {url?:string, fullPage?:boolean, width?:number, height?:number, engine?:\"auto\"|\"node\"|\"local\"|\"cloudflare\"}, cloud_browser_pdf {url?:string, html?:string, landscape?:boolean, engine?:\"auto\"|\"node\"|\"local\"|\"cloudflare\"}, cloud_browser_extract {url:string, mode?:\"markdown\"|\"scrape\"|\"links\"|\"json\"|\"content\", selectors?:string[], prompt?:string, engine?:\"auto\"|\"node\"|\"local\"|\"cloudflare\"}, cloud_browser_session {action:\"start\"|\"status\"|\"stop\"|\"providers\", provider?:string}\n");
             sb.append("- vps_list {}, vps_exec {command:string, server?:string, timeoutSeconds?:number}, vps_upload {localPath:string, remotePath:string, server?:string}, vps_download {remotePath:string, localPath:string, server?:string}\n");
             sb.append("- node_list {}, node_exec {command:string, node?:string, timeoutSeconds?:number}, node_python {code:string, node?:string, timeoutSeconds?:number}, node_upload {localPath:string, remotePath:string, node?:string}, node_download {remotePath:string, localPath:string, node?:string}\n");
             sb.append("- phone_ui_tree {maxNodes?:number}, phone_tap {text?:string, x?:number, y?:number}, phone_type {text:string, target?:string}, phone_swipe {direction?:\"up\"|\"down\"|\"left\"|\"right\", x1?:number, y1?:number, x2?:number, y2?:number, durationMs?:number}, phone_key {key:\"back\"|\"home\"|\"recents\"|\"notifications\"|\"quick_settings\"}, phone_open_app {app:string}\n");
@@ -1514,11 +1514,13 @@ public final class AuraAiAgent {
                 case "knowledge_search":
                     return new ToolOutcome(AuraAppKnowledge.searchKnowledge(ctx, optStr(args, "query", ""), cancelled), "", "");
                 case "image_generate": {
-                    String[] imgRes = AuraAiKeyRouter.generateFreeImageWithFallback(ctx, optStr(args, "prompt", ""), optStr(args, "provider", "auto"));
+                    String aspect = optStr(args, "aspectRatio", optStr(args, "aspect_ratio", ""));
+                    String fmt = optStr(args, "format", "auto");
+                    String[] imgRes = AuraAiKeyRouter.generateImageWithRouting(ctx, optStr(args, "prompt", ""), optStr(args, "provider", "auto"), aspect, fmt);
                     if (imgRes[0].startsWith("ERROR:")) {
                         return new ToolOutcome(imgRes[0], "", "");
                     }
-                    return new ToolOutcome("Generated free image via " + imgRes[1] + " -> " + imgRes[0], "", imgRes[0]);
+                    return new ToolOutcome("Generated image via " + imgRes[1] + " -> " + imgRes[0], "", imgRes[0]);
                 }
                 case "workspace_switch": {
                     String n = optStr(args, "name", AuraAiWorkspace.DEFAULT_WORKSPACE);
@@ -1952,7 +1954,8 @@ public final class AuraAiAgent {
                     String url = optStr(args, "url", "");
                     String r = AuraCloudBrowserEngine.cloudScreenshot(
                             ctx, url, args.optBoolean("fullPage", false),
-                            args.optInt("width", 1280), args.optInt("height", 800)
+                            args.optInt("width", 1280), args.optInt("height", 800),
+                            optStr(args, "engine", "auto")
                     );
                     if (r.startsWith("ERROR:")) {
                         return new ToolOutcome(r, "", "");
@@ -1975,12 +1978,12 @@ public final class AuraAiAgent {
                 case "cloud_browser_pdf": {
                     String url = optStr(args, "url", "");
                     String html = optStr(args, "html", "");
-                    return new ToolOutcome(AuraCloudBrowserEngine.cloudPdf(ctx, url, html, args.optBoolean("landscape", false)), "", "");
+                    return new ToolOutcome(AuraCloudBrowserEngine.cloudPdf(ctx, url, html, args.optBoolean("landscape", false), optStr(args, "engine", "auto")), "", "");
                 }
                 case "cloud_browser_extract": {
                     String url = optStr(args, "url", "");
                     String mode = optStr(args, "mode", "markdown");
-                    return new ToolOutcome(AuraCloudBrowserEngine.cloudExtract(ctx, url, mode, args.optJSONArray("selectors"), optStr(args, "prompt", "")), "", "");
+                    return new ToolOutcome(AuraCloudBrowserEngine.cloudExtract(ctx, url, mode, args.optJSONArray("selectors"), optStr(args, "prompt", ""), optStr(args, "engine", "auto")), "", "");
                 }
                 case "cloud_browser_session": {
                     String actName = optStr(args, "action", "status").trim().toLowerCase(Locale.US);

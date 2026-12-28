@@ -613,13 +613,13 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             shotThread.setDaemon(true);
             shotThread.start();
         });
-        o.add(R.drawable.aura_ic_cloud_download, "Export Page as PDF (Cloud)", () -> {
+        o.add(R.drawable.aura_ic_cloud_download, "Export Page as PDF", () -> {
             String url = isLiveWebView() ? webView.getUrl() : AuraCloudBrowserEngine.getState().currentUrl;
             if (TextUtils.isEmpty(url) || "about:blank".equalsIgnoreCase(url)) {
                 AuraUiHelper.showErrorBulletin(this, "Open a webpage before exporting PDF");
                 return;
             }
-            AuraUiHelper.showInfoBulletin(this, "Rendering PDF via Cloudflare Cloud Browser...");
+            AuraUiHelper.showInfoBulletin(this, "Exporting page as PDF...");
             Thread pdfThread = new Thread(() -> {
                 String res = AuraCloudBrowserEngine.cloudPdf(ctx.getApplicationContext(), url, null, false);
                 AndroidUtilities.runOnUIThread(() -> {
@@ -922,7 +922,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
     public static void showProvidersSheet(BaseFragment host, Context ctx, Runnable onSaved) {
         BottomSheet.Builder b = new BottomSheet.Builder(ctx, true);
         AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(
-                ctx, "Cloud Browser Providers", "Built-in Cloudflare & phone browsers work automatically. Add optional free Cloud Chrome keys below.");
+                ctx, "Cloud Browser Providers", "On-device Chromium & Compute Nodes run unlimited ($0). Add optional Cloud Chrome keys below.");
 
         ScrollView sv = new ScrollView(ctx);
         LinearLayout body = new LinearLayout(ctx);

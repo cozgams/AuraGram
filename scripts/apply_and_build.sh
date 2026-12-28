@@ -2246,7 +2246,7 @@ caev_s = caev_s.replace(old_caev_gif, new_caev_gif, 1)
 with open(caev_p, "w", encoding="utf-8") as f:
     f.write(caev_s)
 
-# 29. AuraGram v44.3: LaunchActivity onResume pending share/shortcut hook + MessagesController Trigger Rules hook
+# 29. AuraGram v44.4: LaunchActivity onResume pending share/shortcut hook + MessagesController Trigger Rules hook
 with open(laj, "r", encoding="utf-8") as f:
     laj_s = f.read()
 old_laj_resume = "        PipCoordinator.getInstance().onActivityResume(this);"
@@ -2266,7 +2266,7 @@ assert old_mc_trig in mc_s, "MessagesController AuraTriggerEngine hook not found
 with open(mc, "w", encoding="utf-8") as f:
     f.write(mc_s.replace(old_mc_trig, new_mc_trig, 1))
 
-print("Applied AuraGram v44.3 (Browser Profiles, Voice Talk Mode, Summarize Unread, Share to Aura AI, AI Workflows, Message Triggers, Faster web_fetch & App Shortcuts) cleanly!")
+print("Applied AuraGram v44.4 (Browser Profiles, Voice Talk Mode, Summarize Unread, Share to Aura AI, AI Workflows, Message Triggers, Faster web_fetch & App Shortcuts) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

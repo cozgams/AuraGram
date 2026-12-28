@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v44.3.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v44.4.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -69,7 +69,7 @@ const TOOLS = [
   { name: "aura_cloud_restore", description: "Restore encrypted Vault accounts & AI settings from Firebase Cloud right now", inputSchema: { type: "object", properties: {} } },
   { name: "workspace_switch", description: "Switch active Aura AI project workspace folder", inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } },
   { name: "knowledge_search", description: "Search personal docs, notes, and exported chats inside aura_workspace/knowledge/", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
-  { name: "image_generate", description: "Generate a free AI image via Cloudflare Flux 1 Schnell or Pollinations Flux fallback and save to workspace", inputSchema: { type: "object", properties: { prompt: { type: "string" }, provider: { type: "string" } }, required: ["prompt"] } },
+  { name: "image_generate", description: "Generate an AI image using configured flagship API keys (Gemini Nano Banana, OpenAI, OpenRouter, HuggingFace, Together) or Cloudflare Flux 2 Klein 4B default + PNG/JPG format", inputSchema: { type: "object", properties: { prompt: { type: "string" }, provider: { type: "string" }, aspectRatio: { type: "string" }, format: { type: "string" } }, required: ["prompt"] } },
   { name: "shell_exec", description: "Run shell command in AuraGram workspace (or remote Colab/Cloud Shell bridge)", inputSchema: { type: "object", properties: { cmd: { type: "string" }, remote: { type: "boolean" } }, required: ["cmd"] } },
   { name: "file_list", description: "List files in AuraGram AI workspace", inputSchema: { type: "object", properties: { path: { type: "string" } } } },
   { name: "file_read", description: "Read a file inside AuraGram AI workspace (optional startLine/endLine)", inputSchema: { type: "object", properties: { path: { type: "string" }, startLine: { type: "integer" }, endLine: { type: "integer" } }, required: ["path"] } },
@@ -132,9 +132,9 @@ const TOOLS = [
   { name: "mcp_get_prompt", description: "Expand a prompt template on an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" }, name: { type: "string" }, args: { type: "object" } }, required: ["server", "name"] } },
   { name: "cloud_browser_open", description: "Open a URL in Aura Cloud Browser (Built-in Agent Browser or Kernel/Steel/Hyperbrowser Live Cloud Chrome) with live chat card & Take over / Hand back", inputSchema: { type: "object", properties: { url: { type: "string" }, engine: { type: "string" }, status: { type: "string" }, openUi: { type: "boolean" } }, required: ["url"] } },
   { name: "cloud_browser_action", description: "Control active Aura Cloud Browser (inspect, click, type, scroll, back, reload, eval_js, wait_for_human, close)", inputSchema: { type: "object", properties: { action: { type: "string" }, selector: { type: "string" }, text: { type: "string" }, direction: { type: "string" }, script: { type: "string" }, prompt: { type: "string" }, submit: { type: "boolean" }, timeoutSeconds: { type: "integer" } }, required: ["action"] } },
-  { name: "cloud_browser_screenshot", description: "Capture a crisp desktop or mobile PNG screenshot of a webpage via zero-key Cloudflare Cloud Browser (or active browser) into workspace", inputSchema: { type: "object", properties: { url: { type: "string" }, fullPage: { type: "boolean" }, width: { type: "integer" }, height: { type: "integer" } } } },
-  { name: "cloud_browser_pdf", description: "Render a webpage URL or workspace HTML into a downloadable PDF via zero-key Cloudflare Cloud Browser", inputSchema: { type: "object", properties: { url: { type: "string" }, html: { type: "string" }, landscape: { type: "boolean" } } } },
-  { name: "cloud_browser_extract", description: "Extract structured data from JS-heavy pages via zero-key Cloudflare Cloud Browser (mode: scrape, links, json, content, markdown)", inputSchema: { type: "object", properties: { url: { type: "string" }, mode: { type: "string" }, selectors: { type: "array", items: { type: "string" } }, prompt: { type: "string" } }, required: ["url"] } },
+  { name: "cloud_browser_screenshot", description: "Capture desktop or mobile PNG screenshot via Compute Node Chromium, On-Device Chromium (unlimited), or Cloudflare backup", inputSchema: { type: "object", properties: { url: { type: "string" }, fullPage: { type: "boolean" }, width: { type: "integer" }, height: { type: "integer" }, engine: { type: "string" } } } },
+  { name: "cloud_browser_pdf", description: "Render a webpage URL or HTML into a downloadable PDF via Compute Node Chromium, On-Device Chromium (unlimited), or Cloudflare backup", inputSchema: { type: "object", properties: { url: { type: "string" }, html: { type: "string" }, landscape: { type: "boolean" }, engine: { type: "string" } } } },
+  { name: "cloud_browser_extract", description: "Extract structured data from JS-heavy pages via Compute Node Chromium, On-Device Chromium (unlimited), or Cloudflare backup (scrape, links, json, content, markdown)", inputSchema: { type: "object", properties: { url: { type: "string" }, mode: { type: "string" }, selectors: { type: "array", items: { type: "string" } }, prompt: { type: "string" }, engine: { type: "string" } }, required: ["url"] } },
   { name: "cloud_browser_session", description: "Manage real Cloud Chrome sessions (start, status, stop, providers) on Kernel, Steel.dev, or Hyperbrowser", inputSchema: { type: "object", properties: { action: { type: "string" }, provider: { type: "string" } }, required: ["action"] } },
   { name: "cloud_browser_profile", description: "Manage isolated Cloud Browser login profiles (list, create, switch, delete) for separate Google/Drive/site sessions", inputSchema: { type: "object", properties: { action: { type: "string" }, name: { type: "string" } }, required: ["action"] } },
   { name: "workflow_manage", description: "Manage 1-tap AI Workflow recipes (list, create, run, delete)", inputSchema: { type: "object", properties: { action: { type: "string" }, name: { type: "string" }, description: { type: "string" }, prompt: { type: "string" }, input: { type: "string" } }, required: ["action"] } },
@@ -848,7 +848,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "44.3.0",
+        version: "44.4.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -1378,7 +1378,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "44.3.0" }
+        serverInfo: { name: "auragram-mcp", version: "44.4.0" }
       }
     };
   }

@@ -49,7 +49,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v44.3.0):
+ * AuraGram Remote AI Control Engine (v44.4.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -70,7 +70,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "44.3.0";
+    public static final String SERVER_VERSION = "44.4.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -1120,7 +1120,7 @@ public final class AuraRemoteControl {
             {"aura_cloud_sync", "Run real encrypted Firebase Cloud Sync now", "", ""},
             {"aura_cloud_restore", "Restore encrypted accounts & AI settings from Firebase Cloud", "", ""},
             {"knowledge_search", "Search personal notes and docs inside aura_workspace/knowledge/", "query:string", "query"},
-            {"image_generate", "Generate a free AI image via Cloudflare Flux 1 Schnell or Pollinations Flux fallback", "prompt:string,provider:string", "prompt"},
+            {"image_generate", "Generate an AI image using configured flagship API keys (Gemini Nano Banana, OpenAI, OpenRouter, HuggingFace, Together) or Cloudflare Flux 2 Klein 4B default + PNG/JPG format", "prompt:string,provider:string,aspectRatio:string,format:string", "prompt"},
             {"workspace_switch", "Switch active Aura AI project workspace", "name:string", "name"},
             {"shell_exec", "Run shell command in AuraGram workspace or Colab bridge", "cmd:string,remote:boolean", "cmd"},
             {"file_list", "List files in AuraGram workspace", "path:string", ""},
@@ -1184,9 +1184,9 @@ public final class AuraRemoteControl {
             {"mcp_get_prompt", "Expand a prompt template on an external MCP connector", "server:string,name:string,args:object", "server,name"},
             {"cloud_browser_open", "Open a URL in Aura Cloud Browser (Built-in Agent Browser or Kernel/Steel/Hyperbrowser Live Cloud Chrome) with Take over / Hand back", "url:string,engine:string,status:string,openUi:boolean", "url"},
             {"cloud_browser_action", "Control active Aura Cloud Browser (inspect, click, type, scroll, back, reload, eval_js, wait_for_human, close)", "action:string,selector:string,text:string,direction:string,script:string,prompt:string,submit:boolean,timeoutSeconds:integer", "action"},
-            {"cloud_browser_screenshot", "Capture desktop or mobile PNG screenshot of a webpage via zero-key Cloudflare Cloud Browser (or active browser)", "url:string,fullPage:boolean,width:integer,height:integer", ""},
-            {"cloud_browser_pdf", "Render a webpage URL or HTML into a downloadable PDF via zero-key Cloudflare Cloud Browser", "url:string,html:string,landscape:boolean", ""},
-            {"cloud_browser_extract", "Extract structured data from JS-heavy pages via zero-key Cloudflare Cloud Browser (scrape, links, json, content, markdown)", "url:string,mode:string,selectors:array,prompt:string", "url"},
+            {"cloud_browser_screenshot", "Capture desktop or mobile PNG screenshot via Compute Node Chromium, On-Device Chromium (unlimited), or Cloudflare backup", "url:string,fullPage:boolean,width:integer,height:integer,engine:string", ""},
+            {"cloud_browser_pdf", "Render a webpage URL or HTML into a downloadable PDF via Compute Node Chromium, On-Device Chromium (unlimited), or Cloudflare backup", "url:string,html:string,landscape:boolean,engine:string", ""},
+            {"cloud_browser_extract", "Extract structured data from JS-heavy pages via Compute Node Chromium, On-Device Chromium (unlimited), or Cloudflare backup (scrape, links, json, content, markdown)", "url:string,mode:string,selectors:array,prompt:string,engine:string", "url"},
             {"cloud_browser_session", "Manage real Cloud Chrome sessions (start, status, stop, providers) on Kernel, Steel.dev, or Hyperbrowser", "action:string,provider:string", "action"},
             {"cloud_browser_profile", "Manage isolated Cloud Browser login profiles (list, create, switch, delete) for separate Google/Drive/site sessions", "action:string,name:string", "action"},
             {"workflow_manage", "Manage 1-tap AI Workflow recipes (list, create, run, delete)", "action:string,name:string,description:string,prompt:string,input:string", "action"},

@@ -49,7 +49,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v44.4.0):
+ * AuraGram Remote AI Control Engine (v44.5.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -70,7 +70,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "44.4.0";
+    public static final String SERVER_VERSION = "44.5.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -1120,7 +1120,7 @@ public final class AuraRemoteControl {
             {"aura_cloud_sync", "Run real encrypted Firebase Cloud Sync now", "", ""},
             {"aura_cloud_restore", "Restore encrypted accounts & AI settings from Firebase Cloud", "", ""},
             {"knowledge_search", "Search personal notes and docs inside aura_workspace/knowledge/", "query:string", "query"},
-            {"image_generate", "Generate an AI image using configured flagship API keys (Gemini Nano Banana, OpenAI, OpenRouter, HuggingFace, Together) or Cloudflare Flux 2 Klein 4B default + PNG/JPG format", "prompt:string,provider:string,aspectRatio:string,format:string", "prompt"},
+            {"image_generate", "Generate an AI image using configured flagship API keys (Gemini Nano Banana, OpenAI, OpenRouter, HuggingFace, Fireworks, Together) or Cloudflare Flux 2 Klein 4B default + PNG/JPG format", "prompt:string,provider:string,aspectRatio:string,format:string", "prompt"},
             {"workspace_switch", "Switch active Aura AI project workspace", "name:string", "name"},
             {"shell_exec", "Run shell command in AuraGram workspace or Colab bridge", "cmd:string,remote:boolean", "cmd"},
             {"file_list", "List files in AuraGram workspace", "path:string", ""},

@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v44.4)
+ * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v44.5)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -996,7 +996,7 @@ public final class AuraAiAgent {
             sb.append("- aura_clean_cache {cleanNow?:boolean}, aura_cloud_sync {}, aura_cloud_restore {}\n");
             sb.append("- aura_routine_list {accountId?:string}, aura_routine_manage {action:\"add\"|\"remove\"|\"mark_done\"|\"reset_today\", title?:string, url?:string, accountId?:string}, aura_routine_run {accountId?:string, url?:string, resetToday?:boolean}\n");
             sb.append("- aura_workspace_backup {action:\"export_zip\"|\"cloud_backup\"|\"cloud_restore\"}\n");
-            sb.append("- knowledge_search {query:string}, image_generate {prompt:string, provider?:\"auto\"|\"gemini\"|\"openai\"|\"openrouter\"|\"huggingface\"|\"together\"|\"flux2\"|\"flux1\"|\"cloudflare\"|\"pollinations\", aspectRatio?:\"1:1\"|\"16:9\"|\"9:16\"|\"4:3\"|\"3:4\", format?:\"auto\"|\"png\"|\"jpg\"}, workspace_switch {name:string}, shell_exec {cmd:string, remote?:boolean}\n");
+            sb.append("- knowledge_search {query:string}, image_generate {prompt:string, provider?:\"auto\"|\"gemini\"|\"openai\"|\"openrouter\"|\"huggingface\"|\"fireworks\"|\"together\"|\"flux2\"|\"flux1\"|\"cloudflare\"|\"pollinations\", aspectRatio?:\"1:1\"|\"16:9\"|\"9:16\"|\"4:3\"|\"3:4\", format?:\"auto\"|\"png\"|\"jpg\"}, workspace_switch {name:string}, shell_exec {cmd:string, remote?:boolean}\n");
             sb.append("- file_list {path?:string}, file_read {path:string, startLine?:number, endLine?:number}, file_grep {query:string, path?:string, maxResults?:number}, file_write {path:string, content:string}, file_edit {path:string, target:string, replacement:string}, file_delete {path:string}, file_undo {}, preview_open {path:string}\n");
             sb.append("- web_search {query:string}").append(AuraAiWorkspace.isWebSearchEnabled(ctx) ? "" : " (disabled in Store)").append("\n");
             sb.append("- web_fetch {url:string, reader?:boolean}").append(AuraAiWorkspace.isWebFetchEnabled(ctx) ? "" : " (disabled in Store)").append("\n");

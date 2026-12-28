@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v44.4.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v44.5.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -69,7 +69,7 @@ const TOOLS = [
   { name: "aura_cloud_restore", description: "Restore encrypted Vault accounts & AI settings from Firebase Cloud right now", inputSchema: { type: "object", properties: {} } },
   { name: "workspace_switch", description: "Switch active Aura AI project workspace folder", inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } },
   { name: "knowledge_search", description: "Search personal docs, notes, and exported chats inside aura_workspace/knowledge/", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
-  { name: "image_generate", description: "Generate an AI image using configured flagship API keys (Gemini Nano Banana, OpenAI, OpenRouter, HuggingFace, Together) or Cloudflare Flux 2 Klein 4B default + PNG/JPG format", inputSchema: { type: "object", properties: { prompt: { type: "string" }, provider: { type: "string" }, aspectRatio: { type: "string" }, format: { type: "string" } }, required: ["prompt"] } },
+  { name: "image_generate", description: "Generate an AI image using configured flagship API keys (Gemini Nano Banana, OpenAI, OpenRouter, HuggingFace, Fireworks, Together) or Cloudflare Flux 2 Klein 4B default + PNG/JPG format", inputSchema: { type: "object", properties: { prompt: { type: "string" }, provider: { type: "string" }, aspectRatio: { type: "string" }, format: { type: "string" } }, required: ["prompt"] } },
   { name: "shell_exec", description: "Run shell command in AuraGram workspace (or remote Colab/Cloud Shell bridge)", inputSchema: { type: "object", properties: { cmd: { type: "string" }, remote: { type: "boolean" } }, required: ["cmd"] } },
   { name: "file_list", description: "List files in AuraGram AI workspace", inputSchema: { type: "object", properties: { path: { type: "string" } } } },
   { name: "file_read", description: "Read a file inside AuraGram AI workspace (optional startLine/endLine)", inputSchema: { type: "object", properties: { path: { type: "string" }, startLine: { type: "integer" }, endLine: { type: "integer" } }, required: ["path"] } },
@@ -848,7 +848,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "44.4.0",
+        version: "44.5.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -1378,7 +1378,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "44.4.0" }
+        serverInfo: { name: "auragram-mcp", version: "44.5.0" }
       }
     };
   }

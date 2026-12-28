@@ -1557,24 +1557,12 @@ public final class AuraCloudBrowserEngine {
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private static WebView createHeadlessWebViewOnMain(Context app, int w, int h, boolean allowJs, boolean allowNetwork) {
-        WebView wv = new WebView(app);
-        wv.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
-        wv.setBackgroundColor(Color.WHITE);
-        WebSettings ws = wv.getSettings();
-        ws.setJavaScriptEnabled(allowJs);
-        ws.setDomStorageEnabled(allowJs);
-        ws.setDatabaseEnabled(false);
-        ws.setAllowFileAccess(false);
-        ws.setAllowContentAccess(false);
-        ws.setLoadWithOverviewMode(true);
-        ws.setUseWideViewPort(true);
-        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        if (isDesktopMode(app)) {
-            ws.setUserAgentString(DESKTOP_UA);
-        }
-        wv.setWebViewClient(new WebViewClient() {
+    private static WebViewClient buildHeadlessWebViewClient(
+            boolean allowNetwork,
+            boolean ignoreAboutBlank,
+            CountDownLatch done,
+            java.util.concurrent.atomic.AtomicBoolean mainErr) {
+        return new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (!allowNetwork) return true;
@@ -1614,7 +1602,54 @@ public final class AuraCloudBrowserEngine {
                 }
                 return super.shouldInterceptRequest(view, request);
             }
-        });
+
+            @Override
+            public void onPageFinished(WebView view, String finishedUrl) {
+                if (done == null) return;
+                if (ignoreAboutBlank && (TextUtils.isEmpty(finishedUrl) || "about:blank".equalsIgnoreCase(finishedUrl))) {
+                    return;
+                }
+                done.countDown();
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
+                if (done != null && mainErr != null && request != null && request.isForMainFrame()) {
+                    mainErr.set(true);
+                    done.countDown();
+                }
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
+                if (Build.VERSION.SDK_INT >= 23 && done != null && mainErr != null
+                        && request != null && request.isForMainFrame()
+                        && errorResponse != null && errorResponse.getStatusCode() >= 400) {
+                    mainErr.set(true);
+                    done.countDown();
+                }
+            }
+        };
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private static WebView createHeadlessWebViewOnMain(Context app, int w, int h, boolean allowJs, boolean allowNetwork) {
+        WebView wv = new WebView(app);
+        wv.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        wv.setBackgroundColor(Color.WHITE);
+        WebSettings ws = wv.getSettings();
+        ws.setJavaScriptEnabled(allowJs);
+        ws.setDomStorageEnabled(allowJs);
+        ws.setDatabaseEnabled(false);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+        ws.setLoadWithOverviewMode(true);
+        ws.setUseWideViewPort(true);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        if (isDesktopMode(app)) {
+            ws.setUserAgentString(DESKTOP_UA);
+        }
+        wv.setWebViewClient(buildHeadlessWebViewClient(allowNetwork, false, null, null));
         wv.measure(
                 View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY)
@@ -1662,63 +1697,7 @@ public final class AuraCloudBrowserEngine {
         final boolean allowNetwork = TextUtils.isEmpty(html);
         AndroidUtilities.runOnUIThread(() -> {
             try {
-                wv.setWebViewClient(new WebViewClient() {
-                    @Override
-                    public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                        if (!allowNetwork) return true;
-                        Uri u = request != null ? request.getUrl() : null;
-                        if (u == null) return true;
-                        String scheme = u.getScheme();
-                        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return true;
-                        return isBlockedLocalTarget(u);
-                    }
-
-                    @SuppressWarnings("deprecation")
-                    @Override
-                    public boolean shouldOverrideUrlLoading(WebView view, String navUrl) {
-                        if (!allowNetwork || TextUtils.isEmpty(navUrl)) return true;
-                        Uri u = Uri.parse(navUrl);
-                        String scheme = u.getScheme();
-                        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return true;
-                        return isBlockedLocalTarget(u);
-                    }
-
-                    @Override
-                    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                        Uri u = request != null ? request.getUrl() : null;
-                        if (u == null) return null;
-                        String scheme = u.getScheme() != null ? u.getScheme().toLowerCase(Locale.US) : "";
-                        if ("about".equals(scheme) || "data".equals(scheme)) return null;
-                        if (!allowNetwork) {
-                            return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", null,
-                                    new ByteArrayInputStream(new byte[0]));
-                        }
-                        if ("blob".equals(scheme)) return null;
-                        if ((!"http".equals(scheme) && !"https".equals(scheme))
-                                || u.getPort() == 8765
-                                || !isSafePublicUrlResolved(u.toString())) {
-                            return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", null,
-                                    new ByteArrayInputStream(new byte[0]));
-                        }
-                        return super.shouldInterceptRequest(view, request);
-                    }
-
-                    @Override
-                    public void onPageFinished(WebView view, String finishedUrl) {
-                        if (ignoreAboutBlank && (TextUtils.isEmpty(finishedUrl) || "about:blank".equalsIgnoreCase(finishedUrl))) {
-                            return;
-                        }
-                        done.countDown();
-                    }
-
-                    @Override
-                    public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
-                        if (request != null && request.isForMainFrame()) {
-                            mainErr.set(true);
-                            done.countDown();
-                        }
-                    }
-                });
+                wv.setWebViewClient(buildHeadlessWebViewClient(allowNetwork, ignoreAboutBlank, done, mainErr));
                 if (!TextUtils.isEmpty(html)) {
                     wv.loadDataWithBaseURL("about:blank", html, "text/html", "UTF-8", null);
                 } else {
@@ -1845,11 +1824,13 @@ public final class AuraCloudBrowserEngine {
                 String rel = "projects/browser/shot_" + System.currentTimeMillis() + ".png";
                 saveBytesToWorkspaceAtomic(app, png, rel);
                 synchronized (STATE_LOCK) {
-                    STATE.active = true;
-                    STATE.currentUrl = cleanUrl;
+                    if (PERSISTENT_WEBVIEW == null) {
+                        STATE.active = true;
+                        STATE.currentUrl = cleanUrl;
+                        STATE.statusText = "Screenshot ready";
+                    }
                     STATE.latestThumbRelPath = rel;
                     STATE.aiDriving = false;
-                    STATE.statusText = "Screenshot ready";
                     STATE.lastUpdatedMs = System.currentTimeMillis();
                 }
                 notifyListeners();
@@ -1873,40 +1854,27 @@ public final class AuraCloudBrowserEngine {
         final int pageH = landscape ? 595 : 842;
         final int defaultContentW = landscape ? 1122 : 794;
         final boolean hasHtml = !TextUtils.isEmpty(html);
-        SessionState st = getState();
-        final boolean usePersistent;
-        final int[] persistentW = new int[]{0};
-        if (!hasHtml && PERSISTENT_WEBVIEW != null && !st.pageLoading
-                && (TextUtils.isEmpty(cleanUrl) || urlsRoughlyMatch(st.currentUrl, cleanUrl))) {
-            final CountDownLatch pwLatch = new CountDownLatch(1);
-            AndroidUtilities.runOnUIThread(() -> {
-                try {
-                    if (PERSISTENT_WEBVIEW != null) persistentW[0] = PERSISTENT_WEBVIEW.getWidth();
-                } finally {
-                    pwLatch.countDown();
-                }
-            });
-            try { pwLatch.await(2, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return null; }
-            usePersistent = persistentW[0] >= 100 && PERSISTENT_WEBVIEW != null;
-        } else {
-            usePersistent = false;
+        String targetUrl = cleanUrl;
+        if (!hasHtml && TextUtils.isEmpty(targetUrl)) {
+            SessionState st = getState();
+            if (!TextUtils.isEmpty(st.currentUrl) && isSafePublicUrlResolved(st.currentUrl)) {
+                targetUrl = normalizeUrl(st.currentUrl);
+            }
         }
 
         WebView tempWv = null;
         try {
-            final WebView wv;
-            final int contentW;
-            if (usePersistent) {
-                wv = PERSISTENT_WEBVIEW;
-                contentW = Math.max(100, persistentW[0]);
-            } else {
-                contentW = defaultContentW;
-                final int initH = Math.round(pageH * (contentW / (float) pageW));
+            WebView wv = null;
+            int contentW = defaultContentW;
+            boolean usingPersistent = false;
+            final int initH = Math.round(pageH * (defaultContentW / (float) pageW));
+
+            if (hasHtml || (!TextUtils.isEmpty(targetUrl) && isSafePublicUrlResolved(targetUrl))) {
                 final AtomicReference<WebView> wvRef = new AtomicReference<>(null);
                 final CountDownLatch cLatch = new CountDownLatch(1);
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
-                        wvRef.set(createHeadlessWebViewOnMain(app, contentW, initH, !hasHtml, !hasHtml));
+                        wvRef.set(createHeadlessWebViewOnMain(app, defaultContentW, initH, !hasHtml, !hasHtml));
                     } catch (Throwable ignore) {
                     } finally {
                         cLatch.countDown();
@@ -1919,14 +1887,35 @@ public final class AuraCloudBrowserEngine {
                     return null;
                 }
                 tempWv = wvRef.get();
-                if (tempWv == null) return null;
-                wv = tempWv;
-                if (!loadInHeadlessWebViewSync(wv, cleanUrl, html, !hasHtml, 14, hasHtml ? 350 : 500)) {
-                    return null;
+                if (tempWv != null && loadInHeadlessWebViewSync(tempWv, targetUrl, hasHtml ? html : null, !hasHtml, 14, hasHtml ? 350 : 500)) {
+                    wv = tempWv;
                 }
             }
 
-            final float scale = pageW / (float) contentW;
+            // Fallback only for POST-only/dynamic pages that couldn't reload in temp headless WebView
+            if (wv == null && !hasHtml && PERSISTENT_WEBVIEW != null) {
+                final int[] pw = new int[]{0};
+                final CountDownLatch pwLatch = new CountDownLatch(1);
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        if (PERSISTENT_WEBVIEW != null) pw[0] = PERSISTENT_WEBVIEW.getWidth();
+                    } finally {
+                        pwLatch.countDown();
+                    }
+                });
+                try { pwLatch.await(2, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return null; }
+                if (pw[0] >= 100 && PERSISTENT_WEBVIEW != null) {
+                    wv = PERSISTENT_WEBVIEW;
+                    contentW = pw[0];
+                    usingPersistent = true;
+                }
+            }
+            if (wv == null) return null;
+
+            final WebView renderWv = wv;
+            final int finalContentW = contentW;
+            final boolean isPersistentFallback = usingPersistent;
+            final float scale = pageW / (float) finalContentW;
             final int pageContentH = Math.max(200, Math.round(pageH / scale));
             int rawScrollH = pageContentH;
             if (hasHtml) {
@@ -1934,8 +1923,8 @@ public final class AuraCloudBrowserEngine {
                 final CountDownLatch hLatch = new CountDownLatch(1);
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
-                        int ch = Math.round(wv.getContentHeight() * wv.getScale());
-                        hOut[0] = Math.max(ch, wv.getMeasuredHeight());
+                        // getContentHeight() is already in CSS px; never multiply by device density getScale()!
+                        hOut[0] = Math.max(0, renderWv.getContentHeight());
                     } catch (Throwable ignore) {
                     } finally {
                         hLatch.countDown();
@@ -1944,7 +1933,7 @@ public final class AuraCloudBrowserEngine {
                 try { hLatch.await(2, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return null; }
                 if (hOut[0] > 0) rawScrollH = hOut[0];
             } else {
-                String shStr = evalOnWebViewSync(wv,
+                String shStr = evalOnWebViewSync(renderWv,
                         "(function(){return String(Math.max(document.body?document.body.scrollHeight:0,document.documentElement?document.documentElement.scrollHeight:0));})()", 4);
                 try {
                     int parsed = Integer.parseInt(shStr.trim());
@@ -1953,17 +1942,19 @@ public final class AuraCloudBrowserEngine {
                 }
             }
             final int clampedH = Math.max(pageContentH, Math.min(rawScrollH, pageContentH * 10));
-            final int totalPages = Math.max(1, Math.min(10, (int) Math.ceil(clampedH / (double) pageContentH)));
-            if (!usePersistent) {
+            final int totalPages = (clampedH <= pageContentH + 24)
+                    ? 1
+                    : Math.max(1, Math.min(10, (int) Math.ceil(clampedH / (double) pageContentH)));
+            if (!isPersistentFallback) {
                 final int layoutH = totalPages * pageContentH;
                 final CountDownLatch relLatch = new CountDownLatch(1);
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
-                        wv.measure(
-                                View.MeasureSpec.makeMeasureSpec(contentW, View.MeasureSpec.EXACTLY),
+                        renderWv.measure(
+                                View.MeasureSpec.makeMeasureSpec(finalContentW, View.MeasureSpec.EXACTLY),
                                 View.MeasureSpec.makeMeasureSpec(layoutH, View.MeasureSpec.EXACTLY)
                         );
-                        wv.layout(0, 0, contentW, layoutH);
+                        renderWv.layout(0, 0, finalContentW, layoutH);
                     } finally {
                         relLatch.countDown();
                     }
@@ -1976,8 +1967,16 @@ public final class AuraCloudBrowserEngine {
             final CountDownLatch drawLatch = new CountDownLatch(1);
             AndroidUtilities.runOnUIThread(() -> {
                 PdfDocument doc = new PdfDocument();
+                int origScrollX = 0;
+                int origScrollY = 0;
                 try {
-                    for (int i = 0; i < totalPages; i++) {
+                    if (isPersistentFallback) {
+                        origScrollX = renderWv.getScrollX();
+                        origScrollY = renderWv.getScrollY();
+                        renderWv.scrollTo(0, 0);
+                    }
+                    int drawPages = isPersistentFallback ? 1 : totalPages;
+                    for (int i = 0; i < drawPages; i++) {
                         PdfDocument.PageInfo info = new PdfDocument.PageInfo.Builder(pageW, pageH, i + 1).create();
                         PdfDocument.Page page = doc.startPage(info);
                         Canvas c = page.getCanvas();
@@ -1985,7 +1984,7 @@ public final class AuraCloudBrowserEngine {
                         c.save();
                         c.scale(scale, scale);
                         c.translate(0, -i * pageContentH);
-                        wv.draw(c);
+                        renderWv.draw(c);
                         c.restore();
                         doc.finishPage(page);
                     }
@@ -1994,6 +1993,9 @@ public final class AuraCloudBrowserEngine {
                     pdfRef.set(baos.toByteArray());
                 } catch (Throwable ignore) {
                 } finally {
+                    if (isPersistentFallback) {
+                        try { renderWv.scrollTo(origScrollX, origScrollY); } catch (Throwable ignore) {}
+                    }
                     try { doc.close(); } catch (Throwable ignore) {}
                     drawLatch.countDown();
                 }
@@ -2011,7 +2013,8 @@ public final class AuraCloudBrowserEngine {
             }
             String rel = "projects/browser/doc_" + System.currentTimeMillis() + ".pdf";
             saveBytesToWorkspaceAtomic(app, pdfBytes, rel);
-            return "On-Device Chromium PDF saved -> " + rel + " (" + totalPages + "p, " + AuraCacheManager.formatBytes(pdfBytes.length) + ")";
+            int reportPages = isPersistentFallback ? 1 : totalPages;
+            return "On-Device Chromium PDF saved -> " + rel + " (" + reportPages + "p, " + AuraCacheManager.formatBytes(pdfBytes.length) + ")";
         } catch (Throwable ignore) {
             return null;
         } finally {
@@ -2193,7 +2196,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.5");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -2242,11 +2245,13 @@ public final class AuraCloudBrowserEngine {
                         File saved = AuraAiWorkspace.resolveSafe(ctx, rel);
                         long sz = (saved != null && saved.exists()) ? saved.length() : 0L;
                         synchronized (STATE_LOCK) {
-                            STATE.active = true;
-                            STATE.currentUrl = cleanUrl;
+                            if (PERSISTENT_WEBVIEW == null) {
+                                STATE.active = true;
+                                STATE.currentUrl = cleanUrl;
+                                STATE.statusText = "Screenshot ready";
+                            }
                             STATE.latestThumbRelPath = rel;
                             STATE.aiDriving = false;
-                            STATE.statusText = "Screenshot ready";
                             STATE.lastUpdatedMs = System.currentTimeMillis();
                         }
                         notifyListeners();
@@ -2288,11 +2293,13 @@ public final class AuraCloudBrowserEngine {
             String rel = "projects/browser/cf_shot_" + System.currentTimeMillis() + ".png";
             saveBytesToWorkspaceAtomic(ctx, png, rel);
             synchronized (STATE_LOCK) {
-                STATE.active = true;
-                STATE.currentUrl = cleanUrl;
+                if (PERSISTENT_WEBVIEW == null) {
+                    STATE.active = true;
+                    STATE.currentUrl = cleanUrl;
+                    STATE.statusText = "Screenshot ready";
+                }
                 STATE.latestThumbRelPath = rel;
                 STATE.aiDriving = false;
-                STATE.statusText = "Screenshot ready";
                 STATE.lastUpdatedMs = System.currentTimeMillis();
             }
             notifyListeners();
@@ -2567,7 +2574,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.5");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -2669,7 +2676,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/44.4");
+                c.setRequestProperty("User-Agent", "AuraGram/44.5");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}

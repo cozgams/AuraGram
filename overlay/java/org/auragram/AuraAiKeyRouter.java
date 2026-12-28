@@ -372,7 +372,7 @@ public final class AuraAiKeyRouter {
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(20000);
             conn.setRequestProperty("x-goog-api-key", apiKey.trim());
-            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.5");
             int code = conn.getResponseCode();
             String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 3_500_000);
             if (code < 200 || code >= 300) {
@@ -779,7 +779,7 @@ public final class AuraAiKeyRouter {
                 conn.setConnectTimeout(12000);
                 conn.setReadTimeout(20000);
                 conn.setRequestProperty("Accept", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.5");
                 if (sendAuth && !TextUtils.isEmpty(apiKey)) {
                     conn.setRequestProperty("Authorization", "Bearer " + apiKey);
                 }
@@ -1178,7 +1178,8 @@ public final class AuraAiKeyRouter {
         String ar = aspectRatio != null ? aspectRatio.trim() : "";
         String fmt = format != null ? format.trim().toLowerCase(Locale.US) : "auto";
 
-        if ("gemini".equals(mode) || "nano_banana".equals(mode) || "imagen".equals(mode)) {
+        if ("gemini".equals(mode) || "nano_banana".equals(mode) || "nano-banana".equals(mode)
+                || "nano-banana-2.1".equals(mode) || "gemini-image".equals(mode) || "imagen".equals(mode)) {
             KeyEntry k = findImageKey(ctx, "gemini");
             if (k == null) return new String[]{"ERROR: No enabled Google Gemini API key configured in Aura AI Keys.", ""};
             return generateGeminiImage(ctx, k, cleanPrompt, ar, fmt);
@@ -1192,6 +1193,11 @@ public final class AuraAiKeyRouter {
             KeyEntry k = findImageKey(ctx, "huggingface");
             if (k == null) return new String[]{"ERROR: No enabled HuggingFace API key configured in Aura AI Keys.", ""};
             return generateHuggingFaceImage(ctx, k, cleanPrompt, fmt);
+        }
+        if ("fireworks".equals(mode)) {
+            KeyEntry k = findImageKey(ctx, "fireworks");
+            if (k == null) return new String[]{"ERROR: No enabled fireworks API key configured in Aura AI Keys.", ""};
+            return generateFireworksImage(ctx, k, cleanPrompt, ar, fmt);
         }
         if ("openai".equals(mode) || "custom".equals(mode) || "together".equals(mode)
                 || "siliconflow".equals(mode) || "nebius".equals(mode)) {
@@ -1217,7 +1223,7 @@ public final class AuraAiKeyRouter {
             String f1Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-1-schnell", fmt);
             return new String[]{f1Res, f1Res.startsWith("ERROR:") ? "" : "Cloudflare Flux 1 Schnell"};
         }
-        if ("cloudflare".equals(mode)) {
+        if ("cloudflare".equals(mode) || "flux".equals(mode)) {
             String f2Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-2-klein-4b", fmt);
             if (!f2Res.startsWith("ERROR:")) {
                 return new String[]{f2Res, "Cloudflare Flux 2 Klein 4B"};
@@ -1236,12 +1242,14 @@ public final class AuraAiKeyRouter {
             if (e == null || !e.enabled || TextUtils.isEmpty(e.apiKey) || e.cooldownUntilMs > now) continue;
             String pid = e.providerId != null ? e.providerId.trim().toLowerCase(Locale.US) : "";
             String[] attempt = null;
-            if ("gemini".equals(pid)) {
+            if (e.isGemini || "gemini".equals(pid)) {
                 attempt = generateGeminiImage(ctx, e, cleanPrompt, ar, fmt);
             } else if ("openrouter".equals(pid)) {
                 attempt = generateOpenRouterImage(ctx, e, cleanPrompt, ar, fmt);
             } else if ("huggingface".equals(pid)) {
                 attempt = generateHuggingFaceImage(ctx, e, cleanPrompt, fmt);
+            } else if ("fireworks".equals(pid)) {
+                attempt = generateFireworksImage(ctx, e, cleanPrompt, ar, fmt);
             } else if ("together".equals(pid) || "siliconflow".equals(pid) || "nebius".equals(pid) || "custom".equals(pid)) {
                 if ("custom".equals(pid) && !isLikelyImageCapableCustomKey(e)) continue;
                 attempt = generateOpenAiCompatImage(ctx, e, cleanPrompt, ar, fmt);
@@ -1285,12 +1293,17 @@ public final class AuraAiKeyRouter {
     }
 
     private static KeyEntry findImageKey(Context ctx, String providerId) {
+        long now = System.currentTimeMillis();
+        KeyEntry coolingFallback = null;
         for (KeyEntry e : loadKeys(ctx)) {
-            if (e != null && e.enabled && !TextUtils.isEmpty(e.apiKey) && providerId.equalsIgnoreCase(e.providerId)) {
-                return e;
-            }
+            if (e == null || !e.enabled || TextUtils.isEmpty(e.apiKey)) continue;
+            boolean match = ("gemini".equalsIgnoreCase(providerId) && e.isGemini)
+                    || providerId.equalsIgnoreCase(e.providerId);
+            if (!match) continue;
+            if (e.cooldownUntilMs <= now) return e;
+            if (coolingFallback == null) coolingFallback = e;
         }
-        return null;
+        return coolingFallback;
     }
 
     private static KeyEntry findOpenAiKeyInAnyCustom(Context ctx) {
@@ -1358,7 +1371,7 @@ public final class AuraAiKeyRouter {
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("x-goog-api-key", apiKey);
             conn.setRequestProperty("Api-Revision", "2026-05-20");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.5");
 
             JSONObject fmtObj = new JSONObject();
             fmtObj.put("type", "image");
@@ -1385,6 +1398,9 @@ public final class AuraAiKeyRouter {
                 lastErr = "Gemini Nano Banana returned empty image";
             } else {
                 lastErr = extractShortError(code, raw);
+                if (code == 401 || code == 403) {
+                    return new String[]{"ERROR: " + lastErr, ""};
+                }
             }
         } catch (Throwable e) {
             lastErr = AuraUiHelper.friendlyNetworkError(e, "Gemini Nano Banana failed");
@@ -1406,13 +1422,16 @@ public final class AuraAiKeyRouter {
                 c2.setDoOutput(true);
                 c2.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 c2.setRequestProperty("x-goog-api-key", apiKey);
-                c2.setRequestProperty("User-Agent", "AuraGram/44.4");
+                c2.setRequestProperty("User-Agent", "AuraGram/44.5");
 
                 JSONObject body = new JSONObject();
                 body.put("contents", new JSONArray().put(
                         new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", prompt)))));
                 JSONObject genCfg = new JSONObject();
                 genCfg.put("responseModalities", new JSONArray().put("IMAGE").put("TEXT"));
+                if (!TextUtils.isEmpty(aspectRatio) && aspectRatio.matches("^\\d+:\\d+$")) {
+                    genCfg.put("imageConfig", new JSONObject().put("aspectRatio", aspectRatio));
+                }
                 body.put("generationConfig", genCfg);
                 try (OutputStream os = c2.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -1429,6 +1448,7 @@ public final class AuraAiKeyRouter {
                     lastErr = "Gemini " + model + " returned empty image";
                 } else {
                     lastErr = extractShortError(code, raw);
+                    if (code == 401 || code == 403) break;
                 }
             } catch (Throwable e) {
                 lastErr = AuraUiHelper.friendlyNetworkError(e, "Gemini " + model + " failed");
@@ -1505,11 +1525,14 @@ public final class AuraAiKeyRouter {
             conn.setRequestProperty("Authorization", "Bearer " + apiKey);
             conn.setRequestProperty("HTTP-Referer", "https://github.com/cozgams/AuraGram");
             conn.setRequestProperty("X-Title", "AuraGram AI");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.5");
 
             JSONObject body = new JSONObject();
             body.put("model", "google/gemini-2.5-flash-image");
             body.put("modalities", new JSONArray().put("image").put("text"));
+            if (!TextUtils.isEmpty(aspectRatio) && aspectRatio.matches("^\\d+:\\d+$")) {
+                body.put("image_config", new JSONObject().put("aspect_ratio", aspectRatio));
+            }
             body.put("messages", new JSONArray().put(
                     new JSONObject().put("role", "user").put("content", prompt)));
             try (OutputStream os = conn.getOutputStream()) {
@@ -1530,6 +1553,19 @@ public final class AuraAiKeyRouter {
                 JSONObject first = images.optJSONObject(0);
                 JSONObject iu = first != null ? first.optJSONObject("image_url") : null;
                 dataUrl = optJsonStr(iu, "url", "");
+            }
+            if (TextUtils.isEmpty(dataUrl) && msg != null) {
+                JSONArray contentArr = msg.optJSONArray("content");
+                if (contentArr != null) {
+                    for (int i = 0; i < contentArr.length(); i++) {
+                        JSONObject item = contentArr.optJSONObject(i);
+                        if (item != null && "image_url".equalsIgnoreCase(optJsonStr(item, "type", ""))) {
+                            JSONObject iu = item.optJSONObject("image_url");
+                            dataUrl = optJsonStr(iu, "url", "");
+                            if (!TextUtils.isEmpty(dataUrl)) break;
+                        }
+                    }
+                }
             }
             if (TextUtils.isEmpty(dataUrl)) {
                 return new String[]{"ERROR: OpenRouter returned no image payload.", ""};
@@ -1568,7 +1604,7 @@ public final class AuraAiKeyRouter {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 conn.setRequestProperty("Authorization", "Bearer " + apiKey);
-                conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.5");
 
                 JSONObject body = new JSONObject();
                 body.put("inputs", prompt);
@@ -1579,6 +1615,7 @@ public final class AuraAiKeyRouter {
                 if (code < 200 || code >= 300) {
                     String errRaw = readAllLimited(conn.getErrorStream(), 4096);
                     lastErr = "HuggingFace " + extractShortError(code, errRaw);
+                    if (code == 401 || code == 403) break;
                     continue;
                 }
                 byte[] bytes = readBytesLimited(conn.getInputStream(), 8_000_000);
@@ -1595,6 +1632,47 @@ public final class AuraAiKeyRouter {
             }
         }
         return new String[]{"ERROR: " + lastErr, ""};
+    }
+
+    private static String[] generateFireworksImage(Context ctx, KeyEntry key, String prompt, String aspectRatio, String format) {
+        HttpURLConnection conn = null;
+        try {
+            String apiKey = key.apiKey != null ? key.apiKey.trim() : "";
+            String urlStr = "https://api.fireworks.ai/inference/v1/workflows/accounts/fireworks/models/flux-1-schnell-fp8/text_to_image";
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(60000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("Accept", "image/jpeg");
+            conn.setRequestProperty("Authorization", "Bearer " + apiKey);
+            conn.setRequestProperty("User-Agent", "AuraGram/44.5");
+
+            String ar = (!TextUtils.isEmpty(aspectRatio) && aspectRatio.matches("^\\d+:\\d+$")) ? aspectRatio : "1:1";
+            JSONObject body = new JSONObject();
+            body.put("prompt", prompt);
+            body.put("aspect_ratio", ar);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                String errRaw = readAllLimited(conn.getErrorStream(), 4096);
+                return new String[]{"ERROR: Fireworks " + extractShortError(code, errRaw), ""};
+            }
+            byte[] bytes = readBytesLimited(conn.getInputStream(), 8_000_000);
+            if (bytes.length >= 8_000_000) {
+                return new String[]{"ERROR: Fireworks image exceeded 8 MB limit.", ""};
+            }
+            String rel = saveImageBytesFormatted(ctx, bytes, prompt, format);
+            return new String[]{rel, "Fireworks (flux-1-schnell-fp8)"};
+        } catch (Throwable e) {
+            return new String[]{"ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Fireworks image failed"), ""};
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private static String[] generateOpenAiCompatImage(Context ctx, KeyEntry key, String prompt, String aspectRatio, String format) {
@@ -1621,13 +1699,24 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + (key.apiKey != null ? key.apiKey.trim() : ""));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.5");
 
+            int[] dims = dimensionsForAspect(aspectRatio);
             JSONObject body = new JSONObject();
             body.put("model", model);
             body.put("prompt", prompt);
-            body.put("n", 1);
-            body.put("size", openAiSizeForAspect(aspectRatio, isOpenAi));
+            if ("together".equals(pid) || "nebius".equals(pid)) {
+                body.put("width", dims[0]);
+                body.put("height", dims[1]);
+                if ("together".equals(pid)) {
+                    body.put("response_format", "b64_json");
+                }
+            } else if ("siliconflow".equals(pid)) {
+                body.put("image_size", dims[0] + "x" + dims[1]);
+            } else {
+                body.put("n", 1);
+                body.put("size", openAiSizeForAspect(aspectRatio, isOpenAi));
+            }
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }
@@ -1675,7 +1764,7 @@ public final class AuraAiKeyRouter {
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(60000);
                 conn.setInstanceFollowRedirects(false);
-                conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.5");
                 if (sendAuth && !TextUtils.isEmpty(bearerToken)) {
                     conn.setRequestProperty("Authorization", "Bearer " + bearerToken.trim());
                 }
@@ -1757,7 +1846,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.5");
 
             JSONObject body = new JSONObject();
             body.put("prompt", prompt.trim());
@@ -2024,7 +2113,7 @@ public final class AuraAiKeyRouter {
                 conn.setReadTimeout(60000);
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Authorization", "Bearer " + k.apiKey.trim());
-                conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.5");
                 conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
                 try (OutputStream os = conn.getOutputStream()) {
                     writeMultipartField(os, boundary, "model", "whisper-large-v3-turbo");
@@ -2073,7 +2162,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.5");
 
             JSONObject body = new JSONObject();
             body.put("audio", Base64.encodeToString(audioBytes, Base64.NO_WRAP));
@@ -2114,7 +2203,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.5");
 
             String clean = text.trim();
             if (clean.length() > 1500) clean = clean.substring(0, 1500);
@@ -2170,7 +2259,7 @@ public final class AuraAiKeyRouter {
             conn.setChunkedStreamingMode(16384);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.5");
 
             String safeFn = !TextUtils.isEmpty(filename) ? filename : "document.pdf";
             StringBuilder prefix = new StringBuilder();
@@ -2212,7 +2301,7 @@ public final class AuraAiKeyRouter {
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(30000);
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.5");
             if (payload != null) {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -2412,7 +2501,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.5");
 
             JSONObject body = new JSONObject().put("input", inputs);
             try (OutputStream os = conn.getOutputStream()) {
@@ -2783,7 +2872,7 @@ public final class AuraAiKeyRouter {
             conn.setReadTimeout(60000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.5");
             if (!TextUtils.isEmpty(key.apiKey)) {
                 conn.setRequestProperty("x-goog-api-key", key.apiKey.trim());
             }
@@ -2971,7 +3060,7 @@ public final class AuraAiKeyRouter {
             conn.setReadTimeout(60000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.4");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.5");
             if (!TextUtils.isEmpty(key.apiKey)) {
                 conn.setRequestProperty("Authorization", "Bearer " + key.apiKey.trim());
             }

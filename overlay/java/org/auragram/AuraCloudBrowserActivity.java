@@ -1,5 +1,7 @@
 package org.auragram;
 
+import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -26,7 +28,10 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import androidx.core.content.FileProvider;
+
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
@@ -34,6 +39,7 @@ import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 
+import java.io.File;
 import java.util.List;
 
 /**
@@ -623,9 +629,45 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             Thread pdfThread = new Thread(() -> {
                 String res = AuraCloudBrowserEngine.cloudPdf(ctx.getApplicationContext(), url, null, false);
                 AndroidUtilities.runOnUIThread(() -> {
-                    if (isFinishing() || getParentActivity() == null) return;
-                    if (res.startsWith("ERROR:")) AuraUiHelper.showErrorBulletin(this, res);
-                    else AuraUiHelper.showSuccessBulletin(this, res);
+                    Activity act = getParentActivity();
+                    if (isFinishing() || act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
+                    if (res.startsWith("ERROR:")) {
+                        AuraUiHelper.showErrorBulletin(this, res);
+                        return;
+                    }
+                    AuraUiHelper.showSuccessBulletin(this, res);
+                    int arrow = res.indexOf("-> ");
+                    String rel = "";
+                    if (arrow >= 0) {
+                        int sp = res.indexOf(' ', arrow + 3);
+                        rel = (sp > arrow + 3 ? res.substring(arrow + 3, sp) : res.substring(arrow + 3)).trim();
+                    }
+                    if (!TextUtils.isEmpty(rel) && rel.endsWith(".pdf")) {
+                        try {
+                            File pdfFile = AuraAiWorkspace.resolveSafe(act, rel);
+                            if (pdfFile != null && pdfFile.isFile()) {
+                                final File shareFile = pdfFile;
+                                new AlertDialog.Builder(act)
+                                        .setTitle("PDF Saved")
+                                        .setMessage(shareFile.getName() + " (" + AuraCacheManager.formatBytes(shareFile.length()) + ")")
+                                        .setPositiveButton("Share PDF", (d, w) -> {
+                                            try {
+                                                Uri uri = FileProvider.getUriForFile(act, ApplicationLoader.getApplicationId() + ".provider", shareFile);
+                                                Intent send = new Intent(Intent.ACTION_SEND);
+                                                send.setType("application/pdf");
+                                                send.putExtra(Intent.EXTRA_STREAM, uri);
+                                                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                                act.startActivity(Intent.createChooser(send, "Share PDF"));
+                                            } catch (Throwable shareErr) {
+                                                AuraUiHelper.showErrorBulletin(this, "Could not share PDF");
+                                            }
+                                        })
+                                        .setNegativeButton("Done", null)
+                                        .show();
+                            }
+                        } catch (Throwable ignore) {
+                        }
+                    }
                 });
             }, "AuraCbPdf");
             pdfThread.setDaemon(true);
@@ -969,16 +1011,16 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             lockTv.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softAmberBg(), 0, 10));
             body.addView(lockTv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 4, 0, 4));
         }
-        EditText kernelEt = AuraUiHelper.createStyledInput(ctx, kVal == null ? "Locked — retry shortly" : "Kernel API Key (~$5/mo free, optional)", kVal != null ? kVal : "", false);
+        EditText kernelEt = AuraUiHelper.createStyledInput(ctx, kVal == null ? "Locked — retry shortly" : "Kernel API key (optional)", kVal != null ? kVal : "", false);
         kernelEt.setInputType(keyInputType);
         kernelEt.setEnabled(kVal != null);
-        EditText steelEt = AuraUiHelper.createStyledInput(ctx, sVal == null ? "Locked — retry shortly" : "Steel.dev API Key ($30 free credit, optional)", sVal != null ? sVal : "", false);
+        EditText steelEt = AuraUiHelper.createStyledInput(ctx, sVal == null ? "Locked — retry shortly" : "Steel.dev API key (optional)", sVal != null ? sVal : "", false);
         steelEt.setInputType(keyInputType);
         steelEt.setEnabled(sVal != null);
-        EditText hyperEt = AuraUiHelper.createStyledInput(ctx, hVal == null ? "Locked — retry shortly" : "Hyperbrowser API Key (5k free, optional)", hVal != null ? hVal : "", false);
+        EditText hyperEt = AuraUiHelper.createStyledInput(ctx, hVal == null ? "Locked — retry shortly" : "Hyperbrowser API key (optional)", hVal != null ? hVal : "", false);
         hyperEt.setInputType(keyInputType);
         hyperEt.setEnabled(hVal != null);
-        EditText selfSteelEt = AuraUiHelper.createStyledInput(ctx, "Self-Hosted Steel URL (e.g. https://vm:3000)", AuraCloudBrowserEngine.getSelfHostedSteelUrl(ctx), false);
+        EditText selfSteelEt = AuraUiHelper.createStyledInput(ctx, "Self-hosted Steel URL (optional)", AuraCloudBrowserEngine.getSelfHostedSteelUrl(ctx), false);
         selfSteelEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
 
         body.addView(kernelEt, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 6, 0, 8));

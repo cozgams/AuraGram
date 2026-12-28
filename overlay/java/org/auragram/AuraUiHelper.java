@@ -676,6 +676,7 @@ public final class AuraUiHelper {
             sheet.setCanDismissWithSwipe(false);
         }
         if (scrollChild != null) {
+            scrollChild.setVerticalScrollBarEnabled(false);
             scrollChild.setOnTouchListener((v, ev) -> {
                 ViewParent parent = v.getParent();
                 if (parent != null) {

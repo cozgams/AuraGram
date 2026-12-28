@@ -1632,8 +1632,43 @@ public final class AuraCloudBrowserEngine {
         };
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    private static String getLivePersistentUrlSync() {
+        WebView wv = PERSISTENT_WEBVIEW;
+        if (wv == null) return "";
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            try {
+                String u = wv.getUrl();
+                return u != null ? u : "";
+            } catch (Throwable ignore) {
+                return "";
+            }
+        }
+        final AtomicReference<String> ref = new AtomicReference<>("");
+        final CountDownLatch latch = new CountDownLatch(1);
+        AndroidUtilities.runOnUIThread(() -> {
+            try {
+                WebView cur = PERSISTENT_WEBVIEW;
+                String u = cur != null ? cur.getUrl() : null;
+                ref.set(u != null ? u : "");
+            } catch (Throwable ignore) {
+            } finally {
+                latch.countDown();
+            }
+        });
+        try {
+            latch.await(1, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return ref.get();
+    }
+
     private static WebView createHeadlessWebViewOnMain(Context app, int w, int h, boolean allowJs, boolean allowNetwork) {
+        return createHeadlessWebViewOnMain(app, w, h, allowJs, allowNetwork, true);
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private static WebView createHeadlessWebViewOnMain(Context app, int w, int h, boolean allowJs, boolean allowNetwork, boolean wideViewport) {
         WebView wv = new WebView(app);
         wv.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
         wv.setBackgroundColor(Color.WHITE);
@@ -1643,8 +1678,8 @@ public final class AuraCloudBrowserEngine {
         ws.setDatabaseEnabled(false);
         ws.setAllowFileAccess(false);
         ws.setAllowContentAccess(false);
-        ws.setLoadWithOverviewMode(true);
-        ws.setUseWideViewPort(true);
+        ws.setLoadWithOverviewMode(wideViewport);
+        ws.setUseWideViewPort(wideViewport);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         if (isDesktopMode(app)) {
             ws.setUserAgentString(DESKTOP_UA);
@@ -1732,7 +1767,7 @@ public final class AuraCloudBrowserEngine {
         final Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
         if (app == null) return null;
         SessionState st = getState();
-        if (!fullPage && width <= 0 && height <= 0 && PERSISTENT_WEBVIEW != null && !st.pageLoading && urlsRoughlyMatch(st.currentUrl, cleanUrl)) {
+        if (!fullPage && width <= 0 && height <= 0 && PERSISTENT_WEBVIEW != null && !st.pageLoading && urlsRoughlyMatch(getLivePersistentUrlSync(), cleanUrl)) {
             String shot = captureActiveWebViewScreenshotSync(app);
             if (!TextUtils.isEmpty(shot)) {
                 return "On-Device Chromium PNG screenshot saved -> " + shot + " (active session)";
@@ -1766,8 +1801,10 @@ public final class AuraCloudBrowserEngine {
             int textLen = 0;
             String metrics = evalOnWebViewSync(wv,
                     "(function(){var h=Math.max(document.body?document.body.scrollHeight:0,document.documentElement?document.documentElement.scrollHeight:0);"
+                            + "var iw=window.innerWidth||0;"
+                            + "var sc=iw>0?Math.max(0.25,Math.min(4.0," + targetW + "/iw)):1.0;"
                             + "var t=(document.body&&document.body.innerText?document.body.innerText:'').trim().length;"
-                            + "return h+':'+t;})()", 4);
+                            + "return Math.round(h*sc)+':'+t;})()", 4);
             if (!TextUtils.isEmpty(metrics) && metrics.contains(":")) {
                 String[] parts = metrics.split(":", 2);
                 try { scrollH = Integer.parseInt(parts[0].trim()); } catch (Throwable ignore) {}
@@ -1867,14 +1904,14 @@ public final class AuraCloudBrowserEngine {
             WebView wv = null;
             int contentW = defaultContentW;
             boolean usingPersistent = false;
-            final int initH = Math.round(pageH * (defaultContentW / (float) pageW));
+            final int initH = hasHtml ? 120 : Math.round(pageH * (defaultContentW / (float) pageW));
 
             if (hasHtml || (!TextUtils.isEmpty(targetUrl) && isSafePublicUrlResolved(targetUrl))) {
                 final AtomicReference<WebView> wvRef = new AtomicReference<>(null);
                 final CountDownLatch cLatch = new CountDownLatch(1);
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
-                        wvRef.set(createHeadlessWebViewOnMain(app, defaultContentW, initH, !hasHtml, !hasHtml));
+                        wvRef.set(createHeadlessWebViewOnMain(app, defaultContentW, initH, !hasHtml, !hasHtml, !hasHtml));
                     } catch (Throwable ignore) {
                     } finally {
                         cLatch.countDown();
@@ -1923,8 +1960,9 @@ public final class AuraCloudBrowserEngine {
                 final CountDownLatch hLatch = new CountDownLatch(1);
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
-                        // getContentHeight() is already in CSS px; never multiply by device density getScale()!
-                        hOut[0] = Math.max(0, renderWv.getContentHeight());
+                        int cssH = Math.max(0, renderWv.getContentHeight());
+                        float density = app.getResources().getDisplayMetrics().density;
+                        hOut[0] = Math.round(cssH * Math.max(1.0f, density));
                     } catch (Throwable ignore) {
                     } finally {
                         hLatch.countDown();
@@ -1934,7 +1972,10 @@ public final class AuraCloudBrowserEngine {
                 if (hOut[0] > 0) rawScrollH = hOut[0];
             } else {
                 String shStr = evalOnWebViewSync(renderWv,
-                        "(function(){return String(Math.max(document.body?document.body.scrollHeight:0,document.documentElement?document.documentElement.scrollHeight:0));})()", 4);
+                        "(function(){var sh=Math.max(document.body?document.body.scrollHeight:0,document.documentElement?document.documentElement.scrollHeight:0);"
+                                + "var iw=window.innerWidth||0;"
+                                + "var sc=iw>0?Math.max(0.25,Math.min(4.0," + finalContentW + "/iw)):1.0;"
+                                + "return String(Math.round(sh*sc));})()", 4);
                 try {
                     int parsed = Integer.parseInt(shStr.trim());
                     if (parsed > 0) rawScrollH = parsed;
@@ -2031,7 +2072,7 @@ public final class AuraCloudBrowserEngine {
         if (app == null) return null;
         String m = TextUtils.isEmpty(mode) ? "markdown" : mode.trim().toLowerCase(Locale.US);
         SessionState st = getState();
-        final boolean usePersistent = PERSISTENT_WEBVIEW != null && !st.pageLoading && urlsRoughlyMatch(st.currentUrl, cleanUrl);
+        final boolean usePersistent = PERSISTENT_WEBVIEW != null && !st.pageLoading && urlsRoughlyMatch(getLivePersistentUrlSync(), cleanUrl);
         WebView tempWv = null;
         try {
             final WebView wv;
@@ -2196,7 +2237,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.5");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.6");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -2232,7 +2273,7 @@ public final class AuraCloudBrowserEngine {
         if ("auto".equals(eng) || "node".equals(eng)) {
             AuraComputeNodeManager.NodeInfo node = AuraComputeNodeManager.findOnlineBrowserNodeSync(ctx);
             if (node != null) {
-                setAiWorking("Capturing screenshot on " + node.name + "...", cleanUrl);
+                setAiWorking("Capturing screenshot on " + node.name + "...", null);
                 try {
                     String rel = "projects/browser/node_shot_" + System.currentTimeMillis() + ".png";
                     JSONObject params = new JSONObject();
@@ -2269,7 +2310,7 @@ public final class AuraCloudBrowserEngine {
 
         // Tier 2: On-Device Real Chromium (unlimited $0, zero rate limit)
         if ("auto".equals(eng) || "local".equals(eng)) {
-            setAiWorking("Capturing screenshot (Chromium)...", cleanUrl);
+            setAiWorking("Capturing screenshot (Chromium)...", null);
             String localRes = captureLocalUrlScreenshotSync(ctx, cleanUrl, fullPage, width, height);
             if (!TextUtils.isEmpty(localRes)) return localRes;
             if ("local".equals(eng)) {
@@ -2279,7 +2320,7 @@ public final class AuraCloudBrowserEngine {
         }
 
         // Tier 3: Cloudflare Browser Rendering zero-key backup
-        setAiWorking("Capturing cloud screenshot...", cleanUrl);
+        setAiWorking("Capturing cloud screenshot...", null);
         try {
             JSONObject payload = new JSONObject();
             payload.put("url", cleanUrl);
@@ -2341,7 +2382,7 @@ public final class AuraCloudBrowserEngine {
         if ("auto".equals(eng) || "node".equals(eng)) {
             AuraComputeNodeManager.NodeInfo node = AuraComputeNodeManager.findOnlineBrowserNodeSync(ctx);
             if (node != null) {
-                setAiWorking("Rendering PDF on " + node.name + "...", hasHtml ? null : cleanUrl);
+                setAiWorking("Rendering PDF on " + node.name + "...", null);
                 try {
                     String rel = "projects/browser/node_doc_" + System.currentTimeMillis() + ".pdf";
                     JSONObject params = new JSONObject();
@@ -2366,7 +2407,7 @@ public final class AuraCloudBrowserEngine {
 
         // Tier 2: On-Device Real Chromium PdfDocument (unlimited $0, zero rate limit)
         if ("auto".equals(eng) || "local".equals(eng)) {
-            setAiWorking(hasHtml ? "Rendering HTML to PDF..." : "Rendering page to PDF...", hasHtml ? null : cleanUrl);
+            setAiWorking(hasHtml ? "Rendering HTML to PDF..." : "Rendering page to PDF...", null);
             String localRes = renderLocalPdfSync(ctx, cleanUrl, hasHtml ? html : null, landscape);
             if (!TextUtils.isEmpty(localRes)) {
                 setAiIdle("PDF saved");
@@ -2387,7 +2428,7 @@ public final class AuraCloudBrowserEngine {
                 setAiWorking("Rendering HTML to PDF...", null);
             } else {
                 payload.put("url", cleanUrl);
-                setAiWorking("Rendering page to PDF...", cleanUrl);
+                setAiWorking("Rendering page to PDF...", null);
             }
             JSONObject res = callHubBrowser(ctx, "pdf", payload, 30000);
             String b64 = optJsonStr(res, "base64", "");
@@ -2417,7 +2458,7 @@ public final class AuraCloudBrowserEngine {
         if (("auto".equals(eng) || "node".equals(eng)) && !"json".equals(m)) {
             AuraComputeNodeManager.NodeInfo node = AuraComputeNodeManager.findOnlineBrowserNodeSync(ctx);
             if (node != null) {
-                setAiWorking("Extracting on " + node.name + " (" + m + ")...", cleanUrl);
+                setAiWorking("Extracting on " + node.name + " (" + m + ")...", null);
                 try {
                     JSONObject params = new JSONObject();
                     params.put("url", cleanUrl);
@@ -2462,7 +2503,7 @@ public final class AuraCloudBrowserEngine {
 
         // Tier 2: On-Device Real Chromium (unlimited $0, zero rate limit)
         if ("auto".equals(eng) || "local".equals(eng)) {
-            setAiWorking("Extracting (" + m + ", Chromium)...", cleanUrl);
+            setAiWorking("Extracting (" + m + ", Chromium)...", null);
             String localRes = extractLocalSync(ctx, cleanUrl, m, selectors, prompt);
             if (!TextUtils.isEmpty(localRes)) {
                 setAiIdle("Extraction complete");
@@ -2475,7 +2516,7 @@ public final class AuraCloudBrowserEngine {
         }
 
         // Tier 3: Cloudflare Browser Rendering zero-key backup
-        setAiWorking("Extracting (" + m + ")...", cleanUrl);
+        setAiWorking("Extracting (" + m + ")...", null);
         try {
             JSONObject payload = new JSONObject();
             payload.put("url", cleanUrl);
@@ -2574,7 +2615,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/44.5");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.6");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -2676,7 +2717,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/44.5");
+                c.setRequestProperty("User-Agent", "AuraGram/44.6");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}

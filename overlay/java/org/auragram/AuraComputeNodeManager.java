@@ -40,7 +40,7 @@ public final class AuraComputeNodeManager {
     private static final String KEYSTORE_ALIAS = "auragram_node_aes_v2";
     private static final int MAX_FILE_BYTES = 6 * 1024 * 1024;
     private static final long NODE_LIST_CACHE_TTL_MS = 15_000L;
-    private static final String USER_AGENT = "AuraGram/44.5";
+    private static final String USER_AGENT = "AuraGram/44.6";
 
     private static String optJsonStr(JSONObject o, String key, String fallback) {
         if (o == null || o.isNull(key)) return fallback;

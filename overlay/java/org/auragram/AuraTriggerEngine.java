@@ -44,7 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 /**
- * Smart Message Trigger Rules for AuraGram v44.6.
+ * Smart Message Trigger Rules for AuraGram v44.7.
  * Zero-overhead when no rules are enabled (<1 us fast path).
  * Protects 777000, secret chats, own outgoing messages, and enforces per-rule + global rate limits.
  */
@@ -269,6 +269,8 @@ public final class AuraTriggerEngine {
 
         for (MessageObject m : messages) {
             if (m == null || m.isOut() || m.messageOwner == null) continue;
+            long msgDateSec = m.messageOwner.date;
+            if (msgDateSec > 0L && (System.currentTimeMillis() / 1000L - msgDateSec) > 180L) continue;
             CharSequence cs = !TextUtils.isEmpty(m.messageText) ? m.messageText : m.messageOwner.message;
             String text = cs != null ? cs.toString().trim() : "";
             if (text.isEmpty()) continue;
@@ -295,8 +297,8 @@ public final class AuraTriggerEngine {
                 Long prevTs = LAST_FIRE_MS.get(rule.id);
                 long lastTs = prevTs != null ? Math.max(rule.lastTriggeredMs, prevTs) : rule.lastTriggeredMs;
                 if (now - lastTs < Math.max(15, rule.cooldownSec) * 1000L) continue;
-                if (!reserveGlobalSlot(now)) break;
                 if (PENDING.get() >= MAX_PENDING) break;
+                if (!reserveGlobalSlot(now)) break;
 
                 LAST_FIRE_MS.put(rule.id, now);
                 rule.lastTriggeredMs = now;
@@ -306,7 +308,7 @@ public final class AuraTriggerEngine {
                 PENDING.incrementAndGet();
                 TRIGGER_EXEC.execute(() -> {
                     try {
-                        updateRuleStats(app, snap.id, snap.triggerCount, snap.lastTriggeredMs);
+                        updateRuleStats(app, snap.id, snap.lastTriggeredMs);
                         executeRule(app, account, dialogId, chatTitle, msgText, snap);
                     } finally {
                         PENDING.decrementAndGet();
@@ -328,12 +330,12 @@ public final class AuraTriggerEngine {
         }
     }
 
-    private static synchronized void updateRuleStats(Context app, String id, int count, long ts) {
+    private static synchronized void updateRuleStats(Context app, String id, long ts) {
         List<TriggerRule> list = loadRules(app);
         for (TriggerRule r : list) {
             if (r.id.equals(id)) {
-                r.triggerCount = count;
-                r.lastTriggeredMs = ts;
+                r.triggerCount++;
+                r.lastTriggeredMs = Math.max(r.lastTriggeredMs, ts);
                 break;
             }
         }
@@ -678,9 +680,13 @@ public final class AuraTriggerEngine {
         form.addView(actionBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
         form.addView(instEt, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
+        ScrollView sv = new ScrollView(ctx);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(form);
+
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(existing != null ? "Edit Trigger Rule" : "Add Trigger Rule");
-        b.setView(form);
+        b.setView(sv);
         b.setPositiveButton("Save", (d, w) -> {
             String name = nameEt.getText().toString().trim();
             if (TextUtils.isEmpty(name)) {

@@ -542,7 +542,6 @@ public final class AuraVpsManager {
                 }
             }, "AuraKillCmd");
             t.setDaemon(true);
-            t.setDaemon(true);
             t.start();
         }
         if (TERM_RUNNING) {
@@ -757,7 +756,6 @@ public final class AuraVpsManager {
                 }
                 done.set(true);
                 if (killer != null) killer.interrupt();
-                if (ACTIVE_USER_KILLED == userKilled) ACTIVE_USER_KILLED = null;
                 if (userKilled.get() || stopped.get() || (cancelled != null && cancelled.get())) {
                     appendTerminalLine("[Command stopped]", 2);
                     String txt = out.toString().trim();
@@ -779,6 +777,7 @@ public final class AuraVpsManager {
                 String txt = out.toString().trim();
                 return (TextUtils.isEmpty(txt) ? "" : (txt + "\n")) + "ERROR: " + errMsg;
             } finally {
+                if (ACTIVE_USER_KILLED == userKilled) ACTIVE_USER_KILLED = null;
                 done.set(true);
                 if (killer != null) killer.interrupt();
                 if (proc != null) {

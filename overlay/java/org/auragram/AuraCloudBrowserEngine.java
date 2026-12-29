@@ -2237,7 +2237,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.6");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.7");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -2615,7 +2615,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/44.6");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.7");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -2717,7 +2717,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/44.6");
+                c.setRequestProperty("User-Agent", "AuraGram/44.7");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}
@@ -2903,8 +2903,8 @@ public final class AuraCloudBrowserEngine {
                     jar.put(origin, c);
                 }
             }
-            String enc = AuraSecretStore.encryptV2(KEYSTORE_ALIAS, jar.toString());
-            if (enc != null) {
+            String enc = encryptSecret(app, jar.toString());
+            if (!TextUtils.isEmpty(enc)) {
                 p.edit().putString(KEY_PROFILE_COOKIES_PREFIX + suf, enc).apply();
             }
             String curUrl = "";
@@ -2967,9 +2967,7 @@ public final class AuraCloudBrowserEngine {
         final String nextSuf = profileKeySuffix(targetName);
         final String stored = p.getString(KEY_PROFILE_COOKIES_PREFIX + nextSuf, "");
         final String savedLastUrl = p.getString(KEY_PROFILE_LAST_URL_PREFIX + nextSuf, "");
-        final String jsonStr = AuraSecretStore.isEncryptedV2(stored)
-                ? AuraSecretStore.decryptV2(KEYSTORE_ALIAS, stored)
-                : "";
+        final String jsonStr = decryptSecret(app, stored);
 
         AndroidUtilities.runOnUIThread(() -> {
             if (gen != PROFILE_SWITCH_GEN.get()) {
@@ -2996,10 +2994,11 @@ public final class AuraCloudBrowserEngine {
                                 if (jar.isNull(origin)) continue;
                                 String cookieBlob = jar.optString(origin, "");
                                 if (TextUtils.isEmpty(cookieBlob)) continue;
+                                boolean isHttps = origin.toLowerCase(Locale.US).startsWith("https://");
                                 for (String pair : cookieBlob.split(";")) {
                                     String trimmed = pair.trim();
                                     if (trimmed.contains("=")) {
-                                        cm.setCookie(origin, trimmed + "; Path=/; Max-Age=2592000");
+                                        cm.setCookie(origin, trimmed + (isHttps ? "; Path=/; Max-Age=2592000; Secure" : "; Path=/; Max-Age=2592000"));
                                     }
                                 }
                             }
@@ -3007,12 +3006,21 @@ public final class AuraCloudBrowserEngine {
                         }
                     }
                     cm.flush();
-                    if (PERSISTENT_WEBVIEW != null) {
-                        if (!TextUtils.isEmpty(savedLastUrl) && isSafePublicUrl(savedLastUrl)) {
-                            PERSISTENT_WEBVIEW.loadUrl(savedLastUrl);
-                        } else {
-                            PERSISTENT_WEBVIEW.reload();
+                    String targetUrl = (!TextUtils.isEmpty(savedLastUrl) && isSafePublicUrl(savedLastUrl))
+                            ? savedLastUrl
+                            : "https://www.google.com";
+                    synchronized (STATE_LOCK) {
+                        TABS.clear();
+                        TABS.add(new TabInfo("tab_" + System.currentTimeMillis(), targetName, targetUrl));
+                        ACTIVE_TAB_INDEX = 0;
+                        if (PERSISTENT_WEBVIEW != null) {
+                            STATE.currentUrl = targetUrl;
+                            STATE.pageTitle = targetName;
                         }
+                    }
+                    if (PERSISTENT_WEBVIEW != null) {
+                        try { PERSISTENT_WEBVIEW.clearHistory(); } catch (Throwable ignore) {}
+                        PERSISTENT_WEBVIEW.loadUrl(targetUrl);
                     }
                     notifyListeners();
                     if (onDone != null) onDone.run();

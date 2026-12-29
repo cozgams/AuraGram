@@ -1156,7 +1156,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     } else {
                         AndroidUtilities.runOnUIThread(() -> {
                             Activity a = resolveHostActivity();
-                            if (voiceTalkMode && a != null) startWhisperRecordingWithPermission(a);
+                            if (voiceTalkMode && !isFinished && !voiceRecording && !isRunning && !aiVoicePlaying && !ttsSpeaking && a != null) {
+                                startWhisperRecordingWithPermission(a);
+                            }
                         }, 450);
                     }
                 }
@@ -1566,6 +1568,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         inputBox.setText((cur.isEmpty() ? "" : (cur + " ")) + clean);
                         inputBox.setSelection(inputBox.getText().length());
                     }
+                } else if (voiceTalkMode) {
+                    updateVoiceTalkStatus("Didn't catch that · Tap Speak to retry", false);
                 }
             });
         });
@@ -2414,7 +2418,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                                 if (current && voiceTalkMode && !isFinished) {
                                     AndroidUtilities.runOnUIThread(() -> {
                                         Activity a = resolveHostActivity();
-                                        if (voiceTalkMode && a != null) startWhisperRecordingWithPermission(a);
+                                        if (voiceTalkMode && !isFinished && !voiceRecording && !isRunning && !aiVoicePlaying && !ttsSpeaking && a != null) {
+                                            startWhisperRecordingWithPermission(a);
+                                        }
                                     }, 450);
                                 }
                             });
@@ -2488,7 +2494,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                                 if (current && voiceTalkMode && !isFinished) {
                                     AndroidUtilities.runOnUIThread(() -> {
                                         Activity a = resolveHostActivity();
-                                        if (voiceTalkMode && a != null) startWhisperRecordingWithPermission(a);
+                                        if (voiceTalkMode && !isFinished && !voiceRecording && !isRunning && !aiVoicePlaying && !ttsSpeaking && a != null) {
+                                            startWhisperRecordingWithPermission(a);
+                                        }
                                     }, 450);
                                 }
                             });
@@ -2982,7 +2990,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         bThumbIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
                         bThumbIv.setAdjustViewBounds(true);
                         bThumbIv.setMaxHeight(AndroidUtilities.dp(180));
-                        bThumbIv.setBackground(AuraUiHelper.makeRoundedDrawable(Color.WHITE, AuraUiHelper.cardBorder(), 12));
+                        bThumbIv.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 12));
                         bThumbIv.setClipToOutline(true);
                         final String cKey = bThumbFile.getAbsolutePath() + ":" + bThumbFile.lastModified();
                         Bitmap cached = PREVIEW_THUMB_CACHE.get(cKey);

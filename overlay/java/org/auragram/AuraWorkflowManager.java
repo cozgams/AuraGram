@@ -31,7 +31,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 1-Tap AI Workflow Recipes for AuraGram v44.6.
+ * 1-Tap AI Workflow Recipes for AuraGram v44.7.
  * Saves reusable multi-step prompts with optional {{topic}} / {{input}} placeholders.
  */
 public final class AuraWorkflowManager {
@@ -393,9 +393,13 @@ public final class AuraWorkflowManager {
         form.addView(descEt, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
         form.addView(promptEt, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
+        ScrollView sv = new ScrollView(ctx);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(form);
+
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(existing != null ? "Edit Workflow" : "New Workflow");
-        b.setView(form);
+        b.setView(sv);
         b.setPositiveButton("Save", (d, w) -> {
             String name = nameEt.getText().toString().trim();
             String desc = descEt.getText().toString().trim();

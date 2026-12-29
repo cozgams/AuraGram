@@ -169,8 +169,12 @@ public class AuraEntryActivity extends Activity {
                                 .commit();
                     }
                     runOnUiThread(() -> {
-                        if (okPayload) launchMainAndFinish(app);
-                        else finishTrampoline();
+                        if (okPayload) {
+                            launchMainAndFinish(app);
+                        } else {
+                            app.getSharedPreferences(PREFS, MODE_PRIVATE).edit().clear().apply();
+                            finishTrampoline();
+                        }
                     });
                 }, "AuraShareCopy");
                 copyT.setDaemon(true);
@@ -323,7 +327,7 @@ public class AuraEntryActivity extends Activity {
 
         if (System.currentTimeMillis() - ts > MAX_HANDOFF_AGE_MS) {
             if (!TextUtils.isEmpty(filePath)) {
-                try { new File(filePath).delete(); } catch (Throwable ignore) {}
+                deleteCachedSharedFileQuietly(app, filePath);
             }
             return;
         }

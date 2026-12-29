@@ -631,6 +631,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         boolean initialAutoFetch = !TextUtils.isEmpty(entry.apiKey) || AuraAiKeyRouter.supportsPublicModelList(entry.providerId);
 
         ScrollView scrollWrap = new ScrollView(ctx);
+        scrollWrap.setVerticalScrollBarEnabled(false);
         scrollWrap.addView(form, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
 

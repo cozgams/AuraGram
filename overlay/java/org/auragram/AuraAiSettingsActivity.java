@@ -569,9 +569,12 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         notifyCb.setTextColor(AuraUiHelper.textPrimary());
         LinearLayout body = AuraUiHelper.wrapDialogField(ctx, nameEt, promptEt, intervalEt);
         body.addView(notifyCb);
+        ScrollView sv = new ScrollView(ctx);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(body);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Edit Automation");
-        b.setView(body);
+        b.setView(sv);
         b.setPositiveButton("Save", (d, w) -> {
             String p = promptEt.getText().toString().trim();
             if (TextUtils.isEmpty(p)) {
@@ -804,6 +807,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         ocKeyEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
 
         ScrollView scroll = new ScrollView(ctx);
+        scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(AuraUiHelper.wrapDialogField(ctx, modalUrlEt, modalTokEt, e2bKeyEt, ocKeyEt));
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
@@ -977,6 +981,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         lp.topMargin = AndroidUtilities.dp(10);
         box.addView(typeBtn, lp);
         ScrollView sv = new ScrollView(ctx);
+        sv.setVerticalScrollBarEnabled(false);
         sv.addView(box);
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);

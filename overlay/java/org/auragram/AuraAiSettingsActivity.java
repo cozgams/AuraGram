@@ -688,7 +688,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     }
 
     private void promptCreateLoopDialog(Context ctx) {
-        EditText promptEt = AuraUiHelper.createStyledInput(ctx, "Task prompt (e.g. Summarize unread chats)", "", true);
+        EditText promptEt = AuraUiHelper.createStyledInput(ctx, "Prompt (e.g. Summarize unread)", "", true);
         EditText intervalEt = AuraUiHelper.createStyledInput(ctx, "Interval minutes (min 5)", "60", false);
         intervalEt.setInputType(InputType.TYPE_CLASS_NUMBER);
 
@@ -819,7 +819,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     }
 
     public static void showNtfyDialog(BaseFragment frag, Context ctx, Runnable onUpdated) {
-        EditText srvEt = AuraUiHelper.createStyledInput(ctx, "Server URL (default https://ntfy.sh)", AuraBuiltInPlugins.getNtfyServerUrl(ctx), false);
+        EditText srvEt = AuraUiHelper.createStyledInput(ctx, "Server URL (https://ntfy.sh)", AuraBuiltInPlugins.getNtfyServerUrl(ctx), false);
         srvEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         EditText topEt = AuraUiHelper.createStyledInput(ctx, "Topic (blank = off, e.g. alerts)", AuraBuiltInPlugins.getNtfyTopic(ctx), false);
         topEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);

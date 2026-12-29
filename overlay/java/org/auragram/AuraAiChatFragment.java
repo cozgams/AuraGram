@@ -125,6 +125,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private String currentWorkspace = AuraAiWorkspace.DEFAULT_WORKSPACE;
     private String sessionId;
     private final List<AuraAiAgent.UiMessage> messages = new ArrayList<>();
+    private final java.util.HashMap<String, String> translatedReplies = new java.util.HashMap<>();
+    private final java.util.HashSet<String> showingTranslatedIds = new java.util.HashSet<>();
+    private final java.util.HashSet<String> translatingIds = new java.util.HashSet<>();
     private ChatAdapter adapter;
     private RecyclerView recyclerView;
     private LinearLayout emptyStateView;
@@ -235,10 +238,15 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     }
 
     public static void openWithContext(BaseFragment host, String prompt) {
+        openWithContext(host, prompt, false);
+    }
+
+    public static void openWithContext(BaseFragment host, String prompt, boolean autoSend) {
         if (host == null) return;
         Bundle b = new Bundle();
         b.putBoolean("hasMainTabs", false);
         b.putString("initialPrompt", prompt);
+        b.putBoolean("autoSendPrompt", autoSend);
         host.presentFragment(new AuraAiChatFragment(b));
     }
 
@@ -987,6 +995,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             sessionId = AuraAiAgent.getActiveSessionId(ctx);
         }
         messages.clear();
+        translatedReplies.clear();
+        showingTranslatedIds.clear();
+        translatingIds.clear();
         messages.addAll(AuraAiAgent.loadMessages(ctx, currentWorkspace, sessionId));
         if (adapter != null) adapter.notifyDataSetChanged();
         if (emptyStateView != null) emptyStateView.setVisibility(messages.isEmpty() ? View.VISIBLE : View.GONE);
@@ -1325,7 +1336,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         }
     }
 
-    private View buildSheetRow(Context ctx, String title, String subtitle, String badgeText, boolean active, int titleColor, Runnable onClick) {
+    private View buildSheetRow(Context ctx, String title, CharSequence subtitle, String badgeText, boolean active, int titleColor, Runnable onClick) {
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1561,9 +1572,24 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(
                 ctx, "Search AI Chat", "Find messages in current & workspace sessions");
 
+        LinearLayout searchRow = new LinearLayout(ctx);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
         EditText searchEt = AuraUiHelper.createStyledInput(ctx, "Search messages...", initQ, false);
         searchEt.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        root.addView(searchEt, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 6, 0, 6));
+        searchRow.addView(searchEt, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+        TextView clearBtn = new TextView(ctx);
+        clearBtn.setText("✕");
+        clearBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f);
+        clearBtn.setTypeface(AndroidUtilities.bold());
+        clearBtn.setTextColor(AuraUiHelper.textSecondary());
+        clearBtn.setGravity(Gravity.CENTER);
+        clearBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+        clearBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softGrayBg(), 0, 12));
+        clearBtn.setVisibility(TextUtils.isEmpty(initQ) ? View.GONE : View.VISIBLE);
+        clearBtn.setOnClickListener(v -> searchEt.setText(""));
+        searchRow.addView(clearBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 8, 0, 0, 0));
+        root.addView(searchRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 6, 0, 6));
 
         TextView statusTv = new TextView(ctx);
         statusTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f);
@@ -1595,6 +1621,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         Runnable render = () -> {
             if (sheetDismissed.get() || isFinished || resolveHostActivity() == null) return;
             String q = searchEt.getText() != null ? searchEt.getText().toString().trim() : "";
+            clearBtn.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
             String qLow = q.toLowerCase(java.util.Locale.US);
             listCol.removeAllViews();
             List<SearchEntry> hits = new ArrayList<>();
@@ -1647,7 +1674,20 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 }
                 String who = "user".equals(hit.role) ? "You" : "Aura AI";
                 String badge = hit.isCurrent ? "Current" : (hit.sessionTitle.length() > 16 ? hit.sessionTitle.substring(0, 16) + "..." : hit.sessionTitle);
-                View row = buildSheetRow(ctx, who, snippet, badge, hit.isCurrent, 0, () -> {
+                CharSequence styledSnippet = snippet;
+                if (!qLow.isEmpty()) {
+                    android.text.SpannableStringBuilder ssb = new android.text.SpannableStringBuilder(snippet);
+                    String snipLow = snippet.toLowerCase(java.util.Locale.US);
+                    int idx = snipLow.indexOf(qLow);
+                    while (idx >= 0) {
+                        int endIdx = Math.min(ssb.length(), idx + qLow.length());
+                        ssb.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), idx, endIdx, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        ssb.setSpan(new android.text.style.ForegroundColorSpan(AuraUiHelper.accentBlue()), idx, endIdx, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        idx = snipLow.indexOf(qLow, endIdx);
+                    }
+                    styledSnippet = ssb;
+                }
+                View row = buildSheetRow(ctx, who, styledSnippet, badge, hit.isCurrent, 0, () -> {
                     sheet.dismiss();
                     if (hit.sessionId.equals(sessionId)) {
                         if (recyclerView != null && hit.msgIndex >= 0 && hit.msgIndex < messages.size()) {
@@ -3276,6 +3316,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 bubble.addView(traceCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
             }
 
+            final String shownText = (!TextUtils.isEmpty(msg.id)
+                    && showingTranslatedIds.contains(msg.id)
+                    && translatedReplies.containsKey(msg.id))
+                    ? translatedReplies.get(msg.id)
+                    : msg.text;
             // Rich Markdown & Code Cards Body (with inline 1-tap Preview for HTML/SVG snippets)
             LinearLayout bodyWrap = new LinearLayout(ctx);
             bodyWrap.setOrientation(LinearLayout.VERTICAL);
@@ -3293,7 +3338,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 bodyWrap.addView(streamTv);
                 h.liveStreamTv = streamTv;
             } else {
-                AuraAiMarkdown.renderInto(ctx, bodyWrap, msg.text, (lang, code) -> {
+                AuraAiMarkdown.renderInto(ctx, bodyWrap, shownText, (lang, code) -> {
                     boolean isSvg = (lang != null && lang.toLowerCase(Locale.US).contains("svg"))
                             || (code != null && code.trim().toLowerCase(Locale.US).startsWith("<svg"));
                     String ext = isSvg ? "index.svg" : "index.html";
@@ -3571,8 +3616,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 bubble.addView(confirmCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 10, 0, 0));
             }
 
-            // Assistant Pill Action Footer: Copy · Retry · Undo · Speak
+            // Assistant Pill Action Footer: Copy · Translate · Retry · Undo · Speak · Share
             if (!isLiveTurn && !isThinking && !TextUtils.isEmpty(msg.text)) {
+                android.widget.HorizontalScrollView footerScroll = new android.widget.HorizontalScrollView(ctx);
+                footerScroll.setHorizontalScrollBarEnabled(false);
+                footerScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
                 LinearLayout footer = new LinearLayout(ctx);
                 footer.setOrientation(LinearLayout.HORIZONTAL);
                 footer.setGravity(Gravity.CENTER_VERTICAL);
@@ -3580,10 +3628,50 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
                 TextView copyBtn = makeFooterChip(ctx, "Copy");
                 copyBtn.setOnClickListener(v -> {
-                    AuraWebAppHelper.copyToClipboard(ctx, "Aura AI", msg.text);
+                    AuraWebAppHelper.copyToClipboard(ctx, "Aura AI", shownText);
                     AuraUiHelper.showCopyBulletin(AuraAiChatFragment.this, "Copied response");
                 });
                 footer.addView(copyBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
+
+                final boolean isTranslating = !TextUtils.isEmpty(msg.id) && translatingIds.contains(msg.id);
+                final boolean isShowingTrans = !TextUtils.isEmpty(msg.id)
+                        && showingTranslatedIds.contains(msg.id) && translatedReplies.containsKey(msg.id);
+                TextView transBtn = makeFooterChip(ctx, isTranslating ? "..." : (isShowingTrans ? "Original" : "Translate"));
+                if (isShowingTrans) {
+                    transBtn.setTextColor(AuraUiHelper.softBlueText());
+                    transBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 12f));
+                }
+                transBtn.setOnClickListener(v -> {
+                    if (TextUtils.isEmpty(msg.id) || translatingIds.contains(msg.id)) return;
+                    if (showingTranslatedIds.contains(msg.id)) {
+                        showingTranslatedIds.remove(msg.id);
+                        notifyDataSetChanged();
+                        return;
+                    }
+                    if (translatedReplies.containsKey(msg.id)) {
+                        showingTranslatedIds.add(msg.id);
+                        notifyDataSetChanged();
+                        return;
+                    }
+                    final String targetLang = AuraTranslator.resolveTargetLanguage(null);
+                    final String mid = msg.id;
+                    translatingIds.add(mid);
+                    notifyDataSetChanged();
+                    AuraTranslator.translateOutgoing(msg.text, targetLang, (res, ok) -> {
+                        translatingIds.remove(mid);
+                        if (isFinished || resolveHostActivity() == null) return;
+                        if (Boolean.TRUE.equals(ok) && !TextUtils.isEmpty(res)) {
+                            translatedReplies.put(mid, res.trim());
+                            showingTranslatedIds.add(mid);
+                            AuraUiHelper.showSuccessBulletin(AuraAiChatFragment.this,
+                                    "Translated (" + AuraTranslator.getLanguageDisplayName(targetLang) + ")");
+                        } else {
+                            AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Could not translate response");
+                        }
+                        notifyDataSetChanged();
+                    });
+                });
+                footer.addView(transBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
 
                 TextView retryBtn = makeFooterChip(ctx, "Retry");
                 retryBtn.setOnClickListener(v -> {
@@ -3638,10 +3726,25 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 if (isThisSpeaking) {
                     ttsBtn.setTextColor(0xFFDC2626);
                 }
-                ttsBtn.setOnClickListener(v -> speakText(ctx, msg.id, msg.text));
-                footer.addView(ttsBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+                ttsBtn.setOnClickListener(v -> speakText(ctx, msg.id, shownText));
+                footer.addView(ttsBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
 
-                bubble.addView(footer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+                TextView shareBtn = makeFooterChip(ctx, "Share");
+                shareBtn.setOnClickListener(v -> {
+                    try {
+                        Intent send = new Intent(Intent.ACTION_SEND);
+                        send.setType("text/plain");
+                        send.putExtra(Intent.EXTRA_TEXT, shownText);
+                        ctx.startActivity(Intent.createChooser(send, "Share AI Response"));
+                    } catch (Throwable se) {
+                        AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Could not share response");
+                    }
+                });
+                footer.addView(shareBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+
+                footerScroll.addView(footer, new android.widget.FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                bubble.addView(footerScroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             }
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(

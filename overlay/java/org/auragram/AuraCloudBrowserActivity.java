@@ -732,6 +732,23 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
                 AuraUiHelper.showCopyBulletin(this, "URL copied");
             }
         });
+        o.add(R.drawable.msg_share, "Share Page Link", () -> {
+            String u = isLiveWebView() ? webView.getUrl() : AuraCloudBrowserEngine.getState().currentUrl;
+            if (TextUtils.isEmpty(u) || "about:blank".equalsIgnoreCase(u)) {
+                AuraUiHelper.showInfoBulletin(this, "Open a webpage before sharing");
+                return;
+            }
+            String title = isLiveWebView() ? webView.getTitle() : AuraCloudBrowserEngine.getState().pageTitle;
+            String shareText = !TextUtils.isEmpty(title) ? (title.trim() + "\n" + u) : u;
+            try {
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/plain");
+                send.putExtra(Intent.EXTRA_TEXT, shareText);
+                ctx.startActivity(Intent.createChooser(send, "Share Page Link"));
+            } catch (Throwable se) {
+                AuraUiHelper.showErrorBulletin(this, "Could not share link");
+            }
+        });
         o.add(R.drawable.msg_delete, "Clear Cookies & Data", true, () -> {
             AuraCloudBrowserEngine.clearBrowserData(ctx);
             AuraUiHelper.showSuccessBulletin(this, "Browser cookies & cache cleared");
@@ -1221,7 +1238,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
                     prompt.append("\n\nPage excerpt:\n").append(excerpt);
                 }
                 prompt.append("\n\nSummarize the key points and tell me what I can do next on this page.");
-                AuraAiChatFragment.openWithContext(this, prompt.toString());
+                AuraAiChatFragment.openWithContext(this, prompt.toString(), true);
             });
         }, "AuraCbAskAi");
         t.setDaemon(true);

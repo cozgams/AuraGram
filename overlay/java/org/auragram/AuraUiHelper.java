@@ -1319,7 +1319,13 @@ public final class AuraUiHelper {
 
     // ---- Shared Inputs & Hero Cards ----
     public static EditText createStyledInput(Context ctx, String hint, String value, boolean multiline) {
-        EditText et = new EditText(ctx);
+        EditText et = new EditText(ctx) {
+            @Override
+            public void setInputType(int type) {
+                super.setInputType(type);
+                setTypeface(Typeface.DEFAULT);
+            }
+        };
         et.setHint(hint);
         if (value != null) {
             et.setText(value);

@@ -30,7 +30,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 1-Tap AI Workflow Recipes for AuraGram v45.3.
+ * 1-Tap AI Workflow Recipes for AuraGram v45.4.
  * Saves reusable multi-step prompts with optional {{topic}} / {{input}} placeholders.
  */
 public final class AuraWorkflowManager {

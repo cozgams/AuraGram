@@ -2849,7 +2849,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         EditText urlEt = AuraUiHelper.createStyledInput(ctx, "URL (use {{query}} for input)", existing != null ? existing.url : "", false);
         urlEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         EditText hdrEt = AuraUiHelper.createStyledInput(ctx, "Headers JSON (optional)", existing != null ? existing.headersJson : "", false);
-        EditText bodyEt = AuraUiHelper.createStyledInput(ctx, "Body Template (optional JSON/text, use {{query}})", existing != null ? existing.bodyTemplate : "", true);
+        EditText bodyEt = AuraUiHelper.createStyledInput(ctx, "Body template (use {{query}})", existing != null ? existing.bodyTemplate : "", true);
 
         final String[] method = new String[]{existing != null && !TextUtils.isEmpty(existing.method) ? existing.method.toUpperCase(Locale.US) : "GET"};
         TextView methodPill = new TextView(ctx);
@@ -2915,7 +2915,7 @@ public class AuraAiStoreActivity extends BaseFragment {
     }
 
     private void showImportCurlDialog(final Context ctx) {
-        EditText curlEt = AuraUiHelper.createStyledInput(ctx, "Paste curl -X POST https://... -H ... -d ...", "", true);
+        EditText curlEt = AuraUiHelper.createStyledInput(ctx, "Paste cURL command (curl ...)", "", true);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Import Plugin from cURL");
         b.setView(AuraUiHelper.wrapDialogField(ctx, curlEt));

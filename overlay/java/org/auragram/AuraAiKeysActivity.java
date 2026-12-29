@@ -324,7 +324,7 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
     private void showAiGatewayDialog(Context ctx) {
         EditText urlEt = AuraUiHelper.createStyledInput(ctx, AuraAiKeyRouter.DEFAULT_AI_GATEWAY_URL, AuraAiKeyRouter.getAiGatewayUrl(ctx), false);
         urlEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        EditText tokEt = AuraUiHelper.createStyledInput(ctx, "Device token override (optional)", "", false);
+        EditText tokEt = AuraUiHelper.createStyledInput(ctx, "Token override (optional)", "", false);
         tokEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Dedicated AI Gateway");

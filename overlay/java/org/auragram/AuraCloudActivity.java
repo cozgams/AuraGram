@@ -261,7 +261,7 @@ public class AuraCloudActivity extends AuraBaseFragment {
 
     private void showSavedBackupDialog(Context ctx, boolean isRestore) {
         final Context appCtx = ctx.getApplicationContext();
-        EditText passEdit = AuraUiHelper.createStyledInput(ctx, "Optional passphrase (optional)", "", false);
+        EditText passEdit = AuraUiHelper.createStyledInput(ctx, "Passphrase (optional)", "", false);
         passEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         EditText confirmEdit = !isRestore
                 ? AuraUiHelper.createStyledInput(ctx, "Confirm passphrase", "", false)

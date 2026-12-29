@@ -616,7 +616,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     }
 
     private void promptNewFile(Context ctx) {
-        EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Filename (e.g. notes.md or index.html)", "", false);
+        EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Filename (e.g. index.html)", "", false);
         EditText contentEt = AuraUiHelper.createStyledInput(ctx, "Initial file content (optional)...", "", true);
         contentEt.setTypeface(Typeface.MONOSPACE);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
@@ -649,7 +649,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     }
 
     private void promptNewFolder(Context ctx) {
-        EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Folder name (e.g. assets or scripts)", "", false);
+        EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Folder name (e.g. assets)", "", false);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("New Folder");
         b.setView(AuraUiHelper.wrapDialogField(ctx, nameEt));

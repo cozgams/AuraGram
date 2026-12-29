@@ -113,7 +113,7 @@ public final class AuraLoginTools {
 
     // ---- 1. Bot Token Login ----
     private static void showBotLoginDialog(final BaseFragment fragment, final Activity act, final int currentAccount, final AuthCallback authCallback) {
-        EditText tokenEt = AuraUiHelper.createStyledInput(act, "Bot Token (e.g. 123456789:ABCdef...)", "", false);
+        EditText tokenEt = AuraUiHelper.createStyledInput(act, "Bot Token (123456:ABC...)", "", false);
         AlertDialog.Builder b = new AlertDialog.Builder(act);
         b.setTitle("Bot Token Login");
         b.setMessage("Sign in directly with a @BotFather bot token (limited to Telegram bot API account actions).");

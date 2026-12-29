@@ -53,6 +53,12 @@
 - **Instant In-Chat Search (`/search`)**: Search across your current and past AI chat sessions right from the Aura AI `⋮` menu, **Sessions & Branches**, or by typing `/search <word>`.
 - **Reliability & Phone Polish**: Auto-recovery for Cloud Browser SPA `back`/`reload`, cleaner `eval_js` errors/function output, safe async cookie clearing and rapid profile switching, Steel URL validation, honest timed-out VPS SSH statuses, clean Share-to-AI temp-file handling, and untruncated input hints on 720px phones.
 
+### 7. What's New in AuraGram v45.4
+- **Crisp Sans-Serif Input & Token Fields**: Every password, API key, and token input across the app now keeps clean proportional typography instead of Android's wide monospace font, plus tightened hints on narrow dialogs (`Passphrase (optional)`, `Token override (optional)`, and more).
+- **Aura AI Reply Translate & Share**: Every AI reply footer now scrolls horizontally on narrow phones and includes 1-tap **Translate / Original** and **Share** right beside **Copy**, **Retry**, and **Speak**.
+- **Smarter In-Chat Search**: Added bold blue match highlighting and a 1-tap **✕ Clear** button inside **Search AI Chat**.
+- **Cloud Browser Tab Persistence, Share & Instant Ask AI**: Open tabs persist across restarts and browser profiles (up to 12 public tabs per profile), the `⋮` menu adds **Share Page Link**, and **Ask Aura AI About Page** now auto-sends immediately.
+
 ---
 
 ## How to Install on Your Phone

@@ -90,6 +90,8 @@ public final class AuraCloudBrowserEngine {
     private static final String KEY_PROFILE_ORIGINS_PREFIX = "prof_origins_";
     private static final String KEY_PROFILE_COOKIES_PREFIX = "enc_prof_cookies_";
     private static final String KEY_PROFILE_LAST_URL_PREFIX = "prof_url_";
+    private static final String KEY_PROFILE_TABS_PREFIX = "prof_tabs_";
+    private static final String KEY_PROFILE_ACTIVE_TAB_PREFIX = "prof_active_tab_";
     private static final String KEY_RESTORE_ON_NEXT_START = "restore_cookies_next_start";
     private static final AtomicBoolean PROFILE_SWAP_IN_PROGRESS = new AtomicBoolean(false);
     private static volatile String LOADED_COOKIE_PROFILE = null;
@@ -629,6 +631,15 @@ public final class AuraCloudBrowserEngine {
         );
         wv.layout(0, 0, 1080, 1440);
         PERSISTENT_WEBVIEW = wv;
+        synchronized (STATE_LOCK) {
+            if (TABS.isEmpty() && restoreProfileTabsLocked(app, getActiveProfileName(app))) {
+                TabInfo activeTab = TABS.get(ACTIVE_TAB_INDEX);
+                if (TextUtils.isEmpty(STATE.currentUrl)) {
+                    STATE.currentUrl = activeTab.url;
+                    STATE.pageTitle = activeTab.title;
+                }
+            }
+        }
         return wv;
     }
 
@@ -824,6 +835,7 @@ public final class AuraCloudBrowserEngine {
             }
         }
         if (!TextUtils.isEmpty(targetUrl)) {
+            saveActiveProfileTabs(ApplicationLoader.applicationContext);
             final String u = targetUrl;
             AndroidUtilities.runOnUIThread(() -> {
                 if (PERSISTENT_WEBVIEW != null) loadUrlSafeOnMain(PERSISTENT_WEBVIEW, u);
@@ -843,6 +855,7 @@ public final class AuraCloudBrowserEngine {
             STATE.active = true;
             STATE.lastUpdatedMs = System.currentTimeMillis();
         }
+        saveActiveProfileTabs(ApplicationLoader.applicationContext);
         AndroidUtilities.runOnUIThread(() -> {
             if (PERSISTENT_WEBVIEW != null) loadUrlSafeOnMain(PERSISTENT_WEBVIEW, clean);
         });
@@ -867,6 +880,7 @@ public final class AuraCloudBrowserEngine {
                 STATE.pageTitle = TABS.get(ACTIVE_TAB_INDEX).title;
             }
         }
+        saveActiveProfileTabs(ApplicationLoader.applicationContext);
         if (closingActive && !TextUtils.isEmpty(nextUrl)) {
             final String u = nextUrl;
             AndroidUtilities.runOnUIThread(() -> {
@@ -895,6 +909,7 @@ public final class AuraCloudBrowserEngine {
                 if (!TextUtils.isEmpty(title)) t.title = title;
             }
         }
+        saveActiveProfileTabs(ApplicationLoader.applicationContext);
         notifyListeners();
     }
 
@@ -1084,6 +1099,8 @@ public final class AuraCloudBrowserEngine {
                     .remove(KEY_PROFILE_COOKIES_PREFIX + suf)
                     .remove(KEY_PROFILE_ORIGINS_PREFIX + suf)
                     .remove(KEY_PROFILE_LAST_URL_PREFIX + suf)
+                    .remove(KEY_PROFILE_TABS_PREFIX + suf)
+                    .remove(KEY_PROFILE_ACTIVE_TAB_PREFIX + suf)
                     .apply();
         } catch (Throwable ignore) {
         }
@@ -2467,7 +2484,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.3");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.4");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -2861,7 +2878,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/45.3");
+                conn.setRequestProperty("User-Agent", "AuraGram/45.4");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -2964,7 +2981,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/45.3");
+                c.setRequestProperty("User-Agent", "AuraGram/45.4");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}
@@ -3254,6 +3271,8 @@ public final class AuraCloudBrowserEngine {
                 .remove(KEY_PROFILE_COOKIES_PREFIX + suf)
                 .remove(KEY_PROFILE_ORIGINS_PREFIX + suf)
                 .remove(KEY_PROFILE_LAST_URL_PREFIX + suf)
+                .remove(KEY_PROFILE_TABS_PREFIX + suf)
+                .remove(KEY_PROFILE_ACTIVE_TAB_PREFIX + suf)
                 .apply();
         if (wasActive) {
             long gen = PROFILE_SWITCH_GEN.incrementAndGet();
@@ -3318,14 +3337,21 @@ public final class AuraCloudBrowserEngine {
                     String targetUrl = (!TextUtils.isEmpty(savedLastUrl) && isSafePublicUrl(savedLastUrl))
                             ? savedLastUrl
                             : "https://www.google.com";
+                    String targetTitle = targetName;
                     synchronized (STATE_LOCK) {
-                        TABS.clear();
-                        TABS.add(new TabInfo("tab_" + System.currentTimeMillis(), targetName, targetUrl));
-                        ACTIVE_TAB_INDEX = 0;
+                        if (restoreProfileTabsLocked(app, targetName)) {
+                            TabInfo activeTab = TABS.get(ACTIVE_TAB_INDEX);
+                            targetUrl = activeTab.url;
+                            targetTitle = !TextUtils.isEmpty(activeTab.title) ? activeTab.title : targetName;
+                        } else {
+                            TABS.clear();
+                            TABS.add(new TabInfo("tab_" + System.currentTimeMillis(), targetName, targetUrl));
+                            ACTIVE_TAB_INDEX = 0;
+                        }
                         if (PERSISTENT_WEBVIEW != null) {
                             STATE.currentUrl = targetUrl;
-                            STATE.pageTitle = targetName;
-                            STATE.statusText = formatIdleStatusLocked(targetName, targetUrl);
+                            STATE.pageTitle = targetTitle;
+                            STATE.statusText = formatIdleStatusLocked(targetTitle, targetUrl);
                         }
                     }
                     if (PERSISTENT_WEBVIEW != null) {
@@ -3522,6 +3548,73 @@ public final class AuraCloudBrowserEngine {
             }
         }
         if (changed) saveBookmarks(ctx, cur);
+    }
+
+    private static void saveActiveProfileTabs(Context ctx) {
+        if (ctx == null) return;
+        try {
+            Context app = ctx.getApplicationContext();
+            List<TabInfo> snap;
+            int activeIdx;
+            synchronized (STATE_LOCK) {
+                if (TABS.isEmpty()) return;
+                snap = new ArrayList<>();
+                for (TabInfo t : TABS) {
+                    if (t != null && !TextUtils.isEmpty(t.url)) {
+                        snap.add(new TabInfo(t.id, t.title, t.url));
+                    }
+                }
+                activeIdx = Math.max(0, Math.min(ACTIVE_TAB_INDEX, Math.max(0, snap.size() - 1)));
+            }
+            JSONArray arr = new JSONArray();
+            for (TabInfo t : snap) {
+                if (arr.length() >= 12) break;
+                String u = t.url.trim();
+                if ((!u.startsWith("http://") && !u.startsWith("https://")) || !isSafePublicUrl(u)) continue;
+                JSONObject o = new JSONObject();
+                o.put("id", !TextUtils.isEmpty(t.id) ? t.id : ("tab_" + System.currentTimeMillis()));
+                o.put("title", !TextUtils.isEmpty(t.title) ? t.title : u);
+                o.put("url", u);
+                arr.put(o);
+            }
+            if (arr.length() == 0) return;
+            String suf = profileKeySuffix(getActiveProfileName(app));
+            prefs(app).edit()
+                    .putString(KEY_PROFILE_TABS_PREFIX + suf, arr.toString())
+                    .putInt(KEY_PROFILE_ACTIVE_TAB_PREFIX + suf, Math.min(activeIdx, arr.length() - 1))
+                    .apply();
+        } catch (Throwable ignore) {
+        }
+    }
+
+    private static boolean restoreProfileTabsLocked(Context ctx, String profileName) {
+        if (ctx == null) return false;
+        try {
+            Context app = ctx.getApplicationContext();
+            SharedPreferences p = prefs(app);
+            String suf = profileKeySuffix(profileName);
+            String raw = p.getString(KEY_PROFILE_TABS_PREFIX + suf, "");
+            if (TextUtils.isEmpty(raw)) return false;
+            JSONArray arr = new JSONArray(raw);
+            List<TabInfo> restored = new ArrayList<>();
+            for (int i = 0; i < arr.length() && restored.size() < 12; i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String u = optJsonStr(o, "url", "").trim();
+                if ((!u.startsWith("http://") && !u.startsWith("https://")) || !isSafePublicUrl(u)) continue;
+                String id = optJsonStr(o, "id", "tab_" + i);
+                String t = optJsonStr(o, "title", u);
+                restored.add(new TabInfo(id, TextUtils.isEmpty(t) ? u : t, u));
+            }
+            if (restored.isEmpty()) return false;
+            TABS.clear();
+            TABS.addAll(restored);
+            int savedIdx = p.getInt(KEY_PROFILE_ACTIVE_TAB_PREFIX + suf, 0);
+            ACTIVE_TAB_INDEX = Math.max(0, Math.min(savedIdx, TABS.size() - 1));
+            return true;
+        } catch (Throwable ignore) {
+            return false;
+        }
     }
 
     private static void saveBookmarks(Context ctx, List<BookmarkInfo> list) {

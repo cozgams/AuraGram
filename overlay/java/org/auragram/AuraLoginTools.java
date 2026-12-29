@@ -159,13 +159,25 @@ public final class AuraLoginTools {
                     } catch (Throwable ignore) {
                     }
                 }
-                showErrorDialog(fragment, act, "Bot Login Failed", err.code + ": " + err.text);
+                showErrorDialog(fragment, act, "Bot Login Failed", friendlyLoginError(err, "Could not sign in with this bot token."));
             } else if (resp instanceof TLRPC.TL_auth_authorization) {
                 if (authCallback != null) authCallback.onAuthSuccess((TLRPC.TL_auth_authorization) resp);
             } else {
                 showErrorDialog(fragment, act, "Bot Login", "Unexpected server response.");
             }
         }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
+    }
+
+    private static String friendlyLoginError(TLRPC.TL_error err, String fallback) {
+        String txt = (err != null && err.text != null) ? err.text : "";
+        if (txt.contains("ACCESS_TOKEN_INVALID")) return "Invalid bot token — copy the exact token from @BotFather.";
+        if (txt.contains("TOKEN_INVALID")) return "Invalid login token — please try again.";
+        if (txt.contains("AUTH_TOKEN_EXPIRED")) return "QR code expired — refreshing...";
+        if (txt.startsWith("FLOOD_WAIT_")) {
+            String secs = txt.replaceAll("[^0-9]", "");
+            return secs.isEmpty() ? "Too many attempts — wait a moment." : ("Too many attempts — wait " + secs + "s.");
+        }
+        return fallback;
     }
 
     // ---- 2. QR Code Login ----
@@ -260,7 +272,7 @@ public final class AuraLoginTools {
                             show2faPasswordDialog(fragment, act, currentAccount, authCallback);
                         } else {
                             statusTv.setTextColor(AuraUiHelper.softRedText());
-                            statusTv.setText("Error: " + err.code + " " + err.text + "\nRetrying in 3s...");
+                            statusTv.setText(friendlyLoginError(err, "Temporary Telegram error") + "\nRetrying in 3s...");
                             MAIN.postDelayed(this, 3000L);
                         }
                         return;

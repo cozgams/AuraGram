@@ -21,7 +21,6 @@ import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
-import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 
 import java.util.ArrayList;
@@ -31,7 +30,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 1-Tap AI Workflow Recipes for AuraGram v44.8.
+ * 1-Tap AI Workflow Recipes for AuraGram v44.9.
  * Saves reusable multi-step prompts with optional {{topic}} / {{input}} placeholders.
  */
 public final class AuraWorkflowManager {
@@ -40,6 +39,12 @@ public final class AuraWorkflowManager {
     private static final String KEY_ITEMS = "workflows_json";
     private static final String KEY_SEEDED = "seeded_v1";
     private static final int MAX_RECIPES = 40;
+    private static final ThreadLocal<Integer> WORKFLOW_RUN_DEPTH = new ThreadLocal<Integer>() {
+        @Override
+        protected Integer initialValue() {
+            return 0;
+        }
+    };
 
     public interface OnRunWorkflow {
         void onRun(WorkflowRecipe recipe, String resolvedPrompt);
@@ -244,6 +249,13 @@ public final class AuraWorkflowManager {
                 .setCustomView(root)
                 .create();
         AuraUiHelper.configureScrollableSheet(sheet, sv, true);
+        final List<android.app.Dialog> childDialogs = new ArrayList<>();
+        sheet.setOnDismissListener(d -> {
+            for (android.app.Dialog cd : new ArrayList<>(childDialogs)) {
+                try { if (cd != null && cd.isShowing()) cd.dismiss(); } catch (Throwable ignore) {}
+            }
+            childDialogs.clear();
+        });
 
         Runnable[] render = new Runnable[1];
         render[0] = () -> {
@@ -297,7 +309,7 @@ public final class AuraWorkflowManager {
                 View.OnClickListener runClick = v -> {
                     AuraUiHelper.hapticTap(v);
                     if (r.needsInput()) {
-                        promptWorkflowInput(host, ctx, r, extra -> {
+                        promptWorkflowInput(host, ctx, childDialogs, r, extra -> {
                             sheet.dismiss();
                             String resolved = r.resolvePrompt(extra);
                             if (callback != null) callback.onRun(r, resolved);
@@ -313,19 +325,25 @@ public final class AuraWorkflowManager {
                 runBtn.setOnClickListener(runClick);
                 row.addView(runBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
                 Runnable openMenu = () -> {
-                    ItemOptions o = ItemOptions.makeOptions(host, row);
-                    o.add(R.drawable.msg_edit, "Edit Recipe", () -> showEditDialog(host, ctx, r, () -> {
-                        render[0].run();
-                        if (onChanged != null) onChanged.run();
-                    }));
-                    o.add(R.drawable.msg_delete, "Delete Recipe", true, () -> {
-                        List<WorkflowRecipe> cur = loadRecipes(ctx);
-                        cur.removeIf(x -> x.id.equals(r.id));
-                        saveRecipes(ctx, cur);
-                        render[0].run();
-                        if (onChanged != null) onChanged.run();
+                    AlertDialog.Builder mb = new AlertDialog.Builder(ctx);
+                    mb.setTitle(r.name);
+                    mb.setItems(new String[]{"Run Recipe", "Edit Recipe", "Delete Recipe"}, (d, which) -> {
+                        if (which == 0) {
+                            runClick.onClick(row);
+                        } else if (which == 1) {
+                            showEditDialog(host, ctx, childDialogs, r, () -> {
+                                render[0].run();
+                                if (onChanged != null) onChanged.run();
+                            });
+                        } else if (which == 2) {
+                            List<WorkflowRecipe> cur = loadRecipes(ctx);
+                            cur.removeIf(x -> x.id.equals(r.id));
+                            saveRecipes(ctx, cur);
+                            render[0].run();
+                            if (onChanged != null) onChanged.run();
+                        }
                     });
-                    o.setGravity(Gravity.RIGHT).show();
+                    showChildDialog(host, childDialogs, mb.create());
                 };
                 ImageView moreBtn = new ImageView(ctx);
                 moreBtn.setImageResource(R.drawable.ic_ab_other);
@@ -348,7 +366,7 @@ public final class AuraWorkflowManager {
                 listCol.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
             }
         };
-        addBtn.setOnClickListener(v -> showEditDialog(host, ctx, null, () -> {
+        addBtn.setOnClickListener(v -> showEditDialog(host, ctx, childDialogs, null, () -> {
             render[0].run();
             if (onChanged != null) onChanged.run();
         }));
@@ -356,28 +374,47 @@ public final class AuraWorkflowManager {
         host.showDialog(sheet);
     }
 
+    private static void showChildDialog(BaseFragment host, List<android.app.Dialog> tracked, android.app.Dialog child) {
+        if (host == null || child == null) return;
+        android.app.Activity act = host.getParentActivity();
+        if (act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+            return;
+        }
+        if (tracked != null) {
+            tracked.add(child);
+            child.setOnDismissListener(d -> tracked.remove(child));
+        }
+        child.show();
+    }
+
     private interface InputCallback {
         void onValue(String val);
     }
 
-    private static void promptWorkflowInput(BaseFragment host, Context ctx, WorkflowRecipe r, InputCallback cb) {
+    private static void promptWorkflowInput(BaseFragment host, Context ctx, List<android.app.Dialog> tracked, WorkflowRecipe r, InputCallback cb) {
         EditText et = AuraUiHelper.createStyledInput(ctx, "Enter topic or input...", "", false);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(r.name);
         b.setView(AuraUiHelper.wrapDialogField(ctx, et));
-        b.setPositiveButton("Run", (d, w) -> {
-            String val = et.getText().toString().trim();
-            if (TextUtils.isEmpty(val)) {
-                AuraUiHelper.showErrorBulletin(host, "Please enter a topic or input");
-                return;
-            }
-            cb.onValue(val);
-        });
+        b.setPositiveButton("Run", null);
         b.setNegativeButton("Cancel", null);
-        host.showDialog(b.create());
+        AlertDialog dlg = b.create();
+        showChildDialog(host, tracked, dlg);
+        View pos = dlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (pos != null) {
+            pos.setOnClickListener(v -> {
+                String val = et.getText().toString().trim();
+                if (TextUtils.isEmpty(val)) {
+                    AuraUiHelper.showErrorBulletin(host, "Please enter a topic or input");
+                    return;
+                }
+                dlg.dismiss();
+                cb.onValue(val);
+            });
+        }
     }
 
-    private static void showEditDialog(BaseFragment host, Context ctx, WorkflowRecipe existing, Runnable onSaved) {
+    private static void showEditDialog(BaseFragment host, Context ctx, List<android.app.Dialog> tracked, WorkflowRecipe existing, Runnable onSaved) {
         LinearLayout form = new LinearLayout(ctx);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(8), AndroidUtilities.dp(18), AndroidUtilities.dp(4));
@@ -400,39 +437,45 @@ public final class AuraWorkflowManager {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(existing != null ? "Edit Workflow" : "New Workflow");
         b.setView(sv);
-        b.setPositiveButton("Save", (d, w) -> {
-            String name = nameEt.getText().toString().trim();
-            String desc = descEt.getText().toString().trim();
-            String prompt = promptEt.getText().toString().trim();
-            if (TextUtils.isEmpty(name) || TextUtils.isEmpty(prompt)) {
-                AuraUiHelper.showErrorBulletin(host, "Name and prompt are required");
-                return;
-            }
-            List<WorkflowRecipe> list = loadRecipes(ctx);
-            if (existing != null) {
-                for (WorkflowRecipe r : list) {
-                    if (r.id.equals(existing.id)) {
-                        r.name = name;
-                        r.description = desc;
-                        r.prompt = prompt;
-                        r.builtIn = false;
-                        break;
-                    }
-                }
-            } else {
-                WorkflowRecipe r = new WorkflowRecipe();
-                r.id = shortId();
-                r.name = name;
-                r.description = desc;
-                r.prompt = prompt;
-                list.add(0, r);
-            }
-            saveRecipes(ctx, list);
-            if (onSaved != null) onSaved.run();
-            AuraUiHelper.showSuccessBulletin(host, "Saved workflow: " + name);
-        });
+        b.setPositiveButton("Save", null);
         b.setNegativeButton("Cancel", null);
-        host.showDialog(b.create());
+        AlertDialog dlg = b.create();
+        showChildDialog(host, tracked, dlg);
+        View pos = dlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (pos != null) {
+            pos.setOnClickListener(v -> {
+                String name = nameEt.getText().toString().trim();
+                String desc = descEt.getText().toString().trim();
+                String prompt = promptEt.getText().toString().trim();
+                if (TextUtils.isEmpty(name) || TextUtils.isEmpty(prompt)) {
+                    AuraUiHelper.showErrorBulletin(host, "Name and prompt are required");
+                    return;
+                }
+                List<WorkflowRecipe> list = loadRecipes(ctx);
+                if (existing != null) {
+                    for (WorkflowRecipe r : list) {
+                        if (r.id.equals(existing.id)) {
+                            r.name = name;
+                            r.description = desc;
+                            r.prompt = prompt;
+                            r.builtIn = false;
+                            break;
+                        }
+                    }
+                } else {
+                    WorkflowRecipe r = new WorkflowRecipe();
+                    r.id = shortId();
+                    r.name = name;
+                    r.description = desc;
+                    r.prompt = prompt;
+                    list.add(0, r);
+                }
+                saveRecipes(ctx, list);
+                if (onSaved != null) onSaved.run();
+                dlg.dismiss();
+                AuraUiHelper.showSuccessBulletin(host, "Saved workflow: " + name);
+            });
+        }
     }
 
     public static String handleTool(Context ctx, String action, String nameOrId, String description,
@@ -478,13 +521,22 @@ public final class AuraWorkflowManager {
                 return "Deleted workflow '" + target.name + "'.";
             }
             case "run": {
+                int depth = WORKFLOW_RUN_DEPTH.get() != null ? WORKFLOW_RUN_DEPTH.get() : 0;
+                if (depth >= 1) {
+                    return "ERROR: Nested workflow execution is not allowed.";
+                }
                 WorkflowRecipe target = findRecipe(ctx, nameOrId);
                 if (target == null) return "ERROR: Workflow not found: " + nameOrId;
                 if (target.needsInput() && TextUtils.isEmpty(input)) {
                     return "ERROR: Workflow '" + target.name + "' requires input for {{topic}}.";
                 }
                 String resolved = target.resolvePrompt(input);
-                return AuraAiAgent.runHeadlessAutomationSync(ctx, resolved, null, cancelled);
+                WORKFLOW_RUN_DEPTH.set(depth + 1);
+                try {
+                    return AuraAiAgent.runHeadlessAutomationSync(ctx, resolved, null, cancelled, false);
+                } finally {
+                    WORKFLOW_RUN_DEPTH.set(depth);
+                }
             }
             default:
                 return "ERROR: Unknown workflow action '" + act + "'. Use: list, create, run, delete.";

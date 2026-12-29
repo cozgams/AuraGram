@@ -77,6 +77,7 @@ public class AuraAiStoreActivity extends BaseFragment {
     private String searchQuery = "";
 
     private LinearLayout tabsBar;
+    private ImageView searchIconIv;
     private EditText searchBox;
     private TextView clearSearchBtn;
     private RecyclerView recyclerView;
@@ -187,6 +188,8 @@ public class AuraAiStoreActivity extends BaseFragment {
         if (searchWrapRef != null) searchWrapRef.setBackgroundColor(AuraUiHelper.pageBg());
         if (tabsBar != null) tabsBar.setBackgroundColor(AuraUiHelper.pageBg());
         if (searchPillRef != null) searchPillRef.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 22));
+        if (searchIconIv != null) searchIconIv.setColorFilter(AuraUiHelper.textSecondary(), PorterDuff.Mode.SRC_IN);
+        if (clearSearchBtn != null) clearSearchBtn.setTextColor(AuraUiHelper.textSecondary());
         if (searchBox != null) {
             searchBox.setTextColor(AuraUiHelper.textPrimary());
             searchBox.setHintTextColor(AuraUiHelper.textSecondary());
@@ -280,10 +283,10 @@ public class AuraAiStoreActivity extends BaseFragment {
         searchPill.setElevation(AndroidUtilities.dp(2));
         searchPill.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(2), AndroidUtilities.dp(8), AndroidUtilities.dp(2));
 
-        ImageView sIv = new ImageView(context);
-        sIv.setImageResource(R.drawable.msg_search);
-        sIv.setColorFilter(AuraUiHelper.textSecondary(), PorterDuff.Mode.SRC_IN);
-        searchPill.addView(sIv, LayoutHelper.createLinear(18, 18, Gravity.CENTER_VERTICAL));
+        searchIconIv = new ImageView(context);
+        searchIconIv.setImageResource(R.drawable.msg_search);
+        searchIconIv.setColorFilter(AuraUiHelper.textSecondary(), PorterDuff.Mode.SRC_IN);
+        searchPill.addView(searchIconIv, LayoutHelper.createLinear(18, 18, Gravity.CENTER_VERTICAL));
 
         searchBox = new EditText(context);
         searchBox.setHint("Search plugins, MCPs & skills...");
@@ -894,6 +897,8 @@ public class AuraAiStoreActivity extends BaseFragment {
 
         void bind(final StoreRow row) {
             titleTv.setText(row.title);
+            titleTv.setTextColor(AuraUiHelper.softBlueText());
+            seeAllTv.setTextColor(AuraUiHelper.accentBlue());
             if (!TextUtils.isEmpty(row.categoryKey)) {
                 seeAllTv.setVisibility(View.VISIBLE);
                 View.OnClickListener drill = v -> {
@@ -929,6 +934,7 @@ public class AuraAiStoreActivity extends BaseFragment {
 
         void bind(String txt) {
             tv.setText(txt);
+            tv.setTextColor(AuraUiHelper.textSecondary());
         }
     }
 

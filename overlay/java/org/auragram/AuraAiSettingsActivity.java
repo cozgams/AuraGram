@@ -1005,11 +1005,12 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     return;
                 }
                 if (tg.isEmpty()) {
-                    AuraUiHelper.showErrorBulletin(frag, "Enter a target (coin ID, URL, or digest topic)");
+                    AuraUiHelper.showErrorBulletin(frag, "Enter a target (coin ID for crypto_alert, or https:// URL for url_watch / ai_digest)");
                     return;
                 }
-                if ("url_watch".equals(jType) && !tg.startsWith("http://") && !tg.startsWith("https://")) {
-                    AuraUiHelper.showErrorBulletin(frag, "url_watch target must start with http:// or https://");
+                if (("url_watch".equals(jType) || "ai_digest".equals(jType))
+                        && !tg.startsWith("http://") && !tg.startsWith("https://")) {
+                    AuraUiHelper.showErrorBulletin(frag, jType + " target must start with http:// or https://");
                     return;
                 }
                 if ("url_watch".equals(jType) && !cd.isEmpty() && cd.toLowerCase(java.util.Locale.US).startsWith("contains:")

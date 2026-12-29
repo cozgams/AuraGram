@@ -88,6 +88,8 @@ public class AuraPreviewActivity extends BaseFragment {
     private TextView tabPreviewBtn;
     private TextView tabSourceBtn;
     private TextView viewportBtn;
+    private TextView wsSrcBtnRef;
+    private TextView fixBtnRef;
     private LinearLayout consolePanel;
     private TextView consoleText;
     private TextView consoleBadge;
@@ -188,10 +190,33 @@ public class AuraPreviewActivity extends BaseFragment {
         if (loadProgress != null && loadProgress.getProgressDrawable() != null) {
             loadProgress.getProgressDrawable().setColorFilter(AuraUiHelper.accentBlue(), PorterDuff.Mode.SRC_IN);
         }
+        if (wsSrcBtnRef != null) {
+            wsSrcBtnRef.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 9));
+        }
+        if (fixBtnRef != null) {
+            fixBtnRef.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 9));
+        }
         if (actionBar != null) {
             actionBar.setTitleColor(AuraUiHelper.textPrimary());
             actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
             actionBar.setItemsColor(AuraUiHelper.textPrimary(), false);
+        }
+        if (webView != null && getParentActivity() != null) {
+            boolean isRasterOrSvg = isRasterImageName(relPath)
+                    || (relPath != null && relPath.toLowerCase(Locale.US).endsWith(".svg"));
+            if (isRasterOrSvg && imageCanvasMode == 0) {
+                loadPreview(getParentActivity());
+            } else if (!isRasterOrSvg) {
+                boolean dark = AuraUiHelper.isDarkSurface();
+                String tp = dark
+                        ? "{ bg_color:'#18202c', secondary_bg_color:'#12161d', text_color:'#f1f5f9', hint_color:'#94a3b8', link_color:'#4ca8ff', button_color:'#229af0', button_text_color:'#ffffff' }"
+                        : "{ bg_color:'#ffffff', secondary_bg_color:'#f1f1f3', text_color:'#1a1d21', hint_color:'#82868a', link_color:'#1c93e3', button_color:'#229af0', button_text_color:'#ffffff' }";
+                String js = "(function(){if(window.Telegram&&window.Telegram.WebApp){"
+                        + "var wa=window.Telegram.WebApp;wa.colorScheme='" + (dark ? "dark" : "light") + "';"
+                        + "wa.themeParams=" + tp + ";"
+                        + "if(wa._events&&wa._events.themeChanged){wa._events.themeChanged.forEach(function(fn){try{fn();}catch(e){}});}}})()";
+                try { webView.evaluateJavascript(js, null); } catch (Throwable ignore) {}
+            }
         }
     }
 
@@ -579,15 +604,15 @@ public class AuraPreviewActivity extends BaseFragment {
         });
         srcHeader.addView(copySrcBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
 
-        TextView wsSrcBtn = new TextView(context);
-        wsSrcBtn.setText("Workspace");
-        wsSrcBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
-        wsSrcBtn.setTypeface(AndroidUtilities.bold());
-        wsSrcBtn.setTextColor(Color.WHITE);
-        wsSrcBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 9));
-        wsSrcBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(5), AndroidUtilities.dp(10), AndroidUtilities.dp(5));
-        wsSrcBtn.setOnClickListener(v -> presentFragment(new AuraWorkspaceBrowserActivity()));
-        srcHeader.addView(wsSrcBtn);
+        wsSrcBtnRef = new TextView(context);
+        wsSrcBtnRef.setText("Workspace");
+        wsSrcBtnRef.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        wsSrcBtnRef.setTypeface(AndroidUtilities.bold());
+        wsSrcBtnRef.setTextColor(Color.WHITE);
+        wsSrcBtnRef.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 9));
+        wsSrcBtnRef.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(5), AndroidUtilities.dp(10), AndroidUtilities.dp(5));
+        wsSrcBtnRef.setOnClickListener(v -> presentFragment(new AuraWorkspaceBrowserActivity()));
+        srcHeader.addView(wsSrcBtnRef);
 
         sourcePanel.addView(srcHeader, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
@@ -649,15 +674,15 @@ public class AuraPreviewActivity extends BaseFragment {
         });
         consoleHeader.addView(clearBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
 
-        TextView fixBtn = new TextView(context);
-        fixBtn.setText("Fix with AI");
-        fixBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
-        fixBtn.setTypeface(AndroidUtilities.bold());
-        fixBtn.setTextColor(0xFFFFFFFF);
-        fixBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 9));
-        fixBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(5), AndroidUtilities.dp(10), AndroidUtilities.dp(5));
-        fixBtn.setOnClickListener(v -> sendErrorsToAi(context));
-        consoleHeader.addView(fixBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+        fixBtnRef = new TextView(context);
+        fixBtnRef.setText("Fix with AI");
+        fixBtnRef.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        fixBtnRef.setTypeface(AndroidUtilities.bold());
+        fixBtnRef.setTextColor(0xFFFFFFFF);
+        fixBtnRef.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 9));
+        fixBtnRef.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(5), AndroidUtilities.dp(10), AndroidUtilities.dp(5));
+        fixBtnRef.setOnClickListener(v -> sendErrorsToAi(context));
+        consoleHeader.addView(fixBtnRef, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
 
         consolePanel.addView(consoleHeader, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
@@ -805,6 +830,7 @@ public class AuraPreviewActivity extends BaseFragment {
                 if (dir.equals(wsRoot) || dir.equals(projRoot)) {
                     File tgt = previewTargetFile;
                     if (tgt != null && candFile.equals(tgt)) return true;
+                    if (isNavigation && !TextUtils.isEmpty(uri.getFragment()) && candFile.equals(dir)) return true;
                     return false;
                 }
                 if (isNavigation && !TextUtils.isEmpty(uri.getFragment()) && previewTargetFile != null && candFile.equals(previewTargetFile)) {
@@ -1335,7 +1361,7 @@ public class AuraPreviewActivity extends BaseFragment {
                     AndroidUtilities.runOnUIThread(() -> {
                         publishing = false;
                         android.app.Activity act = getParentActivity();
-                        if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
+                        if (isFinished || act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
                         if (finalRes.startsWith("ERROR:")) {
                             AuraUiHelper.showErrorBulletin(AuraPreviewActivity.this, finalRes);
                             return;

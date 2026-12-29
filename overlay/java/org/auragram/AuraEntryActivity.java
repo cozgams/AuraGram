@@ -26,6 +26,7 @@ import java.io.InputStream;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Lightweight trampoline Activity for:
@@ -48,6 +49,7 @@ public class AuraEntryActivity extends Activity {
     private static final long MAX_FILE_BYTES = 4_500_000L;
     private static final long MAX_HANDOFF_AGE_MS = 60_000L;
     private final AtomicBoolean handoffDone = new AtomicBoolean(false);
+    private final AtomicInteger copyGen = new AtomicInteger(0);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -84,7 +86,11 @@ public class AuraEntryActivity extends Activity {
     }
 
     private void handleIntent(Intent intent) {
-        if (intent == null) return;
+        final int myGen = copyGen.incrementAndGet();
+        if (intent == null) {
+            finishTrampoline();
+            return;
+        }
         String action = intent.getAction();
         Context app = getApplicationContext();
         SharedPreferences prefs = app.getSharedPreferences(PREFS, MODE_PRIVATE);
@@ -156,6 +162,10 @@ public class AuraEntryActivity extends Activity {
                     } else if (!TextUtils.isEmpty(errorOut[0])) {
                         shareError = errorOut[0];
                     }
+                    if (myGen != copyGen.get()) {
+                        if (!TextUtils.isEmpty(savedPath)) deleteCachedSharedFileQuietly(app, savedPath);
+                        return;
+                    }
                     final boolean okPayload = !TextUtils.isEmpty(finalText) || !TextUtils.isEmpty(savedPath) || !TextUtils.isEmpty(shareError);
                     if (okPayload) {
                         app.getSharedPreferences(PREFS, MODE_PRIVATE).edit().clear()
@@ -169,6 +179,7 @@ public class AuraEntryActivity extends Activity {
                                 .commit();
                     }
                     runOnUiThread(() -> {
+                        if (myGen != copyGen.get()) return;
                         if (okPayload) {
                             launchMainAndFinish(app);
                         } else {

@@ -57,6 +57,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -86,6 +87,9 @@ public final class AuraCloudBrowserEngine {
     private static final String KEY_PROFILE_ORIGINS_PREFIX = "prof_origins_";
     private static final String KEY_PROFILE_COOKIES_PREFIX = "enc_prof_cookies_";
     private static final String KEY_PROFILE_LAST_URL_PREFIX = "prof_url_";
+    private static final String KEY_RESTORE_ON_NEXT_START = "restore_cookies_next_start";
+    private static final AtomicBoolean PROFILE_SWAP_IN_PROGRESS = new AtomicBoolean(false);
+    private static volatile String LOADED_COOKIE_PROFILE = null;
     public static final String DEFAULT_PROFILE = "Default";
     private static final int MAX_PROFILES = 20;
 
@@ -201,6 +205,12 @@ public final class AuraCloudBrowserEngine {
 
     public static void setFileChooserBridge(FileChooserBridge bridge) {
         FILE_CHOOSER_BRIDGE = bridge;
+    }
+
+    public static void clearFileChooserBridge(FileChooserBridge expected) {
+        if (FILE_CHOOSER_BRIDGE == expected) {
+            FILE_CHOOSER_BRIDGE = null;
+        }
     }
 
     private AuraCloudBrowserEngine() {
@@ -419,6 +429,13 @@ public final class AuraCloudBrowserEngine {
             CookieManager cm = CookieManager.getInstance();
             cm.setAcceptCookie(true);
             if (Build.VERSION.SDK_INT >= 21) cm.setAcceptThirdPartyCookies(wv, true);
+            SharedPreferences cbPrefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            if (cbPrefs.getBoolean(KEY_RESTORE_ON_NEXT_START, false)) {
+                restoreSavedProfileCookiesOnMain(app, cm);
+                cbPrefs.edit().putBoolean(KEY_RESTORE_ON_NEXT_START, false).apply();
+            } else {
+                LOADED_COOKIE_PROFILE = getActiveProfileName(app);
+            }
         } catch (Throwable ignore) {
         }
         wv.setWebViewClient(new WebViewClient() {
@@ -483,11 +500,18 @@ public final class AuraCloudBrowserEngine {
                 super.onPageFinished(view, url);
                 if (view != PERSISTENT_WEBVIEW) return;
                 recordVisitedOrigin(app, url);
+                String t = view.getTitle();
                 synchronized (STATE_LOCK) {
                     STATE.pageLoading = false;
                     STATE.loadProgress = 100;
+                    if (!STATE.waitingForHuman) {
+                        STATE.aiDriving = false;
+                        if (!"Taking control...".equals(STATE.statusText)) {
+                            STATE.statusText = formatIdleStatusLocked(t, url);
+                        }
+                    }
                 }
-                updatePageMeta(url, view.getTitle());
+                updatePageMeta(url, t);
                 captureActiveWebViewThumbnailAsync(app);
             }
 
@@ -499,6 +523,7 @@ public final class AuraCloudBrowserEngine {
                         ? error.getDescription().toString() : "Page load error";
                 synchronized (STATE_LOCK) {
                     STATE.pageLoading = false;
+                    if (!STATE.waitingForHuman) STATE.aiDriving = false;
                     STATE.lastError = msg;
                     STATE.statusText = "Load error: " + msg;
                     STATE.lastUpdatedMs = System.currentTimeMillis();
@@ -552,7 +577,17 @@ public final class AuraCloudBrowserEngine {
             public void onReceivedTitle(WebView view, String title) {
                 super.onReceivedTitle(view, title);
                 if (view != PERSISTENT_WEBVIEW) return;
-                updatePageMeta(view.getUrl(), title);
+                String curUrl = view.getUrl();
+                synchronized (STATE_LOCK) {
+                    if (!STATE.pageLoading && !STATE.aiDriving && !STATE.waitingForHuman
+                            && !"Taking control...".equals(STATE.statusText)
+                            && TextUtils.isEmpty(STATE.remoteProvider)
+                            && !TextUtils.isEmpty(title) && !"Loading...".equals(title.trim())
+                            && !"about:blank".equalsIgnoreCase(title.trim())) {
+                        STATE.statusText = title.trim();
+                    }
+                }
+                updatePageMeta(curUrl, title);
             }
 
             @Override
@@ -703,6 +738,8 @@ public final class AuraCloudBrowserEngine {
             if (loadUrlSafeOnMain(wv, loadTarget)) {
                 didLoad = true;
                 updatePageMeta(cleanUrl, "Loading...");
+            } else {
+                setAiIdle("Blocked URL");
             }
         }
         if (!openUi || act == null || act.isFinishing()) return;
@@ -849,6 +886,35 @@ public final class AuraCloudBrowserEngine {
         notifyListeners();
     }
 
+    private static String formatIdleStatusLocked(String title, String url) {
+        if (!TextUtils.isEmpty(STATE.remoteProvider)) return STATE.remoteProvider + " Chrome Live";
+        if (!TextUtils.isEmpty(title) && !"Loading...".equals(title.trim()) && !"about:blank".equalsIgnoreCase(title.trim())) {
+            return title.trim();
+        }
+        if (!TextUtils.isEmpty(url) && !"about:blank".equalsIgnoreCase(url.trim())) {
+            try {
+                String host = Uri.parse(url).getHost();
+                if (!TextUtils.isEmpty(host)) return host;
+            } catch (Throwable ignore) {
+            }
+            return url.trim();
+        }
+        return "Ready";
+    }
+
+    private static void setAiIdleRestorePage() {
+        synchronized (STATE_LOCK) {
+            if (!STATE.waitingForHuman) {
+                STATE.aiDriving = false;
+                if (!STATE.pageLoading && !"Taking control...".equals(STATE.statusText)) {
+                    STATE.statusText = formatIdleStatusLocked(STATE.pageTitle, STATE.currentUrl);
+                }
+            }
+            STATE.lastUpdatedMs = System.currentTimeMillis();
+        }
+        notifyListeners();
+    }
+
     public static void setAiWorking(String status, String url) {
         synchronized (STATE_LOCK) {
             STATE.active = true;
@@ -881,7 +947,8 @@ public final class AuraCloudBrowserEngine {
         AndroidUtilities.runOnUIThread(() -> {
             synchronized (STATE_LOCK) {
                 if (STATE.userTookOver && "Taking control...".equals(STATE.statusText)) {
-                    STATE.statusText = TextUtils.isEmpty(STATE.pageTitle) ? "You're in control" : STATE.pageTitle;
+                    String idle = formatIdleStatusLocked(STATE.pageTitle, STATE.currentUrl);
+                    STATE.statusText = "Ready".equals(idle) ? "You're in control" : idle;
                 }
             }
             notifyListeners();
@@ -1358,9 +1425,14 @@ public final class AuraCloudBrowserEngine {
         switch (act) {
             case "inspect":
                 setAiWorking("Inspecting page...", null);
-                return inspectActiveBrowser(ctx);
+                try {
+                    return inspectActiveBrowser(ctx);
+                } finally {
+                    setAiIdleRestorePage();
+                }
             case "click": {
                 setAiWorking("Clicking " + (!TextUtils.isEmpty(text) ? text : selector) + "...", null);
+                try {
                 String selJs = JSONObject.quote(selector != null ? selector.trim() : "");
                 String txtJs = JSONObject.quote(text != null ? text.trim() : "");
                 // Prioritize explicit selector/index, then interactive elements, then deepest leaf text match (never root <div>!)
@@ -1393,9 +1465,13 @@ public final class AuraCloudBrowserEngine {
                 String r = evalInActiveBrowserSync(ctx, js, 8);
                 AndroidUtilities.runOnUIThread(() -> captureActiveWebViewThumbnailAsync(ctx), 900);
                 return r;
+                } finally {
+                    setAiIdleRestorePage();
+                }
             }
             case "type": {
                 setAiWorking("Typing into page...", null);
+                try {
                 String selJs = JSONObject.quote(selector != null ? selector.trim() : "");
                 String valJs = JSONObject.quote(text != null ? text : "");
                 // Uses native HTMLInputElement/HTMLTextAreaElement prototype setter so React/Vue/Next.js controlled inputs update!
@@ -1404,7 +1480,7 @@ public final class AuraCloudBrowserEngine {
                         + "var el=null;"
                         + "if(/^\\d+$/.test(sel)) el=document.querySelector('[data-aura-idx=\"'+sel+'\"]');"
                         + "if(!el && sel) el=document.querySelector(sel);"
-                        + "if(!el) el=document.activeElement && (document.activeElement.tagName==='INPUT'||document.activeElement.tagName==='TEXTAREA') ? document.activeElement : document.querySelector('input:not([type=hidden]),textarea,[contenteditable=\"true\"]');"
+                        + "if(!el){ var ae=document.activeElement; el=(ae && (ae.tagName==='INPUT'||ae.tagName==='TEXTAREA'||ae.isContentEditable)) ? ae : document.querySelector('input:not([type=hidden]),textarea,[contenteditable=\"true\"]'); }"
                         + "if(!el) return 'NOT_FOUND: No input field found.';"
                         + "el.focus();"
                         + "if(el.isContentEditable){ el.innerText=val; }"
@@ -1424,14 +1500,21 @@ public final class AuraCloudBrowserEngine {
                 String r = evalInActiveBrowserSync(ctx, js, 8);
                 AndroidUtilities.runOnUIThread(() -> captureActiveWebViewThumbnailAsync(ctx), 900);
                 return r;
+                } finally {
+                    setAiIdleRestorePage();
+                }
             }
             case "scroll": {
                 String dir = direction != null ? direction.trim().toLowerCase(Locale.US) : "down";
                 int dy = "up".equals(dir) ? -650 : ("top".equals(dir) ? -99999 : ("bottom".equals(dir) ? 99999 : 650));
                 setAiWorking("Scrolling " + dir + "...", null);
+                try {
                 String r = evalInActiveBrowserSync(ctx, "(function(){window.scrollBy(0," + dy + ");return 'SCROLLED y='+window.scrollY;})()", 5);
                 AndroidUtilities.runOnUIThread(() -> captureActiveWebViewThumbnailAsync(ctx), 400);
                 return r;
+                } finally {
+                    setAiIdleRestorePage();
+                }
             }
             case "back": {
                 final boolean[] moved = new boolean[]{false};
@@ -1439,6 +1522,7 @@ public final class AuraCloudBrowserEngine {
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
                         if (PERSISTENT_WEBVIEW != null && PERSISTENT_WEBVIEW.canGoBack()) {
+                            setAiWorking("Going back...", null);
                             PERSISTENT_WEBVIEW.goBack();
                             moved[0] = true;
                         }
@@ -1448,7 +1532,6 @@ public final class AuraCloudBrowserEngine {
                 });
                 try { l.await(2, TimeUnit.SECONDS); } catch (InterruptedException ignore) { Thread.currentThread().interrupt(); }
                 if (!moved[0]) return "No previous page in browser history.";
-                setAiWorking("Going back...", null);
                 return "Navigated back.";
             }
             case "reload": {
@@ -1457,6 +1540,7 @@ public final class AuraCloudBrowserEngine {
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
                         if (PERSISTENT_WEBVIEW != null && !TextUtils.isEmpty(PERSISTENT_WEBVIEW.getUrl())) {
+                            setAiWorking("Reloading page...", null);
                             PERSISTENT_WEBVIEW.reload();
                             didReload[0] = true;
                         }
@@ -1466,16 +1550,19 @@ public final class AuraCloudBrowserEngine {
                 });
                 try { l.await(2, TimeUnit.SECONDS); } catch (InterruptedException ignore) { Thread.currentThread().interrupt(); }
                 if (!didReload[0]) return "ERROR: No active page to reload.";
-                setAiWorking("Reloading page...", null);
                 return "Reloaded page.";
             }
             case "eval_js":
                 if (TextUtils.isEmpty(script)) return "ERROR: script is required for eval_js.";
                 setAiWorking("Running page script...", null);
-                return evalInActiveBrowserSync(ctx, "(function(){try{return String((function(){" + script + "})());}catch(e){return 'ERROR:'+e.message;}})()", 10);
+                try {
+                    return evalInActiveBrowserSync(ctx, "(function(){try{return String((function(){" + script + "})());}catch(e){return 'ERROR:'+e.message;}})()", 10);
+                } finally {
+                    setAiIdleRestorePage();
+                }
             case "paste": {
                 String valJs = JSONObject.quote(text != null ? text : "");
-                return evalInActiveBrowserSync(ctx, "(function(){try{var el=document.activeElement;if(!el||el===document.body) el=document.querySelector('input:not([type=hidden]),textarea,[contenteditable=\"true\"]');if(!el)return 'NO_INPUT';el.focus();var val=(el.value||'')+" + valJs + ";if(el.isContentEditable){el.innerText=(el.innerText||'')+" + valJs + ";}else if(el.tagName==='TEXTAREA'){var d=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value');if(d&&d.set)d.set.call(el,val);else el.value=val;}else if(el.tagName==='INPUT'){var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');if(d&&d.set)d.set.call(el,val);else el.value=val;}else{el.value=val;}el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));return 'PASTED';}catch(e){return 'ERROR:'+e.message;}})()", 5);
+                return evalInActiveBrowserSync(ctx, "(function(){try{var ae=document.activeElement;var el=(ae && (ae.tagName==='INPUT'||ae.tagName==='TEXTAREA'||ae.isContentEditable))?ae:document.querySelector('input:not([type=hidden]),textarea,[contenteditable=\"true\"]');if(!el)return 'NO_INPUT';el.focus();var val=(el.value||'')+" + valJs + ";if(el.isContentEditable){el.innerText=(el.innerText||'')+" + valJs + ";}else if(el.tagName==='TEXTAREA'){var d=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value');if(d&&d.set)d.set.call(el,val);else el.value=val;}else if(el.tagName==='INPUT'){var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');if(d&&d.set)d.set.call(el,val);else el.value=val;}else{el.value=val;}el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));return 'PASTED';}catch(e){return 'ERROR:'+e.message;}})()", 5);
             }
             case "close":
                 destroySession(ctx);
@@ -1786,18 +1873,28 @@ public final class AuraCloudBrowserEngine {
         final int targetW = Math.max(320, Math.min(1440, width > 0 ? width : 1080));
         final int baseH = Math.max(320, Math.min(2000, height > 0 ? height : 1440));
         final AtomicReference<WebView> wvRef = new AtomicReference<>(null);
+        final AtomicBoolean abandoned = new AtomicBoolean(false);
         final CountDownLatch createLatch = new CountDownLatch(1);
         AndroidUtilities.runOnUIThread(() -> {
             try {
-                wvRef.set(createHeadlessWebViewOnMain(app, targetW, baseH, true, true));
+                WebView created = createHeadlessWebViewOnMain(app, targetW, baseH, true, true);
+                if (abandoned.get()) {
+                    destroyTempWebViewOnMain(created);
+                    return;
+                }
+                wvRef.set(created);
             } catch (Throwable ignore) {
             } finally {
                 createLatch.countDown();
             }
         });
         try {
-            if (!createLatch.await(5, TimeUnit.SECONDS)) return null;
+            if (!createLatch.await(5, TimeUnit.SECONDS)) {
+                abandoned.set(true);
+                return null;
+            }
         } catch (InterruptedException e) {
+            abandoned.set(true);
             Thread.currentThread().interrupt();
             return null;
         }
@@ -1842,23 +1939,40 @@ public final class AuraCloudBrowserEngine {
                 try { Thread.sleep(250); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return null; }
             }
             final AtomicReference<Bitmap> bmpRef = new AtomicReference<>(null);
+            final AtomicBoolean drawAbandoned = new AtomicBoolean(false);
             final CountDownLatch drawLatch = new CountDownLatch(1);
             AndroidUtilities.runOnUIThread(() -> {
+                Bitmap bmp = null;
                 try {
+                    if (drawAbandoned.get()) return;
                     Bitmap.Config cfg = ((long) targetW * capH <= 2_200_000L) ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;
-                    Bitmap bmp = Bitmap.createBitmap(targetW, capH, cfg);
+                    bmp = Bitmap.createBitmap(targetW, capH, cfg);
                     Canvas canvas = new Canvas(bmp);
                     canvas.drawColor(Color.WHITE);
                     wv.draw(canvas);
+                    if (drawAbandoned.get()) {
+                        bmp.recycle();
+                        return;
+                    }
                     bmpRef.set(bmp);
+                    bmp = null;
                 } catch (Throwable ignore) {
+                    if (bmp != null && !bmp.isRecycled()) bmp.recycle();
                 } finally {
                     drawLatch.countDown();
                 }
             });
             try {
-                if (!drawLatch.await(6, TimeUnit.SECONDS)) return null;
+                if (!drawLatch.await(6, TimeUnit.SECONDS)) {
+                    drawAbandoned.set(true);
+                    Bitmap late = bmpRef.getAndSet(null);
+                    if (late != null && !late.isRecycled()) late.recycle();
+                    return null;
+                }
             } catch (InterruptedException e) {
+                drawAbandoned.set(true);
+                Bitmap late = bmpRef.getAndSet(null);
+                if (late != null && !late.isRecycled()) late.recycle();
                 Thread.currentThread().interrupt();
                 return null;
             }
@@ -1879,6 +1993,8 @@ public final class AuraCloudBrowserEngine {
                         STATE.active = true;
                         STATE.currentUrl = cleanUrl;
                         STATE.statusText = "Screenshot ready";
+                    } else if (!STATE.waitingForHuman) {
+                        STATE.statusText = formatIdleStatusLocked(STATE.pageTitle, STATE.currentUrl);
                     }
                     STATE.latestThumbRelPath = rel;
                     STATE.aiDriving = false;
@@ -1922,18 +2038,28 @@ public final class AuraCloudBrowserEngine {
 
             if (hasHtml || (!TextUtils.isEmpty(targetUrl) && isSafePublicUrlResolved(targetUrl))) {
                 final AtomicReference<WebView> wvRef = new AtomicReference<>(null);
+                final AtomicBoolean abandoned = new AtomicBoolean(false);
                 final CountDownLatch cLatch = new CountDownLatch(1);
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
-                        wvRef.set(createHeadlessWebViewOnMain(app, defaultContentW, initH, !hasHtml, !hasHtml, !hasHtml));
+                        WebView created = createHeadlessWebViewOnMain(app, defaultContentW, initH, !hasHtml, !hasHtml, !hasHtml);
+                        if (abandoned.get()) {
+                            destroyTempWebViewOnMain(created);
+                            return;
+                        }
+                        wvRef.set(created);
                     } catch (Throwable ignore) {
                     } finally {
                         cLatch.countDown();
                     }
                 });
                 try {
-                    if (!cLatch.await(5, TimeUnit.SECONDS)) return null;
+                    if (!cLatch.await(5, TimeUnit.SECONDS)) {
+                        abandoned.set(true);
+                        return null;
+                    }
                 } catch (InterruptedException e) {
+                    abandoned.set(true);
                     Thread.currentThread().interrupt();
                     return null;
                 }
@@ -2097,18 +2223,28 @@ public final class AuraCloudBrowserEngine {
                 wv = PERSISTENT_WEBVIEW;
             } else {
                 final AtomicReference<WebView> wvRef = new AtomicReference<>(null);
+                final AtomicBoolean abandoned = new AtomicBoolean(false);
                 final CountDownLatch cLatch = new CountDownLatch(1);
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
-                        wvRef.set(createHeadlessWebViewOnMain(app, 1080, 1440, true, true));
+                        WebView created = createHeadlessWebViewOnMain(app, 1080, 1440, true, true);
+                        if (abandoned.get()) {
+                            destroyTempWebViewOnMain(created);
+                            return;
+                        }
+                        wvRef.set(created);
                     } catch (Throwable ignore) {
                     } finally {
                         cLatch.countDown();
                     }
                 });
                 try {
-                    if (!cLatch.await(5, TimeUnit.SECONDS)) return null;
+                    if (!cLatch.await(5, TimeUnit.SECONDS)) {
+                        abandoned.set(true);
+                        return null;
+                    }
                 } catch (InterruptedException e) {
+                    abandoned.set(true);
                     Thread.currentThread().interrupt();
                     return null;
                 }
@@ -2161,21 +2297,22 @@ public final class AuraCloudBrowserEngine {
             String md = evalOnWebViewSync(wv,
                     "(function(){try{"
                             + "var skip={SCRIPT:1,STYLE:1,NOSCRIPT:1,SVG:1,PATH:1};"
-                            + "var out=[];"
+                            + "var out=[]; var chars=0;"
+                            + "function pushNl(){if(out.length>0&&out[out.length-1]!=='\\n')out.push('\\n');}"
                             + "function walk(n){"
-                            + "  if(!n||out.length>400)return;"
-                            + "  if(n.nodeType===3){var t=(n.nodeValue||'').replace(/\\s+/g,' ').trim();if(t)out.push(t);return;}"
+                            + "  if(!n||chars>14000)return;"
+                            + "  if(n.nodeType===3){var t=(n.nodeValue||'').replace(/\\s+/g,' ').trim();if(t){out.push(t);chars+=t.length;}return;}"
                             + "  if(n.nodeType!==1||skip[n.tagName])return;"
                             + "  var tg=n.tagName;"
-                            + "  if(/^H[1-6]$/.test(tg)){var lv=parseInt(tg.charAt(1),10);var txt=(n.innerText||'').replace(/\\s+/g,' ').trim();if(txt)out.push('\\n'+'#'.repeat(lv)+' '+txt+'\\n');return;}"
-                            + "  if(tg==='LI'){var lt=(n.innerText||'').replace(/\\s+/g,' ').trim();if(lt)out.push('- '+lt);return;}"
-                            + "  if(tg==='PRE'||tg==='CODE'){var ct=(n.innerText||'').trim();if(ct)out.push(tg==='PRE'?'\\n```\\n'+ct+'\\n```\\n':'`'+ct+'`');return;}"
-                            + "  if(tg==='A'&&n.href&&/^https?:\\/\\//i.test(n.href)){var at=(n.innerText||'').replace(/\\s+/g,' ').trim();if(at)out.push('['+at+']('+n.href+')');return;}"
-                            + "  if(tg==='P'||tg==='DIV'||tg==='SECTION'||tg==='ARTICLE'||tg==='BR'){out.push('\\n');}"
+                            + "  if(/^H[1-6]$/.test(tg)){var lv=parseInt(tg.charAt(1),10);var txt=(n.innerText||'').replace(/\\s+/g,' ').trim();if(txt){pushNl();out.push('#'.repeat(lv)+' '+txt);pushNl();chars+=txt.length;}return;}"
+                            + "  if(tg==='LI'){var lt=(n.innerText||'').replace(/\\s+/g,' ').trim();if(lt){pushNl();out.push('- '+lt);chars+=lt.length;}return;}"
+                            + "  if(tg==='PRE'||tg==='CODE'){var ct=(n.innerText||'').trim();if(ct){if(tg==='PRE'){pushNl();out.push('```\\n'+ct+'\\n```');pushNl();}else{out.push('`'+ct+'`');}chars+=ct.length;}return;}"
+                            + "  if(tg==='A'&&n.href&&/^https?:\\/\\//i.test(n.href)){var at=(n.innerText||'').replace(/\\s+/g,' ').trim();if(at){out.push('['+at+']('+n.href+')');chars+=at.length;}return;}"
+                            + "  if(tg==='P'||tg==='DIV'||tg==='SECTION'||tg==='ARTICLE'||tg==='BR'){pushNl();}"
                             + "  for(var i=0;i<n.childNodes.length;i++)walk(n.childNodes[i]);"
-                            + "  if(tg==='P'||tg==='DIV'||tg==='SECTION'||tg==='ARTICLE')out.push('\\n');"
+                            + "  if(tg==='P'||tg==='DIV'||tg==='SECTION'||tg==='ARTICLE')pushNl();"
                             + "}"
-                            + "if(document.title)out.push('# '+document.title+'\\n');"
+                            + "if(document.title){out.push('# '+document.title);pushNl();chars+=document.title.length;}"
                             + "walk(document.body);"
                             + "return out.join(' ').replace(/[ \\t]+\\n/g,'\\n').replace(/\\n[ \\t]+/g,'\\n').replace(/\\n{3,}/g,'\\n\\n').trim().slice(0,12000);"
                             + "}catch(e){return '';}})()", 6);
@@ -2258,7 +2395,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.9");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -2311,6 +2448,8 @@ public final class AuraCloudBrowserEngine {
                                 STATE.active = true;
                                 STATE.currentUrl = cleanUrl;
                                 STATE.statusText = "Screenshot ready";
+                            } else if (!STATE.waitingForHuman) {
+                                STATE.statusText = formatIdleStatusLocked(STATE.pageTitle, STATE.currentUrl);
                             }
                             STATE.latestThumbRelPath = rel;
                             STATE.aiDriving = false;
@@ -2325,6 +2464,7 @@ public final class AuraCloudBrowserEngine {
                 }
             }
             if ("node".equals(eng)) {
+                setAiIdle("Screenshot error");
                 return "ERROR: No online Compute Node with Chromium/Playwright connected.";
             }
         }
@@ -2353,7 +2493,10 @@ public final class AuraCloudBrowserEngine {
             if (height > 0) payload.put("height", height);
             JSONObject res = callHubBrowser(ctx, "screenshot", payload, 28000);
             String b64 = optJsonStr(res, "base64", "");
-            if (TextUtils.isEmpty(b64)) return "ERROR: Empty screenshot returned.";
+            if (TextUtils.isEmpty(b64)) {
+                setAiIdle("Screenshot error");
+                return "ERROR: Empty screenshot returned.";
+            }
             byte[] png = Base64.decode(b64, Base64.DEFAULT);
             String rel = "projects/browser/cf_shot_" + System.currentTimeMillis() + ".png";
             saveBytesToWorkspaceAtomic(ctx, png, rel);
@@ -2362,6 +2505,8 @@ public final class AuraCloudBrowserEngine {
                     STATE.active = true;
                     STATE.currentUrl = cleanUrl;
                     STATE.statusText = "Screenshot ready";
+                } else if (!STATE.waitingForHuman) {
+                    STATE.statusText = formatIdleStatusLocked(STATE.pageTitle, STATE.currentUrl);
                 }
                 STATE.latestThumbRelPath = rel;
                 STATE.aiDriving = false;
@@ -2425,6 +2570,7 @@ public final class AuraCloudBrowserEngine {
                 }
             }
             if ("node".equals(eng)) {
+                setAiIdle("PDF error");
                 return "ERROR: No online Compute Node with Chromium/Playwright connected.";
             }
         }
@@ -2456,7 +2602,10 @@ public final class AuraCloudBrowserEngine {
             }
             JSONObject res = callHubBrowser(ctx, "pdf", payload, 30000);
             String b64 = optJsonStr(res, "base64", "");
-            if (TextUtils.isEmpty(b64)) return "ERROR: Empty PDF returned.";
+            if (TextUtils.isEmpty(b64)) {
+                setAiIdle("PDF error");
+                return "ERROR: Empty PDF returned.";
+            }
             byte[] pdfBytes = Base64.decode(b64, Base64.DEFAULT);
             String rel = "projects/browser/doc_" + System.currentTimeMillis() + ".pdf";
             saveBytesToWorkspaceAtomic(ctx, pdfBytes, rel);
@@ -2519,6 +2668,7 @@ public final class AuraCloudBrowserEngine {
                 }
             }
             if ("node".equals(eng)) {
+                setAiIdle("Extract error");
                 return "ERROR: No online Compute Node with Chromium/Playwright connected.";
             }
         } else if ("node".equals(eng)) {
@@ -2639,7 +2789,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.9");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -2660,6 +2810,7 @@ public final class AuraCloudBrowserEngine {
 
             synchronized (STATE_LOCK) {
                 STATE.active = true;
+                STATE.aiDriving = false;
                 STATE.remoteProvider = provLabel;
                 STATE.remoteSessionId = sid;
                 STATE.remoteLiveUrl = liveUrl;
@@ -2741,7 +2892,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/44.8");
+                c.setRequestProperty("User-Agent", "AuraGram/44.9");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}
@@ -2909,7 +3060,15 @@ public final class AuraCloudBrowserEngine {
         return out;
     }
 
+    public static void saveActiveProfileCookiesForSwapSync(Context ctx) {
+        saveActiveProfileCookiesSync(ctx, true);
+    }
+
     public static void saveActiveProfileCookiesSync(Context ctx) {
+        saveActiveProfileCookiesSync(ctx, false);
+    }
+
+    private static void saveActiveProfileCookiesSync(Context ctx, boolean forSwap) {
         if (ctx == null) return;
         try {
             Context app = ctx.getApplicationContext();
@@ -2927,15 +3086,62 @@ public final class AuraCloudBrowserEngine {
                     jar.put(origin, c);
                 }
             }
+            SharedPreferences.Editor ed = p.edit();
             String enc = encryptSecret(app, jar.toString());
             if (!TextUtils.isEmpty(enc)) {
-                p.edit().putString(KEY_PROFILE_COOKIES_PREFIX + suf, enc).apply();
+                ed.putString(KEY_PROFILE_COOKIES_PREFIX + suf, enc);
             }
             String curUrl = "";
             synchronized (STATE_LOCK) { curUrl = STATE.currentUrl; }
             if (!TextUtils.isEmpty(curUrl) && !"about:blank".equalsIgnoreCase(curUrl)) {
-                p.edit().putString(KEY_PROFILE_LAST_URL_PREFIX + suf, curUrl).apply();
+                ed.putString(KEY_PROFILE_LAST_URL_PREFIX + suf, curUrl);
             }
+            if (forSwap) {
+                ed.putBoolean(KEY_RESTORE_ON_NEXT_START, true);
+                ed.commit();
+            } else {
+                ed.apply();
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
+    private static void applyCookieJarJson(CookieManager cm, String jsonStr) {
+        if (cm == null || TextUtils.isEmpty(jsonStr)) return;
+        try {
+            JSONObject jar = new JSONObject(jsonStr);
+            java.util.Iterator<String> keys = jar.keys();
+            while (keys.hasNext()) {
+                String origin = keys.next();
+                if (jar.isNull(origin)) continue;
+                String cookieBlob = jar.optString(origin, "");
+                if (TextUtils.isEmpty(cookieBlob)) continue;
+                boolean isHttps = origin.toLowerCase(Locale.US).startsWith("https://");
+                for (String pair : cookieBlob.split(";")) {
+                    String trimmed = pair.trim();
+                    if (trimmed.contains("=")) {
+                        cm.setCookie(origin, trimmed + (isHttps ? "; Path=/; Max-Age=2592000; Secure" : "; Path=/; Max-Age=2592000"));
+                    }
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
+    private static void restoreSavedProfileCookiesOnMain(Context app, CookieManager cm) {
+        try {
+            SharedPreferences p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String active = getActiveProfileName(app);
+            String suf = profileKeySuffix(active);
+            String stored = p.getString(KEY_PROFILE_COOKIES_PREFIX + suf, "");
+            if (!TextUtils.isEmpty(stored)) {
+                String jsonStr = decryptSecret(app, stored);
+                if (!TextUtils.isEmpty(jsonStr)) {
+                    applyCookieJarJson(cm, jsonStr);
+                    cm.flush();
+                }
+            }
+            LOADED_COOKIE_PROFILE = active;
         } catch (Throwable ignore) {
         }
     }
@@ -2981,24 +3187,42 @@ public final class AuraCloudBrowserEngine {
             long gen = PROFILE_SWITCH_GEN.incrementAndGet();
             p.edit().putString(KEY_ACTIVE_PROFILE, DEFAULT_PROFILE).apply();
             notifyListeners();
-            swapCookiesToProfileAsync(app, DEFAULT_PROFILE, gen, null);
+            swapCookiesToProfileAsync(app, DEFAULT_PROFILE, name, gen, null);
         }
         return true;
     }
 
-    private static void swapCookiesToProfileAsync(Context app, String targetName, long gen, Runnable onDone) {
+    private static void swapCookiesToProfileAsync(Context app, String targetName, String previousProfile, long gen, Runnable onDone) {
         final SharedPreferences p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         final String nextSuf = profileKeySuffix(targetName);
         final String stored = p.getString(KEY_PROFILE_COOKIES_PREFIX + nextSuf, "");
         final String savedLastUrl = p.getString(KEY_PROFILE_LAST_URL_PREFIX + nextSuf, "");
-        final String jsonStr = decryptSecret(app, stored);
+        final String jsonStr = TextUtils.isEmpty(stored) ? "" : decryptSecret(app, stored);
 
+        // If encrypted cookies exist but KeyStore is temporarily locked, abort without wiping cookies!
+        if (!TextUtils.isEmpty(stored) && jsonStr == null) {
+            if (!TextUtils.isEmpty(previousProfile)) {
+                p.edit().putString(KEY_ACTIVE_PROFILE, previousProfile).apply();
+            }
+            notifyListeners();
+            if (onDone != null) AndroidUtilities.runOnUIThread(onDone);
+            return;
+        }
+
+        PROFILE_SWAP_IN_PROGRESS.set(true);
         AndroidUtilities.runOnUIThread(() -> {
             if (gen != PROFILE_SWITCH_GEN.get()) {
                 if (onDone != null) onDone.run();
                 return;
             }
             try {
+                if (PERSISTENT_WEBVIEW != null) {
+                    try {
+                        PERSISTENT_WEBVIEW.stopLoading();
+                        PERSISTENT_WEBVIEW.loadUrl("about:blank");
+                    } catch (Throwable ignore) {
+                    }
+                }
                 CookieManager cm = CookieManager.getInstance();
                 cm.removeAllCookies(ignored -> {
                     if (gen != PROFILE_SWITCH_GEN.get()) {
@@ -3006,30 +3230,18 @@ public final class AuraCloudBrowserEngine {
                         return;
                     }
                     try {
-                        WebStorage.getInstance().deleteAllData();
-                    } catch (Throwable ignore) {
-                    }
-                    if (!TextUtils.isEmpty(jsonStr)) {
                         try {
-                            JSONObject jar = new JSONObject(jsonStr);
-                            java.util.Iterator<String> keys = jar.keys();
-                            while (keys.hasNext()) {
-                                String origin = keys.next();
-                                if (jar.isNull(origin)) continue;
-                                String cookieBlob = jar.optString(origin, "");
-                                if (TextUtils.isEmpty(cookieBlob)) continue;
-                                boolean isHttps = origin.toLowerCase(Locale.US).startsWith("https://");
-                                for (String pair : cookieBlob.split(";")) {
-                                    String trimmed = pair.trim();
-                                    if (trimmed.contains("=")) {
-                                        cm.setCookie(origin, trimmed + (isHttps ? "; Path=/; Max-Age=2592000; Secure" : "; Path=/; Max-Age=2592000"));
-                                    }
-                                }
-                            }
+                            WebStorage.getInstance().deleteAllData();
                         } catch (Throwable ignore) {
                         }
+                        if (!TextUtils.isEmpty(jsonStr)) {
+                            applyCookieJarJson(cm, jsonStr);
+                        }
+                        cm.flush();
+                        LOADED_COOKIE_PROFILE = targetName;
+                    } finally {
+                        PROFILE_SWAP_IN_PROGRESS.set(false);
                     }
-                    cm.flush();
                     String targetUrl = (!TextUtils.isEmpty(savedLastUrl) && isSafePublicUrl(savedLastUrl))
                             ? savedLastUrl
                             : "https://www.google.com";
@@ -3040,6 +3252,7 @@ public final class AuraCloudBrowserEngine {
                         if (PERSISTENT_WEBVIEW != null) {
                             STATE.currentUrl = targetUrl;
                             STATE.pageTitle = targetName;
+                            STATE.statusText = formatIdleStatusLocked(targetName, targetUrl);
                         }
                     }
                     if (PERSISTENT_WEBVIEW != null) {
@@ -3050,6 +3263,7 @@ public final class AuraCloudBrowserEngine {
                     if (onDone != null) onDone.run();
                 });
             } catch (Throwable ignore) {
+                PROFILE_SWAP_IN_PROGRESS.set(false);
                 notifyListeners();
                 if (onDone != null) onDone.run();
             }
@@ -3077,18 +3291,21 @@ public final class AuraCloudBrowserEngine {
             }
         }
         final String targetName = matched;
-        if (targetName.equals(getActiveProfileName(app))) {
+        final String currentActive = getActiveProfileName(app);
+        if (targetName.equals(currentActive)) {
             if (onDone != null) AndroidUtilities.runOnUIThread(onDone);
             return;
         }
-        // Snapshot current cookies before updating active profile
-        saveActiveProfileCookiesSync(app);
+        // Only snapshot cookies when no swap is in progress and CookieManager matches the active profile
+        if (!PROFILE_SWAP_IN_PROGRESS.get() && (LOADED_COOKIE_PROFILE == null || currentActive.equals(LOADED_COOKIE_PROFILE))) {
+            saveActiveProfileCookiesSync(app, false);
+        }
 
         final long gen = PROFILE_SWITCH_GEN.incrementAndGet();
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().putString(KEY_ACTIVE_PROFILE, targetName).apply();
         notifyListeners();
-        swapCookiesToProfileAsync(app, targetName, gen, onDone);
+        swapCookiesToProfileAsync(app, targetName, currentActive, gen, onDone);
     }
 
     public static boolean switchProfileSync(Context ctx, String rawTarget, long timeoutMs) {

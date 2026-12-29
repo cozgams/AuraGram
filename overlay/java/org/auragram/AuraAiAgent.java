@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v44.8)
+ * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v44.9)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -555,7 +555,12 @@ public final class AuraAiAgent {
                 if (trimmed.toLowerCase(Locale.US).startsWith("/imagine ")) {
                     String imgPrompt = trimmed.substring(9).trim();
                     postStatus(cb, "Generating image (AI Key / Flux 2 Klein)...");
-                    String[] imgOut = AuraAiKeyRouter.generateImageWithRouting(ctx, imgPrompt, "auto", "", "auto");
+                    String[] imgOut = AuraAiKeyRouter.generateImageWithRouting(ctx, imgPrompt, "auto", "", "auto", cancelled);
+                    if (cancelled != null && cancelled.get()) {
+                        reply.text = "Stopped.";
+                        finish(cb, reply);
+                        return;
+                    }
                     String imgRes = imgOut[0];
                     String imgEngine = !TextUtils.isEmpty(imgOut[1]) ? imgOut[1] : "Image Generator";
                     if (imgRes.startsWith("ERROR:")) {
@@ -673,10 +678,15 @@ public final class AuraAiAgent {
                         }
                     }
 
-                    if (mode != MODE_CHAT && calls.isEmpty() && firstParseErr != null && malformedRetries < 2) {
+                    if (mode != MODE_CHAT && calls.isEmpty()
+                            && (firstParseErr != null || rawForTools.toLowerCase(Locale.US).contains("<tool_call"))
+                            && malformedRetries < 2) {
                         malformedRetries++;
                         convo.add(new AuraAiKeyRouter.ChatMsg("assistant", TextUtils.isEmpty(rawForTools) ? raw : rawForTools));
-                        convo.add(new AuraAiKeyRouter.ChatMsg("user", "Tool JSON parse error: " + firstParseErr.getMessage() + ". Please output valid JSON inside <tool_call>...</tool_call> or give your final answer."));
+                        String pErr = firstParseErr != null
+                                ? ("Tool JSON parse error: " + firstParseErr.getMessage())
+                                : "Unclosed or malformed <tool_call> tag detected";
+                        convo.add(new AuraAiKeyRouter.ChatMsg("user", pErr + ". Please output complete valid JSON inside <tool_call>...</tool_call> or give your final answer."));
                         continue;
                     }
 
@@ -1245,6 +1255,8 @@ public final class AuraAiAgent {
                 || "loop_create".equals(name)
                 || "loop_run".equals(name)
                 || "loop_delete".equals(name)
+                || "trigger_manage".equals(name)
+                || "workflow_manage".equals(name)
                 || "mcp_call".equals(name)
                 || "mcp_connect".equals(name)
                 || "mcp_manage".equals(name)
@@ -1263,6 +1275,12 @@ public final class AuraAiAgent {
         }
         if ("node_exec".equals(name)) {
             return "Run shell command on Cloud Compute Node (" + optStr(args, "node", "auto") + "):\n" + optStr(args, "command", "");
+        }
+        if ("trigger_manage".equals(name)) {
+            return "Modify Message Trigger rule (" + optStr(args, "action", "") + "): " + optStr(args, "name", optStr(args, "id", ""));
+        }
+        if ("workflow_manage".equals(name)) {
+            return "Modify/run AI Workflow (" + optStr(args, "action", "") + "): " + optStr(args, "name", optStr(args, "id", ""));
         }
         if ("node_python".equals(name)) {
             return "Run Python script on Cloud Compute Node (" + optStr(args, "node", "auto") + ")";
@@ -1516,7 +1534,7 @@ public final class AuraAiAgent {
                 case "image_generate": {
                     String aspect = optStr(args, "aspectRatio", optStr(args, "aspect_ratio", ""));
                     String fmt = optStr(args, "format", "auto");
-                    String[] imgRes = AuraAiKeyRouter.generateImageWithRouting(ctx, optStr(args, "prompt", ""), optStr(args, "provider", "auto"), aspect, fmt);
+                    String[] imgRes = AuraAiKeyRouter.generateImageWithRouting(ctx, optStr(args, "prompt", ""), optStr(args, "provider", "auto"), aspect, fmt, cancelled);
                     if (imgRes[0].startsWith("ERROR:")) {
                         return new ToolOutcome(imgRes[0], "", "");
                     }
@@ -2718,12 +2736,19 @@ public final class AuraAiAgent {
                             latch.countDown();
                         }
                     });
-                    latch.await(4, TimeUnit.SECONDS);
+                    boolean done = latch.await(4, TimeUnit.SECONDS);
+                    if (!done) {
+                        sb.append("(Local search timed out)\n");
+                    }
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
                 } catch (Throwable ignore) {
                 }
-                for (String h : dbHits) {
+                List<String> dbSnap;
+                synchronized (dbHits) {
+                    dbSnap = new ArrayList<>(dbHits);
+                }
+                for (String h : dbSnap) {
                     sb.append(h).append("\n");
                     hits++;
                 }
@@ -2847,7 +2872,7 @@ public final class AuraAiAgent {
             }
             file = new File(canon);
         } catch (Throwable e) {
-            return "ERROR: Invalid workspace path: " + e.getMessage();
+            return "ERROR: Invalid workspace path.";
         }
         if (!file.isFile()) return "ERROR: Workspace file not found: " + path;
         if (file.length() <= 0L) return "ERROR: File is empty: " + path;
@@ -2880,7 +2905,7 @@ public final class AuraAiAgent {
                     SendMessagesHelper.prepareSendingDocument(ai, absPath, absPath, null, capText, mime, dialogId, null, null, null, null, null, true, 0, null, null, false);
                 }
             } catch (Throwable e) {
-                errRef.set(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+                errRef.set(AuraUiHelper.friendlyNetworkError(e, "Upload failed"));
             }
         }, 6L);
         if (!completed) return "Timed out queueing file upload.";
@@ -3675,13 +3700,29 @@ public final class AuraAiAgent {
      * Headless multi-step tool-enabled automation runner used by scheduled /loop tasks.
      * Forces tool-enabled Auto execution, bypasses Team multi-agent chatter, and isolates workspace if specified.
      */
+    private static final ThreadLocal<Integer> HEADLESS_DEPTH = new ThreadLocal<Integer>() {
+        @Override
+        protected Integer initialValue() {
+            return 0;
+        }
+    };
+
     public static String runHeadlessAutomationSync(Context ctx, String prompt, String workspace, AtomicBoolean cancelled) {
+        return runHeadlessAutomationSync(ctx, prompt, workspace, cancelled, true);
+    }
+
+    public static String runHeadlessAutomationSync(Context ctx, String prompt, String workspace, AtomicBoolean cancelled, boolean background) {
         Context app = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
         if (app == null || TextUtils.isEmpty(prompt)) return "ERROR: Missing context or loop prompt.";
+        int hDepth = HEADLESS_DEPTH.get() != null ? HEADLESS_DEPTH.get() : 0;
+        if (hDepth >= 1) return "ERROR: Nested headless automation is not allowed.";
         AuraVaultManager.ensureUserConfigsLoaded();
         AuraConfig.ensureLoaded();
 
         String loopWs = !TextUtils.isEmpty(workspace) ? workspace.trim() : "";
+        Boolean prevLoop = IN_LOOP_EXEC.get();
+        HEADLESS_DEPTH.set(hDepth + 1);
+        if (background) IN_LOOP_EXEC.set(Boolean.TRUE);
         try {
             if (!TextUtils.isEmpty(loopWs)) {
                 AuraAiWorkspace.setThreadWorkspaceOverride(loopWs);
@@ -3776,6 +3817,9 @@ public final class AuraAiAgent {
         } catch (Throwable e) {
             return "ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Automation failed.");
         } finally {
+            HEADLESS_DEPTH.set(hDepth);
+            if (prevLoop != null) IN_LOOP_EXEC.set(prevLoop);
+            else IN_LOOP_EXEC.remove();
             AuraAiWorkspace.clearThreadWorkspaceOverride();
         }
     }
@@ -4044,7 +4088,7 @@ public final class AuraAiAgent {
                     app.startActivity(i);
                 }
             } catch (Throwable e) {
-                errRef.set(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+                errRef.set(AuraUiHelper.friendlyNetworkError(e, "Could not open link"));
             }
         }, 3L);
         if (!TextUtils.isEmpty(errRef.get())) {
@@ -4248,7 +4292,7 @@ public final class AuraAiAgent {
 
     private static String toolSetSetting(Context ctx, String key, Object val) {
         AuraConfig.ensureLoaded();
-        if (TextUtils.isEmpty(key) || val == null) return "ERROR: Provide key and value.";
+        if (TextUtils.isEmpty(key) || val == null || JSONObject.NULL.equals(val)) return "ERROR: Provide key and non-null value.";
         String s = String.valueOf(val).trim();
         boolean b = Boolean.parseBoolean(s) || "1".equals(s) || "on".equalsIgnoreCase(s);
         switch (key) {
@@ -5072,7 +5116,10 @@ public final class AuraAiAgent {
     private static String stripToolTags(String text) {
         if (text == null) return "";
         String noThink = splitThinkBlocks(text)[1];
-        return TOOL_PATTERN.matcher(noThink).replaceAll("").trim();
+        String stripped = TOOL_PATTERN.matcher(noThink).replaceAll("");
+        int unclosed = stripped.toLowerCase(Locale.US).indexOf("<tool_call");
+        if (unclosed >= 0) stripped = stripped.substring(0, unclosed);
+        return stripped.trim();
     }
 
     private static void postStatus(RunCallback cb, String s) {

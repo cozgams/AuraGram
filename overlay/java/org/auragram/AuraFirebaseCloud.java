@@ -442,7 +442,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.9");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(form.getBytes(StandardCharsets.UTF_8));
             }
@@ -586,13 +586,15 @@ public final class AuraFirebaseCloud {
             if (failed > 0 && firstSyncErr != null) {
                 aiNote += " (first account error: " + firstSyncErr + ")";
             }
-            SharedPreferences.Editor ed = prefs(app).edit()
-                    .putLong(KEY_LAST_SYNC_MS, nowMs)
-                    .putLong(KEY_LAST_VAULT_BACKUP_MS, nowMs);
             if (!(synced == 0 && failed > 0)) {
-                ed.putInt(KEY_CLOUD_COUNT, synced);
+                prefs(app).edit()
+                        .putLong(KEY_LAST_SYNC_MS, nowMs)
+                        .putLong(KEY_LAST_VAULT_BACKUP_MS, nowMs)
+                        .putInt(KEY_CLOUD_COUNT, synced)
+                        .apply();
+            } else {
+                throw new java.io.IOException("Temporary backup failure" + (firstSyncErr != null ? (": " + firstSyncErr) : ""));
             }
-            ed.apply();
             String extra = failed > 0 ? (" (" + failed + " failed/skipped)") : "";
             return "Synced " + synced + " account(s)" + extra + ", settings & AI backup" + aiNote;
         } finally {
@@ -2248,7 +2250,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.9");
             if (!TextUtils.isEmpty(bearerToken)) {
                 conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
             }

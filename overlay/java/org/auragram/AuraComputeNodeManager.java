@@ -40,7 +40,7 @@ public final class AuraComputeNodeManager {
     private static final String KEYSTORE_ALIAS = "auragram_node_aes_v2";
     private static final int MAX_FILE_BYTES = 6 * 1024 * 1024;
     private static final long NODE_LIST_CACHE_TTL_MS = 15_000L;
-    private static final String USER_AGENT = "AuraGram/44.8";
+    private static final String USER_AGENT = "AuraGram/44.9";
 
     private static String optJsonStr(JSONObject o, String key, String fallback) {
         if (o == null || o.isNull(key)) return fallback;
@@ -380,6 +380,9 @@ public final class AuraComputeNodeManager {
                 }
                 try { is.close(); } catch (Throwable ignore) {}
             }
+            if ((activeCall != null && activeCall.isCancelled()) || (externalCancel != null && externalCancel.get())) {
+                throw new Exception("CANCELLED: Compute node command stopped.");
+            }
             String raw = bos.toString("UTF-8").trim();
             JSONObject out;
             try {
@@ -549,12 +552,13 @@ public final class AuraComputeNodeManager {
                     + "                    for s in sels[:20]:\n"
                     + "                        ss = str(s).strip()\n"
                     + "                        if not ss: continue\n"
-                    + "                        data[ss] = pg.evaluate('(sel) => Array.from(document.querySelectorAll(sel)).slice(0,30).map(e=>(e.innerText||e.textContent||\"\").trim()).filter(Boolean)', ss)\n"
+                    + "                        vals = pg.evaluate('(sel) => Array.from(document.querySelectorAll(sel)).slice(0,30).map(e=>(e.innerText||e.textContent||\"\").trim()).filter(Boolean)', ss)\n"
+                    + "                        data[ss] = [str(v)[:500] for v in (vals or [])][:30]\n"
                     + "                    res = {'result': data}\n"
                     + "                else:\n"
                     + "                    md = html_to_md(pg.content())\n"
-                    + "                    res = {'markdown': md}\n"
-                    + "                print('__AURA_NODE_JSON__:' + json.dumps(res)[:12500])\n"
+                    + "                    res = {'markdown': md[:12000]}\n"
+                    + "                print('__AURA_NODE_JSON__:' + json.dumps(res, ensure_ascii=False))\n"
                     + "                return True\n"
                     + "        finally:\n"
                     + "            br.close()\n"
@@ -592,15 +596,15 @@ public final class AuraComputeNodeManager {
                     + "            dom = r.stdout or ''\n"
                     + "            if len(dom) < 20: return False\n"
                     + "            if mode in ('content','html'):\n"
-                    + "                print('__AURA_NODE_JSON__:' + json.dumps({'html': dom[:12000]})[:12500])\n"
+                    + "                print('__AURA_NODE_JSON__:' + json.dumps({'html': dom[:12000]}, ensure_ascii=False))\n"
                     + "            elif mode == 'links':\n"
                     + "                links = []\n"
                     + "                for m in re.findall(r'''href=[\"\'](https?://[^\"\'\\s>]+)[\"\']''', dom, flags=re.I):\n"
-                    + "                    if m not in links: links.append(m)\n"
+                    + "                    if m not in links: links.append(m[:500])\n"
                     + "                    if len(links) >= 80: break\n"
-                    + "                print('__AURA_NODE_JSON__:' + json.dumps({'links': links})[:12500])\n"
+                    + "                print('__AURA_NODE_JSON__:' + json.dumps({'links': links}, ensure_ascii=False))\n"
                     + "            else:\n"
-                    + "                print('__AURA_NODE_JSON__:' + json.dumps({'markdown': html_to_md(dom)})[:12500])\n"
+                    + "                print('__AURA_NODE_JSON__:' + json.dumps({'markdown': html_to_md(dom)[:12000]}, ensure_ascii=False))\n"
                     + "            return True\n"
                     + "    finally:\n"
                     + "        if tmp_html and os.path.exists(tmp_html):\n"
@@ -842,7 +846,7 @@ public final class AuraComputeNodeManager {
             req.put("node", TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim());
             req.put("remotePath", remotePath.trim());
             req.put("base64", Base64.encodeToString(raw, Base64.NO_WRAP));
-            JSONObject res = httpJson(ctx, "POST", "/nodes/upload", req, 48000, false, new AtomicBoolean(false));
+            JSONObject res = httpJson(ctx, "POST", "/nodes/upload", req, 48000, false, null);
             if (!res.optBoolean("ok", false)) {
                 return "ERROR: " + optJsonStr(res, "error", "Compute node upload failed");
             }
@@ -872,7 +876,7 @@ public final class AuraComputeNodeManager {
             JSONObject req = new JSONObject();
             req.put("node", TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim());
             req.put("remotePath", remotePath.trim());
-            JSONObject res = httpJson(ctx, "POST", "/nodes/download", req, 48000, false, new AtomicBoolean(false));
+            JSONObject res = httpJson(ctx, "POST", "/nodes/download", req, 48000, false, null);
             if (!res.optBoolean("ok", false)) {
                 return "ERROR: " + optJsonStr(res, "error", "Compute node download failed");
             }

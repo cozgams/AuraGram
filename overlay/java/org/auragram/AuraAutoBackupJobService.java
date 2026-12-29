@@ -38,7 +38,7 @@ public class AuraAutoBackupJobService extends JobService {
                     }
                 }
             } catch (Throwable e) {
-                AuraVaultMonitor.appendLog(app, "Auto-Backup skipped: " + e.getMessage());
+                AuraVaultMonitor.appendLog(app, "Auto-Backup skipped: " + AuraUiHelper.friendlyNetworkError(e, "Temporary error"));
                 String em = e.getMessage() != null ? e.getMessage() : "";
                 needsRetry = !runCancel.get() && (e instanceof java.io.IOException || em.contains("Temporary"));
             } finally {

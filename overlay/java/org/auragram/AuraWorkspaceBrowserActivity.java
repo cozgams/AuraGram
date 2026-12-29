@@ -67,7 +67,9 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
     private boolean searchExpanded = false;
     private LinearLayout wsSearchWrap;
     private LinearLayout wsSearchPill;
+    private ImageView wsSearchIcon;
     private EditText wsSearchEdit;
+    private TextView wsCloseSearchBtn;
     private View searchSpacerView;
     private View cachedBreadcrumbView;
     private String cachedBreadcrumbRelDir;
@@ -120,10 +122,18 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         if (wsSearchPill != null) {
             wsSearchPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 22));
         }
+        if (wsSearchIcon != null) {
+            wsSearchIcon.setColorFilter(AuraUiHelper.textSecondary(), PorterDuff.Mode.SRC_IN);
+        }
         if (wsSearchEdit != null) {
             wsSearchEdit.setTextColor(AuraUiHelper.textPrimary());
             wsSearchEdit.setHintTextColor(AuraUiHelper.textSecondary());
         }
+        if (wsCloseSearchBtn != null) {
+            wsCloseSearchBtn.setTextColor(AuraUiHelper.textSecondary());
+        }
+        cachedBreadcrumbView = null;
+        safeUpdateList(false);
     }
 
     @Override
@@ -181,10 +191,10 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
             wsSearchPill.setElevation(AndroidUtilities.dp(2));
             wsSearchPill.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(2), AndroidUtilities.dp(8), AndroidUtilities.dp(2));
 
-            ImageView sIv = new ImageView(context);
-            sIv.setImageResource(R.drawable.msg_search);
-            sIv.setColorFilter(AuraUiHelper.textSecondary(), PorterDuff.Mode.SRC_IN);
-            wsSearchPill.addView(sIv, LayoutHelper.createLinear(18, 18, Gravity.CENTER_VERTICAL));
+            wsSearchIcon = new ImageView(context);
+            wsSearchIcon.setImageResource(R.drawable.msg_search);
+            wsSearchIcon.setColorFilter(AuraUiHelper.textSecondary(), PorterDuff.Mode.SRC_IN);
+            wsSearchPill.addView(wsSearchIcon, LayoutHelper.createLinear(18, 18, Gravity.CENTER_VERTICAL));
 
             wsSearchEdit = new EditText(context);
             wsSearchEdit.setHint("Search workspace files...");
@@ -216,14 +226,14 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
             });
             wsSearchPill.addView(wsSearchEdit, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-            TextView closeSearchBtn = new TextView(context);
-            closeSearchBtn.setText("\u2715");
-            closeSearchBtn.setContentDescription("Close search");
-            closeSearchBtn.setGravity(Gravity.CENTER);
-            closeSearchBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
-            closeSearchBtn.setTextColor(AuraUiHelper.textSecondary());
-            closeSearchBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(Color.TRANSPARENT, 0, 18));
-            closeSearchBtn.setOnClickListener(btn -> {
+            wsCloseSearchBtn = new TextView(context);
+            wsCloseSearchBtn.setText("\u2715");
+            wsCloseSearchBtn.setContentDescription("Close search");
+            wsCloseSearchBtn.setGravity(Gravity.CENTER);
+            wsCloseSearchBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+            wsCloseSearchBtn.setTextColor(AuraUiHelper.textSecondary());
+            wsCloseSearchBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(Color.TRANSPARENT, 0, 18));
+            wsCloseSearchBtn.setOnClickListener(btn -> {
                 AuraUiHelper.hapticTap(btn);
                 if (!TextUtils.isEmpty(searchQuery) && wsSearchEdit != null) {
                     wsSearchEdit.setText("");

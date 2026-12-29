@@ -166,7 +166,18 @@ public class AuraAccountVaultActivity extends BaseFragment {
     private LinearLayout topControlsBar;
     private LinearLayout vaultSearchWrap;
     private LinearLayout vaultSearchPill;
+    private ImageView vaultSearchIconIv;
     private EditText vaultSearchEdit;
+    private TextView vaultCloseSearchBtn;
+
+    private Activity activeHostActivity() {
+        if (isFinished) return null;
+        Activity act = getParentActivity();
+        if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+            return null;
+        }
+        return act;
+    }
 
     private void setVaultSearchOpen(boolean open) {
         searchExpanded = open;
@@ -213,10 +224,21 @@ public class AuraAccountVaultActivity extends BaseFragment {
         if (fragmentView != null) fragmentView.setBackgroundColor(AuraUiHelper.pageBg());
         if (topControlsBar != null) topControlsBar.setBackgroundColor(AuraUiHelper.pageBg());
         if (vaultSearchPill != null) vaultSearchPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 22));
+        if (vaultSearchIconIv != null) vaultSearchIconIv.setColorFilter(AuraUiHelper.textSecondary(), PorterDuff.Mode.SRC_IN);
+        if (vaultCloseSearchBtn != null) vaultCloseSearchBtn.setTextColor(AuraUiHelper.textSecondary());
         if (vaultSearchEdit != null) {
             vaultSearchEdit.setTextColor(AuraUiHelper.textPrimary());
             vaultSearchEdit.setHintTextColor(AuraUiHelper.textSecondary());
         }
+        if (keepAliveBanner != null) keepAliveBanner.setBackgroundColor(AuraUiHelper.softAmberBg());
+        if (keepAliveTitleTv != null) keepAliveTitleTv.setTextColor(AuraUiHelper.softAmberText());
+        if (keepAliveTimerTv != null) keepAliveTimerTv.setTextColor(AuraUiHelper.textSecondary());
+        if (keepAliveToggleBtn != null) {
+            keepAliveToggleBtn.setTextColor(AuraUiHelper.softAmberText());
+            keepAliveToggleBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.cardBg(), 0, 12));
+        }
+        if (batchBar != null) batchBar.setBackgroundColor(AuraUiHelper.softBlueBg());
+        if (batchCountTv != null) batchCountTv.setTextColor(AuraUiHelper.softBlueText());
         if (actionBar != null) {
             actionBar.setTitleColor(AuraUiHelper.textPrimary());
             actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
@@ -468,10 +490,10 @@ public class AuraAccountVaultActivity extends BaseFragment {
         vaultSearchPill.setElevation(AndroidUtilities.dp(2));
         vaultSearchPill.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(2), AndroidUtilities.dp(8), AndroidUtilities.dp(2));
 
-        ImageView sIv = new ImageView(ctx);
-        sIv.setImageResource(R.drawable.msg_search);
-        sIv.setColorFilter(AuraUiHelper.textSecondary(), PorterDuff.Mode.SRC_IN);
-        vaultSearchPill.addView(sIv, LayoutHelper.createLinear(18, 18, Gravity.CENTER_VERTICAL));
+        vaultSearchIconIv = new ImageView(ctx);
+        vaultSearchIconIv.setImageResource(R.drawable.msg_search);
+        vaultSearchIconIv.setColorFilter(AuraUiHelper.textSecondary(), PorterDuff.Mode.SRC_IN);
+        vaultSearchPill.addView(vaultSearchIconIv, LayoutHelper.createLinear(18, 18, Gravity.CENTER_VERTICAL));
 
         vaultSearchEdit = new EditText(ctx);
         vaultSearchEdit.setHint("Search name, @user, phone, group...");
@@ -500,14 +522,14 @@ public class AuraAccountVaultActivity extends BaseFragment {
         });
         vaultSearchPill.addView(vaultSearchEdit, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView closeSearchBtn = new TextView(ctx);
-        closeSearchBtn.setText("\u2715");
-        closeSearchBtn.setContentDescription("Close search");
-        closeSearchBtn.setGravity(Gravity.CENTER);
-        closeSearchBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
-        closeSearchBtn.setTextColor(AuraUiHelper.textSecondary());
-        closeSearchBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(Color.TRANSPARENT, 0, 18));
-        closeSearchBtn.setOnClickListener(v -> {
+        vaultCloseSearchBtn = new TextView(ctx);
+        vaultCloseSearchBtn.setText("\u2715");
+        vaultCloseSearchBtn.setContentDescription("Close search");
+        vaultCloseSearchBtn.setGravity(Gravity.CENTER);
+        vaultCloseSearchBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+        vaultCloseSearchBtn.setTextColor(AuraUiHelper.textSecondary());
+        vaultCloseSearchBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(Color.TRANSPARENT, 0, 18));
+        vaultCloseSearchBtn.setOnClickListener(v -> {
             AuraUiHelper.hapticTap(v);
             if (!TextUtils.isEmpty(searchQuery) && vaultSearchEdit != null) {
                 vaultSearchEdit.setText("");
@@ -515,7 +537,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 setVaultSearchOpen(false);
             }
         });
-        vaultSearchPill.addView(closeSearchBtn, LayoutHelper.createLinear(36, 36, Gravity.CENTER_VERTICAL));
+        vaultSearchPill.addView(vaultCloseSearchBtn, LayoutHelper.createLinear(36, 36, Gravity.CENTER_VERTICAL));
         vaultSearchWrap.addView(vaultSearchPill, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         bar.addView(vaultSearchWrap, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
@@ -1293,8 +1315,9 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 SCAN_EXEC.execute(() -> {
                     AuraVaultMonitor.runScheduledAuditSync(ctx.getApplicationContext());
                     AndroidUtilities.runOnUIThread(() -> {
-                        if (getParentActivity() != null) {
-                            refreshVaultAsync(getParentActivity());
+                        Activity act = activeHostActivity();
+                        if (act != null) {
+                            refreshVaultAsync(act);
                             AuraUiHelper.showSuccessBulletin(AuraAccountVaultActivity.this, "Audit scan complete");
                         }
                     });
@@ -1593,6 +1616,8 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
             titleTv.setText(rec.getEffectiveTitle());
             titleTv.setTextColor(AuraUiHelper.textPrimary());
+            noteTv.setTextColor(AuraUiHelper.textSecondary());
+            moreBtn.setTextColor(AuraUiHelper.textSecondary());
 
             final boolean done = AuraVaultManager.isDoneToday(ctx, rec);
             doneBtn.setText("\u2713");
@@ -1799,6 +1824,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
             nameTv.setText(rec.getEffectiveTitle());
             nameTv.setTextColor(AuraUiHelper.textPrimary());
+            moreBtn.setTextColor(AuraUiHelper.textSecondary());
 
             boolean done = AuraVaultManager.isDoneToday(ctx, rec);
             if (health != null && !health.sessionValid) {
@@ -1998,8 +2024,9 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 SCAN_EXEC.execute(() -> {
                     AuraVaultMonitor.runScheduledAuditSync(ctx.getApplicationContext());
                     AndroidUtilities.runOnUIThread(() -> {
-                        if (getParentActivity() != null) {
-                            refreshVaultAsync(getParentActivity());
+                        Activity act = activeHostActivity();
+                        if (act != null) {
+                            refreshVaultAsync(act);
                             AuraUiHelper.showSuccessBulletin(AuraAccountVaultActivity.this, "Audit scan finished");
                         }
                     });
@@ -2218,7 +2245,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
             IO_EXEC.execute(() -> {
                 long freed = AuraCacheManager.cleanAccountCache(app, rec);
                 AndroidUtilities.runOnUIThread(() -> {
-                    Activity act = getParentActivity();
+                    Activity act = activeHostActivity();
                     if (act == null) return;
                     AuraUiHelper.showSuccessBulletin(AuraAccountVaultActivity.this,
                             "Cleaned " + AuraCacheManager.formatBytes(freed));
@@ -2454,15 +2481,15 @@ public class AuraAccountVaultActivity extends BaseFragment {
         }
         AuraUiHelper.showInfoBulletin(this, "Syncing Vault to encrypted Cloud...");
         AuraFirebaseCloud.syncAllToCloud(ctx, (ok, msg) -> {
-            Activity act = getParentActivity();
+            Activity act = activeHostActivity();
             if (act != null) {
                 if (ok) {
                     AuraUiHelper.showSuccessBulletin(AuraAccountVaultActivity.this, msg);
                 } else {
                     AuraUiHelper.showErrorBulletin(AuraAccountVaultActivity.this, msg);
                 }
+                if (ok) refreshVaultAsync(act);
             }
-            if (ok && act != null) refreshVaultAsync(act);
         });
     }
 
@@ -2473,15 +2500,15 @@ public class AuraAccountVaultActivity extends BaseFragment {
         }
         AuraUiHelper.showInfoBulletin(this, "Restoring from encrypted Cloud...");
         AuraFirebaseCloud.restoreAllFromCloud(ctx, (ok, msg) -> {
-            Activity act = getParentActivity();
+            Activity act = activeHostActivity();
             if (act != null) {
                 if (ok) {
                     AuraUiHelper.showSuccessBulletin(AuraAccountVaultActivity.this, msg);
                 } else {
                     AuraUiHelper.showErrorBulletin(AuraAccountVaultActivity.this, msg);
                 }
+                refreshVaultAsync(act);
             }
-            if (act != null) refreshVaultAsync(act);
         });
     }
 
@@ -2725,7 +2752,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 try (InputStream in = app.getContentResolver().openInputStream(uri)) {
                     int count = AuraVaultManager.importVaultBackupStream(app, in);
                     AndroidUtilities.runOnUIThread(() -> {
-                        if (getParentActivity() != null && !isFinishing()) {
+                        if (activeHostActivity() != null) {
                             if (count > 0) {
                                 AuraUiHelper.showSuccessBulletin(AuraAccountVaultActivity.this,
                                         "Imported " + count + " account session(s)");
@@ -2738,7 +2765,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                     });
                 } catch (Throwable e) {
                     AndroidUtilities.runOnUIThread(() -> {
-                        if (getParentActivity() != null) {
+                        if (activeHostActivity() != null) {
                             AuraUiHelper.showErrorBulletin(AuraAccountVaultActivity.this, "Could not import backup \u2014 make sure it's a valid AuraGram ZIP");
                         }
                     });

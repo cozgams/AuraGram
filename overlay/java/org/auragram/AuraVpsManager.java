@@ -554,7 +554,7 @@ public final class AuraVpsManager {
 
     // ---- SSH2 Session Builder with Pre-Auth TOFU Host Key Pinning ----
 
-    private static Session openSshSession(Context ctx, VpsProfile p, int connectTimeoutMs, boolean trackAsActive) throws Exception {
+    private static Session openSshSession(Context ctx, VpsProfile p, int connectTimeoutMs, boolean trackAsActive, boolean allowPersistHostKey) throws Exception {
         if (p == null || TextUtils.isEmpty(p.host)) {
             throw new Exception("VPS host is empty.");
         }
@@ -628,7 +628,7 @@ public final class AuraVpsManager {
             }
             throw e;
         }
-        if (!TextUtils.isEmpty(newlyPinnedFp[0]) && TextUtils.isEmpty(p.hostKeyFingerprint)) {
+        if (allowPersistHostKey && !TextUtils.isEmpty(newlyPinnedFp[0]) && TextUtils.isEmpty(p.hostKeyFingerprint)) {
             p.hostKeyFingerprint = newlyPinnedFp[0];
             persistHostKey(ctx, p.id, newlyPinnedFp[0]);
         }
@@ -757,7 +757,7 @@ public final class AuraVpsManager {
                 done.set(true);
                 if (killer != null) killer.interrupt();
                 if (userKilled.get() || stopped.get() || (cancelled != null && cancelled.get())) {
-                    appendTerminalLine("[Command stopped]", 2);
+                    if (!userKilled.get()) appendTerminalLine("[Command stopped]", 2);
                     String txt = out.toString().trim();
                     return (TextUtils.isEmpty(txt) ? "" : (txt + "\n")) + "[Command stopped]";
                 }
@@ -772,6 +772,10 @@ public final class AuraVpsManager {
                 String txt = out.toString().trim();
                 return (TextUtils.isEmpty(txt) ? "(no output)" : txt) + "\n[exit=" + code + "]";
             } catch (Throwable t) {
+                if (userKilled.get() || stopped.get() || (cancelled != null && cancelled.get())) {
+                    String txt = out.toString().trim();
+                    return (TextUtils.isEmpty(txt) ? "" : (txt + "\n")) + "[Command stopped]";
+                }
                 String errMsg = AuraUiHelper.friendlyNetworkError(t, "Command failed");
                 appendTerminalLine("ERROR: " + errMsg, 2);
                 String txt = out.toString().trim();
@@ -807,7 +811,7 @@ public final class AuraVpsManager {
         Session sess = null;
         ChannelExec ch = null;
         try {
-            sess = openSshSession(ctx, p, 12000, false);
+            sess = openSshSession(ctx, p, 12000, false, updateSavedStatus);
             ch = (ChannelExec) sess.openChannel("exec");
             ch.setCommand("uname -srm && whoami && pwd");
             InputStream is = ch.getInputStream();
@@ -857,7 +861,7 @@ public final class AuraVpsManager {
             final AtomicBoolean userKilled = new AtomicBoolean(false);
             ACTIVE_USER_KILLED = userKilled;
             try {
-                sess = openSshSession(ctx, p, 14000, true);
+                sess = openSshSession(ctx, p, 14000, true, true);
                 ACTIVE_SSH_SESS.set(sess);
                 if (userKilled.get() || (cancelled != null && cancelled.get())) {
                     return "[SSH command cancelled]";
@@ -959,7 +963,7 @@ public final class AuraVpsManager {
                 synchronized (out) { txt = out.toString().trim(); }
                 return "[" + p.name + " exit=" + code + "]\n" + (TextUtils.isEmpty(txt) ? "(no output)" : txt);
             } catch (Throwable t) {
-                if (cancelled != null && cancelled.get()) {
+                if (userKilled.get() || wasCancelled.get() || (cancelled != null && cancelled.get())) {
                     return "[SSH command cancelled]";
                 }
                 appendTerminalLine("SSH ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Command failed"), 2);
@@ -1029,7 +1033,7 @@ public final class AuraVpsManager {
         Session sess = null;
         ChannelSftp sftp = null;
         try {
-            sess = openSshSession(ctx, p, 14000, false);
+            sess = openSshSession(ctx, p, 14000, false, true);
             sftp = (ChannelSftp) sess.openChannel("sftp");
             sftp.connect(10000);
             String resolvedRemote = expandRemotePath(sftp, remotePath);
@@ -1066,7 +1070,7 @@ public final class AuraVpsManager {
         File parent = local.getParentFile();
         File tmp = null;
         try {
-            sess = openSshSession(ctx, p, 14000, false);
+            sess = openSshSession(ctx, p, 14000, false, true);
             sftp = (ChannelSftp) sess.openChannel("sftp");
             sftp.connect(10000);
             if (parent != null && !parent.exists()) parent.mkdirs();

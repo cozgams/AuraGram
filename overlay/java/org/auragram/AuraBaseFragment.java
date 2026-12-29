@@ -132,7 +132,15 @@ public abstract class AuraBaseFragment extends UniversalFragment {
         java.util.ArrayList<org.telegram.ui.ActionBar.ThemeDescription> list = super.getThemeDescriptions();
         if (list == null) list = new java.util.ArrayList<>();
         list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
-                this::updateHeaderScrimAppearance, Theme.key_windowBackgroundGray));
+                () -> {
+                    updateHeaderScrimAppearance();
+                    safeUpdateList(false);
+                }, Theme.key_windowBackgroundGray));
+        list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
+                () -> {
+                    updateHeaderScrimAppearance();
+                    safeUpdateList(false);
+                }, Theme.key_featuredStickers_addButton));
         return list;
     }
 

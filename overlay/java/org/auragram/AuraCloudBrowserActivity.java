@@ -59,6 +59,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
     private WebView webView;
     private ProgressBar progressBar;
     private ValueCallback<Uri[]> pendingFileCallback;
+    private AuraCloudBrowserEngine.FileChooserBridge fileChooserBridge;
     private View touchShield;
     private LinearLayout bottomDock;
     private ViewTreeObserver.OnGlobalLayoutListener kbListener;
@@ -133,7 +134,8 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             try { pendingFileCallback.onReceiveValue(null); } catch (Throwable ignore) {}
             pendingFileCallback = null;
         }
-        AuraCloudBrowserEngine.setFileChooserBridge(null);
+        AuraCloudBrowserEngine.clearFileChooserBridge(fileChooserBridge);
+        fileChooserBridge = null;
         AuraCloudBrowserEngine.removeListener(this);
         Bulletin.removeDelegate(this);
         // Detach without destroying so AI keeps browsing seamlessly in background!
@@ -231,7 +233,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         rootView.addView(webViewSlot, slotLp);
 
         webView = AuraCloudBrowserEngine.attachHostContainer(this, getParentActivity(), webViewSlot);
-        AuraCloudBrowserEngine.setFileChooserBridge((cb, params) -> {
+        fileChooserBridge = (cb, params) -> {
             if (pendingFileCallback != null) {
                 try { pendingFileCallback.onReceiveValue(null); } catch (Throwable ignore) {}
                 pendingFileCallback = null;
@@ -251,7 +253,8 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
                 if (cb != null) cb.onReceiveValue(null);
                 return false;
             }
-        });
+        };
+        AuraCloudBrowserEngine.setFileChooserBridge(fileChooserBridge);
 
         // 2. Thin 2dp real load progress indicator right above WebView
         progressBar = new ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal);

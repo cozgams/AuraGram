@@ -452,13 +452,22 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
             eb.setView(AuraUiHelper.wrapDialogField(ctx, tEt, uEt));
             eb.setPositiveButton("Save", (d, w) -> {
                 String nt = tEt.getText().toString().trim();
-                String nu = uEt.getText().toString().trim();
-                if (!nu.startsWith("http://") && !nu.startsWith("https://") && !nu.startsWith("tg://")) {
-                    AuraUiHelper.showErrorBulletin(this, "Enter a valid http(s):// or tg:// link");
+                String nu = AuraWebAppHelper.normalizeMiniAppUrl(uEt.getText().toString().trim());
+                if (TextUtils.isEmpty(nu)) {
+                    AuraUiHelper.showErrorBulletin(this, "Enter a valid @bot, t.me/..., http(s)://, or tg:// link");
                     return;
                 }
                 List<AuraWebAppHelper.RoutineBot> copy = new ArrayList<>(routineBots);
-                copy.set(idx, new AuraWebAppHelper.RoutineBot(nt.isEmpty() ? rb.title : nt, nu));
+                int matchIdx = -1;
+                for (int i = 0; i < copy.size(); i++) {
+                    if (rb.url != null && rb.url.equals(copy.get(i).url)) { matchIdx = i; break; }
+                }
+                if (matchIdx < 0 && idx >= 0 && idx < copy.size()) matchIdx = idx;
+                if (matchIdx >= 0 && matchIdx < copy.size()) {
+                    copy.set(matchIdx, new AuraWebAppHelper.RoutineBot(nt.isEmpty() ? rb.title : nt, nu));
+                } else {
+                    copy.add(new AuraWebAppHelper.RoutineBot(nt.isEmpty() ? rb.title : nt, nu));
+                }
                 AuraWebAppHelper.saveRoutineBots(ctx, copy);
                 safeUpdateList(true);
             });

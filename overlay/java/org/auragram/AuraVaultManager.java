@@ -1185,6 +1185,7 @@ public final class AuraVaultManager {
                 }
             }
             AuraRemoteControl.markResumeAfterSwapIfRunning(activity);
+            AuraCloudBrowserEngine.saveActiveProfileCookiesForSwapSync(activity);
             Intent intent = new Intent(activity, AuraSwapActivity.class);
             intent.putExtra(AuraSwapActivity.EXTRA_MAIN_PID, Process.myPid());
             intent.putExtra(AuraSwapActivity.EXTRA_STATUS_TEXT, statusMessage);

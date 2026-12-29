@@ -646,6 +646,13 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         dlgRef[0] = dlg;
         showDialog(dlg, false, d -> {
             if (triggerFetchRef[0] != null) debounceHandler.removeCallbacks(triggerFetchRef[0]);
+            if (modelPickerDlg != null) {
+                try {
+                    if (modelPickerDlg.isShowing()) modelPickerDlg.dismiss();
+                } catch (Throwable ignore) {
+                }
+                modelPickerDlg = null;
+            }
         });
         View posBtn = dlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
         if (posBtn != null) {
@@ -844,9 +851,15 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 dlg.dismiss();
             }
         });
-        showDialog(dlg, false, d -> {
+        android.app.Activity act = getParentActivity();
+        if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+            modelPickerDlg = null;
+            return;
+        }
+        dlg.setOnDismissListener(d -> {
             if (modelPickerDlg == dlg) modelPickerDlg = null;
         });
+        dlg.show();
     }
 
     private void addLabelOnly(Context ctx, LinearLayout parent, String text) {

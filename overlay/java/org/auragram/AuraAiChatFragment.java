@@ -94,7 +94,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private static final int RC_ATTACH = 9602;
     private static final int RC_PERM_AUDIO = 9603;
     private static final Pattern CODE_BLOCK_RE = Pattern.compile("```(?:[a-zA-Z0-9_-]+)?\\n([\\s\\S]*?)```");
-    private static final java.util.concurrent.ExecutorService ATTACH_EXEC = Executors.newSingleThreadExecutor(AuraUiHelper.daemonFactory("AuraAiAttach"));
+    private static final java.util.concurrent.ExecutorService ATTACH_EXEC = Executors.newFixedThreadPool(2, AuraUiHelper.daemonFactory("AuraAiAttach"));
+    private static final java.util.concurrent.ExecutorService THUMB_EXEC = Executors.newFixedThreadPool(2, AuraUiHelper.daemonFactory("AuraChatThumb"));
     private static final java.util.concurrent.ExecutorService TTS_EXEC = Executors.newSingleThreadExecutor(AuraUiHelper.daemonFactory("AuraAiTts"));
     private static final LruCache<String, Bitmap> PREVIEW_THUMB_CACHE = new LruCache<>(16);
     private static final Object PAYLOAD_STATUS = new Object();
@@ -112,8 +113,10 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private volatile boolean voiceTalkMode = false;
     private volatile boolean requestingAudioPermission = false;
     private LinearLayout voiceTalkBanner;
+    private ImageView vtMic;
     private TextView voiceTalkStatusTv;
     private TextView voiceTalkSendBtn;
+    private TextView vtEndBtn;
     private boolean voiceHeardSpeech = false;
     private long voiceRecordStartMs = 0L;
     private long voiceLastSpeechMs = 0L;
@@ -125,7 +128,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private ChatAdapter adapter;
     private RecyclerView recyclerView;
     private LinearLayout emptyStateView;
+    private FrameLayout halo;
+    private TextView heroTitle;
+    private TextView heroSub;
     private TextView emptyModelBadge;
+    private LinearLayout controlBar;
     private TextView workspacePill;
     private TextView modePill;
     private TextView projectsBtn;
@@ -139,14 +146,18 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private ImageView liveBrowserCloseBtn;
     private AuraCloudBrowserEngine.StateListener browserStateListener;
     private LinearLayout composerPill;
+    private ImageView attachBtn;
     private EditText inputBox;
     private ImageView micBtn;
     private ImageView sendBtn;
     private volatile String streamingStatus = "";
+    private String lastThemeSurfaceKey = "";
 
     private MediaRecorder voiceRecorder = null;
     private volatile boolean voiceRecording = false;
     private File activeMicFile = null;
+    private final AtomicLong micTransGen = new AtomicLong(0L);
+    private volatile AtomicBoolean activeMicCancel = null;
 
     private String pendingImageBase64 = null;
     private String pendingImageMime = null;
@@ -252,16 +263,69 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         }
     }
 
+    private String currentThemeSurfaceKey() {
+        return AuraUiHelper.pageBg() + "|" + AuraUiHelper.cardBg() + "|" + AuraUiHelper.accentBlue() + "|" + AuraUiHelper.isDarkSurface();
+    }
+
     private void refreshThemeSurface() {
+        lastThemeSurfaceKey = currentThemeSurfaceKey();
         if (headerScrim != null) headerScrim.refresh();
-        if (fragmentView != null) fragmentView.setBackgroundColor(AuraUiHelper.pageBg());
+        int pg = AuraUiHelper.pageBg();
+        int pgSolid = Color.argb(242, Color.red(pg), Color.green(pg), Color.blue(pg));
+        int pgMid = Color.argb(225, Color.red(pg), Color.green(pg), Color.blue(pg));
+        int pgClear = Color.argb(0, Color.red(pg), Color.green(pg), Color.blue(pg));
+        if (fragmentView != null) fragmentView.setBackgroundColor(pg);
         if (actionBar != null) {
             actionBar.setTitleColor(AuraUiHelper.textPrimary());
             actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
             actionBar.setItemsColor(AuraUiHelper.textPrimary(), false);
         }
+        if (halo != null) {
+            GradientDrawable haloCircle = new GradientDrawable();
+            haloCircle.setShape(GradientDrawable.OVAL);
+            haloCircle.setColor(Color.argb(AuraUiHelper.isDarkSurface() ? 32 : 20, 38, 132, 232));
+            halo.setBackground(haloCircle);
+        }
+        if (heroTitle != null) heroTitle.setTextColor(AuraUiHelper.textPrimary());
+        if (heroSub != null) heroSub.setTextColor(AuraUiHelper.textSecondary());
+        if (emptyModelBadge != null) {
+            emptyModelBadge.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 14));
+            emptyModelBadge.setTextColor(AuraUiHelper.softBlueText());
+        }
+        if (controlBar != null) {
+            controlBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{pgSolid, pgSolid, pgClear}));
+        }
+        if (workspacePill != null) {
+            workspacePill.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.cardBg(), 0, 14));
+            workspacePill.setTextColor(AuraUiHelper.textPrimary());
+        }
+        if (modePill != null) {
+            modePill.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 14));
+            modePill.setTextColor(AuraUiHelper.softBlueText());
+        }
+        if (projectsBtn != null) {
+            projectsBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.cardBg(), 0, 14));
+            projectsBtn.setTextColor(AuraUiHelper.accentBlue());
+        }
+        if (inputDock != null) {
+            inputDock.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{pgClear, pgMid, pgMid}));
+        }
+        if (attachChip != null) {
+            attachChip.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 14));
+            attachChip.setTextColor(AuraUiHelper.softBlueText());
+        }
         if (composerPill != null) {
             composerPill.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), 0, 24));
+        }
+        if (attachBtn != null) {
+            attachBtn.setColorFilter(AuraUiHelper.textSecondary());
+        }
+        if (micBtn != null && !voiceRecording) {
+            micBtn.setColorFilter(AuraUiHelper.textSecondary());
+        }
+        if (scrollBottomBtn != null) {
+            scrollBottomBtn.setTextColor(AuraUiHelper.textPrimary());
+            scrollBottomBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 18));
         }
         if (inputBox != null) {
             inputBox.setTextColor(AuraUiHelper.textPrimary());
@@ -285,12 +349,16 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         if (voiceTalkBanner != null) {
             voiceTalkBanner.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.accentBlue(), 20));
         }
+        if (vtMic != null) {
+            vtMic.setColorFilter(AuraUiHelper.accentBlue());
+        }
         if (voiceTalkStatusTv != null) {
             voiceTalkStatusTv.setTextColor(AuraUiHelper.textPrimary());
         }
         if (voiceTalkSendBtn != null) {
             voiceTalkSendBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 12));
         }
+        updateSendButtonState();
         if (adapter != null) adapter.notifyDataSetChanged();
     }
 
@@ -300,6 +368,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         if (list == null) list = new ArrayList<>();
         list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
                 this::refreshThemeSurface, Theme.key_windowBackgroundGray));
+        list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
+                this::refreshThemeSurface, Theme.key_windowBackgroundWhite));
         list.add(new org.telegram.ui.ActionBar.ThemeDescription(null, 0, null, null, null,
                 this::refreshThemeSurface, Theme.key_featuredStickers_addButton));
         return list;
@@ -377,7 +447,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         emptyStateView.setGravity(Gravity.CENTER_HORIZONTAL);
         emptyStateView.setPadding(AndroidUtilities.dp(28), AndroidUtilities.dp(16), AndroidUtilities.dp(28), AndroidUtilities.dp(64));
 
-        FrameLayout halo = new FrameLayout(context);
+        halo = new FrameLayout(context);
         int haloBg = Color.argb(AuraUiHelper.isDarkSurface() ? 32 : 20, 38, 132, 232);
         GradientDrawable haloCircle = new GradientDrawable();
         haloCircle.setShape(GradientDrawable.OVAL);
@@ -400,7 +470,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         halo.addView(emblemCard, LayoutHelper.createFrame(60, 60, Gravity.CENTER));
         emptyStateView.addView(halo, LayoutHelper.createLinear(84, 84, Gravity.CENTER_HORIZONTAL));
 
-        TextView heroTitle = new TextView(context);
+        heroTitle = new TextView(context);
         heroTitle.setText("Aura AI");
         heroTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 21);
         heroTitle.setTypeface(AndroidUtilities.bold());
@@ -417,7 +487,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         });
         emptyStateView.addView(emptyModelBadge, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 8, 0, 0));
 
-        TextView heroSub = new TextView(context);
+        heroSub = new TextView(context);
         heroSub.setText("Ask anything, build Mini Apps, browse the web, or manage Telegram.\nTap a mode above or type /help to explore commands.");
         heroSub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
         heroSub.setTextColor(AuraUiHelper.textSecondary());
@@ -430,7 +500,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         root.addView(listWrap, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         // Seamless Floating Top Context Ribbon (Workspace + Unified 6-in-1 Mode + Optional Preview)
-        LinearLayout controlBar = new LinearLayout(context);
+        controlBar = new LinearLayout(context);
         controlBar.setOrientation(LinearLayout.HORIZONTAL);
         controlBar.setGravity(Gravity.CENTER_VERTICAL);
         int pg = AuraUiHelper.pageBg();
@@ -495,7 +565,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         voiceTalkBanner.setElevation(AndroidUtilities.dp(5));
         voiceTalkBanner.setVisibility(View.GONE);
 
-        ImageView vtMic = new ImageView(context);
+        vtMic = new ImageView(context);
         vtMic.setImageResource(R.drawable.aura_ic_mic);
         vtMic.setColorFilter(AuraUiHelper.accentBlue());
         voiceTalkBanner.addView(vtMic, LayoutHelper.createLinear(18, 18, Gravity.CENTER_VERTICAL, 0, 0, 8, 0));
@@ -520,13 +590,14 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             if (voiceRecording) {
                 stopAndTranscribeMic(context);
             } else if (voiceTalkMode) {
+                if (isRunning) cancelActiveTurnIfAny(context);
                 stopAudioPlayback();
                 toggleWhisperMicRecording(context);
             }
         });
         voiceTalkBanner.addView(voiceTalkSendBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 6, 0));
 
-        TextView vtEndBtn = new TextView(context);
+        vtEndBtn = new TextView(context);
         vtEndBtn.setText("End");
         vtEndBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f);
         vtEndBtn.setTypeface(AndroidUtilities.bold());
@@ -559,7 +630,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         composerPill.setElevation(AndroidUtilities.dp(5));
 
         // Smart '+' Context Picker (Attach Photo/File, Last Mini App URL, Mini App Hub, Workspace File, Providers)
-        ImageView attachBtn = new ImageView(context);
+        attachBtn = new ImageView(context);
         attachBtn.setImageResource(R.drawable.msg_add);
         attachBtn.setContentDescription("Attach or tools");
         attachBtn.setColorFilter(AuraUiHelper.textSecondary());
@@ -1525,6 +1596,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             activeMicFile = null;
             voiceRecording = false;
             if (micBtn != null) micBtn.setColorFilter(AuraUiHelper.textSecondary());
+            if (voiceTalkMode) {
+                updateVoiceTalkStatus("Mic unavailable · Tap Speak to retry", false);
+            }
             AuraUiHelper.showErrorBulletin(this, "Microphone unavailable \u2014 check app permissions");
         }
     }
@@ -1551,7 +1625,13 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             return;
         }
         final Context appCtx = (ctx != null ? ctx : ApplicationLoader.applicationContext).getApplicationContext();
-        if (voiceTalkMode) {
+        final boolean startedInVoiceTalk = voiceTalkMode;
+        final long myGen = micTransGen.incrementAndGet();
+        AtomicBoolean prevCancel = activeMicCancel;
+        if (prevCancel != null) prevCancel.set(true);
+        final AtomicBoolean myCancel = new AtomicBoolean(false);
+        activeMicCancel = myCancel;
+        if (startedInVoiceTalk) {
             updateVoiceTalkStatus("Voice Talk · Transcribing...", false);
         } else {
             AuraUiHelper.showInfoBulletin(this, AuraAiKeyRouter.hasOfflineTinyAsrPack() ? "Transcribing offline with TinyASR..." : "Transcribing with Free Whisper AI...");
@@ -1559,11 +1639,13 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         ATTACH_EXEC.execute(() -> {
             String out;
             try {
-                out = AuraAiKeyRouter.transcribeAudioFile(appCtx, f, "");
+                out = AuraAiKeyRouter.transcribeAudioFile(appCtx, f, "", myCancel);
             } finally {
                 deleteFileQuietly(f);
             }
             AndroidUtilities.runOnUIThread(() -> {
+                if (activeMicCancel == myCancel) activeMicCancel = null;
+                if (myCancel.get() || myGen != micTransGen.get() || (startedInVoiceTalk && !voiceTalkMode)) return;
                 Activity act = resolveHostActivity();
                 if (act == null) return;
                 if (TextUtils.isEmpty(out) || out.startsWith("ERROR:") || out.startsWith("[Audio transcription cancelled]")) {
@@ -1576,17 +1658,24 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     return;
                 }
                 String clean = out.replaceFirst("^\\[[^\\]]+\\]\\s*", "").trim();
+                if ("(No speech detected)".equalsIgnoreCase(clean)) {
+                    clean = "";
+                }
                 if (!clean.isEmpty()) {
                     if (voiceTalkMode && !isRunning) {
                         updateVoiceTalkStatus("Voice Talk · Thinking...", false);
                         sendUserPrompt(act, clean, null, null);
-                    } else if (inputBox != null) {
+                    } else if (inputBox != null && !startedInVoiceTalk) {
                         String cur = inputBox.getText().toString();
                         inputBox.setText((cur.isEmpty() ? "" : (cur + " ")) + clean);
                         inputBox.setSelection(inputBox.getText().length());
+                    } else if (voiceTalkMode) {
+                        updateVoiceTalkStatus("Didn't catch that · Tap Speak to retry", false);
                     }
                 } else if (voiceTalkMode) {
                     updateVoiceTalkStatus("Didn't catch that · Tap Speak to retry", false);
+                } else {
+                    AuraUiHelper.showInfoBulletin(AuraAiChatFragment.this, "No speech detected — try speaking closer to the mic");
                 }
             });
         });
@@ -1604,6 +1693,12 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     private void stopVoiceTalkMode() {
         voiceTalkMode = false;
+        micTransGen.incrementAndGet();
+        AtomicBoolean mc = activeMicCancel;
+        if (mc != null) {
+            mc.set(true);
+            activeMicCancel = null;
+        }
         stopSilencePoller();
         stopMicRecordingQuietly();
         stopAudioPlayback();
@@ -1668,6 +1763,12 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     private void stopMicRecordingQuietly() {
         stopSilencePoller();
+        micTransGen.incrementAndGet();
+        AtomicBoolean mc = activeMicCancel;
+        if (mc != null) {
+            mc.set(true);
+            activeMicCancel = null;
+        }
         voiceRecording = false;
         MediaRecorder mr = voiceRecorder;
         voiceRecorder = null;
@@ -1901,6 +2002,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             Uri uri = data.getData();
             String mime = ctx.getContentResolver().getType(uri);
             final Context appCtx = ctx.getApplicationContext();
+            final long myAttachGen = attachGen.incrementAndGet();
             ATTACH_EXEC.execute(() -> {
                 try {
                     String fileName = resolveDocumentDisplayName(appCtx, uri);
@@ -1927,7 +2029,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         try (InputStream isBounds = appCtx.getContentResolver().openInputStream(uri)) {
                             if (isBounds == null) {
                                 AndroidUtilities.runOnUIThread(() -> {
-                                    if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Unable to open selected image");
+                                    if (myAttachGen == attachGen.get() && resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Unable to open selected image");
                                 });
                                 return;
                             }
@@ -1946,7 +2048,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         try (InputStream isDecode = appCtx.getContentResolver().openInputStream(uri)) {
                             if (isDecode == null) {
                                 AndroidUtilities.runOnUIThread(() -> {
-                                    if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Unable to open selected image");
+                                    if (myAttachGen == attachGen.get() && resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Unable to open selected image");
                                 });
                                 return;
                             }
@@ -1957,7 +2059,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         }
                         if (bmp == null) {
                             AndroidUtilities.runOnUIThread(() -> {
-                                if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Could not decode image format");
+                                if (myAttachGen == attachGen.get() && resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Could not decode image format");
                             });
                             return;
                         }
@@ -1984,7 +2086,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         jpegSrc.recycle();
                         String b64 = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP);
                         AndroidUtilities.runOnUIThread(() -> {
-                            if (resolveHostActivity() == null || attachChip == null) return;
+                            if (myAttachGen != attachGen.get() || resolveHostActivity() == null || attachChip == null) return;
                             pendingImageBase64 = b64;
                             pendingImageMime = "image/jpeg";
                             pendingFileText = null;
@@ -2004,7 +2106,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         long declaredSize = resolveDocumentSize(appCtx, uri);
                         if (isOfficeOrPdf && declaredSize > 4_500_000L) {
                             AndroidUtilities.runOnUIThread(() -> {
-                                if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Document exceeds 4.5 MB limit");
+                                if (myAttachGen == attachGen.get() && resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Document exceeds 4.5 MB limit");
                             });
                             return;
                         }
@@ -2025,7 +2127,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                             }
                             if (isOfficeOrPdf && total > maxRead) {
                                 AndroidUtilities.runOnUIThread(() -> {
-                                    if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Document exceeds 4.5 MB limit");
+                                    if (myAttachGen == attachGen.get() && resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Document exceeds 4.5 MB limit");
                                 });
                                 return;
                             }
@@ -2033,12 +2135,12 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                             final String chipText;
                             if (isOfficeOrPdf) {
                                 AndroidUtilities.runOnUIThread(() -> {
-                                    if (resolveHostActivity() != null) AuraUiHelper.showInfoBulletin(AuraAiChatFragment.this, "Reading " + fileName + "...");
+                                    if (myAttachGen == attachGen.get() && resolveHostActivity() != null) AuraUiHelper.showInfoBulletin(AuraAiChatFragment.this, "Reading " + fileName + "...");
                                 });
                                 rawContent = AuraAiKeyRouter.extractDocumentMarkdownSync(appCtx, fileName, bos.toByteArray(), mime);
                                 if (rawContent.startsWith("ERROR:")) {
                                     AndroidUtilities.runOnUIThread(() -> {
-                                        if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, rawContent);
+                                        if (myAttachGen == attachGen.get() && resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, rawContent);
                                     });
                                     return;
                                 }
@@ -2052,7 +2154,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                                     ? (rawContent.substring(0, 24_000) + "\n... [truncated to 24,000 chars]")
                                     : rawContent;
                             AndroidUtilities.runOnUIThread(() -> {
-                                if (resolveHostActivity() == null || attachChip == null) return;
+                                if (myAttachGen != attachGen.get() || resolveHostActivity() == null || attachChip == null) return;
                                 pendingFileText = content;
                                 pendingImageBase64 = null;
                                 pendingAttachLabel = fileName;
@@ -2064,7 +2166,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     }
                 } catch (Throwable e) {
                     AndroidUtilities.runOnUIThread(() -> {
-                        if (resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Could not attach file");
+                        if (myAttachGen == attachGen.get() && resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Could not attach file");
                     });
                 }
             });
@@ -2494,10 +2596,18 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             pendingTtsClean = clean;
             pendingTtsGen = gen;
             pendingTtsMsgId = msgId;
-            tts = new TextToSpeech(appCtx, status -> {
-                if (status == TextToSpeech.SUCCESS && tts != null) {
-                    tts.setLanguage(Locale.US);
-                    tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            final TextToSpeech[] holder = new TextToSpeech[1];
+            holder[0] = new TextToSpeech(appCtx, status -> AndroidUtilities.runOnUIThread(() -> {
+                TextToSpeech engine = holder[0];
+                if (isFinished || engine == null || engine != tts) {
+                    if (engine != null) {
+                        try { engine.shutdown(); } catch (Throwable ignore) {}
+                    }
+                    return;
+                }
+                if (status == TextToSpeech.SUCCESS) {
+                    engine.setLanguage(Locale.US);
+                    engine.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                         @Override public void onStart(String utteranceId) { ttsSpeaking = true; }
                         @Override public void onDone(String utteranceId) {
                             boolean current = (utteranceId != null && utteranceId.equals("aura_tts_" + voiceGen.get()));
@@ -2532,21 +2642,17 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         speakingMessageId = pMsgId;
                         ttsSpeaking = true;
                         requestSpeechAudioFocus(appCtx);
-                        int res = tts.speak(pClean, TextToSpeech.QUEUE_FLUSH, null, "aura_tts_" + pGen);
+                        int res = engine.speak(pClean, TextToSpeech.QUEUE_FLUSH, null, "aura_tts_" + pGen);
                         if (res != TextToSpeech.SUCCESS) {
                             ttsSpeaking = false;
                             if (pMsgId != null && pMsgId.equals(speakingMessageId)) speakingMessageId = null;
                             abandonSpeechAudioFocus();
-                            AndroidUtilities.runOnUIThread(() -> {
-                                if (adapter != null && !isFinished) adapter.notifyDataSetChanged();
-                                if (voiceTalkMode && !isFinished) updateVoiceTalkStatus("Voice unavailable · Tap Speak to continue", false);
-                                AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Text-to-speech failed to start");
-                            });
+                            if (adapter != null && !isFinished) adapter.notifyDataSetChanged();
+                            if (voiceTalkMode && !isFinished) updateVoiceTalkStatus("Voice unavailable · Tap Speak to continue", false);
+                            AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Text-to-speech failed to start");
                             return;
                         }
-                        AndroidUtilities.runOnUIThread(() -> {
-                            if (adapter != null && !isFinished) adapter.notifyDataSetChanged();
-                        });
+                        if (adapter != null && !isFinished) adapter.notifyDataSetChanged();
                     }
                 } else {
                     ttsReady = false;
@@ -2558,17 +2664,13 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         speakingMessageId = null;
                         abandonSpeechAudioFocus();
                     }
-                    TextToSpeech dead = tts;
                     tts = null;
-                    if (dead != null) {
-                        try { dead.shutdown(); } catch (Throwable ignore) {}
-                    }
-                    AndroidUtilities.runOnUIThread(() -> {
-                        if (adapter != null && !isFinished) adapter.notifyDataSetChanged();
-                        if (voiceTalkMode && !isFinished) updateVoiceTalkStatus("Voice unavailable · Tap Speak to continue", false);
-                    });
+                    try { engine.shutdown(); } catch (Throwable ignore) {}
+                    if (adapter != null && !isFinished) adapter.notifyDataSetChanged();
+                    if (voiceTalkMode && !isFinished) updateVoiceTalkStatus("Voice unavailable · Tap Speak to continue", false);
                 }
-            });
+            }));
+            tts = holder[0];
         } else if (!ttsReady) {
             pendingTtsClean = clean;
             pendingTtsGen = gen;
@@ -2608,6 +2710,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     @Override
     public void onParentTabAppear() {
+        if (!currentThemeSurfaceKey().equals(lastThemeSurfaceKey)) {
+            refreshThemeSurface();
+        }
         Context ctx = resolveHostActivity();
         if (ctx != null) {
             refreshTopBarState(ctx);
@@ -2631,7 +2736,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     @Override
     public void onResume() {
         super.onResume();
-        if (headerScrim != null) headerScrim.refresh();
+        if (!currentThemeSurfaceKey().equals(lastThemeSurfaceKey)) {
+            refreshThemeSurface();
+        } else if (headerScrim != null) {
+            headerScrim.refresh();
+        }
         Context ctx = resolveHostActivity();
         if (ctx != null) {
             refreshTopBarState(ctx);
@@ -3015,7 +3124,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                             bThumbIv.setImageBitmap(cached);
                         } else {
                             bThumbIv.setTag(cKey);
-                            ATTACH_EXEC.execute(() -> {
+                            THUMB_EXEC.execute(() -> {
                                 Bitmap bmp = decodePreviewThumbnail(bThumbFile, 512);
                                 if (bmp != null) {
                                     PREVIEW_THUMB_CACHE.put(cKey, bmp);
@@ -3093,7 +3202,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         thumbIv.setImageBitmap(cached);
                     } else {
                         thumbIv.setTag(cacheKey);
-                        ATTACH_EXEC.execute(() -> {
+                        THUMB_EXEC.execute(() -> {
                             Bitmap bmp = decodePreviewThumbnail(thumbFile, 512);
                             if (bmp != null) {
                                 PREVIEW_THUMB_CACHE.put(cacheKey, bmp);

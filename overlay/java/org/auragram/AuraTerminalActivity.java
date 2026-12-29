@@ -215,7 +215,11 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
             int padBot = kb ? (keypadH + AndroidUtilities.dp(6)) : (navInset + AndroidUtilities.dp(8));
             if (dockLayout.getPaddingBottom() != padBot) {
                 dockLayout.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), padBot);
-                if (outputScroll != null) outputScroll.post(() -> outputScroll.fullScroll(View.FOCUS_DOWN));
+                if (outputScroll != null) outputScroll.post(() -> {
+                    if (outputScroll != null && outputTv != null) {
+                        outputScroll.scrollTo(0, Math.max(0, outputTv.getBottom() - outputScroll.getHeight()));
+                    }
+                });
             }
         };
         rootLayout.getViewTreeObserver().addOnGlobalLayoutListener(kbListener);
@@ -394,8 +398,8 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
         }
         outputTv.setText(sb);
         outputScroll.post(() -> {
-            if (!isFinished && outputScroll != null) {
-                outputScroll.fullScroll(View.FOCUS_DOWN);
+            if (!isFinished && outputScroll != null && outputTv != null) {
+                outputScroll.scrollTo(0, Math.max(0, outputTv.getBottom() - outputScroll.getHeight()));
             }
         });
     }

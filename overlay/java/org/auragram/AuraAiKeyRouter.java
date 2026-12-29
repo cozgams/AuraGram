@@ -350,10 +350,10 @@ public final class AuraAiKeyRouter {
                     if (cb != null) MAIN.post(() -> cb.onModelsFetched(true, models, msg));
                 }
             } catch (Throwable e) {
-                String err = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-                if (err.length() > 90) err = err.substring(0, 90);
-                final String finalErr = err;
-                if (cb != null) MAIN.post(() -> cb.onModelsFetched(false, new ArrayList<>(), finalErr));
+                String finalErr = AuraUiHelper.friendlyNetworkError(e, "Could not load live models");
+                if (finalErr.length() > 90) finalErr = finalErr.substring(0, 90);
+                final String msgOut = finalErr;
+                if (cb != null) MAIN.post(() -> cb.onModelsFetched(false, new ArrayList<>(), msgOut));
             }
         });
     }
@@ -372,7 +372,7 @@ public final class AuraAiKeyRouter {
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(20000);
             conn.setRequestProperty("x-goog-api-key", apiKey.trim());
-            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.9");
             int code = conn.getResponseCode();
             String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 3_500_000);
             if (code < 200 || code >= 300) {
@@ -779,7 +779,7 @@ public final class AuraAiKeyRouter {
                 conn.setConnectTimeout(12000);
                 conn.setReadTimeout(20000);
                 conn.setRequestProperty("Accept", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.9");
                 if (sendAuth && !TextUtils.isEmpty(apiKey)) {
                     conn.setRequestProperty("Authorization", "Bearer " + apiKey);
                 }
@@ -1064,13 +1064,18 @@ public final class AuraAiKeyRouter {
         }
 
         StringBuilder errorTrail = new StringBuilder();
+        java.util.HashSet<String> seenExec = new java.util.HashSet<>();
         for (KeyEntry key : candidates) {
             if (cancelled != null && cancelled.get()) {
                 return new CompletionResult(false, "", "Cancelled by user.", key.displayName(), key.model, 0, 0);
             }
-            KeyEntry execKey = (hasImage && isCloudflareGatewayKey(ctx, key))
+            KeyEntry execKey = (hasImage && isCloudflareGatewayKey(ctx, key) && !isVisionCapable(ctx, key))
                     ? buildBuiltInCloudflareModel(ctx, BUILTIN_CF_VISION_MODEL, "Cloudflare Vision (Gemma 4)")
                     : key;
+            String execSig = (execKey.baseUrl != null ? execKey.baseUrl : "") + "|"
+                    + (execKey.model != null ? execKey.model : "") + "|"
+                    + (execKey.apiKey != null ? execKey.apiKey : "");
+            if (!seenExec.add(execSig)) continue;
             long t0 = System.currentTimeMillis();
             CallOutcome out = executeSingleKey(execKey, messages, stream, streamListener, cancelled);
             long elapsed = Math.max(1L, System.currentTimeMillis() - t0);
@@ -1172,6 +1177,11 @@ public final class AuraAiKeyRouter {
     }
 
     public static String[] generateImageWithRouting(Context ctx, String prompt, String provider, String aspectRatio, String format) {
+        return generateImageWithRouting(ctx, prompt, provider, aspectRatio, format, null);
+    }
+
+    public static String[] generateImageWithRouting(Context ctx, String prompt, String provider, String aspectRatio, String format, AtomicBoolean cancelled) {
+        if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
         String cleanPrompt = prompt != null ? prompt.trim() : "";
         if (TextUtils.isEmpty(cleanPrompt)) return new String[]{"ERROR: Prompt is required.", ""};
         String mode = provider != null ? provider.trim().toLowerCase(Locale.US) : "auto";
@@ -1182,22 +1192,22 @@ public final class AuraAiKeyRouter {
                 || "nano-banana-2.1".equals(mode) || "gemini-image".equals(mode) || "imagen".equals(mode)) {
             KeyEntry k = findImageKey(ctx, "gemini");
             if (k == null) return new String[]{"ERROR: No enabled Google Gemini API key configured in Aura AI Keys.", ""};
-            return generateGeminiImage(ctx, k, cleanPrompt, ar, fmt);
+            return generateGeminiImage(ctx, k, cleanPrompt, ar, fmt, cancelled);
         }
         if ("openrouter".equals(mode)) {
             KeyEntry k = findImageKey(ctx, "openrouter");
             if (k == null) return new String[]{"ERROR: No enabled OpenRouter API key configured in Aura AI Keys.", ""};
-            return generateOpenRouterImage(ctx, k, cleanPrompt, ar, fmt);
+            return generateOpenRouterImage(ctx, k, cleanPrompt, ar, fmt, cancelled);
         }
         if ("huggingface".equals(mode) || "hf".equals(mode)) {
             KeyEntry k = findImageKey(ctx, "huggingface");
             if (k == null) return new String[]{"ERROR: No enabled HuggingFace API key configured in Aura AI Keys.", ""};
-            return generateHuggingFaceImage(ctx, k, cleanPrompt, fmt);
+            return generateHuggingFaceImage(ctx, k, cleanPrompt, fmt, cancelled);
         }
         if ("fireworks".equals(mode)) {
             KeyEntry k = findImageKey(ctx, "fireworks");
             if (k == null) return new String[]{"ERROR: No enabled Fireworks AI API key configured in Aura AI Keys.", ""};
-            return generateFireworksImage(ctx, k, cleanPrompt, ar, fmt);
+            return generateFireworksImage(ctx, k, cleanPrompt, ar, fmt, cancelled);
         }
         if ("openai".equals(mode) || "custom".equals(mode) || "together".equals(mode)
                 || "siliconflow".equals(mode) || "nebius".equals(mode)) {
@@ -1208,27 +1218,28 @@ public final class AuraAiKeyRouter {
                 String label = "openai".equals(mode) ? "OpenAI / Custom" : mode;
                 return new String[]{"ERROR: No enabled " + label + " API key configured in Aura AI Keys.", ""};
             }
-            return generateOpenAiCompatImage(ctx, k, cleanPrompt, ar, fmt);
+            return generateOpenAiCompatImage(ctx, k, cleanPrompt, ar, fmt, cancelled);
         }
         if ("pollinations".equals(mode)) {
             KeyEntry pk = findImageKey(ctx, "pollinations");
-            String pRes = generatePollinationsImage(ctx, cleanPrompt, pk != null ? pk.apiKey : null, ar, fmt);
+            String pRes = generatePollinationsImage(ctx, cleanPrompt, pk != null ? pk.apiKey : null, ar, fmt, cancelled);
             return new String[]{pRes, pk != null ? "Pollinations Flux (API Key)" : "Pollinations Flux"};
         }
         if ("flux2".equals(mode) || "flux-2".equals(mode)) {
-            String f2Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-2-klein-4b", fmt);
+            String f2Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-2-klein-4b", fmt, cancelled);
             return new String[]{f2Res, f2Res.startsWith("ERROR:") ? "" : "Cloudflare Flux 2 Klein 4B"};
         }
         if ("flux1".equals(mode) || "flux-1".equals(mode) || "schnell".equals(mode)) {
-            String f1Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-1-schnell", fmt);
+            String f1Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-1-schnell", fmt, cancelled);
             return new String[]{f1Res, f1Res.startsWith("ERROR:") ? "" : "Cloudflare Flux 1 Schnell"};
         }
         if ("cloudflare".equals(mode) || "flux".equals(mode)) {
-            String f2Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-2-klein-4b", fmt);
+            String f2Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-2-klein-4b", fmt, cancelled);
             if (!f2Res.startsWith("ERROR:")) {
                 return new String[]{f2Res, "Cloudflare Flux 2 Klein 4B"};
             }
-            String f1Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-1-schnell", fmt);
+            if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
+            String f1Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-1-schnell", fmt, cancelled);
             if (!f1Res.startsWith("ERROR:")) {
                 return new String[]{f1Res, "Cloudflare Flux 1 Schnell"};
             }
@@ -1239,22 +1250,23 @@ public final class AuraAiKeyRouter {
         StringBuilder errs = new StringBuilder();
         long now = System.currentTimeMillis();
         for (KeyEntry e : loadKeys(ctx)) {
+            if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
             if (e == null || !e.enabled || TextUtils.isEmpty(e.apiKey) || e.cooldownUntilMs > now) continue;
             String pid = e.providerId != null ? e.providerId.trim().toLowerCase(Locale.US) : "";
             String[] attempt = null;
             if (e.isGemini || "gemini".equals(pid)) {
-                attempt = generateGeminiImage(ctx, e, cleanPrompt, ar, fmt);
+                attempt = generateGeminiImage(ctx, e, cleanPrompt, ar, fmt, cancelled);
             } else if ("openrouter".equals(pid)) {
-                attempt = generateOpenRouterImage(ctx, e, cleanPrompt, ar, fmt);
+                attempt = generateOpenRouterImage(ctx, e, cleanPrompt, ar, fmt, cancelled);
             } else if ("huggingface".equals(pid)) {
-                attempt = generateHuggingFaceImage(ctx, e, cleanPrompt, fmt);
+                attempt = generateHuggingFaceImage(ctx, e, cleanPrompt, fmt, cancelled);
             } else if ("fireworks".equals(pid)) {
-                attempt = generateFireworksImage(ctx, e, cleanPrompt, ar, fmt);
+                attempt = generateFireworksImage(ctx, e, cleanPrompt, ar, fmt, cancelled);
             } else if ("together".equals(pid) || "siliconflow".equals(pid) || "nebius".equals(pid) || "custom".equals(pid)) {
                 if ("custom".equals(pid) && !isLikelyImageCapableCustomKey(e)) continue;
-                attempt = generateOpenAiCompatImage(ctx, e, cleanPrompt, ar, fmt);
+                attempt = generateOpenAiCompatImage(ctx, e, cleanPrompt, ar, fmt, cancelled);
             } else if ("pollinations".equals(pid)) {
-                String pr = generatePollinationsImage(ctx, cleanPrompt, e.apiKey, ar, fmt);
+                String pr = generatePollinationsImage(ctx, cleanPrompt, e.apiKey, ar, fmt, cancelled);
                 attempt = new String[]{pr, "Pollinations Flux (API Key)"};
             }
             if (attempt != null) {
@@ -1264,18 +1276,21 @@ public final class AuraAiKeyRouter {
             }
         }
 
+        if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
         // 2) Upgraded $0 zero-key default: Cloudflare Flux 2 Klein 4B
-        String f2Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-2-klein-4b", fmt);
+        String f2Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-2-klein-4b", fmt, cancelled);
         if (!f2Res.startsWith("ERROR:")) {
             return new String[]{f2Res, "Cloudflare Flux 2 Klein 4B"};
         }
+        if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
         // 3) $0 fallback: Cloudflare Flux 1 Schnell
-        String f1Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-1-schnell", fmt);
+        String f1Res = generateCloudflareImage(ctx, cleanPrompt, "@cf/black-forest-labs/flux-1-schnell", fmt, cancelled);
         if (!f1Res.startsWith("ERROR:")) {
             return new String[]{f1Res, "Cloudflare Flux 1 Schnell"};
         }
+        if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
         // 4) $0 fallback: Pollinations Flux
-        String pRes = generatePollinationsImage(ctx, cleanPrompt, null, ar, fmt);
+        String pRes = generatePollinationsImage(ctx, cleanPrompt, null, ar, fmt, cancelled);
         if (!pRes.startsWith("ERROR:")) {
             return new String[]{pRes, "Pollinations Flux"};
         }
@@ -1351,7 +1366,8 @@ public final class AuraAiKeyRouter {
         return base + "/images/generations";
     }
 
-    private static String[] generateGeminiImage(Context ctx, KeyEntry key, String prompt, String aspectRatio, String format) {
+    private static String[] generateGeminiImage(Context ctx, KeyEntry key, String prompt, String aspectRatio, String format, AtomicBoolean cancelled) {
+        if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
         String base = TextUtils.isEmpty(key.baseUrl) ? "https://generativelanguage.googleapis.com/v1beta" : key.baseUrl.replaceAll("/+$", "");
         String apiKey = key.apiKey != null ? key.apiKey.trim() : "";
         if (TextUtils.isEmpty(apiKey) || AuraMcpClient.isBlockedSelfMcpUrl(base)) {
@@ -1360,9 +1376,11 @@ public final class AuraAiKeyRouter {
         String lastErr = "Gemini image request failed";
         // Attempt 1: Modern Gemini Interactions API (Nano Banana 2.1)
         HttpURLConnection conn = null;
+        ScheduledFuture<?> cw = null;
         try {
             String urlStr = base + "/interactions";
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            cw = watchCancel(conn, cancelled);
             conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(15000);
@@ -1371,7 +1389,7 @@ public final class AuraAiKeyRouter {
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("x-goog-api-key", apiKey);
             conn.setRequestProperty("Api-Revision", "2026-05-20");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.9");
 
             JSONObject fmtObj = new JSONObject();
             fmtObj.put("type", "image");
@@ -1388,6 +1406,7 @@ public final class AuraAiKeyRouter {
             }
             int code = conn.getResponseCode();
             String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 8_000_000);
+            if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
             if (code >= 200 && code < 300) {
                 String b64 = extractGeminiInteractionImageB64(new JSONObject(raw));
                 if (!TextUtils.isEmpty(b64)) {
@@ -1403,18 +1422,23 @@ public final class AuraAiKeyRouter {
                 }
             }
         } catch (Throwable e) {
+            if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
             lastErr = AuraUiHelper.friendlyNetworkError(e, "Gemini Nano Banana failed");
         } finally {
+            if (cw != null) cw.cancel(false);
             if (conn != null) conn.disconnect();
         }
 
         // Attempt 2 & 3: Classic generateContent fallback (gemini-3.1-flash-image -> gemini-2.5-flash-image)
         String[] models = new String[]{"gemini-3.1-flash-image", "gemini-2.5-flash-image"};
         for (String model : models) {
+            if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
             HttpURLConnection c2 = null;
+            ScheduledFuture<?> cw2 = null;
             try {
                 String urlStr = base + "/models/" + model + ":generateContent";
                 c2 = (HttpURLConnection) new URL(urlStr).openConnection();
+                cw2 = watchCancel(c2, cancelled);
                 c2.setInstanceFollowRedirects(false);
                 c2.setRequestMethod("POST");
                 c2.setConnectTimeout(15000);
@@ -1422,7 +1446,7 @@ public final class AuraAiKeyRouter {
                 c2.setDoOutput(true);
                 c2.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 c2.setRequestProperty("x-goog-api-key", apiKey);
-                c2.setRequestProperty("User-Agent", "AuraGram/44.8");
+                c2.setRequestProperty("User-Agent", "AuraGram/44.9");
 
                 JSONObject body = new JSONObject();
                 body.put("contents", new JSONArray().put(
@@ -1438,6 +1462,7 @@ public final class AuraAiKeyRouter {
                 }
                 int code = c2.getResponseCode();
                 String raw = readAllLimited(code >= 200 && code < 300 ? c2.getInputStream() : c2.getErrorStream(), 8_000_000);
+                if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
                 if (code >= 200 && code < 300) {
                     String b64 = extractGeminiGenerateContentImageB64(new JSONObject(raw));
                     if (!TextUtils.isEmpty(b64)) {
@@ -1451,8 +1476,10 @@ public final class AuraAiKeyRouter {
                     if (code == 401 || code == 403) break;
                 }
             } catch (Throwable e) {
+                if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
                 lastErr = AuraUiHelper.friendlyNetworkError(e, "Gemini " + model + " failed");
             } finally {
+                if (cw2 != null) cw2.cancel(false);
                 if (c2 != null) c2.disconnect();
             }
         }
@@ -1511,11 +1538,14 @@ public final class AuraAiKeyRouter {
         return "";
     }
 
-    private static String[] generateOpenRouterImage(Context ctx, KeyEntry key, String prompt, String aspectRatio, String format) {
+    private static String[] generateOpenRouterImage(Context ctx, KeyEntry key, String prompt, String aspectRatio, String format, AtomicBoolean cancelled) {
+        if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
         HttpURLConnection conn = null;
+        ScheduledFuture<?> cw = null;
         try {
             String apiKey = key.apiKey != null ? key.apiKey.trim() : "";
             conn = (HttpURLConnection) new URL("https://openrouter.ai/api/v1/chat/completions").openConnection();
+            cw = watchCancel(conn, cancelled);
             conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(15000);
@@ -1525,7 +1555,7 @@ public final class AuraAiKeyRouter {
             conn.setRequestProperty("Authorization", "Bearer " + apiKey);
             conn.setRequestProperty("HTTP-Referer", "https://github.com/cozgams/AuraGram");
             conn.setRequestProperty("X-Title", "AuraGram AI");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.9");
 
             JSONObject body = new JSONObject();
             body.put("model", "google/gemini-2.5-flash-image");
@@ -1575,28 +1605,33 @@ public final class AuraAiKeyRouter {
                 String b64 = dataUrl.substring(dataUrl.indexOf("base64,") + 7).trim();
                 bytes = Base64.decode(b64, Base64.DEFAULT);
             } else {
-                String dl = downloadImageUrlSafe(ctx, dataUrl, null, prompt, format, "OpenRouter");
+                String dl = downloadImageUrlSafe(ctx, dataUrl, null, prompt, format, "OpenRouter", cancelled);
                 if (dl.startsWith("ERROR:")) return new String[]{dl, ""};
                 return new String[]{dl, "OpenRouter (gemini-2.5-flash-image)"};
             }
             String rel = saveImageBytesFormatted(ctx, bytes, prompt, format);
             return new String[]{rel, "OpenRouter (gemini-2.5-flash-image)"};
         } catch (Throwable e) {
+            if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
             return new String[]{"ERROR: " + AuraUiHelper.friendlyNetworkError(e, "OpenRouter image failed"), ""};
         } finally {
+            if (cw != null) cw.cancel(false);
             if (conn != null) conn.disconnect();
         }
     }
 
-    private static String[] generateHuggingFaceImage(Context ctx, KeyEntry key, String prompt, String format) {
+    private static String[] generateHuggingFaceImage(Context ctx, KeyEntry key, String prompt, String format, AtomicBoolean cancelled) {
         String apiKey = key.apiKey != null ? key.apiKey.trim() : "";
         String[] models = new String[]{"black-forest-labs/FLUX.1-dev", "black-forest-labs/FLUX.1-schnell"};
         String lastErr = "HuggingFace image failed";
         for (String model : models) {
+            if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
             HttpURLConnection conn = null;
+            ScheduledFuture<?> cw = null;
             try {
                 String urlStr = "https://router.huggingface.co/hf-inference/models/" + model;
                 conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                cw = watchCancel(conn, cancelled);
                 conn.setInstanceFollowRedirects(false);
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(15000);
@@ -1604,7 +1639,7 @@ public final class AuraAiKeyRouter {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 conn.setRequestProperty("Authorization", "Bearer " + apiKey);
-                conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.9");
 
                 JSONObject body = new JSONObject();
                 body.put("inputs", prompt);
@@ -1619,6 +1654,7 @@ public final class AuraAiKeyRouter {
                     continue;
                 }
                 byte[] bytes = readBytesLimited(conn.getInputStream(), 8_000_000);
+                if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
                 if (bytes.length >= 8_000_000) {
                     lastErr = "HuggingFace image exceeded 8 MB limit.";
                     continue;
@@ -1626,20 +1662,25 @@ public final class AuraAiKeyRouter {
                 String rel = saveImageBytesFormatted(ctx, bytes, prompt, format);
                 return new String[]{rel, "HuggingFace (" + model + ")"};
             } catch (Throwable e) {
+                if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
                 lastErr = AuraUiHelper.friendlyNetworkError(e, "HuggingFace image failed");
             } finally {
+                if (cw != null) cw.cancel(false);
                 if (conn != null) conn.disconnect();
             }
         }
         return new String[]{"ERROR: " + lastErr, ""};
     }
 
-    private static String[] generateFireworksImage(Context ctx, KeyEntry key, String prompt, String aspectRatio, String format) {
+    private static String[] generateFireworksImage(Context ctx, KeyEntry key, String prompt, String aspectRatio, String format, AtomicBoolean cancelled) {
+        if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
         HttpURLConnection conn = null;
+        ScheduledFuture<?> cw = null;
         try {
             String apiKey = key.apiKey != null ? key.apiKey.trim() : "";
             String urlStr = "https://api.fireworks.ai/inference/v1/workflows/accounts/fireworks/models/flux-1-schnell-fp8/text_to_image";
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            cw = watchCancel(conn, cancelled);
             conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(15000);
@@ -1648,7 +1689,7 @@ public final class AuraAiKeyRouter {
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Accept", "image/jpeg");
             conn.setRequestProperty("Authorization", "Bearer " + apiKey);
-            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.9");
 
             String ar = (!TextUtils.isEmpty(aspectRatio) && aspectRatio.matches("^\\d+:\\d+$")) ? aspectRatio : "1:1";
             JSONObject body = new JSONObject();
@@ -1663,20 +1704,25 @@ public final class AuraAiKeyRouter {
                 return new String[]{"ERROR: Fireworks " + extractShortError(code, errRaw), ""};
             }
             byte[] bytes = readBytesLimited(conn.getInputStream(), 8_000_000);
+            if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
             if (bytes.length >= 8_000_000) {
                 return new String[]{"ERROR: Fireworks image exceeded 8 MB limit.", ""};
             }
             String rel = saveImageBytesFormatted(ctx, bytes, prompt, format);
             return new String[]{rel, "Fireworks (flux-1-schnell-fp8)"};
         } catch (Throwable e) {
+            if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
             return new String[]{"ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Fireworks image failed"), ""};
         } finally {
+            if (cw != null) cw.cancel(false);
             if (conn != null) conn.disconnect();
         }
     }
 
-    private static String[] generateOpenAiCompatImage(Context ctx, KeyEntry key, String prompt, String aspectRatio, String format) {
+    private static String[] generateOpenAiCompatImage(Context ctx, KeyEntry key, String prompt, String aspectRatio, String format, AtomicBoolean cancelled) {
+        if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
         HttpURLConnection conn = null;
+        ScheduledFuture<?> cw = null;
         try {
             String urlStr = deriveImagesUrl(key.baseUrl);
             if (TextUtils.isEmpty(urlStr) || AuraMcpClient.isBlockedSelfMcpUrl(urlStr)) {
@@ -1692,6 +1738,7 @@ public final class AuraAiKeyRouter {
             String label = isOpenAi ? "OpenAI (" + model + ")" : (key.displayName() + " (" + model + ")");
 
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            cw = watchCancel(conn, cancelled);
             conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(15000);
@@ -1699,7 +1746,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + (key.apiKey != null ? key.apiKey.trim() : ""));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.9");
 
             int[] dims = dimensionsForAspect(aspectRatio);
             JSONObject body = new JSONObject();
@@ -1736,41 +1783,47 @@ public final class AuraAiKeyRouter {
             }
             String imgUrl = optJsonStr(first, "url", "");
             if (!TextUtils.isEmpty(imgUrl)) {
-                String rel = downloadImageUrlSafe(ctx, imgUrl, null, prompt, format, label);
+                String rel = downloadImageUrlSafe(ctx, imgUrl, null, prompt, format, label, cancelled);
                 if (rel.startsWith("ERROR:")) return new String[]{rel, ""};
                 return new String[]{rel, label};
             }
             return new String[]{"ERROR: Image endpoint returned neither b64_json nor url.", ""};
         } catch (Throwable e) {
+            if (cancelled != null && cancelled.get()) return new String[]{"ERROR: Cancelled by user.", ""};
             return new String[]{"ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Image generation failed"), ""};
         } finally {
+            if (cw != null) cw.cancel(false);
             if (conn != null) conn.disconnect();
         }
     }
 
-    private static String downloadImageUrlSafe(Context ctx, String startUrl, String bearerToken, String prompt, String format, String label) {
+    private static String downloadImageUrlSafe(Context ctx, String startUrl, String bearerToken, String prompt, String format, String label, AtomicBoolean cancelled) {
         HttpURLConnection conn = null;
+        ScheduledFuture<?> cw = null;
         try {
             String curUrl = startUrl;
             String origOrigin = extractOrigin(startUrl);
             boolean sendAuth = !TextUtils.isEmpty(bearerToken);
             int code = 0;
             for (int hop = 0; hop < 4; hop++) {
+                if (cancelled != null && cancelled.get()) return "ERROR: Cancelled by user.";
                 if (!AuraCloudBrowserEngine.isSafePublicUrlResolved(curUrl)) {
                     return "ERROR: " + label + " blocked unsafe URL/redirect";
                 }
                 conn = (HttpURLConnection) new URL(curUrl).openConnection();
+                cw = watchCancel(conn, cancelled);
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(60000);
                 conn.setInstanceFollowRedirects(false);
-                conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.9");
                 if (sendAuth && !TextUtils.isEmpty(bearerToken)) {
                     conn.setRequestProperty("Authorization", "Bearer " + bearerToken.trim());
                 }
                 code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = conn.getHeaderField("Location");
+                    if (cw != null) { cw.cancel(false); cw = null; }
                     conn.disconnect();
                     conn = null;
                     if (TextUtils.isEmpty(loc)) return "ERROR: " + label + " empty redirect";
@@ -1781,17 +1834,21 @@ public final class AuraAiKeyRouter {
                 }
                 break;
             }
+            if (cancelled != null && cancelled.get()) return "ERROR: Cancelled by user.";
             if (conn == null || code < 200 || code >= 300) {
                 return "ERROR: " + label + " HTTP " + code;
             }
             byte[] bytes = readBytesLimited(conn.getInputStream(), 8_000_000);
+            if (cancelled != null && cancelled.get()) return "ERROR: Cancelled by user.";
             if (bytes.length >= 8_000_000) {
                 return "ERROR: " + label + " image exceeded 8 MB limit (truncated).";
             }
             return saveImageBytesFormatted(ctx, bytes, prompt, format);
         } catch (Throwable e) {
+            if (cancelled != null && cancelled.get()) return "ERROR: Cancelled by user.";
             return "ERROR: " + AuraUiHelper.friendlyNetworkError(e, label + " failed");
         } finally {
+            if (cw != null) cw.cancel(false);
             if (conn != null) conn.disconnect();
         }
     }
@@ -1800,10 +1857,14 @@ public final class AuraAiKeyRouter {
      * Free or keyed AI image generation via Pollinations Flux.
      */
     public static String generatePollinationsImage(Context ctx, String prompt) {
-        return generatePollinationsImage(ctx, prompt, null, "", "auto");
+        return generatePollinationsImage(ctx, prompt, null, "", "auto", null);
     }
 
     public static String generatePollinationsImage(Context ctx, String prompt, String apiKey, String aspectRatio, String format) {
+        return generatePollinationsImage(ctx, prompt, apiKey, aspectRatio, format, null);
+    }
+
+    public static String generatePollinationsImage(Context ctx, String prompt, String apiKey, String aspectRatio, String format, AtomicBoolean cancelled) {
         if (TextUtils.isEmpty(prompt)) return "ERROR: Prompt is required.";
         try {
             long seed = Math.abs(System.currentTimeMillis() % 1_000_000L);
@@ -1815,7 +1876,7 @@ public final class AuraAiKeyRouter {
                     : "https://image.pollinations.ai/prompt/")
                     + encodedPrompt
                     + "?model=flux&width=" + dims[0] + "&height=" + dims[1] + "&nologo=true&seed=" + seed;
-            return downloadImageUrlSafe(ctx, url, hasKey ? apiKey : null, prompt, format, "Pollinations Flux");
+            return downloadImageUrlSafe(ctx, url, hasKey ? apiKey : null, prompt, format, "Pollinations Flux", cancelled);
         } catch (Throwable e) {
             return "ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Pollinations Flux failed");
         }
@@ -1826,19 +1887,26 @@ public final class AuraAiKeyRouter {
      * and saves it into aura_workspace/projects/images/.
      */
     public static String generateCloudflareImage(Context ctx, String prompt) {
-        return generateCloudflareImage(ctx, prompt, "@cf/black-forest-labs/flux-2-klein-4b", "auto");
+        return generateCloudflareImage(ctx, prompt, "@cf/black-forest-labs/flux-2-klein-4b", "auto", null);
     }
 
     public static String generateCloudflareImage(Context ctx, String prompt, String modelId) {
-        return generateCloudflareImage(ctx, prompt, modelId, "auto");
+        return generateCloudflareImage(ctx, prompt, modelId, "auto", null);
     }
 
     public static String generateCloudflareImage(Context ctx, String prompt, String modelId, String format) {
+        return generateCloudflareImage(ctx, prompt, modelId, format, null);
+    }
+
+    public static String generateCloudflareImage(Context ctx, String prompt, String modelId, String format, AtomicBoolean cancelled) {
+        if (cancelled != null && cancelled.get()) return "ERROR: Cancelled by user.";
         if (TextUtils.isEmpty(prompt)) return "ERROR: Prompt is required.";
         HttpURLConnection conn = null;
+        ScheduledFuture<?> cw = null;
         try {
             String urlStr = getAiGatewayUrl(ctx) + "/v1/images/generations";
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            cw = watchCancel(conn, cancelled);
             conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(15000);
@@ -1846,7 +1914,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.9");
 
             JSONObject body = new JSONObject();
             body.put("prompt", prompt.trim());
@@ -1859,6 +1927,7 @@ public final class AuraAiKeyRouter {
             }
             int code = conn.getResponseCode();
             String raw = readAllLimited(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), 8_000_000);
+            if (cancelled != null && cancelled.get()) return "ERROR: Cancelled by user.";
             if (code < 200 || code >= 300) {
                 return "ERROR: " + extractShortError(code, raw);
             }
@@ -1871,8 +1940,10 @@ public final class AuraAiKeyRouter {
             byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
             return saveImageBytesFormatted(ctx, bytes, prompt, format);
         } catch (Throwable e) {
+            if (cancelled != null && cancelled.get()) return "ERROR: Cancelled by user.";
             return "ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Image generation failed");
         } finally {
+            if (cw != null) cw.cancel(false);
             if (conn != null) conn.disconnect();
         }
     }
@@ -2113,7 +2184,7 @@ public final class AuraAiKeyRouter {
                 conn.setReadTimeout(60000);
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Authorization", "Bearer " + k.apiKey.trim());
-                conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.9");
                 conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
                 try (OutputStream os = conn.getOutputStream()) {
                     writeMultipartField(os, boundary, "model", "whisper-large-v3-turbo");
@@ -2162,7 +2233,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.9");
 
             JSONObject body = new JSONObject();
             body.put("audio", Base64.encodeToString(audioBytes, Base64.NO_WRAP));
@@ -2203,7 +2274,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.9");
 
             String clean = text.trim();
             if (clean.length() > 1500) clean = clean.substring(0, 1500);
@@ -2259,7 +2330,7 @@ public final class AuraAiKeyRouter {
             conn.setChunkedStreamingMode(16384);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.9");
 
             String safeFn = !TextUtils.isEmpty(filename) ? filename : "document.pdf";
             StringBuilder prefix = new StringBuilder();
@@ -2301,7 +2372,7 @@ public final class AuraAiKeyRouter {
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(30000);
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.9");
             if (payload != null) {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -2501,7 +2572,7 @@ public final class AuraAiKeyRouter {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + getOrCreateAiGatewayToken(ctx));
-            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.9");
 
             JSONObject body = new JSONObject().put("input", inputs);
             try (OutputStream os = conn.getOutputStream()) {
@@ -2705,7 +2776,7 @@ public final class AuraAiKeyRouter {
                 return callOpenAiCompat(key, messages, stream, streamListener, cancelled);
             }
         } catch (Throwable e) {
-            String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            String msg = AuraUiHelper.friendlyNetworkError(e, "Connection failed");
             if (msg.length() > 90) msg = msg.substring(0, 90);
             return new CallOutcome(false, 0, "", msg);
         }
@@ -2780,7 +2851,7 @@ public final class AuraAiKeyRouter {
             }
             return new CallOutcome(false, last.httpCode, "", last.error);
         } catch (Throwable e) {
-            String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            String msg = AuraUiHelper.friendlyNetworkError(e, "Connection failed");
             if (msg.length() > 90) msg = msg.substring(0, 90);
             return new CallOutcome(false, 0, "", msg);
         }
@@ -2872,7 +2943,7 @@ public final class AuraAiKeyRouter {
             conn.setReadTimeout(60000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.9");
             if (!TextUtils.isEmpty(key.apiKey)) {
                 conn.setRequestProperty("x-goog-api-key", key.apiKey.trim());
             }
@@ -3060,7 +3131,7 @@ public final class AuraAiKeyRouter {
             conn.setReadTimeout(60000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.9");
             if (!TextUtils.isEmpty(key.apiKey)) {
                 conn.setRequestProperty("Authorization", "Bearer " + key.apiKey.trim());
             }

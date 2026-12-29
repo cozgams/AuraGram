@@ -327,12 +327,40 @@ public final class AuraUpdateChecker {
         pb.setTitle("Downloading Update");
         pb.setView(wrap);
         pb.setNegativeButton("Cancel", (d, w) -> cancelAction.run());
+        final android.app.Application appObj = activity.getApplication();
+        final android.app.Application.ActivityLifecycleCallbacks[] lifeRef = new android.app.Application.ActivityLifecycleCallbacks[1];
+        final Runnable unregisterLife = () -> {
+            if (appObj != null && lifeRef[0] != null) {
+                try { appObj.unregisterActivityLifecycleCallbacks(lifeRef[0]); } catch (Throwable ignore) {}
+                lifeRef[0] = null;
+            }
+        };
         AlertDialog progDlg = pb.create();
         progDlg.setCanceledOnTouchOutside(false);
         progDlg.setOnCancelListener(d -> cancelAction.run());
+        progDlg.setOnDismissListener(d -> unregisterLife.run());
+        if (appObj != null) {
+            lifeRef[0] = new android.app.Application.ActivityLifecycleCallbacks() {
+                @Override public void onActivityCreated(Activity a, android.os.Bundle b) {}
+                @Override public void onActivityStarted(Activity a) {}
+                @Override public void onActivityResumed(Activity a) {}
+                @Override public void onActivityPaused(Activity a) {}
+                @Override public void onActivityStopped(Activity a) {}
+                @Override public void onActivitySaveInstanceState(Activity a, android.os.Bundle b) {}
+                @Override public void onActivityDestroyed(Activity a) {
+                    if (a == activity) {
+                        cancelAction.run();
+                        try { if (progDlg.isShowing()) progDlg.dismiss(); } catch (Throwable ignore) {}
+                        unregisterLife.run();
+                    }
+                }
+            };
+            appObj.registerActivityLifecycleCallbacks(lifeRef[0]);
+        }
         try {
             progDlg.show();
         } catch (Throwable t) {
+            unregisterLife.run();
             DOWNLOADING.set(false);
             return;
         }
@@ -371,6 +399,8 @@ public final class AuraUpdateChecker {
                         try { outFile.setReadable(true, false); } catch (Throwable ignore) {}
                     }
                     AndroidUtilities.runOnUIThread(() -> {
+                        unregisterLife.run();
+                        if (activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) return;
                         try {
                             if (progDlg.isShowing()) progDlg.dismiss();
                         } catch (Throwable ignore) {
@@ -442,7 +472,7 @@ public final class AuraUpdateChecker {
                             lastUiMs = now;
                             final long dFinal = downloaded;
                             AndroidUtilities.runOnUIThread(() -> {
-                                if (!progDlg.isShowing()) return;
+                                if (activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed()) || !progDlg.isShowing()) return;
                                 if (totalFinal > 0) {
                                     int pct = (int) Math.min(100L, (dFinal * 100L) / totalFinal);
                                     bar.setIndeterminate(false);
@@ -481,6 +511,8 @@ public final class AuraUpdateChecker {
                 }
 
                 AndroidUtilities.runOnUIThread(() -> {
+                    unregisterLife.run();
+                    if (activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) return;
                     try {
                         if (progDlg.isShowing()) progDlg.dismiss();
                     } catch (Throwable ignore) {
@@ -491,6 +523,8 @@ public final class AuraUpdateChecker {
                 if (partFile != null && partFile.exists()) partFile.delete();
                 final boolean wasCancelled = cancelled.get() || (e instanceof InterruptedException);
                 AndroidUtilities.runOnUIThread(() -> {
+                    unregisterLife.run();
+                    if (activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) return;
                     try {
                         if (progDlg.isShowing()) progDlg.dismiss();
                     } catch (Throwable ignore) {

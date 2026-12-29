@@ -797,7 +797,7 @@ public final class AuraChatTools {
                     MessagesController.getInstance(currentAccount).deleteMessages(ownIds, null, null, chat.getDialogId(), 0, true, 0);
                     AuraUiHelper.showSuccessBulletin(chat, "Deleted " + ownIds.size() + " of your loaded messages");
                 } else {
-                    AuraUiHelper.showErrorBulletin(chat, err != null && !TextUtils.isEmpty(err.text) ? err.text : "No own messages found to delete");
+                    AuraUiHelper.showErrorBulletin(chat, friendlyRpcError(err, "No own messages found to delete"));
                 }
             }
         }));
@@ -943,7 +943,7 @@ public final class AuraChatTools {
             AuraConfig.setString(AuraConfig.KEY_OUTGOING_TRANSLATE_LANG, targetCode);
             sheet.dismiss();
             AuraUiHelper.showInfoBulletin(chat, "Translating to " + AuraTranslator.getLanguageDisplayName(targetCode) + "...");
-            AuraTranslator.translateOutgoing(sourceText, targetCode, (translated, err) -> {
+            final Runnable fallbackTranslate = () -> AuraTranslator.translateOutgoing(sourceText, targetCode, (translated, err) -> {
                 if (isHostDead(chat)) return;
                 if (TextUtils.isEmpty(translated) || Boolean.TRUE.equals(err)) {
                     AuraUiHelper.showErrorBulletin(chat, "Translation failed \u2014 try another provider");
@@ -956,6 +956,35 @@ public final class AuraChatTools {
                     AuraUiHelper.showSuccessBulletin(chat, "Translated input to " + AuraTranslator.getLanguageDisplayName(targetCode));
                 }
             });
+            if (AuraConfig.translatorProvider == AuraTranslator.PROVIDER_TELEGRAM) {
+                TLRPC.TL_messages_translateText req = new TLRPC.TL_messages_translateText();
+                req.flags |= 2;
+                TLRPC.TL_textWithEntities srcTw = new TLRPC.TL_textWithEntities();
+                srcTw.text = sourceText;
+                req.text.add(srcTw);
+                String tgLang = targetCode.split("[-_]")[0];
+                if ("nb".equals(tgLang)) tgLang = "no";
+                req.to_lang = tgLang;
+                ConnectionsManager.getInstance(chat.getCurrentAccount()).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                    if (isHostDead(chat)) return;
+                    if (res instanceof TLRPC.TL_messages_translateResult
+                            && !((TLRPC.TL_messages_translateResult) res).result.isEmpty()
+                            && ((TLRPC.TL_messages_translateResult) res).result.get(0) != null
+                            && !TextUtils.isEmpty(((TLRPC.TL_messages_translateResult) res).result.get(0).text)) {
+                        String translated = ((TLRPC.TL_messages_translateResult) res).result.get(0).text;
+                        enterView.setFieldText(translated);
+                        if (Boolean.TRUE.equals(autoSend) && onSendAfterTranslate != null) {
+                            onSendAfterTranslate.run();
+                        } else {
+                            AuraUiHelper.showSuccessBulletin(chat, "Translated input to " + AuraTranslator.getLanguageDisplayName(targetCode));
+                        }
+                    } else {
+                        fallbackTranslate.run();
+                    }
+                }));
+            } else {
+                fallbackTranslate.run();
+            }
         };
 
         replaceBtn.setOnClickListener(v -> {
@@ -968,6 +997,16 @@ public final class AuraChatTools {
         });
         chat.showDialog(sheet);
         }, 180);
+    }
+
+    private static String friendlyRpcError(TLRPC.TL_error err, String fallback) {
+        String txt = (err != null && err.text != null) ? err.text : "";
+        if (txt.contains("CHAT_ADMIN_REQUIRED")) return "Admin permission required to delete others' messages.";
+        if (txt.contains("CHANNEL_PRIVATE")) return "This channel or group is private or unavailable.";
+        if (txt.startsWith("FLOOD_WAIT_")) return "Telegram rate limit active — please wait and try again.";
+        if (txt.contains("ACCESS_TOKEN_INVALID")) return "Invalid bot token — copy the exact token from @BotFather.";
+        if (txt.contains("AUTH_TOKEN_EXPIRED")) return "Login token expired — please try again.";
+        return fallback;
     }
 
     public static boolean confirmSendBypass = false;

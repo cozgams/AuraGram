@@ -44,7 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 /**
- * Smart Message Trigger Rules for AuraGram v44.8.
+ * Smart Message Trigger Rules for AuraGram v44.9.
  * Zero-overhead when no rules are enabled (<1 us fast path).
  * Protects 777000, secret chats, own outgoing messages, and enforces per-rule + global rate limits.
  */
@@ -262,7 +262,7 @@ public final class AuraTriggerEngine {
         Context app = ApplicationLoader.applicationContext;
         if (app == null || !hasEnabledRules(app)) return;
         if (messages == null || messages.isEmpty()) return;
-        if (dialogId == 777000L || DialogObject.isEncryptedDialog(dialogId)) return;
+        if (dialogId == 777000L || dialogId == 42777L || DialogObject.isEncryptedDialog(dialogId)) return;
 
         List<TriggerRule> rules = loadRules(app);
         if (rules.isEmpty()) return;
@@ -413,7 +413,7 @@ public final class AuraTriggerEngine {
             if (ACTION_AI_RUN.equals(rule.actionType)) {
                 String prompt = (TextUtils.isEmpty(rule.instruction) ? "Summarize and act on this incoming Telegram message." : rule.instruction)
                         + "\n\n[Chat: " + chatTitle + "]\n" + msgText;
-                String res = AuraAiAgent.runHeadlessAutomationSync(app, prompt, null, null);
+                String res = AuraAiAgent.runHeadlessAutomationSync(app, prompt, null, null, true);
                 appendWorkspaceFile(app, "triggers/log.md",
                         "### " + stamp + " · " + rule.name + " (" + chatTitle + ")\n" + res + "\n\n");
                 appendLog(app, rule.name + " [ai_run] ran for " + chatTitle);
@@ -422,7 +422,7 @@ public final class AuraTriggerEngine {
 
             List<AuraAiKeyRouter.ChatMsg> msgs = new ArrayList<>();
             if (ACTION_AI_REPLY.equals(rule.actionType)) {
-                if (AuraAiAgent.isProtectSecrets(app) && (dialogId == 777000L || DialogObject.isEncryptedDialog(dialogId))) {
+                if (AuraAiAgent.isProtectSecrets(app) && (dialogId == 777000L || dialogId == 42777L || DialogObject.isEncryptedDialog(dialogId))) {
                     return;
                 }
                 if (dialogId < 0) {
@@ -440,7 +440,11 @@ public final class AuraTriggerEngine {
                                 + "\nChat: " + chatTitle + "\nIncoming message: " + msgText));
                 AuraAiKeyRouter.CompletionResult cr = AuraAiKeyRouter.complete(app, msgs, AuraAiKeyRouter.TIER_FAST, false, null, null);
                 if (cr != null && cr.ok && !TextUtils.isEmpty(cr.text)) {
-                    String reply = cr.text.trim();
+                    String reply = stripThinkForTrigger(cr.text);
+                    if (TextUtils.isEmpty(reply)) {
+                        appendLog(app, rule.name + " [ai_reply] skipped empty cleaned reply");
+                        return;
+                    }
                     if (reply.length() > 1500) reply = reply.substring(0, 1500);
                     final String sendTxt = reply;
                     AndroidUtilities.runOnUIThread(() -> {
@@ -463,7 +467,8 @@ public final class AuraTriggerEngine {
                     "Instruction: " + (TextUtils.isEmpty(rule.instruction) ? "Highlight the key point or action." : rule.instruction)
                             + "\nChat: " + chatTitle + "\nMessage: " + msgText));
             AuraAiKeyRouter.CompletionResult cr = AuraAiKeyRouter.complete(app, msgs, AuraAiKeyRouter.TIER_FAST, false, null, null);
-            String out = (cr != null && cr.ok && !TextUtils.isEmpty(cr.text)) ? cr.text.trim() : msgText;
+            String cleaned = (cr != null && cr.ok && !TextUtils.isEmpty(cr.text)) ? stripThinkForTrigger(cr.text) : "";
+            String out = !TextUtils.isEmpty(cleaned) ? cleaned : msgText;
             appendWorkspaceFile(app, "triggers/log.md",
                     "### " + stamp + " · " + rule.name + " (" + chatTitle + ")\n" + out + "\n\n");
             if (!TextUtils.isEmpty(AuraBuiltInPlugins.getNtfyTopic(app))) {
@@ -475,6 +480,14 @@ public final class AuraTriggerEngine {
         }
     }
 
+    private static String stripThinkForTrigger(String raw) {
+        if (raw == null) return "";
+        String s = raw.replaceAll("(?is)<think(?:ing)?>.*?</think(?:ing)?>", "");
+        int unclosed = s.toLowerCase(Locale.US).indexOf("<think");
+        if (unclosed >= 0) s = s.substring(0, unclosed);
+        return s.trim();
+    }
+
     private static void appendWorkspaceFile(Context app, String relPath, String addition) {
         try {
             String cur = AuraAiWorkspace.readFile(app, relPath);
@@ -484,7 +497,7 @@ public final class AuraTriggerEngine {
             if (cur.length() > 40_000) {
                 cur = cur.substring(cur.length() - 30_000);
             }
-            AuraAiWorkspace.writeFile(app, relPath, cur + addition);
+            AuraAiWorkspace.writeFileInternal(app, relPath, cur + addition, false);
         } catch (Throwable ignore) {
         }
     }
@@ -541,6 +554,13 @@ public final class AuraTriggerEngine {
                 .setCustomView(root)
                 .create();
         AuraUiHelper.configureScrollableSheet(sheet, sv, true);
+        final List<android.app.Dialog> childDialogs = new ArrayList<>();
+        sheet.setOnDismissListener(d -> {
+            for (android.app.Dialog cd : new ArrayList<>(childDialogs)) {
+                try { if (cd != null && cd.isShowing()) cd.dismiss(); } catch (Throwable ignore) {}
+            }
+            childDialogs.clear();
+        });
 
         Runnable[] render = new Runnable[1];
         render[0] = () -> {
@@ -608,7 +628,7 @@ public final class AuraTriggerEngine {
                             render[0].run();
                             if (onChanged != null) onChanged.run();
                         } else if (which == 1) {
-                            showEditRuleDialog(host, ctx, r, () -> { render[0].run(); if (onChanged != null) onChanged.run(); });
+                            showEditRuleDialog(host, ctx, childDialogs, r, () -> { render[0].run(); if (onChanged != null) onChanged.run(); });
                         } else if (which == 2) {
                             List<TriggerRule> cur = loadRules(ctx);
                             cur.removeIf(x -> x.id.equals(r.id));
@@ -617,7 +637,7 @@ public final class AuraTriggerEngine {
                             if (onChanged != null) onChanged.run();
                         }
                     });
-                    host.showDialog(db.create());
+                    showChildDialog(host, childDialogs, db.create());
                 });
                 listCol.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
             }
@@ -635,18 +655,32 @@ public final class AuraTriggerEngine {
                 });
             }
             db.setPositiveButton("Close", null);
-            host.showDialog(db.create());
+            showChildDialog(host, childDialogs, db.create());
         });
-        addBtn.setOnClickListener(v -> showEditRuleDialog(host, ctx, null, () -> { render[0].run(); if (onChanged != null) onChanged.run(); }));
+        addBtn.setOnClickListener(v -> showEditRuleDialog(host, ctx, childDialogs, null, () -> { render[0].run(); if (onChanged != null) onChanged.run(); }));
         render[0].run();
         host.showDialog(sheet);
     }
 
-    private static void showEditRuleDialog(BaseFragment host, Context ctx, TriggerRule existing, Runnable onSaved) {
+    private static void showChildDialog(BaseFragment host, List<android.app.Dialog> tracked, android.app.Dialog child) {
+        if (host == null || child == null) return;
+        android.app.Activity act = host.getParentActivity();
+        if (act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+            return;
+        }
+        if (tracked != null) {
+            tracked.add(child);
+            child.setOnDismissListener(d -> tracked.remove(child));
+        }
+        child.show();
+    }
+
+    private static void showEditRuleDialog(BaseFragment host, Context ctx, List<android.app.Dialog> parentTracked, TriggerRule existing, Runnable onSaved) {
         LinearLayout form = new LinearLayout(ctx);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(8), AndroidUtilities.dp(18), AndroidUtilities.dp(4));
 
+        final List<android.app.Dialog> nestedTracked = new ArrayList<>();
         final int[] actionIdx = new int[]{0};
         if (existing != null) {
             for (int i = 0; i < ACTION_TYPES.length; i++) {
@@ -671,7 +705,7 @@ public final class AuraTriggerEngine {
                 actionIdx[0] = which;
                 actionBtn.setText("Action: " + ACTION_LABELS[which]);
             });
-            host.showDialog(ab.create());
+            showChildDialog(host, nestedTracked, ab.create());
         });
 
         form.addView(nameEt, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
@@ -687,43 +721,61 @@ public final class AuraTriggerEngine {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(existing != null ? "Edit Trigger Rule" : "Add Trigger Rule");
         b.setView(sv);
-        b.setPositiveButton("Save", (d, w) -> {
-            String name = nameEt.getText().toString().trim();
-            if (TextUtils.isEmpty(name)) {
-                AuraUiHelper.showErrorBulletin(host, "Rule name is required");
-                return;
-            }
-            List<TriggerRule> list = loadRules(ctx);
-            String cf = chatEt.getText().toString().trim();
-            String normChat = TextUtils.isEmpty(cf) ? "*" : cf;
-            if (existing != null) {
-                for (TriggerRule r : list) {
-                    if (r.id.equals(existing.id)) {
-                        r.name = name;
-                        r.chatFilter = normChat;
-                        r.keywordFilter = kwEt.getText().toString().trim();
-                        r.actionType = ACTION_TYPES[actionIdx[0]];
-                        r.instruction = instEt.getText().toString().trim();
-                        break;
-                    }
-                }
-            } else {
-                TriggerRule r = new TriggerRule();
-                r.id = shortId();
-                r.name = name;
-                r.enabled = true;
-                r.chatFilter = normChat;
-                r.keywordFilter = kwEt.getText().toString().trim();
-                r.actionType = ACTION_TYPES[actionIdx[0]];
-                r.instruction = instEt.getText().toString().trim();
-                list.add(0, r);
-            }
-            saveRules(ctx, list);
-            if (onSaved != null) onSaved.run();
-            AuraUiHelper.showSuccessBulletin(host, "Saved trigger rule: " + name);
-        });
+        b.setPositiveButton("Save", null);
         b.setNegativeButton("Cancel", null);
-        host.showDialog(b.create());
+        AlertDialog parentDlg = b.create();
+        parentDlg.setOnDismissListener(d -> {
+            if (parentTracked != null) parentTracked.remove(parentDlg);
+            for (android.app.Dialog cd : new ArrayList<>(nestedTracked)) {
+                try { if (cd != null && cd.isShowing()) cd.dismiss(); } catch (Throwable ignore) {}
+            }
+            nestedTracked.clear();
+        });
+        android.app.Activity act = host.getParentActivity();
+        if (act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+            return;
+        }
+        if (parentTracked != null) parentTracked.add(parentDlg);
+        parentDlg.show();
+        android.view.View pos = parentDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (pos != null) {
+            pos.setOnClickListener(v -> {
+                String name = nameEt.getText().toString().trim();
+                if (TextUtils.isEmpty(name)) {
+                    AuraUiHelper.showErrorBulletin(host, "Rule name is required");
+                    return;
+                }
+                List<TriggerRule> list = loadRules(ctx);
+                String cf = chatEt.getText().toString().trim();
+                String normChat = TextUtils.isEmpty(cf) ? "*" : cf;
+                if (existing != null) {
+                    for (TriggerRule r : list) {
+                        if (r.id.equals(existing.id)) {
+                            r.name = name;
+                            r.chatFilter = normChat;
+                            r.keywordFilter = kwEt.getText().toString().trim();
+                            r.actionType = ACTION_TYPES[actionIdx[0]];
+                            r.instruction = instEt.getText().toString().trim();
+                            break;
+                        }
+                    }
+                } else {
+                    TriggerRule r = new TriggerRule();
+                    r.id = shortId();
+                    r.name = name;
+                    r.enabled = true;
+                    r.chatFilter = normChat;
+                    r.keywordFilter = kwEt.getText().toString().trim();
+                    r.actionType = ACTION_TYPES[actionIdx[0]];
+                    r.instruction = instEt.getText().toString().trim();
+                    list.add(0, r);
+                }
+                saveRules(ctx, list);
+                if (onSaved != null) onSaved.run();
+                parentDlg.dismiss();
+                AuraUiHelper.showSuccessBulletin(host, "Saved trigger rule: " + name);
+            });
+        }
     }
 
     public static String handleTool(Context ctx, String action, String nameOrId, String chatFilter,

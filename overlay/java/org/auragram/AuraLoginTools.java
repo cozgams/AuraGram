@@ -118,17 +118,24 @@ public final class AuraLoginTools {
         b.setTitle("Bot Token Login");
         b.setMessage("Sign in directly with a @BotFather bot token (limited to Telegram bot API account actions).");
         b.setView(AuraUiHelper.wrapDialogField(act, tokenEt));
-        b.setPositiveButton("Sign In", (d, w) -> {
-            String tok = tokenEt.getText().toString().trim();
-            if (!tok.contains(":")) {
-                AuraUiHelper.showErrorBulletin(fragment, "Enter a valid bot token (id:secret)");
-                return;
-            }
-            AuraUiHelper.showInfoBulletin(fragment, "Authorizing bot token...");
-            sendBotAuthRequest(fragment, act, currentAccount, tok, authCallback, true);
-        });
+        b.setPositiveButton("Sign In", null);
         b.setNegativeButton("Cancel", null);
-        fragment.showDialog(b.create());
+        AlertDialog botDlg = b.create();
+        fragment.showDialog(botDlg);
+        android.view.View botPos = botDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (botPos != null) {
+            botPos.setOnClickListener(v -> {
+                String tok = tokenEt.getText() != null ? tokenEt.getText().toString().trim() : "";
+                int colon = tok.indexOf(':');
+                if (colon <= 0 || colon >= tok.length() - 1) {
+                    AuraUiHelper.showErrorBulletin(fragment, "Enter a valid bot token (id:secret)");
+                    return;
+                }
+                botDlg.dismiss();
+                AuraUiHelper.showInfoBulletin(fragment, "Authorizing bot token...");
+                sendBotAuthRequest(fragment, act, currentAccount, tok, authCallback, true);
+            });
+        }
     }
 
     private static boolean isDead(BaseFragment fragment, Activity act) {

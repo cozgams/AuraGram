@@ -787,16 +787,29 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Remote Compute Bridge");
         b.setView(AuraUiHelper.wrapDialogField(ctx, urlEt, tokEt));
-        b.setPositiveButton("Save", (d, w) -> {
-            AuraAiWorkspace.setRemoteBridge(ctx, urlEt.getText().toString(), tokEt.getText().toString());
-            safeUpdateList(true);
-        });
+        b.setPositiveButton("Save", null);
         b.setNeutralButton("Clear", (d, w) -> {
             AuraAiWorkspace.setRemoteBridge(ctx, "", "");
             safeUpdateList(true);
         });
         b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+        AlertDialog brDlg = b.create();
+        showDialog(brDlg);
+        android.view.View brPos = brDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (brPos != null) {
+            brPos.setOnClickListener(v -> {
+                String rawUrl = urlEt.getText() != null ? urlEt.getText().toString().trim() : "";
+                String tok = tokEt.getText() != null ? tokEt.getText().toString().trim() : "";
+                if (!rawUrl.isEmpty() && (!AuraCloudBrowserEngine.isSafePublicUrl(rawUrl) || AuraMcpClient.isBlockedSelfMcpUrl(rawUrl))) {
+                    AuraUiHelper.showErrorBulletin(this, "Enter a valid public https:// Bridge URL (or leave blank)");
+                    return;
+                }
+                brDlg.dismiss();
+                AuraAiWorkspace.setRemoteBridge(ctx, rawUrl, tok);
+                safeUpdateList(true);
+                AuraUiHelper.showSuccessBulletin(this, rawUrl.isEmpty() ? "Cleared Remote Bridge" : "Saved Remote Compute Bridge");
+            });
+        }
     }
 
     private void showNtfyDialog(Context ctx) {

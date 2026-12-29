@@ -1334,7 +1334,10 @@ public class AuraAiStoreActivity extends BaseFragment {
                 }
             });
         });
-        b.setNeutralButton("Add API Key", (d, w) -> showEditMcpDialog(act, s, false));
+        b.setNeutralButton("Add API Key", (d, w) -> AndroidUtilities.runOnUIThread(() -> {
+            Activity a2 = activeParentActivity();
+            if (a2 != null) showEditMcpDialog(a2, s, false);
+        }));
         b.setNegativeButton("Later", null);
         showDialog(b.create());
     }
@@ -1447,18 +1450,22 @@ public class AuraAiStoreActivity extends BaseFragment {
                 }
                 dlg.dismiss();
                 if (parsed.servers.isEmpty() && !parsed.skippedStdio.isEmpty()) {
-                    AlertDialog.Builder sb = new AlertDialog.Builder(ctx);
-                    sb.setTitle("Desktop-Only Connectors");
-                    sb.setMessage("Skipped local command server(s): " + TextUtils.join(", ", parsed.skippedStdio)
-                            + "\n\nPhones cannot run desktop npx/uvx commands directly. Search the Official MCP Registry for online versions or use Zapier/Pipedream MCP.");
-                    sb.setPositiveButton("Search Registry", (d2, w2) -> {
-                        currentTab = TAB_CONNECTORS;
-                        activeCategory = null;
-                        if (searchBox != null) searchBox.setText(parsed.skippedStdio.get(0));
-                        triggerRegistrySearch(ctx);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        Activity a2 = activeParentActivity();
+                        if (a2 == null) return;
+                        AlertDialog.Builder sb = new AlertDialog.Builder(a2);
+                        sb.setTitle("Desktop-Only Connectors");
+                        sb.setMessage("Skipped local command server(s): " + TextUtils.join(", ", parsed.skippedStdio)
+                                + "\n\nPhones cannot run desktop npx/uvx commands directly. Search the Official MCP Registry for online versions or use Zapier/Pipedream MCP.");
+                        sb.setPositiveButton("Search Registry", (d2, w2) -> {
+                            currentTab = TAB_CONNECTORS;
+                            activeCategory = null;
+                            if (searchBox != null) searchBox.setText(parsed.skippedStdio.get(0));
+                            triggerRegistrySearch(a2);
+                        });
+                        sb.setNegativeButton("Close", null);
+                        showDialog(sb.create());
                     });
-                    sb.setNegativeButton("Close", null);
-                    showDialog(sb.create());
                     return;
                 }
                 List<AuraStoreCatalog.CatalogItem> catalogMcps = AuraStoreCatalog.searchMcpCatalog("");
@@ -2343,36 +2350,47 @@ public class AuraAiStoreActivity extends BaseFragment {
                 return;
             }
             final AuraMcpClient.McpPrompt pr = s.prompts.get(idx);
-            EditText argsEt = AuraUiHelper.createStyledInput(ctx,
-                    !TextUtils.isEmpty(pr.argsSummary) ? ("Args (" + pr.argsSummary + ")") : "JSON Args ({})", "{}", true);
-            AlertDialog.Builder pb = new AlertDialog.Builder(ctx);
-            pb.setTitle("Expand Prompt: " + pr.name);
-            pb.setView(AuraUiHelper.wrapDialogField(ctx, argsEt));
-            pb.setPositiveButton("Run", (d2, w2) -> {
-                JSONObject obj;
-                try {
-                    String raw = argsEt.getText().toString().trim();
-                    obj = raw.isEmpty() ? new JSONObject() : new JSONObject(raw);
-                } catch (Throwable e) {
-                    AuraUiHelper.showErrorBulletin(AuraAiStoreActivity.this, "Invalid JSON");
-                    return;
-                }
-                AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Expanding " + pr.name + "...");
-                final Context app = ctx.getApplicationContext();
-                IO_EXEC.execute(() -> {
-                    String out = AuraMcpClient.getPromptSync(app, s.id, pr.name, obj);
-                    AndroidUtilities.runOnUIThread(() -> {
-                        Activity act = activeParentActivity();
-                        if (act == null) return;
-                        AlertDialog.Builder rb = new AlertDialog.Builder(act);
-                        rb.setTitle("Prompt: " + pr.name);
-                        rb.setMessage(out);
-                        rb.setPositiveButton("OK", null);
-                        showDialog(rb.create());
+            AndroidUtilities.runOnUIThread(() -> {
+                Activity a2 = activeParentActivity();
+                if (a2 == null) return;
+                EditText argsEt = AuraUiHelper.createStyledInput(a2,
+                        !TextUtils.isEmpty(pr.argsSummary) ? ("Args (" + pr.argsSummary + ")") : "JSON Args ({})", "{}", true);
+                AlertDialog.Builder pb = new AlertDialog.Builder(a2);
+                pb.setTitle("Expand Prompt: " + pr.name);
+                pb.setView(AuraUiHelper.wrapDialogField(a2, argsEt));
+                pb.setPositiveButton("Run", null);
+                pb.setNegativeButton("Cancel", null);
+                AlertDialog prDlg = pb.create();
+                showDialog(prDlg);
+                View prPos = prDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+                if (prPos != null) {
+                    prPos.setOnClickListener(v -> {
+                        JSONObject obj;
+                        try {
+                            String raw = argsEt.getText() != null ? argsEt.getText().toString().trim() : "";
+                            obj = raw.isEmpty() ? new JSONObject() : new JSONObject(raw);
+                        } catch (Throwable e) {
+                            AuraUiHelper.showErrorBulletin(AuraAiStoreActivity.this, "Invalid JSON");
+                            return;
+                        }
+                        prDlg.dismiss();
+                        AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, "Expanding " + pr.name + "...");
+                        final Context app = a2.getApplicationContext();
+                        IO_EXEC.execute(() -> {
+                            String out = AuraMcpClient.getPromptSync(app, s.id, pr.name, obj);
+                            AndroidUtilities.runOnUIThread(() -> {
+                                Activity act = activeParentActivity();
+                                if (act == null) return;
+                                AlertDialog.Builder rb = new AlertDialog.Builder(act);
+                                rb.setTitle("Prompt: " + pr.name);
+                                rb.setMessage(out);
+                                rb.setPositiveButton("OK", null);
+                                showDialog(rb.create());
+                            });
+                        });
                     });
-                });
+                }
             });
-            pb.setNegativeButton("Cancel", null);
             showDialog(pb.create());
         });
         b.setNegativeButton("Close", null);
@@ -2777,28 +2795,34 @@ public class AuraAiStoreActivity extends BaseFragment {
         AlertDialog.Builder run = new AlertDialog.Builder(ctx);
         run.setTitle("Run " + t.name);
         run.setView(AuraUiHelper.wrapDialogField(ctx, argsEt));
-        run.setPositiveButton("Execute", (d2, w2) -> {
-            JSONObject obj;
-            try {
-                String raw = argsEt.getText().toString().trim();
-                obj = raw.isEmpty() ? new JSONObject() : new JSONObject(raw);
-            } catch (Throwable e) {
-                AuraUiHelper.showErrorBulletin(this, "Invalid JSON");
-                return;
-            }
-            AuraUiHelper.showInfoBulletin(this, "Calling " + t.name + "...");
-            AuraMcpClient.callToolAsync(ctx, s.id, t.name, obj, out -> {
-                Activity act = activeParentActivity();
-                if (act == null) return;
-                AlertDialog.Builder res = new AlertDialog.Builder(act);
-                res.setTitle(t.name + " Output");
-                res.setMessage(out);
-                res.setPositiveButton("OK", null);
-                showDialog(res.create());
-            });
-        });
+        run.setPositiveButton("Execute", null);
         run.setNegativeButton("Cancel", null);
-        showDialog(run.create());
+        AlertDialog runDlg = run.create();
+        showDialog(runDlg);
+        View runPos = runDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (runPos != null) {
+            runPos.setOnClickListener(v -> {
+                JSONObject obj;
+                try {
+                    String raw = argsEt.getText() != null ? argsEt.getText().toString().trim() : "";
+                    obj = raw.isEmpty() ? new JSONObject() : new JSONObject(raw);
+                } catch (Throwable e) {
+                    AuraUiHelper.showErrorBulletin(this, "Invalid JSON");
+                    return;
+                }
+                runDlg.dismiss();
+                AuraUiHelper.showInfoBulletin(this, "Calling " + t.name + "...");
+                AuraMcpClient.callToolAsync(ctx, s.id, t.name, obj, out -> {
+                    Activity act = activeParentActivity();
+                    if (act == null) return;
+                    AlertDialog.Builder res = new AlertDialog.Builder(act);
+                    res.setTitle(t.name + " Output");
+                    res.setMessage(out);
+                    res.setPositiveButton("OK", null);
+                    showDialog(res.create());
+                });
+            });
+        }
     }
 
     private void showTestMcpToolDialog(final Context ctx, final AuraMcpClient.McpServer s) {
@@ -2810,7 +2834,13 @@ public class AuraAiStoreActivity extends BaseFragment {
         for (int i = 0; i < s.tools.size(); i++) tNames[i] = s.tools.get(i).name;
         AlertDialog.Builder pick = new AlertDialog.Builder(ctx);
         pick.setTitle("Test Tool on " + s.name);
-        pick.setItems(tNames, (d, idx) -> showSingleMcpToolDialog(ctx, s, s.tools.get(idx)));
+        pick.setItems(tNames, (d, idx) -> {
+            final AuraMcpClient.McpTool tool = s.tools.get(idx);
+            AndroidUtilities.runOnUIThread(() -> {
+                Activity a2 = activeParentActivity();
+                if (a2 != null) showSingleMcpToolDialog(a2, s, tool);
+            });
+        });
         showDialog(pick.create());
     }
 
@@ -2890,16 +2920,26 @@ public class AuraAiStoreActivity extends BaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Import Plugin from cURL");
         b.setView(AuraUiHelper.wrapDialogField(ctx, curlEt));
-        b.setPositiveButton("Parse & Review", (d, w) -> {
-            AuraAiWorkspace.CustomPlugin parsed = AuraAiWorkspace.parseCurlToPlugin(curlEt.getText().toString());
-            if (parsed == null || TextUtils.isEmpty(parsed.url)) {
-                AuraUiHelper.showErrorBulletin(this, "Could not find an https:// URL in cURL");
-                return;
-            }
-            showCustomPluginDialog(ctx, parsed);
-        });
+        b.setPositiveButton("Parse & Review", null);
         b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+        AlertDialog cDlg = b.create();
+        showDialog(cDlg);
+        View cPos = cDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (cPos != null) {
+            cPos.setOnClickListener(v -> {
+                String rawCurl = curlEt.getText() != null ? curlEt.getText().toString() : "";
+                AuraAiWorkspace.CustomPlugin parsed = AuraAiWorkspace.parseCurlToPlugin(rawCurl);
+                if (parsed == null || TextUtils.isEmpty(parsed.url)) {
+                    AuraUiHelper.showErrorBulletin(this, "Could not find an https:// URL in cURL");
+                    return;
+                }
+                cDlg.dismiss();
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity a2 = activeParentActivity();
+                    if (a2 != null) showCustomPluginDialog(a2, parsed);
+                });
+            });
+        }
     }
 
     private void showSkillEditorDialog(final Context ctx, final String existingName, final String existingBody) {

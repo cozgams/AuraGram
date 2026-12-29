@@ -344,16 +344,15 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         if (gwPos != null) {
             gwPos.setOnClickListener(v -> {
                 String rawUrl = urlEt.getText() != null ? urlEt.getText().toString().trim() : "";
-                if (!rawUrl.isEmpty() && !rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
-                    AuraUiHelper.showErrorBulletin(this, "AI Gateway URL must start with http:// or https://");
-                    return;
-                }
                 String customTok = tokEt.getText() != null ? tokEt.getText().toString().trim() : "";
                 if (!customTok.isEmpty() && customTok.length() < 12) {
                     AuraUiHelper.showErrorBulletin(this, "Custom token needs 12+ characters (or leave blank)");
                     return;
                 }
-                AuraAiKeyRouter.setAiGatewayUrl(ctx, rawUrl);
+                if (!AuraAiKeyRouter.setAiGatewayUrlChecked(ctx, rawUrl)) {
+                    AuraUiHelper.showErrorBulletin(this, "Enter a valid public http(s) AI Gateway URL (local/private URLs blocked)");
+                    return;
+                }
                 if (!customTok.isEmpty()) {
                     AuraAiKeyRouter.setAiGatewayToken(ctx, customTok);
                 }

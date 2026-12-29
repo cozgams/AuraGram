@@ -182,7 +182,11 @@ public final class AuraUpdateChecker {
 
                     if (!TextUtils.isEmpty(finalApkUrl)) {
                         b.setPositiveButton(isUpToDate ? "Re-download & Install" : "Download & Install", (d, w) ->
-                                downloadAndInstallApk(activity, finalApkUrl, finalTag, finalApkSize, finalSha256));
+                                AndroidUtilities.runOnUIThread(() -> {
+                                    if (!activity.isFinishing() && (Build.VERSION.SDK_INT < 17 || !activity.isDestroyed())) {
+                                        downloadAndInstallApk(activity, finalApkUrl, finalTag, finalApkSize, finalSha256);
+                                    }
+                                }));
                         b.setNeutralButton("Browser", (d, w) -> Browser.openUrl(activity, finalApkUrl));
                         b.setNegativeButton(isUpToDate ? "Close" : "Later", null);
                     } else {
@@ -562,16 +566,18 @@ public final class AuraUpdateChecker {
                 } catch (Throwable e) {
                     showToast(activity, "Enable Install unknown apps in Android Settings");
                 }
-                if (!activity.isFinishing() && (Build.VERSION.SDK_INT < 17 || !activity.isDestroyed())) {
-                    AlertDialog.Builder retry = new AlertDialog.Builder(activity);
-                    retry.setTitle("Ready to Install");
-                    retry.setMessage("After enabling 'Allow from this source', tap Install Now.");
-                    retry.setPositiveButton("Install Now", (rd, rw) -> launchApkInstaller(activity, apkFile));
-                    retry.setNegativeButton("Later", null);
-                    retry.show();
-                }
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (!activity.isFinishing() && (Build.VERSION.SDK_INT < 17 || !activity.isDestroyed())) {
+                        AlertDialog.Builder retry = new AlertDialog.Builder(activity);
+                        retry.setTitle("Ready to Install");
+                        retry.setMessage("After enabling 'Allow from this source', tap Install Now.");
+                        retry.setPositiveButton("Install Now", (rd, rw) -> AndroidUtilities.runOnUIThread(() -> launchApkInstaller(activity, apkFile)));
+                        retry.setNegativeButton("Later", null);
+                        retry.show();
+                    }
+                });
             });
-            perm.setNeutralButton("Retry Install", (d, w) -> launchApkInstaller(activity, apkFile));
+            perm.setNeutralButton("Retry Install", (d, w) -> AndroidUtilities.runOnUIThread(() -> launchApkInstaller(activity, apkFile)));
             perm.setNegativeButton("Cancel", null);
             perm.show();
             return;

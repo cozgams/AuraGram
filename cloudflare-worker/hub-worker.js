@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Cloud Hub Worker (v45.1.0)
+ * AuraGram Cloud Hub Worker (v45.2.0)
  * 100% Free Tier (Workers + D1 + SQLite Durable Objects + Cron Triggers + Workers AI + Cloud Browser Rendering)
  *
  * Endpoints:
@@ -51,7 +51,7 @@ const NODE_BUSY_STALE_MS = 90_000;
 
 const AURA_NODE_SCRIPT = `#!/usr/bin/env python3
 """
-AuraGram Cloud Compute Node Agent (v45.1.0)
+AuraGram Cloud Compute Node Agent (v45.2.0)
 Zero-dependency Python 3 reverse-connect bridge for:
   - Google Colab (free T4 GPU / 12 GB RAM)
   - Google Cloud Shell (free 5 GB persistent $HOME)
@@ -128,7 +128,7 @@ def http_json(hub, token, method, path, payload=None, timeout=30):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {
         "Authorization": "Bearer " + token,
-        "User-Agent": "AuraNode/45.1.0",
+        "User-Agent": "AuraNode/45.2.0",
         "Accept": "application/json"
     }
     if data is not None:
@@ -920,7 +920,7 @@ async function fetchCryptoPricesWithFallback(idList) {
     const cgUrl = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(uniqueIds.join(","))}&vs_currencies=usd&include_24hr_change=true`;
     const res = await fetch(cgUrl, {
       signal: AbortSignal.timeout(6000),
-      headers: { "User-Agent": "AuraGram-Hub/45.1.0", "Accept": "application/json" }
+      headers: { "User-Agent": "AuraGram-Hub/45.2.0", "Accept": "application/json" }
     });
     if (res.ok) {
       const data = await res.json();
@@ -931,7 +931,7 @@ async function fetchCryptoPricesWithFallback(idList) {
   } catch (_) {}
 
   // 2. Fallback 1: Binance Market Data CDN (no US geo-block, no shared CF 429)
-  let providerUsed = "";
+  const providersUsed = new Set();
   const pairToCid = new Map();
   const pairs = [];
   for (const cid of uniqueIds) {
@@ -957,14 +957,14 @@ async function fetchCryptoPricesWithFallback(idList) {
       const chg = Number(row.priceChangePercent);
       if (Number.isFinite(price) && price > 0) {
         out[cid] = Number.isFinite(chg) ? { usd: price, usd_24h_change: chg } : { usd: price };
-        providerUsed = "Binance Data";
+        providersUsed.add("Binance Data");
       }
     };
     try {
       const bUrl = `https://data-api.binance.vision/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(pairs))}`;
       const bRes = await fetch(bUrl, {
         signal: AbortSignal.timeout(7000),
-        headers: { "User-Agent": "AuraGram-Hub/45.1.0", "Accept": "application/json" }
+        headers: { "User-Agent": "AuraGram-Hub/45.2.0", "Accept": "application/json" }
       });
       if (bRes.ok) {
         const rows = await bRes.json();
@@ -974,7 +974,7 @@ async function fetchCryptoPricesWithFallback(idList) {
           try {
             const oneRes = await fetch(`https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${encodeURIComponent(pair)}`, {
               signal: AbortSignal.timeout(5000),
-              headers: { "User-Agent": "AuraGram-Hub/45.1.0", "Accept": "application/json" }
+              headers: { "User-Agent": "AuraGram-Hub/45.2.0", "Accept": "application/json" }
             });
             if (oneRes.ok) applyTickerRow(await oneRes.json());
           } catch (_) {}
@@ -991,14 +991,14 @@ async function fetchCryptoPricesWithFallback(idList) {
     try {
       const cbRes = await fetch(`https://api.coinbase.com/v2/prices/${encodeURIComponent(sym)}-USD/spot`, {
         signal: AbortSignal.timeout(6000),
-        headers: { "User-Agent": "AuraGram-Hub/45.1.0", "Accept": "application/json" }
+        headers: { "User-Agent": "AuraGram-Hub/45.2.0", "Accept": "application/json" }
       });
       if (cbRes.ok) {
         const j = await cbRes.json();
         const amt = Number(j?.data?.amount);
         if (Number.isFinite(amt) && amt > 0) {
           out[cid] = { usd: amt };
-          providerUsed = providerUsed ? `${providerUsed}/Coinbase` : "Coinbase";
+          providersUsed.add("Coinbase");
         }
       }
     } catch (_) {}
@@ -1007,7 +1007,7 @@ async function fetchCryptoPricesWithFallback(idList) {
   if (!out[firstId] || typeof out[firstId].usd !== "number" || !Number.isFinite(out[firstId].usd)) {
     throw new Error("Coin not found or price providers unavailable: " + firstId);
   }
-  return { data: out, provider: providerUsed || "fallback" };
+  return { data: out, provider: providersUsed.size > 0 ? [...providersUsed].join("/") : "fallback" };
 }
 
 const rateBuckets = new Map();
@@ -1230,7 +1230,7 @@ async function safeFetchText(rawUrl, maxBytes = 128_000, timeoutMs = 10_000) {
     const res = await fetch(current, {
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { "User-Agent": "AuraGram-Hub/45.1.0" }
+      headers: { "User-Agent": "AuraGram-Hub/45.2.0" }
     });
     if (res.status >= 300 && res.status < 400) {
       try { await res.body?.cancel(); } catch (_) {}
@@ -1312,7 +1312,7 @@ async function sendNtfy(topic, title, message, priority = 3) {
       signal: AbortSignal.timeout(8000),
       headers: {
         "Content-Type": "application/json; charset=utf-8",
-        "User-Agent": "AuraGram-Hub/45.1.0"
+        "User-Agent": "AuraGram-Hub/45.2.0"
       },
       body: JSON.stringify({
         topic: topic.trim(),
@@ -1463,7 +1463,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-hub",
-        version: "45.1.0",
+        version: "45.2.0",
         d1Ready: Boolean(env.DB),
         aiReady: Boolean(env.AI),
         browserRenderingReady: Boolean(env.CF_BR_TOKEN && env.CF_ACCOUNT_ID),

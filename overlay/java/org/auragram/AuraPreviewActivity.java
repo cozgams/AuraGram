@@ -1220,17 +1220,23 @@ public class AuraPreviewActivity extends BaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Edit " + targetRel);
         b.setView(AuraUiHelper.wrapDialogField(ctx, et));
-        b.setPositiveButton("Save & Reload", (d, w) -> {
-            AuraAiWorkspace.EditResult er = AuraAiWorkspace.writeFile(ctx, targetRel, et.getText().toString());
-            if (!er.ok) {
-                AuraUiHelper.showErrorBulletin(this, er.message);
-                return;
-            }
-            AuraUiHelper.showSuccessBulletin(this, "Saved " + targetRel);
-            loadProject();
-        });
+        b.setPositiveButton("Save & Reload", null);
         b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+        AlertDialog edDlg = b.create();
+        showDialog(edDlg);
+        View edPos = edDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (edPos != null) {
+            edPos.setOnClickListener(v -> {
+                AuraAiWorkspace.EditResult er = AuraAiWorkspace.writeFile(ctx, targetRel, et.getText() != null ? et.getText().toString() : "");
+                if (!er.ok) {
+                    AuraUiHelper.showErrorBulletin(this, er.message);
+                    return;
+                }
+                edDlg.dismiss();
+                AuraUiHelper.showSuccessBulletin(this, "Saved " + targetRel);
+                loadProject();
+            });
+        }
     }
 
     private void exportHtml(Context ctx) {

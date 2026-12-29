@@ -1601,7 +1601,8 @@ public final class AuraCloudBrowserEngine {
         try {
             JSONObject obj = new JSONObject(raw);
             if (!obj.optBoolean("ok", false)) {
-                return "ERROR: " + obj.optString("err", "Script execution failed.");
+                String errMsg = obj.isNull("err") ? "" : obj.optString("err", "").trim();
+                return "ERROR: " + (TextUtils.isEmpty(errMsg) ? "Script execution failed." : errMsg);
             }
             String val = obj.isNull("val") ? "null" : obj.optString("val", "");
             return val.length() > 16000 ? (val.substring(0, 16000) + "... [truncated]") : val;
@@ -2433,7 +2434,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.1");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.2");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -2827,7 +2828,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/45.1");
+                conn.setRequestProperty("User-Agent", "AuraGram/45.2");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -2930,7 +2931,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/45.1");
+                c.setRequestProperty("User-Agent", "AuraGram/45.2");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}

@@ -2033,10 +2033,16 @@ public class AuraAccountVaultActivity extends BaseFragment {
                 });
                 return;
             } else if (which == 6) {
-                showMonitorLogsDialog(ctx);
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity a = activeHostActivity();
+                    if (a != null) showMonitorLogsDialog(a);
+                });
                 return;
             } else if (which == 7) {
-                showKeepAliveSetupDialog(ctx);
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity a = activeHostActivity();
+                    if (a != null) showKeepAliveSetupDialog(a);
+                });
                 return;
             }
             refreshVaultAsync(ctx);
@@ -2389,14 +2395,25 @@ public class AuraAccountVaultActivity extends BaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Move " + selectedIds.size() + " Account(s) to Group");
         b.setView(AuraUiHelper.wrapDialogField(ctx, et));
-        b.setPositiveButton("Move", (d, w) -> {
-            int n = AuraVaultManager.batchMoveGroup(ctx, selectedIds, et.getText().toString());
-            AuraUiHelper.showSuccessBulletin(AuraAccountVaultActivity.this, "Moved " + n + " account(s)");
-            exitBatchMode();
-            refreshVaultAsync(ctx);
-        });
+        b.setPositiveButton("Move", null);
         b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+        AlertDialog mvDlg = b.create();
+        showDialog(mvDlg);
+        View mvPos = mvDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (mvPos != null) {
+            mvPos.setOnClickListener(v -> {
+                String grp = et.getText() != null ? et.getText().toString().trim() : "";
+                if (TextUtils.isEmpty(grp)) {
+                    AuraUiHelper.showErrorBulletin(AuraAccountVaultActivity.this, "Enter a target group name");
+                    return;
+                }
+                mvDlg.dismiss();
+                int n = AuraVaultManager.batchMoveGroup(ctx, selectedIds, grp);
+                AuraUiHelper.showSuccessBulletin(AuraAccountVaultActivity.this, "Moved " + n + " account(s)");
+                exitBatchMode();
+                refreshVaultAsync(ctx);
+            });
+        }
     }
 
     private void batchCleanCachesAsync(final Context ctx) {
@@ -2700,20 +2717,31 @@ public class AuraAccountVaultActivity extends BaseFragment {
                     AuraUiHelper.showErrorBulletin(this, "File picker unavailable on this device");
                 }
             } else if (idx == 1) {
-                EditText pathEdit = AuraUiHelper.createStyledInput(ctx, "/sdcard/Download/AuraGram_Session.zip", "", false);
-                AlertDialog.Builder inp = new AlertDialog.Builder(ctx);
-                inp.setTitle("Import Session ZIP");
-                inp.setView(AuraUiHelper.wrapDialogField(ctx, pathEdit));
-                inp.setPositiveButton("Import", (d2, w2) -> {
-                    File f = new File(pathEdit.getText().toString().trim());
-                    if (!f.exists()) {
-                        AuraUiHelper.showErrorBulletin(AuraAccountVaultActivity.this, "File not found");
-                        return;
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity a = activeHostActivity();
+                    if (a == null) return;
+                    EditText pathEdit = AuraUiHelper.createStyledInput(a, "/sdcard/Download/AuraGram_Session.zip", "", false);
+                    AlertDialog.Builder inp = new AlertDialog.Builder(a);
+                    inp.setTitle("Import Session ZIP");
+                    inp.setView(AuraUiHelper.wrapDialogField(a, pathEdit));
+                    inp.setPositiveButton("Import", null);
+                    inp.setNegativeButton("Cancel", null);
+                    AlertDialog impDlg = inp.create();
+                    showDialog(impDlg);
+                    View impPos = impDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+                    if (impPos != null) {
+                        impPos.setOnClickListener(v -> {
+                            String rawPath = pathEdit.getText() != null ? pathEdit.getText().toString().trim() : "";
+                            File f = new File(rawPath);
+                            if (rawPath.isEmpty() || !f.exists() || !f.isFile()) {
+                                AuraUiHelper.showErrorBulletin(AuraAccountVaultActivity.this, "File not found");
+                                return;
+                            }
+                            impDlg.dismiss();
+                            importZipFileAsync(a, f);
+                        });
                     }
-                    importZipFileAsync(ctx, f);
                 });
-                inp.setNegativeButton("Cancel", null);
-                showDialog(inp.create());
             } else {
                 importZipFileAsync(ctx, backups.get(idx - 2));
             }

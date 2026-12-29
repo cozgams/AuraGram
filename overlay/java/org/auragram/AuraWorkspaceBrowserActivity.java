@@ -241,7 +241,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                     setWorkspaceSearchOpen(false);
                 }
             });
-            wsSearchPill.addView(closeSearchBtn, LayoutHelper.createLinear(36, 36, Gravity.CENTER_VERTICAL));
+            wsSearchPill.addView(wsCloseSearchBtn, LayoutHelper.createLinear(36, 36, Gravity.CENTER_VERTICAL));
             wsSearchWrap.addView(wsSearchPill, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             FrameLayout.LayoutParams swLp = LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP);

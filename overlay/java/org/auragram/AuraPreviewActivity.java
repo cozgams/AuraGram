@@ -205,7 +205,7 @@ public class AuraPreviewActivity extends BaseFragment {
             boolean isRasterOrSvg = isRasterImageName(relPath)
                     || (relPath != null && relPath.toLowerCase(Locale.US).endsWith(".svg"));
             if (isRasterOrSvg && imageCanvasMode == 0) {
-                loadPreview(getParentActivity());
+                loadProject();
             } else if (!isRasterOrSvg) {
                 boolean dark = AuraUiHelper.isDarkSurface();
                 String tp = dark

@@ -851,8 +851,8 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 dlg.dismiss();
             }
         });
-        android.app.Activity act = getParentActivity();
-        if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+        android.app.Activity hostAct = getParentActivity();
+        if (hostAct == null || hostAct.isFinishing() || (Build.VERSION.SDK_INT >= 17 && hostAct.isDestroyed())) {
             modelPickerDlg = null;
             return;
         }

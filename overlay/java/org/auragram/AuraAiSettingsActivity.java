@@ -119,16 +119,26 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     public View createView(Context context) {
         View v = super.createView(context);
         refreshWorkspaceSizeAsync();
-        if (!TextUtils.isEmpty(pendingAutoOpenSheet)) {
-            final String autoSheet = pendingAutoOpenSheet;
-            pendingAutoOpenSheet = null;
-            AndroidUtilities.runOnUIThread(() -> openAutoSheet(autoSheet), 240);
-        }
         return v;
     }
 
-    private void openAutoSheet(String target) {
+    private void tryOpenAutoSheet(int attempt) {
+        if (TextUtils.isEmpty(pendingAutoOpenSheet)) return;
         Activity act = activeParent(this);
+        if (act == null || isFinished) return;
+        final String target = pendingAutoOpenSheet;
+        openAutoSheet(act, target);
+        boolean isAsyncTarget = "cloud_crons".equals(target) || "published_sites".equals(target);
+        if (isAsyncTarget || getVisibleDialog() != null) {
+            pendingAutoOpenSheet = null;
+        } else if (attempt < 6) {
+            AndroidUtilities.runOnUIThread(() -> tryOpenAutoSheet(attempt + 1), 160);
+        } else {
+            pendingAutoOpenSheet = null;
+        }
+    }
+
+    private void openAutoSheet(Activity act, String target) {
         if (act == null || isFinished || TextUtils.isEmpty(target)) return;
         switch (target) {
             case "triggers":
@@ -1243,6 +1253,15 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         super.onResume();
         safeUpdateList(true);
         refreshWorkspaceSizeAsync();
+        if (!TextUtils.isEmpty(pendingAutoOpenSheet)) {
+            AndroidUtilities.runOnUIThread(() -> tryOpenAutoSheet(0), 380);
+        }
+    }
+
+    @Override
+    public void onFragmentDestroy() {
+        pendingAutoOpenSheet = null;
+        super.onFragmentDestroy();
     }
 
     @Override

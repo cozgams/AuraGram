@@ -442,7 +442,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.7");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(form.getBytes(StandardCharsets.UTF_8));
             }
@@ -1318,7 +1318,7 @@ public final class AuraFirebaseCloud {
                             MessagesController.getInstance(account).processUpdates((TLRPC.Updates) response, false);
                         }
                     } catch (Throwable t) {
-                        sendErr[0] = t.getMessage();
+                        sendErr[0] = friendlyCloudError(t, "Could not send backup message");
                     } finally {
                         latch.countDown();
                     }
@@ -1331,7 +1331,7 @@ public final class AuraFirebaseCloud {
                     return "ERROR: Saved Messages backup failed \u2014 " + sendErr[0];
                 }
                 if (msgs.size() > 1 && i + 1 < msgs.size()) {
-                    try { Thread.sleep(350); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
+                    try { Thread.sleep(350); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); return "ERROR: Saved Messages backup cancelled before all parts were sent."; }
                 }
             }
             return "Saved encrypted backup to Telegram Saved Messages (" + keys + " key(s), " + mcps + " MCP, " + skills + " skill(s), " + msgs.size() + " msg).";
@@ -2248,7 +2248,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.7");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
             if (!TextUtils.isEmpty(bearerToken)) {
                 conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
             }

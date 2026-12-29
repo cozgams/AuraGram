@@ -683,6 +683,13 @@ public final class AuraChatTools {
      * Jumps straight to the earliest existing message in any DM, group, or channel
      * (Nekogram / Nagram / Cherrygram "Jump to First Message").
      */
+    private static boolean isHostDead(ChatActivity chat) {
+        if (chat == null) return true;
+        android.app.Activity act = chat.getParentActivity();
+        return act == null || act.isFinishing()
+                || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed());
+    }
+
     public static void jumpToFirstMessage(ChatActivity chat, int currentAccount, long dialogId) {
         if (chat == null || chat.getParentActivity() == null) return;
         TLRPC.InputPeer peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
@@ -696,7 +703,7 @@ public final class AuraChatTools {
         req.add_offset = -1;
         req.limit = 1;
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-            if (chat.getParentActivity() == null || chat.getParentActivity().isFinishing()) return;
+            if (isHostDead(chat)) return;
             int targetId = 1;
             if (res instanceof TLRPC.messages_Messages) {
                 ArrayList<TLRPC.Message> list = ((TLRPC.messages_Messages) res).messages;
@@ -756,8 +763,8 @@ public final class AuraChatTools {
         b.setNegativeButton("Cancel", null);
         AlertDialog dlg = b.create();
         chat.showDialog(dlg);
-        android.widget.TextView pos = (android.widget.TextView) dlg.getButton(AlertDialog.BUTTON_POSITIVE);
-        if (pos != null) pos.setTextColor(0xFFE53935);
+        android.view.View pos = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (pos instanceof android.widget.TextView) ((android.widget.TextView) pos).setTextColor(0xFFE53935);
     }
 
     private static void deleteMyMessagesPass(ChatActivity chat, int currentAccount, TLRPC.Chat currentChat, int pass) {
@@ -767,7 +774,7 @@ public final class AuraChatTools {
         req.channel = MessagesController.getInputChannel(currentChat);
         req.participant = MessagesController.getInstance(currentAccount).getInputPeer(selfId);
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-            if (chat.getParentActivity() == null || chat.getParentActivity().isFinishing()) return;
+            if (isHostDead(chat)) return;
             if (err == null && res instanceof TLRPC.TL_messages_affectedHistory) {
                 TLRPC.TL_messages_affectedHistory ah = (TLRPC.TL_messages_affectedHistory) res;
                 if (ah.offset > 0) {
@@ -821,7 +828,7 @@ public final class AuraChatTools {
         } catch (Throwable ignore) {
         }
         AndroidUtilities.runOnUIThread(() -> {
-            if (chat.getParentActivity() == null || chat.getParentActivity().isFinishing()) return;
+            if (isHostDead(chat)) return;
             AuraConfig.ensureLoaded();
         final String[] pickedLang = new String[]{
                 !TextUtils.isEmpty(AuraConfig.outgoingTranslateLang) ? AuraConfig.outgoingTranslateLang : "en"
@@ -937,7 +944,7 @@ public final class AuraChatTools {
             sheet.dismiss();
             AuraUiHelper.showInfoBulletin(chat, "Translating to " + AuraTranslator.getLanguageDisplayName(targetCode) + "...");
             AuraTranslator.translateOutgoing(sourceText, targetCode, (translated, err) -> {
-                if (chat.getParentActivity() == null || chat.getParentActivity().isFinishing()) return;
+                if (isHostDead(chat)) return;
                 if (TextUtils.isEmpty(translated) || Boolean.TRUE.equals(err)) {
                     AuraUiHelper.showErrorBulletin(chat, "Translation failed \u2014 try another provider");
                     return;
@@ -1078,8 +1085,15 @@ public final class AuraChatTools {
                 .setApplyBottomPadding(false)
                 .setCustomView(root)
                 .create();
+        final int[] histReqId = new int[]{0};
         AuraUiHelper.configureScrollableSheet(sheet, sv, true);
-        sheet.setOnDismissListener(d -> cancelled.set(true));
+        sheet.setOnDismissListener(d -> {
+            cancelled.set(true);
+            if (histReqId[0] != 0) {
+                try { ConnectionsManager.getInstance(currentAccount).cancelRequest(histReqId[0], true); } catch (Throwable ignore) {}
+                histReqId[0] = 0;
+            }
+        });
 
         copyBtn.setOnClickListener(v -> {
             if (!TextUtils.isEmpty(summaryHolder[0])) {
@@ -1105,7 +1119,8 @@ public final class AuraChatTools {
         TLRPC.TL_messages_getHistory req = new TLRPC.TL_messages_getHistory();
         req.peer = peer;
         req.limit = fetchLimit;
-        ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> {
+        histReqId[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> {
+            histReqId[0] = 0;
             if (cancelled.get()) return;
             if (err != null || !(res instanceof TLRPC.messages_Messages)) {
                 AndroidUtilities.runOnUIThread(() -> {

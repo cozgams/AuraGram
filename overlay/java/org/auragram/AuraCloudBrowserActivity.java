@@ -1,7 +1,7 @@
 package org.auragram;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import org.telegram.ui.ActionBar.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -64,6 +64,12 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
     private ViewTreeObserver.OnGlobalLayoutListener kbListener;
     private boolean keyboardOpen = false;
 
+    private FrameLayout closeBtn;
+    private ImageView closeIconIv;
+    private LinearLayout centerPill;
+    private FrameLayout moreBtn;
+    private ImageView moreIconIv;
+    private LinearLayout controlBar;
     private TextView topTitleTv;
     private TextView topSubTv;
     private ImageView controlIconIv;
@@ -71,6 +77,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
     private TextView controlStatusTv;
     private TextView controlBtnTv;
     private LinearLayout userToolsPill;
+    private final java.util.List<ImageView> toolIconViews = new java.util.ArrayList<>();
     private View backBtn;
     private View fwdBtn;
 
@@ -157,6 +164,22 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
     private void refreshThemeSurface() {
         if (rootView != null) rootView.setBackgroundColor(AuraUiHelper.pageBg());
         if (webViewSlot != null) webViewSlot.setBackgroundColor(AuraUiHelper.cardBg());
+        if (closeBtn != null) closeBtn.setBackground(makeGlassPillDrawable(22));
+        if (closeIconIv != null) closeIconIv.setColorFilter(AuraUiHelper.textPrimary());
+        if (centerPill != null) centerPill.setBackground(makeGlassPillDrawable(24));
+        if (moreBtn != null) moreBtn.setBackground(makeGlassPillDrawable(22));
+        if (moreIconIv != null) moreIconIv.setColorFilter(AuraUiHelper.textPrimary());
+        if (controlBar != null) controlBar.setBackground(makeGlassPillDrawable(28));
+        if (userToolsPill != null) userToolsPill.setBackground(makeGlassPillDrawable(22));
+        for (ImageView iv : toolIconViews) {
+            if (iv != null) iv.setColorFilter(AuraUiHelper.textSecondary());
+        }
+        if (progressBar != null && Build.VERSION.SDK_INT >= 21) {
+            progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(AuraUiHelper.accentBlue()));
+        }
+        if (controlBtnTv != null) {
+            controlBtnTv.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 22));
+        }
         if (topTitleTv != null) topTitleTv.setTextColor(AuraUiHelper.textPrimary());
         if (topSubTv != null) topSubTv.setTextColor(AuraUiHelper.textSecondary());
         if (controlStatusTv != null) controlStatusTv.setTextColor(AuraUiHelper.textPrimary());
@@ -260,12 +283,15 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(AndroidUtilities.dp(14), topInset + AndroidUtilities.dp(8), AndroidUtilities.dp(14), AndroidUtilities.dp(8));
 
-        FrameLayout closeBtn = makeCircleGlassBtn(context, R.drawable.msg_close);
+        closeBtn = makeCircleGlassBtn(context, R.drawable.msg_close);
+        if (closeBtn.getChildCount() > 0 && closeBtn.getChildAt(0) instanceof ImageView) {
+            closeIconIv = (ImageView) closeBtn.getChildAt(0);
+        }
         closeBtn.setContentDescription("Return to chat");
         closeBtn.setOnClickListener(v -> finishFragment());
         topBar.addView(closeBtn, LayoutHelper.createLinear(44, 44));
 
-        LinearLayout centerPill = new LinearLayout(context);
+        centerPill = new LinearLayout(context);
         centerPill.setOrientation(LinearLayout.VERTICAL);
         centerPill.setGravity(Gravity.CENTER);
         centerPill.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(7), AndroidUtilities.dp(16), AndroidUtilities.dp(7));
@@ -296,7 +322,10 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         centerLp.setMargins(AndroidUtilities.dp(10), 0, AndroidUtilities.dp(10), 0);
         topBar.addView(centerPill, centerLp);
 
-        FrameLayout moreBtn = makeCircleGlassBtn(context, R.drawable.ic_ab_other);
+        moreBtn = makeCircleGlassBtn(context, R.drawable.ic_ab_other);
+        if (moreBtn.getChildCount() > 0 && moreBtn.getChildAt(0) instanceof ImageView) {
+            moreIconIv = (ImageView) moreBtn.getChildAt(0);
+        }
         moreBtn.setContentDescription("Browser options");
         moreBtn.setOnClickListener(v -> showOverflowMenu(context, v));
         topBar.addView(moreBtn, LayoutHelper.createLinear(44, 44));
@@ -309,7 +338,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         bottomDock.setGravity(Gravity.CENTER_HORIZONTAL);
         bottomDock.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(6), AndroidUtilities.dp(14), navInset + AndroidUtilities.dp(8));
 
-        LinearLayout controlBar = new LinearLayout(context);
+        controlBar = new LinearLayout(context);
         controlBar.setOrientation(LinearLayout.HORIZONTAL);
         controlBar.setGravity(Gravity.CENTER_VERTICAL);
         controlBar.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(9), AndroidUtilities.dp(10), AndroidUtilities.dp(9));
@@ -546,7 +575,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         if (!isLiveWebView()) return;
         EditText qEt = AuraUiHelper.createStyledInput(ctx, "Find text on page...", "", false);
         qEt.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        org.telegram.ui.ActionBar.AlertDialog.Builder b = new org.telegram.ui.ActionBar.AlertDialog.Builder(ctx);
+        AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Find in Page");
         b.setView(AuraUiHelper.wrapDialogField(ctx, qEt));
         b.setPositiveButton("Next", null);
@@ -554,7 +583,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         b.setNegativeButton("Done", (d, w) -> {
             if (isLiveWebView()) webView.clearMatches();
         });
-        org.telegram.ui.ActionBar.AlertDialog dlg = b.create();
+        AlertDialog dlg = b.create();
         showDialog(dlg, false, d -> {
             if (isLiveWebView()) {
                 webView.clearMatches();
@@ -647,7 +676,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
                             File pdfFile = AuraAiWorkspace.resolveSafe(act, rel);
                             if (pdfFile != null && pdfFile.isFile()) {
                                 final File shareFile = pdfFile;
-                                new AlertDialog.Builder(act)
+                                AlertDialog.Builder pdfDlg = new AlertDialog.Builder(act)
                                         .setTitle("PDF Saved")
                                         .setMessage(shareFile.getName() + " (" + AuraCacheManager.formatBytes(shareFile.length()) + ")")
                                         .setPositiveButton("Share PDF", (d, w) -> {
@@ -662,8 +691,8 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
                                                 AuraUiHelper.showErrorBulletin(this, "Could not share PDF");
                                             }
                                         })
-                                        .setNegativeButton("Done", null)
-                                        .show();
+                                        .setNegativeButton("Done", null);
+                                showDialog(pdfDlg.create());
                             }
                         } catch (Throwable ignore) {
                         }
@@ -806,7 +835,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         };
         addBtn.setOnClickListener(v -> {
             EditText et = AuraUiHelper.createStyledInput(ctx, "e.g. Google #3 or Personal", "", false);
-            org.telegram.ui.ActionBar.AlertDialog.Builder db = new org.telegram.ui.ActionBar.AlertDialog.Builder(ctx);
+            AlertDialog.Builder db = new AlertDialog.Builder(ctx);
             db.setTitle("New Browser Profile");
             db.setView(AuraUiHelper.wrapDialogField(ctx, et));
             db.setPositiveButton("Create & Switch", (d, w) -> {
@@ -1075,6 +1104,7 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         iv.setImageResource(iconRes);
         iv.setColorFilter(active ? AuraUiHelper.accentBlue() : AuraUiHelper.textSecondary());
         iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        if (!active) toolIconViews.add(iv);
         f.addView(iv, LayoutHelper.createFrame(20, 20, Gravity.CENTER));
         return f;
     }

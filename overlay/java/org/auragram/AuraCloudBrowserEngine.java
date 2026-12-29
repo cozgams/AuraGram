@@ -1557,11 +1557,16 @@ public final class AuraCloudBrowserEngine {
         }
     }
 
+    private static boolean isDefiniteClientHttpError(int code) {
+        return code == 400 || code == 404 || code == 405 || code == 410 || code == 451;
+    }
+
     private static WebViewClient buildHeadlessWebViewClient(
             boolean allowNetwork,
             boolean ignoreAboutBlank,
             CountDownLatch done,
-            java.util.concurrent.atomic.AtomicBoolean mainErr) {
+            java.util.concurrent.atomic.AtomicBoolean mainErr,
+            java.util.concurrent.atomic.AtomicInteger httpErrCode) {
         return new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -1625,6 +1630,7 @@ public final class AuraCloudBrowserEngine {
                 if (Build.VERSION.SDK_INT >= 23 && done != null && mainErr != null
                         && request != null && request.isForMainFrame()
                         && errorResponse != null && errorResponse.getStatusCode() >= 400) {
+                    if (httpErrCode != null) httpErrCode.compareAndSet(0, errorResponse.getStatusCode());
                     mainErr.set(true);
                     done.countDown();
                 }
@@ -1684,7 +1690,7 @@ public final class AuraCloudBrowserEngine {
         if (isDesktopMode(app)) {
             ws.setUserAgentString(DESKTOP_UA);
         }
-        wv.setWebViewClient(buildHeadlessWebViewClient(allowNetwork, false, null, null));
+        wv.setWebViewClient(buildHeadlessWebViewClient(allowNetwork, false, null, null, null));
         wv.measure(
                 View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY)
@@ -1727,12 +1733,16 @@ public final class AuraCloudBrowserEngine {
     }
 
     private static boolean loadInHeadlessWebViewSync(WebView wv, String url, String html, boolean ignoreAboutBlank, int timeoutSec, int settleMs) {
+        return loadInHeadlessWebViewSync(wv, url, html, ignoreAboutBlank, timeoutSec, settleMs, null);
+    }
+
+    private static boolean loadInHeadlessWebViewSync(WebView wv, String url, String html, boolean ignoreAboutBlank, int timeoutSec, int settleMs, java.util.concurrent.atomic.AtomicInteger httpErrCodeOut) {
         final CountDownLatch done = new CountDownLatch(1);
         final java.util.concurrent.atomic.AtomicBoolean mainErr = new java.util.concurrent.atomic.AtomicBoolean(false);
         final boolean allowNetwork = TextUtils.isEmpty(html);
         AndroidUtilities.runOnUIThread(() -> {
             try {
-                wv.setWebViewClient(buildHeadlessWebViewClient(allowNetwork, ignoreAboutBlank, done, mainErr));
+                wv.setWebViewClient(buildHeadlessWebViewClient(allowNetwork, ignoreAboutBlank, done, mainErr, httpErrCodeOut));
                 if (!TextUtils.isEmpty(html)) {
                     wv.loadDataWithBaseURL("about:blank", html, "text/html", "UTF-8", null);
                 } else {
@@ -1794,7 +1804,11 @@ public final class AuraCloudBrowserEngine {
         final WebView wv = wvRef.get();
         if (wv == null) return null;
         try {
-            if (!loadInHeadlessWebViewSync(wv, cleanUrl, null, true, 14, 500)) {
+            java.util.concurrent.atomic.AtomicInteger httpCode = new java.util.concurrent.atomic.AtomicInteger(0);
+            if (!loadInHeadlessWebViewSync(wv, cleanUrl, null, true, 14, 500, httpCode)) {
+                if (isDefiniteClientHttpError(httpCode.get())) {
+                    return "ERROR: Page returned HTTP " + httpCode.get() + " (" + cleanUrl + ")";
+                }
                 return null;
             }
             int scrollH = baseH;
@@ -1924,8 +1938,11 @@ public final class AuraCloudBrowserEngine {
                     return null;
                 }
                 tempWv = wvRef.get();
-                if (tempWv != null && loadInHeadlessWebViewSync(tempWv, targetUrl, hasHtml ? html : null, !hasHtml, 14, hasHtml ? 350 : 500)) {
+                java.util.concurrent.atomic.AtomicInteger httpCode = new java.util.concurrent.atomic.AtomicInteger(0);
+                if (tempWv != null && loadInHeadlessWebViewSync(tempWv, targetUrl, hasHtml ? html : null, !hasHtml, 14, hasHtml ? 350 : 500, httpCode)) {
                     wv = tempWv;
+                } else if (!hasHtml && isDefiniteClientHttpError(httpCode.get())) {
+                    return "ERROR: Page returned HTTP " + httpCode.get() + " (" + targetUrl + ")";
                 }
             }
 
@@ -2098,7 +2115,11 @@ public final class AuraCloudBrowserEngine {
                 tempWv = wvRef.get();
                 if (tempWv == null) return null;
                 wv = tempWv;
-                if (!loadInHeadlessWebViewSync(wv, cleanUrl, null, true, 14, 500)) {
+                java.util.concurrent.atomic.AtomicInteger httpCode = new java.util.concurrent.atomic.AtomicInteger(0);
+                if (!loadInHeadlessWebViewSync(wv, cleanUrl, null, true, 14, 500, httpCode)) {
+                    if (isDefiniteClientHttpError(httpCode.get())) {
+                        return "ERROR: Page returned HTTP " + httpCode.get() + " (" + cleanUrl + ")";
+                    }
                     return null;
                 }
             }
@@ -2207,7 +2228,7 @@ public final class AuraCloudBrowserEngine {
         } catch (Throwable ignore) {
         }
         String local = extractLocalSync(ctx, cleanUrl, "markdown", null, null);
-        if (!TextUtils.isEmpty(local)) {
+        if (!TextUtils.isEmpty(local) && !local.startsWith("ERROR:")) {
             if (local.length() > 10_000) local = local.substring(0, 10_000) + "\n... [truncated]";
             return "[On-Device Chromium]\n" + local;
         }
@@ -2237,7 +2258,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.7");
+            conn.setRequestProperty("User-Agent", "AuraGram/44.8");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -2312,7 +2333,10 @@ public final class AuraCloudBrowserEngine {
         if ("auto".equals(eng) || "local".equals(eng)) {
             setAiWorking("Capturing screenshot (Chromium)...", null);
             String localRes = captureLocalUrlScreenshotSync(ctx, cleanUrl, fullPage, width, height);
-            if (!TextUtils.isEmpty(localRes)) return localRes;
+            if (!TextUtils.isEmpty(localRes)) {
+                if (localRes.startsWith("ERROR:")) setAiIdle("Page HTTP error");
+                return localRes;
+            }
             if ("local".equals(eng)) {
                 setAiIdle("Screenshot error");
                 return "ERROR: On-device Chromium could not render screenshot for " + cleanUrl;
@@ -2410,7 +2434,7 @@ public final class AuraCloudBrowserEngine {
             setAiWorking(hasHtml ? "Rendering HTML to PDF..." : "Rendering page to PDF...", null);
             String localRes = renderLocalPdfSync(ctx, cleanUrl, hasHtml ? html : null, landscape);
             if (!TextUtils.isEmpty(localRes)) {
-                setAiIdle("PDF saved");
+                setAiIdle(localRes.startsWith("ERROR:") ? "Page HTTP error" : "PDF saved");
                 return localRes;
             }
             if ("local".equals(eng)) {
@@ -2506,7 +2530,7 @@ public final class AuraCloudBrowserEngine {
             setAiWorking("Extracting (" + m + ", Chromium)...", null);
             String localRes = extractLocalSync(ctx, cleanUrl, m, selectors, prompt);
             if (!TextUtils.isEmpty(localRes)) {
-                setAiIdle("Extraction complete");
+                setAiIdle(localRes.startsWith("ERROR:") ? "Page HTTP error" : "Extraction complete");
                 return localRes;
             }
             if ("local".equals(eng)) {
@@ -2615,7 +2639,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/44.7");
+                conn.setRequestProperty("User-Agent", "AuraGram/44.8");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -2717,7 +2741,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/44.7");
+                c.setRequestProperty("User-Agent", "AuraGram/44.8");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}

@@ -49,7 +49,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v44.7.0):
+ * AuraGram Remote AI Control Engine (v44.8.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -70,7 +70,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "44.7.0";
+    public static final String SERVER_VERSION = "44.8.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -611,7 +611,7 @@ public final class AuraRemoteControl {
             }
         } catch (Throwable e) {
             if (running && myGen == LOCAL_GEN.get()) {
-                addLog("Local", "Server stopped: " + e.getMessage());
+                addLog("Local", "Server stopped: " + AuraUiHelper.friendlyNetworkError(e, "Local MCP stopped"));
             }
         } finally {
             if (ss != null) {

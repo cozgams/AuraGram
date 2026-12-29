@@ -2391,7 +2391,6 @@ public class AuraAiStoreActivity extends BaseFragment {
                     });
                 }
             });
-            showDialog(pb.create());
         });
         b.setNegativeButton("Close", null);
         showDialog(b.create());

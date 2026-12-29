@@ -46,6 +46,13 @@
 - **Ghost Read Mode**, **Hide Typing Status**, **Anonymous Story Viewing** (optional toggles).
 - **Disable Swipe to Next Channel**, **Exact Timestamps with Seconds**, **Skip 5-Second Undo Delay**, and **Confirm Before Calls**.
 
+### 6. What's New in AuraGram v45.3
+- **Ask Aura AI About Page**: Inside the Cloud Browser `⋮` menu, tap **Ask Aura AI About Page** to send the active page title, URL, and visible text straight into Aura AI Chat.
+- **1-Tap Cloud Browser Bookmarks**: Save favorite pages from the Cloud Browser `⋮` menu (**Bookmark Page** / **Remove Bookmark**) and jump back to them anytime inside **Tabs & Address Bar** (up to 24 saved bookmarks).
+- **Rich Markdown & Translate in Summarize Unread**: Telegram **Summarize Unread** now renders formatted Markdown bullet lists, keeps the *newest* 14,000 characters in busy chats, strips internal AI `<think>` text, and adds a 1-tap **Translate / Original** button right beside **Copy** and **Aura AI**.
+- **Instant In-Chat Search (`/search`)**: Search across your current and past AI chat sessions right from the Aura AI `⋮` menu, **Sessions & Branches**, or by typing `/search <word>`.
+- **Reliability & Phone Polish**: Auto-recovery for Cloud Browser SPA `back`/`reload`, cleaner `eval_js` errors/function output, safe async cookie clearing and rapid profile switching, Steel URL validation, honest timed-out VPS SSH statuses, clean Share-to-AI temp-file handling, and untruncated input hints on 720px phones.
+
 ---
 
 ## How to Install on Your Phone

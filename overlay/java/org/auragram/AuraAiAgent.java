@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v45.2)
+ * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v45.3)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -446,7 +446,10 @@ public final class AuraAiAgent {
             if (cancelled == null || !cancelled.get()) {
                 AuraAiKeyRouter.CompletionResult res = AuraAiKeyRouter.complete(ctx, req, AuraAiKeyRouter.TIER_FAST, false, null, cancelled);
                 if (res.ok && !TextUtils.isEmpty(res.text)) {
-                    compressedSummary = res.text.trim();
+                    String cleaned = stripThinkTags(res.text);
+                    if (!TextUtils.isEmpty(cleaned)) {
+                        compressedSummary = cleaned;
+                    }
                 }
             }
         } catch (Throwable ignore) {
@@ -857,6 +860,11 @@ public final class AuraAiAgent {
         return new String[]{thought.toString().trim(), stripped.trim()};
     }
 
+    public static String stripThinkTags(String raw) {
+        if (TextUtils.isEmpty(raw)) return "";
+        return splitThinkBlocks(raw)[1];
+    }
+
     private static String visibleStreamingPrefix(String acc) {
         if (acc == null) return "";
         String cleaned = THINK_PATTERN.matcher(acc).replaceAll("");
@@ -974,7 +982,7 @@ public final class AuraAiAgent {
                 sb.append("AUTO MODE: For simple requests answer or run tools directly. For complex multi-file builds or major actions, plan briefly and execute cleanly step-by-step.\n");
             }
 
-            sb.append("\nAvailable Native Tools (131):\n");
+            sb.append("\nAvailable Native Tools (134):\n");
             sb.append("- tg_list_chats {limit?:number, unreadOnly?:boolean}\n");
             sb.append("- tg_resolve_username {username:string}\n");
             sb.append("- tg_read_messages {dialogId?:number, username?:string, limit?:number}\n");
@@ -998,7 +1006,7 @@ public final class AuraAiAgent {
             sb.append("- tg_webapp_interact {action:\"click\"|\"fill\"|\"scroll\"|\"select\"|\"wait\", selector?:string, text?:string, value?:string, waitMs?:number} (works in Mini Apps and the Browser)\n");
             sb.append("- tg_webapp_eval_js {script:string} (runs JS/Promises inside the active Browser/Mini App WebView)\n");
             sb.append("- aura_app_context {}, aura_ui_state {} (inspect active account, fragment stack, visible tab, open Mini Apps)\n");
-            sb.append("- aura_navigate {screen:\"chats\"|\"ai\"|\"settings\"|\"profile\"|\"chat\"|\"vault\"|\"aura_settings\"|\"ai_settings\"|\"ai_keys\"|\"ai_store\"|\"mini_apps\"|\"cloud\"|\"cache\"|\"privacy\"|\"general\"|\"remote_control\"|\"diagnostics\"|\"workspace\"|\"preview\"|\"browser\"|\"voice_talk\"|\"workflows\"|\"triggers\"|\"cloud_browser\"|\"terminal\"|\"vps\"|\"nodes\"|\"compute_nodes\"|\"phone_control\"|\"wallet\"|\"passkeys\"|\"stars\"|\"back\", dialogId?:number, username?:string, path?:string}\n");
+            sb.append("- aura_navigate {screen:\"chats\"|\"ai\"|\"ai_chat\"|\"settings\"|\"profile\"|\"chat\"|\"vault\"|\"aura_settings\"|\"ai_settings\"|\"ai_keys\"|\"ai_store\"|\"mini_apps\"|\"cloud\"|\"cache\"|\"privacy\"|\"general\"|\"remote_control\"|\"diagnostics\"|\"workspace\"|\"preview\"|\"browser\"|\"voice_talk\"|\"workflows\"|\"triggers\"|\"loops\"|\"cloud_crons\"|\"published_sites\"|\"cloud_browser\"|\"terminal\"|\"vps\"|\"nodes\"|\"compute_nodes\"|\"phone_control\"|\"wallet\"|\"passkeys\"|\"stars\"|\"back\", dialogId?:number, username?:string, path?:string}\n");
             sb.append("- aura_team_run {task:string} (run Architect + Builder + Reviewer multi-model AI Team)\n");
             sb.append("- aura_get_settings {}, aura_set_setting {key:string, value:boolean|number|string}\n");
             sb.append("- aura_vault_list {group?:string}, aura_vault_switch {accountId:string, targetSlot?:number}, aura_vault_next {group?:string}, aura_vault_prepare_new_slot {label?:string, group?:string, targetSlot?:number}\n");
@@ -4897,6 +4905,7 @@ public final class AuraAiAgent {
                     + "/loop logs — view loop execution logs\n"
                     + "/imagine <prompt> — generate free AI image (Flux)\n"
                     + "/compact — smart-compress AI context (saves ~75% tokens)\n"
+                    + "/search <query> — search messages across AI chat sessions\n"
                     + "/context — show live token usage & budget\n"
                     + "/fork — branch current chat into a new session\n"
                     + "/export — export current chat to Markdown\n"

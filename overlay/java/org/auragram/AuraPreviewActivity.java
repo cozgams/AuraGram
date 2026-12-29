@@ -1332,7 +1332,7 @@ public class AuraPreviewActivity extends BaseFragment {
         if (baseSlug.length() > 36) baseSlug = baseSlug.substring(0, 36).replaceAll("-+$", "");
         if (baseSlug.length() < 3) baseSlug = "auragram-app";
         final EditText titleEt = AuraUiHelper.createStyledInput(ctx, "App / Site Title", baseSlug, false);
-        final EditText slugEt = AuraUiHelper.createStyledInput(ctx, "URL slug (3-48 lowercase letters/digits/hyphens)", baseSlug, false);
+        final EditText slugEt = AuraUiHelper.createStyledInput(ctx, "URL slug (3-48: a-z, 0-9, -)", baseSlug, false);
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Publish Live (Free HTTPS)");

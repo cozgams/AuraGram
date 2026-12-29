@@ -821,7 +821,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     public static void showNtfyDialog(BaseFragment frag, Context ctx, Runnable onUpdated) {
         EditText srvEt = AuraUiHelper.createStyledInput(ctx, "Server URL (default https://ntfy.sh)", AuraBuiltInPlugins.getNtfyServerUrl(ctx), false);
         srvEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        EditText topEt = AuraUiHelper.createStyledInput(ctx, "Topic name (empty = off, e.g. my_auragram_alerts)", AuraBuiltInPlugins.getNtfyTopic(ctx), false);
+        EditText topEt = AuraUiHelper.createStyledInput(ctx, "Topic (blank = off, e.g. alerts)", AuraBuiltInPlugins.getNtfyTopic(ctx), false);
         topEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
 
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
@@ -896,9 +896,9 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         modalUrlEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         EditText modalTokEt = AuraUiHelper.createStyledInput(ctx, "Modal Bearer token (optional)", AuraAiWorkspace.getModalSandboxToken(ctx), false);
         modalTokEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        EditText e2bKeyEt = AuraUiHelper.createStyledInput(ctx, "E2B API key ($100 free credit: e2b_...)", AuraAiWorkspace.getE2bApiKey(ctx), false);
+        EditText e2bKeyEt = AuraUiHelper.createStyledInput(ctx, "E2B API key (e2b_...)", AuraAiWorkspace.getE2bApiKey(ctx), false);
         e2bKeyEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        EditText ocKeyEt = AuraUiHelper.createStyledInput(ctx, "OnlineCompiler.io API key (free fallback)", AuraBuiltInPlugins.getOnlineCompilerApiKey(ctx), false);
+        EditText ocKeyEt = AuraUiHelper.createStyledInput(ctx, "OnlineCompiler API key (optional)", AuraBuiltInPlugins.getOnlineCompilerApiKey(ctx), false);
         ocKeyEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
 
         ScrollView scroll = new ScrollView(ctx);
@@ -1064,7 +1064,7 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         final int[] typeIdx = new int[]{0};
         EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Trigger Name (e.g. TON Alert)", "", false);
         EditText targetEt = AuraUiHelper.createStyledInput(ctx, "Target (e.g. ton OR https://...)", "", false);
-        EditText condEt = AuraUiHelper.createStyledInput(ctx, "Condition (above:1.0 / contains:sale / blank)", "", false);
+        EditText condEt = AuraUiHelper.createStyledInput(ctx, "Condition (above:1 / contains:)", "", false);
         EditText topicEt = AuraUiHelper.createStyledInput(ctx, "ntfy.sh Topic (for alerts)", AuraBuiltInPlugins.getNtfyTopic(ctx), false);
         EditText minEt = AuraUiHelper.createStyledInput(ctx, "Interval min (15..1440)", "60", false);
         minEt.setInputType(InputType.TYPE_CLASS_NUMBER);

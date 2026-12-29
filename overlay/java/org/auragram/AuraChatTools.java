@@ -1076,47 +1076,73 @@ public final class AuraChatTools {
                 android.widget.LinearLayout.LayoutParams.MATCH_PARENT, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
         android.widget.ScrollView sv = new android.widget.ScrollView(act);
         sv.setVerticalScrollBarEnabled(false);
+        android.widget.LinearLayout bodyBox = new android.widget.LinearLayout(act);
+        bodyBox.setOrientation(android.widget.LinearLayout.VERTICAL);
+        bodyBox.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(6), AndroidUtilities.dp(4), AndroidUtilities.dp(10));
         android.widget.TextView bodyTv = new android.widget.TextView(act);
         bodyTv.setText("Loading messages and generating a concise summary...");
         bodyTv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13.5f);
         bodyTv.setTextColor(AuraUiHelper.textPrimary());
         bodyTv.setTextIsSelectable(true);
         bodyTv.setLineSpacing(AndroidUtilities.dp(3), 1f);
-        bodyTv.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(6), AndroidUtilities.dp(4), AndroidUtilities.dp(10));
-        sv.addView(bodyTv, new android.widget.ScrollView.LayoutParams(
+        bodyBox.addView(bodyTv, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
+        sv.addView(bodyBox, new android.widget.ScrollView.LayoutParams(
                 android.widget.ScrollView.LayoutParams.MATCH_PARENT, android.widget.ScrollView.LayoutParams.WRAP_CONTENT));
         int maxH = Math.min(AndroidUtilities.dp(360), (int) (act.getResources().getDisplayMetrics().heightPixels * 0.52f));
         root.addView(sv, new android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT, maxH));
         root.setFlexChild(sv, maxH);
 
+        final String[] translatedHolder = new String[]{""};
+        final boolean[] showingTranslated = new boolean[]{false};
+        final boolean[] translating = new boolean[]{false};
+        final int[] msgCountHolder = new int[]{0};
+
         android.widget.LinearLayout footer = new android.widget.LinearLayout(act);
         footer.setOrientation(android.widget.LinearLayout.HORIZONTAL);
         android.widget.TextView copyBtn = new android.widget.TextView(act);
         copyBtn.setText("Copy");
-        copyBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13f);
+        copyBtn.setSingleLine(true);
+        copyBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 12.5f);
         copyBtn.setTypeface(AndroidUtilities.bold());
         copyBtn.setTextColor(AuraUiHelper.softGrayText());
         copyBtn.setGravity(android.view.Gravity.CENTER);
-        copyBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10));
+        copyBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(10));
         copyBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softGrayBg(), 0, 12));
         copyBtn.setEnabled(false);
         copyBtn.setAlpha(0.45f);
 
+        android.widget.TextView transBtn = new android.widget.TextView(act);
+        transBtn.setText("Translate");
+        transBtn.setSingleLine(true);
+        transBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        transBtn.setTypeface(AndroidUtilities.bold());
+        transBtn.setTextColor(AuraUiHelper.softBlueText());
+        transBtn.setGravity(android.view.Gravity.CENTER);
+        transBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(10));
+        transBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 12));
+        transBtn.setEnabled(false);
+        transBtn.setAlpha(0.45f);
+
         android.widget.TextView askBtn = new android.widget.TextView(act);
-        askBtn.setText("Open in Aura AI");
-        askBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13f);
+        askBtn.setText("Aura AI");
+        askBtn.setSingleLine(true);
+        askBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 12.5f);
         askBtn.setTypeface(AndroidUtilities.bold());
         askBtn.setTextColor(android.graphics.Color.WHITE);
         askBtn.setGravity(android.view.Gravity.CENTER);
-        askBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10));
+        askBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(10));
         askBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 12));
         askBtn.setEnabled(false);
         askBtn.setAlpha(0.45f);
 
-        android.widget.LinearLayout.LayoutParams cLp = new android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f);
+        android.widget.LinearLayout.LayoutParams cLp = new android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 0.75f);
         cLp.rightMargin = AndroidUtilities.dp(8);
+        android.widget.LinearLayout.LayoutParams tLp = new android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 0.95f);
+        tLp.rightMargin = AndroidUtilities.dp(8);
         footer.addView(copyBtn, cLp);
-        footer.addView(askBtn, new android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f));
+        footer.addView(transBtn, tLp);
+        footer.addView(askBtn, new android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f));
         root.addView(footer, new android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
 
         final org.telegram.ui.ActionBar.BottomSheet sheet = new org.telegram.ui.ActionBar.BottomSheet.Builder(act, true)
@@ -1135,16 +1161,61 @@ public final class AuraChatTools {
         });
 
         copyBtn.setOnClickListener(v -> {
-            if (!TextUtils.isEmpty(summaryHolder[0])) {
-                AuraWebAppHelper.copyToClipboard(act, "Summary", summaryHolder[0]);
+            String activeSum = (showingTranslated[0] && !TextUtils.isEmpty(translatedHolder[0]))
+                    ? translatedHolder[0] : summaryHolder[0];
+            if (!TextUtils.isEmpty(activeSum)) {
+                AuraWebAppHelper.copyToClipboard(act, "Summary", activeSum);
                 AuraUiHelper.showCopyBulletin(chat, "Summary copied");
             }
         });
+        transBtn.setOnClickListener(v -> {
+            if (translating[0] || TextUtils.isEmpty(summaryHolder[0])) return;
+            if (showingTranslated[0]) {
+                AuraAiMarkdown.renderInto(act, bodyBox, summaryHolder[0]);
+                showingTranslated[0] = false;
+                transBtn.setText("Translate");
+                statusTv.setText("Summarized " + msgCountHolder[0] + " messages");
+                return;
+            }
+            if (!TextUtils.isEmpty(translatedHolder[0])) {
+                AuraAiMarkdown.renderInto(act, bodyBox, translatedHolder[0]);
+                showingTranslated[0] = true;
+                transBtn.setText("Original");
+                String targetLang = AuraTranslator.resolveTargetLanguage(null);
+                statusTv.setText("Translated (" + AuraTranslator.getLanguageDisplayName(targetLang) + ")");
+                return;
+            }
+            final String targetLang = AuraTranslator.resolveTargetLanguage(null);
+            translating[0] = true;
+            transBtn.setEnabled(false);
+            transBtn.setAlpha(0.6f);
+            transBtn.setText("...");
+            AuraTranslator.translateOutgoing(summaryHolder[0], targetLang, (res, ok) -> {
+                translating[0] = false;
+                android.app.Activity hostAct = chat.getParentActivity();
+                if (cancelled.get() || hostAct == null || hostAct.isFinishing()
+                        || (android.os.Build.VERSION.SDK_INT >= 17 && hostAct.isDestroyed())) return;
+                transBtn.setEnabled(true);
+                transBtn.setAlpha(1f);
+                if (Boolean.TRUE.equals(ok) && !TextUtils.isEmpty(res)) {
+                    translatedHolder[0] = res.trim();
+                    AuraAiMarkdown.renderInto(hostAct, bodyBox, translatedHolder[0]);
+                    showingTranslated[0] = true;
+                    transBtn.setText("Original");
+                    statusTv.setText("Translated (" + AuraTranslator.getLanguageDisplayName(targetLang) + ")");
+                } else {
+                    transBtn.setText("Translate");
+                    AuraUiHelper.showErrorBulletin(chat, "Could not translate summary");
+                }
+            });
+        });
         askBtn.setOnClickListener(v -> {
-            if (!TextUtils.isEmpty(summaryHolder[0])) {
+            String activeSum = (showingTranslated[0] && !TextUtils.isEmpty(translatedHolder[0]))
+                    ? translatedHolder[0] : summaryHolder[0];
+            if (!TextUtils.isEmpty(activeSum)) {
                 sheet.dismiss();
                 AuraAiChatFragment.openWithContext(chat,
-                        "Here is the summary of " + chatTitle + ":\n\n" + summaryHolder[0] + "\n\nAsk me anything or draft replies.");
+                        "Here is the summary of " + chatTitle + ":\n\n" + activeSum + "\n\nAsk me anything or draft replies.");
             }
         });
         chat.showDialog(sheet);
@@ -1184,10 +1255,12 @@ public final class AuraChatTools {
                     if (c != null && !TextUtils.isEmpty(c.title)) names.put(-c.id, c.title);
                 }
             }
-            StringBuilder transcript = new StringBuilder();
             ArrayList<TLRPC.Message> msgs = mm.messages != null ? mm.messages : new ArrayList<>();
+            ArrayList<String> lines = new ArrayList<>();
+            int totalChars = 0;
             int included = 0;
-            for (int i = msgs.size() - 1; i >= 0; i--) {
+            // TL_messages_getHistory returns newest-first; keep newest 14,000 chars then reverse for chronological order
+            for (int i = 0; i < msgs.size(); i++) {
                 TLRPC.Message m = msgs.get(i);
                 if (m == null || TextUtils.isEmpty(m.message)) continue;
                 String lineTxt = m.message.trim();
@@ -1202,9 +1275,21 @@ public final class AuraChatTools {
                 } else if (dialogId > 0) {
                     sender = m.out ? "Me" : chatTitle;
                 }
-                if (transcript.length() + lineTxt.length() > 14_000) break;
-                transcript.append('[').append(sender).append("]: ").append(lineTxt).append('\n');
+                String entry = "[" + sender + "]: " + lineTxt + "\n";
+                if (totalChars + entry.length() > 14_000) {
+                    if (lines.isEmpty()) {
+                        lines.add(entry.substring(0, 14_000));
+                        included++;
+                    }
+                    break;
+                }
+                lines.add(entry);
+                totalChars += entry.length();
                 included++;
+            }
+            StringBuilder transcript = new StringBuilder(totalChars);
+            for (int j = lines.size() - 1; j >= 0; j--) {
+                transcript.append(lines.get(j));
             }
             if (included == 0) {
                 AndroidUtilities.runOnUIThread(() -> {
@@ -1240,12 +1325,20 @@ public final class AuraChatTools {
                     if (cancelled.get() || hostAct == null || hostAct.isFinishing()
                             || (android.os.Build.VERSION.SDK_INT >= 17 && hostAct.isDestroyed())) return;
                     if (cr != null && cr.ok && !TextUtils.isEmpty(cr.text)) {
-                        String sum = cr.text.trim();
+                        String sum = AuraAiAgent.stripThinkTags(cr.text);
+                        if (TextUtils.isEmpty(sum)) {
+                            statusTv.setText("Unable to summarize");
+                            bodyTv.setText("Could not summarize: AI returned an empty summary.");
+                            return;
+                        }
                         summaryHolder[0] = sum;
+                        msgCountHolder[0] = msgCount;
                         statusTv.setText("Summarized " + msgCount + " messages");
-                        bodyTv.setText(sum);
+                        AuraAiMarkdown.renderInto(hostAct, bodyBox, sum);
                         copyBtn.setEnabled(true);
                         copyBtn.setAlpha(1f);
+                        transBtn.setEnabled(true);
+                        transBtn.setAlpha(1f);
                         askBtn.setEnabled(true);
                         askBtn.setAlpha(1f);
                     } else {

@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -1077,8 +1078,9 @@ public final class AuraWebAppHelper {
                 try {
                     CookieManager cm = CookieManager.getInstance();
                     if (cm != null) {
-                        cm.removeAllCookies(null);
-                        cm.flush();
+                        cm.removeAllCookies(ignored -> {
+                            try { cm.flush(); } catch (Throwable ignore) {}
+                        });
                     }
                 } catch (Throwable ignore) {
                 }
@@ -1094,12 +1096,28 @@ public final class AuraWebAppHelper {
                 clearTask.run();
             } else {
                 CountDownLatch latch = new CountDownLatch(1);
+                AtomicBoolean counted = new AtomicBoolean(false);
+                Runnable countDownOnce = () -> {
+                    if (counted.compareAndSet(false, true)) latch.countDown();
+                };
                 MAIN.post(() -> {
                     try {
-                        clearTask.run();
-                    } finally {
-                        latch.countDown();
+                        WebStorage ws = WebStorage.getInstance();
+                        if (ws != null) ws.deleteAllData();
+                    } catch (Throwable ignore) {
                     }
+                    try {
+                        CookieManager cm = CookieManager.getInstance();
+                        if (cm != null) {
+                            cm.removeAllCookies(ignored -> {
+                                try { cm.flush(); } catch (Throwable ignore) {}
+                                countDownOnce.run();
+                            });
+                            return;
+                        }
+                    } catch (Throwable ignore) {
+                    }
+                    countDownOnce.run();
                 });
                 try {
                     latch.await(2, TimeUnit.SECONDS);

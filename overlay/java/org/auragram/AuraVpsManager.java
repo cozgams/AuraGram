@@ -957,7 +957,7 @@ public final class AuraVpsManager {
                     }
                 }
                 int code = ch.getExitStatus();
-                updateProfileStatusById(ctx, p.id, System.currentTimeMillis(), "Online");
+                updateProfileStatusById(ctx, p.id, System.currentTimeMillis(), timedOut.get() ? "Timed out" : "Online");
                 if (code > 0) appendTerminalLine("[exit " + code + "]", 2);
                 String txt;
                 synchronized (out) { txt = out.toString().trim(); }

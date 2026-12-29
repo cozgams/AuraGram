@@ -83,7 +83,10 @@ public final class AuraCloudBrowserEngine {
     private static final String KEY_SELF_STEEL_URL = "self_steel_url";
     private static final String KEY_BROWSER_PROFILES = "browser_profiles_json";
     private static final String KEY_ACTIVE_PROFILE = "active_browser_profile";
+    private static final String KEY_BOOKMARKS_JSON = "cb_bookmarks_v1";
+    private static final int MAX_BOOKMARKS = 24;
     private static final AtomicLong PROFILE_SWITCH_GEN = new AtomicLong(0L);
+    private static final AtomicLong NAV_WORKING_GEN = new AtomicLong(0L);
     private static final String KEY_PROFILE_ORIGINS_PREFIX = "prof_origins_";
     private static final String KEY_PROFILE_COOKIES_PREFIX = "enc_prof_cookies_";
     private static final String KEY_PROFILE_LAST_URL_PREFIX = "prof_url_";
@@ -356,11 +359,18 @@ public final class AuraCloudBrowserEngine {
         return prefs(ctx).getString(KEY_SELF_STEEL_URL, "").trim();
     }
 
+    public static boolean isValidSelfHostedSteelUrl(String url) {
+        String u = url != null ? url.trim() : "";
+        while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+        if (u.isEmpty()) return true;
+        return (u.startsWith("http://") || u.startsWith("https://"))
+                && !AuraMcpClient.isBlockedSelfMcpUrl(u);
+    }
+
     public static void setSelfHostedSteelUrl(Context ctx, String url) {
         String u = url != null ? url.trim() : "";
         while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
-        if (!u.isEmpty() && ((!u.startsWith("http://") && !u.startsWith("https://"))
-                || AuraMcpClient.isBlockedSelfMcpUrl(u))) {
+        if (!isValidSelfHostedSteelUrl(u)) {
             return;
         }
         prefs(ctx).edit().putString(KEY_SELF_STEEL_URL, u).apply();
@@ -511,6 +521,7 @@ public final class AuraCloudBrowserEngine {
                         }
                     }
                 }
+                NAV_WORKING_GEN.incrementAndGet();
                 updatePageMeta(url, t);
                 captureActiveWebViewThumbnailAsync(app);
             }
@@ -528,6 +539,7 @@ public final class AuraCloudBrowserEngine {
                     STATE.statusText = "Load error: " + msg;
                     STATE.lastUpdatedMs = System.currentTimeMillis();
                 }
+                NAV_WORKING_GEN.incrementAndGet();
                 notifyListeners();
             }
         });
@@ -903,6 +915,7 @@ public final class AuraCloudBrowserEngine {
     }
 
     private static void setAiIdleRestorePage() {
+        NAV_WORKING_GEN.incrementAndGet();
         synchronized (STATE_LOCK) {
             if (!STATE.waitingForHuman) {
                 STATE.aiDriving = false;
@@ -916,6 +929,7 @@ public final class AuraCloudBrowserEngine {
     }
 
     public static void setAiWorking(String status, String url) {
+        NAV_WORKING_GEN.incrementAndGet();
         synchronized (STATE_LOCK) {
             STATE.active = true;
             if (!STATE.userTookOver) STATE.aiDriving = true;
@@ -927,6 +941,7 @@ public final class AuraCloudBrowserEngine {
     }
 
     public static void setAiIdle(String status) {
+        NAV_WORKING_GEN.incrementAndGet();
         synchronized (STATE_LOCK) {
             STATE.aiDriving = false;
             if (!TextUtils.isEmpty(status)) STATE.statusText = status;
@@ -1079,8 +1094,9 @@ public final class AuraCloudBrowserEngine {
         AndroidUtilities.runOnUIThread(() -> {
             try {
                 CookieManager cm = CookieManager.getInstance();
-                cm.removeAllCookies(null);
-                cm.flush();
+                cm.removeAllCookies(ignored -> {
+                    try { cm.flush(); } catch (Throwable ignore) {}
+                });
             } catch (Throwable ignore) {
             }
             try {
@@ -1523,8 +1539,14 @@ public final class AuraCloudBrowserEngine {
                     try {
                         if (PERSISTENT_WEBVIEW != null && PERSISTENT_WEBVIEW.canGoBack()) {
                             setAiWorking("Going back...", null);
+                            final long navGen = NAV_WORKING_GEN.get();
                             PERSISTENT_WEBVIEW.goBack();
                             moved[0] = true;
+                            AndroidUtilities.runOnUIThread(() -> {
+                                if (NAV_WORKING_GEN.get() == navGen) {
+                                    setAiIdleRestorePage();
+                                }
+                            }, 3500L);
                         }
                     } finally {
                         l.countDown();
@@ -1541,8 +1563,14 @@ public final class AuraCloudBrowserEngine {
                     try {
                         if (PERSISTENT_WEBVIEW != null && !TextUtils.isEmpty(PERSISTENT_WEBVIEW.getUrl())) {
                             setAiWorking("Reloading page...", null);
+                            final long navGen = NAV_WORKING_GEN.get();
                             PERSISTENT_WEBVIEW.reload();
                             didReload[0] = true;
+                            AndroidUtilities.runOnUIThread(() -> {
+                                if (NAV_WORKING_GEN.get() == navGen) {
+                                    setAiIdleRestorePage();
+                                }
+                            }, 3500L);
                         }
                     } finally {
                         l.countDown();
@@ -1578,12 +1606,13 @@ public final class AuraCloudBrowserEngine {
                 ? ("  var __r=(function(){return (\n" + code + "\n);})();")
                 : ("  var __r=(function(){\n" + code + "\n})();");
         return "(function(){"
-                + "var __ser=function(v){if(v===undefined)return 'undefined';if(typeof v==='string')return v;try{return JSON.stringify(v);}catch(e){return String(v);}};"
+                + "var __ser=function(v){if(v===undefined)return 'undefined';if(v===null)return 'null';if(typeof v==='string')return v;try{var __s=JSON.stringify(v);return __s===undefined?String(v):__s;}catch(e){return String(v);}};"
                 + "try{"
                 + body
                 + "  return JSON.stringify({ok:true,val:__ser(__r)});"
                 + "}catch(e){"
-                + "  return JSON.stringify({ok:false,err:(e&&e.message?e.message:String(e))});"
+                + "  var __em=(e&&e.message)?String(e.message):(e==null?'':String(e));"
+                + "  return JSON.stringify({ok:false,err:__em});"
                 + "}"
                 + "})()";
     }
@@ -1602,6 +1631,7 @@ public final class AuraCloudBrowserEngine {
             JSONObject obj = new JSONObject(raw);
             if (!obj.optBoolean("ok", false)) {
                 String errMsg = obj.isNull("err") ? "" : obj.optString("err", "").trim();
+                if ("null".equalsIgnoreCase(errMsg) || "undefined".equalsIgnoreCase(errMsg)) errMsg = "";
                 return "ERROR: " + (TextUtils.isEmpty(errMsg) ? "Script execution failed." : errMsg);
             }
             String val = obj.isNull("val") ? "null" : obj.optString("val", "");
@@ -2364,8 +2394,11 @@ public final class AuraCloudBrowserEngine {
                     msgs.add(new AuraAiKeyRouter.ChatMsg("user", "Task: " + prompt + "\n\nPage content:\n" + md));
                     AuraAiKeyRouter.CompletionResult cr = AuraAiKeyRouter.complete(app, msgs, AuraAiKeyRouter.TIER_FAST, false, null, null);
                     if (cr != null && cr.ok && !TextUtils.isEmpty(cr.text)) {
-                        String j = cr.text.trim();
-                        return j.length() > 12000 ? j.substring(0, 12000) + "\n...[truncated]" : j;
+                        String j = AuraAiAgent.stripThinkTags(cr.text);
+                        j = j.replaceFirst("^```[a-zA-Z0-9_-]*\\s*", "").replaceFirst("\\s*```$", "").trim();
+                        if (!TextUtils.isEmpty(j)) {
+                            return j.length() > 12000 ? j.substring(0, 12000) + "\n...[truncated]" : j;
+                        }
                     }
                 } catch (Throwable ignore) {
                 }
@@ -2434,7 +2467,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.2");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.3");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -2828,7 +2861,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/45.2");
+                conn.setRequestProperty("User-Agent", "AuraGram/45.3");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -2931,7 +2964,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/45.2");
+                c.setRequestProperty("User-Agent", "AuraGram/45.3");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}
@@ -3243,6 +3276,7 @@ public final class AuraCloudBrowserEngine {
             if (!TextUtils.isEmpty(previousProfile)) {
                 p.edit().putString(KEY_ACTIVE_PROFILE, previousProfile).apply();
             }
+            PROFILE_SWAP_IN_PROGRESS.set(false);
             notifyListeners();
             if (onDone != null) AndroidUtilities.runOnUIThread(onDone);
             return;
@@ -3365,11 +3399,12 @@ public final class AuraCloudBrowserEngine {
         CountDownLatch latch = new CountDownLatch(1);
         switchProfile(app, rawTarget, latch::countDown);
         try {
-            latch.await(Math.max(1000L, timeoutMs), TimeUnit.MILLISECONDS);
+            boolean completed = latch.await(Math.max(1000L, timeoutMs), TimeUnit.MILLISECONDS);
+            return completed && cleanTarget.equalsIgnoreCase(getActiveProfileName(app));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            return false;
         }
-        return true;
     }
 
     public static String handleProfileTool(Context ctx, String action, String name) {
@@ -3410,6 +3445,97 @@ public final class AuraCloudBrowserEngine {
             }
             default:
                 return "ERROR: Unknown browser profile action '" + act + "'. Use: list, create, switch, delete.";
+        }
+    }
+
+    public static final class BookmarkInfo {
+        public final String title;
+        public final String url;
+
+        public BookmarkInfo(String title, String url) {
+            this.title = title != null ? title : "";
+            this.url = url != null ? url : "";
+        }
+    }
+
+    public static List<BookmarkInfo> listBookmarks(Context ctx) {
+        List<BookmarkInfo> out = new ArrayList<>();
+        if (ctx == null) return out;
+        try {
+            String raw = prefs(ctx).getString(KEY_BOOKMARKS_JSON, "[]");
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length() && out.size() < MAX_BOOKMARKS; i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String u = optJsonStr(o, "url", "").trim();
+                String t = optJsonStr(o, "title", "").trim();
+                if (!TextUtils.isEmpty(u)) {
+                    out.add(new BookmarkInfo(TextUtils.isEmpty(t) ? u : t, u));
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+        return out;
+    }
+
+    public static boolean isBookmarked(Context ctx, String url) {
+        if (ctx == null || TextUtils.isEmpty(url)) return false;
+        String target = url.trim();
+        for (BookmarkInfo bm : listBookmarks(ctx)) {
+            if (target.equalsIgnoreCase(bm.url)) return true;
+        }
+        return false;
+    }
+
+    public static boolean toggleBookmark(Context ctx, String title, String url) {
+        if (ctx == null || TextUtils.isEmpty(url)) return false;
+        String cleanUrl = url.trim();
+        if ((!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://"))
+                || !isSafePublicUrl(cleanUrl) || AuraMcpClient.isBlockedSelfMcpUrl(cleanUrl)) {
+            return false;
+        }
+        List<BookmarkInfo> cur = listBookmarks(ctx);
+        for (int i = 0; i < cur.size(); i++) {
+            if (cleanUrl.equalsIgnoreCase(cur.get(i).url)) {
+                cur.remove(i);
+                saveBookmarks(ctx, cur);
+                return false;
+            }
+        }
+        String cleanTitle = !TextUtils.isEmpty(title) ? title.trim() : cleanUrl;
+        if (cleanTitle.length() > 64) cleanTitle = cleanTitle.substring(0, 64).trim();
+        cur.add(0, new BookmarkInfo(cleanTitle, cleanUrl));
+        while (cur.size() > MAX_BOOKMARKS) cur.remove(cur.size() - 1);
+        saveBookmarks(ctx, cur);
+        return true;
+    }
+
+    public static void removeBookmark(Context ctx, String url) {
+        if (ctx == null || TextUtils.isEmpty(url)) return;
+        String target = url.trim();
+        List<BookmarkInfo> cur = listBookmarks(ctx);
+        boolean changed = false;
+        for (int i = cur.size() - 1; i >= 0; i--) {
+            if (target.equalsIgnoreCase(cur.get(i).url)) {
+                cur.remove(i);
+                changed = true;
+            }
+        }
+        if (changed) saveBookmarks(ctx, cur);
+    }
+
+    private static void saveBookmarks(Context ctx, List<BookmarkInfo> list) {
+        try {
+            JSONArray arr = new JSONArray();
+            for (BookmarkInfo bm : list) {
+                if (arr.length() >= MAX_BOOKMARKS) break;
+                JSONObject o = new JSONObject();
+                o.put("title", bm.title);
+                o.put("url", bm.url);
+                arr.put(o);
+            }
+            prefs(ctx).edit().putString(KEY_BOOKMARKS_JSON, arr.toString()).apply();
+        } catch (Throwable ignore) {
         }
     }
 

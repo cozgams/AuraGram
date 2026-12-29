@@ -498,7 +498,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         root.setFlexChild(sv, AndroidUtilities.dp(360));
 
         EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Server Name (e.g. Instabox Dev)", existing != null ? existing.name : "", false);
-        EditText hostEt = AuraUiHelper.createStyledInput(ctx, "Host / IP (e.g. box.instabox.dev or 1.2.3.4)", existing != null ? existing.host : "", false);
+        EditText hostEt = AuraUiHelper.createStyledInput(ctx, "Host / IP (e.g. 1.2.3.4)", existing != null ? existing.host : "", false);
         EditText portEt = AuraUiHelper.createStyledInput(ctx, "SSH Port (default 22)", existing != null ? String.valueOf(existing.port) : "22", false);
         portEt.setInputType(InputType.TYPE_CLASS_NUMBER);
         EditText userEt = AuraUiHelper.createStyledInput(ctx, "Username (e.g. root or user)", existing != null ? existing.username : "root", false);
@@ -513,7 +513,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         secretEt.setMaxLines(5);
         EditText passEt = AuraUiHelper.createStyledInput(ctx, "Key Passphrase (optional)", existing != null ? existing.passphrase : "", false);
         passEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        EditText dirEt = AuraUiHelper.createStyledInput(ctx, "Default Working Dir (optional, e.g. /root)", existing != null ? existing.defaultDir : "", false);
+        EditText dirEt = AuraUiHelper.createStyledInput(ctx, "Working dir (optional, /root)", existing != null ? existing.defaultDir : "", false);
 
         Runnable syncAuthUi = () -> {
             passTab.setText("Password");

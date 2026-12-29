@@ -30,7 +30,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 1-Tap AI Workflow Recipes for AuraGram v45.2.
+ * 1-Tap AI Workflow Recipes for AuraGram v45.3.
  * Saves reusable multi-step prompts with optional {{topic}} / {{input}} placeholders.
  */
 public final class AuraWorkflowManager {
@@ -421,7 +421,7 @@ public final class AuraWorkflowManager {
 
         EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Recipe name (e.g. Morning Brief)", existing != null ? existing.name : "", false);
         EditText descEt = AuraUiHelper.createStyledInput(ctx, "Short description (optional)", existing != null ? existing.description : "", false);
-        EditText promptEt = AuraUiHelper.createStyledInput(ctx, "Prompt (use {{topic}} for dynamic input)", existing != null ? existing.prompt : "", false);
+        EditText promptEt = AuraUiHelper.createStyledInput(ctx, "Prompt (use {{topic}})", existing != null ? existing.prompt : "", false);
         promptEt.setSingleLine(false);
         promptEt.setMinLines(3);
         promptEt.setGravity(Gravity.TOP | Gravity.START);

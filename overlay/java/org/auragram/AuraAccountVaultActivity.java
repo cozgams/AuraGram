@@ -2553,7 +2553,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
 
     private void batchSetNoteDialog(final Context ctx) {
         if (selectedIds.isEmpty()) return;
-        EditText noteEdit = AuraUiHelper.createStyledInput(ctx, "Note for selected accounts (leave empty to clear)", "", false);
+        EditText noteEdit = AuraUiHelper.createStyledInput(ctx, "Note (blank to clear)", "", false);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Batch Edit Note (" + selectedIds.size() + ")");
         b.setView(AuraUiHelper.wrapDialogField(ctx, noteEdit));

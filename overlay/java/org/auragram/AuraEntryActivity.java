@@ -98,6 +98,7 @@ public class AuraEntryActivity extends Activity {
         if (!TextUtils.isEmpty(prevFile)) {
             deleteCachedSharedFileQuietly(app, prevFile);
         }
+        prefs.edit().clear().apply();
         SharedPreferences.Editor ed = prefs.edit().clear();
         boolean hasPayload = false;
 
@@ -238,24 +239,31 @@ public class AuraEntryActivity extends Activity {
             long cap = isImage ? MAX_IMAGE_BYTES : MAX_FILE_BYTES;
             File out = new File(app.getCacheDir(), "aura_shared_" + System.currentTimeMillis() + "_" + safeName);
             long total = 0L;
-            try (InputStream is = cr.openInputStream(uri);
-                 FileOutputStream fos = new FileOutputStream(out)) {
+            boolean completed = false;
+            try (InputStream is = cr.openInputStream(uri)) {
                 if (is == null) {
                     if (errorOut != null && errorOut.length > 0) errorOut[0] = "Could not read shared file";
                     return null;
                 }
-                byte[] buf = new byte[16384];
-                int n;
-                while ((n = is.read(buf)) > 0) {
-                    total += n;
-                    if (total > cap) {
-                        try { out.delete(); } catch (Throwable ignore) {}
-                        if (errorOut != null && errorOut.length > 0) {
-                            errorOut[0] = isImage ? "Shared image exceeds 8 MB limit" : "Shared file exceeds 4.5 MB limit";
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = is.read(buf)) > 0) {
+                        total += n;
+                        if (total > cap) {
+                            if (errorOut != null && errorOut.length > 0) {
+                                errorOut[0] = isImage ? "Shared image exceeds 8 MB limit" : "Shared file exceeds 4.5 MB limit";
+                            }
+                            return null;
                         }
-                        return null;
+                        fos.write(buf, 0, n);
                     }
-                    fos.write(buf, 0, n);
+                    fos.flush();
+                    completed = true;
+                }
+            } finally {
+                if (!completed) {
+                    try { if (out.exists()) out.delete(); } catch (Throwable ignore) {}
                 }
             }
             if (total <= 0L) {

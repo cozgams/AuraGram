@@ -2615,7 +2615,7 @@ public class AuraAiStoreActivity extends BaseFragment {
         urlEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         EditText tokEt = AuraUiHelper.createStyledInput(ctx, "Bearer Token / API Key (optional)", s.authToken, false);
         tokEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        EditText hdrEt = AuraUiHelper.createStyledInput(ctx, "Custom Header Name (optional, e.g. x-api-key)", s.customHeaderName, false);
+        EditText hdrEt = AuraUiHelper.createStyledInput(ctx, "Header name (e.g. x-api-key)", s.customHeaderName, false);
         String existingExtra = "";
         if (s.extraHeaders != null && !s.extraHeaders.isEmpty()) {
             try {
@@ -2973,7 +2973,7 @@ public class AuraAiStoreActivity extends BaseFragment {
     }
 
     private void showAddLoopDialog(final Context ctx) {
-        EditText promptEt = AuraUiHelper.createStyledInput(ctx, "Prompt (e.g. Summarize my unread chats)", "", false);
+        EditText promptEt = AuraUiHelper.createStyledInput(ctx, "Prompt (e.g. Summarize unread)", "", false);
         EditText minEt = AuraUiHelper.createStyledInput(ctx, "Interval in minutes (e.g. 60)", "60", false);
         minEt.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);

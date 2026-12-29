@@ -627,6 +627,25 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
 
     private void showOverflowMenu(Context ctx, View anchor) {
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
+        String curUrl = isLiveWebView() ? webView.getUrl() : AuraCloudBrowserEngine.getState().currentUrl;
+        boolean hasValidPage = !TextUtils.isEmpty(curUrl) && !"about:blank".equalsIgnoreCase(curUrl);
+        boolean bookmarked = hasValidPage && AuraCloudBrowserEngine.isBookmarked(ctx, curUrl);
+        o.add(R.drawable.aura_ic_sparkle, "Ask Aura AI About Page", () -> askAuraAiAboutCurrentPage(ctx));
+        o.add(R.drawable.msg_saved, bookmarked ? "Remove Bookmark" : "Bookmark Page", () -> {
+            String u = isLiveWebView() ? webView.getUrl() : AuraCloudBrowserEngine.getState().currentUrl;
+            if (TextUtils.isEmpty(u) || "about:blank".equalsIgnoreCase(u)) {
+                AuraUiHelper.showInfoBulletin(this, "Open a webpage before bookmarking");
+                return;
+            }
+            String title = isLiveWebView() ? webView.getTitle() : AuraCloudBrowserEngine.getState().pageTitle;
+            boolean added = AuraCloudBrowserEngine.toggleBookmark(ctx, title, u);
+            if (added) {
+                AuraUiHelper.showSuccessBulletin(this, "Page bookmarked");
+            } else if (!AuraCloudBrowserEngine.isBookmarked(ctx, u)) {
+                if (bookmarked) AuraUiHelper.showDeleteBulletin(this, "Bookmark removed");
+                else AuraUiHelper.showErrorBulletin(this, "Cannot bookmark this URL");
+            }
+        });
         String activeProf = AuraCloudBrowserEngine.getActiveProfileName(ctx);
         o.add(R.drawable.msg_contact, "Browser Profiles (" + activeProf + ")", () -> showProfilesSheet(ctx));
         o.add(R.drawable.msg_reset, "Reload Page", () -> {
@@ -984,6 +1003,64 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
                 });
                 tabsBox.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
             }
+            List<AuraCloudBrowserEngine.BookmarkInfo> bms = AuraCloudBrowserEngine.listBookmarks(ctx);
+            if (!bms.isEmpty()) {
+                TextView bmHdr = new TextView(ctx);
+                bmHdr.setText("Bookmarks (" + bms.size() + ")");
+                bmHdr.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f);
+                bmHdr.setTypeface(AndroidUtilities.bold());
+                bmHdr.setTextColor(AuraUiHelper.textSecondary());
+                bmHdr.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(8), AndroidUtilities.dp(4), AndroidUtilities.dp(6));
+                tabsBox.addView(bmHdr, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+                for (AuraCloudBrowserEngine.BookmarkInfo bm : bms) {
+                    LinearLayout row = new LinearLayout(ctx);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(9), AndroidUtilities.dp(10), AndroidUtilities.dp(9));
+                    row.setBackground(AuraUiHelper.makeRippleRoundedDrawable(
+                            AuraUiHelper.surfaceAltBg(), AuraUiHelper.cardBorder(), 14));
+
+                    LinearLayout col = new LinearLayout(ctx);
+                    col.setOrientation(LinearLayout.VERTICAL);
+                    TextView tt = new TextView(ctx);
+                    tt.setText(bm.title);
+                    tt.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+                    tt.setTypeface(AndroidUtilities.bold());
+                    tt.setTextColor(AuraUiHelper.textPrimary());
+                    tt.setSingleLine(true);
+                    tt.setEllipsize(TextUtils.TruncateAt.END);
+                    col.addView(tt);
+
+                    TextView tu = new TextView(ctx);
+                    tu.setText(bm.url);
+                    tu.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+                    tu.setTextColor(AuraUiHelper.textSecondary());
+                    tu.setSingleLine(true);
+                    tu.setEllipsize(TextUtils.TruncateAt.END);
+                    col.addView(tu);
+
+                    row.addView(col, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+                    TextView delBtn = new TextView(ctx);
+                    delBtn.setText("✕");
+                    delBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+                    delBtn.setTextColor(AuraUiHelper.textSecondary());
+                    delBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(6), AndroidUtilities.dp(10), AndroidUtilities.dp(6));
+                    delBtn.setOnClickListener(v -> {
+                        AuraCloudBrowserEngine.removeBookmark(ctx, bm.url);
+                        renderTabsRef[0].run();
+                    });
+                    row.addView(delBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+                    row.setOnClickListener(v -> {
+                        if (isLiveWebView() && AuraCloudBrowserEngine.loadUrlSafeOnMain(webView, bm.url)) {
+                            AuraCloudBrowserEngine.updatePageMeta(bm.url, bm.title);
+                        } else {
+                            AuraUiHelper.showErrorBulletin(this, "Blocked local or unsupported URL");
+                        }
+                        sheet.dismiss();
+                    });
+                    tabsBox.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
+                }
+            }
         };
         renderTabsRef[0].run();
 
@@ -1101,16 +1178,54 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         AuraUiHelper.configureScrollableSheet(sheet, sv, true);
 
         saveBtn.setOnClickListener(v -> {
+            String rawSteel = selfSteelEt.getText() != null ? selfSteelEt.getText().toString().trim() : "";
+            if (!AuraCloudBrowserEngine.isValidSelfHostedSteelUrl(rawSteel)) {
+                AuraUiHelper.showErrorBulletin(host, "Enter a valid public http(s):// Steel URL (or leave blank)");
+                return;
+            }
             AuraCloudBrowserEngine.setEngineMode(ctx, selectedEngine[0]);
             if (kVal != null) AuraCloudBrowserEngine.setProviderKey(ctx, AuraCloudBrowserEngine.ENGINE_KERNEL, kernelEt.getText().toString());
             if (sVal != null) AuraCloudBrowserEngine.setProviderKey(ctx, AuraCloudBrowserEngine.ENGINE_STEEL, steelEt.getText().toString());
             if (hVal != null) AuraCloudBrowserEngine.setProviderKey(ctx, AuraCloudBrowserEngine.ENGINE_HYPERBROWSER, hyperEt.getText().toString());
-            AuraCloudBrowserEngine.setSelfHostedSteelUrl(ctx, selfSteelEt.getText().toString());
+            AuraCloudBrowserEngine.setSelfHostedSteelUrl(ctx, rawSteel);
             sheet.dismiss();
             if (onSaved != null) onSaved.run();
             AuraUiHelper.showSuccessBulletin(host, "Cloud Browser settings saved (" + AuraCloudBrowserEngine.getEngineShortLabel(ctx) + ")");
         });
         host.showDialog(sheet);
+    }
+
+    private void askAuraAiAboutCurrentPage(Context ctx) {
+        final String url = isLiveWebView() ? webView.getUrl() : AuraCloudBrowserEngine.getState().currentUrl;
+        if (TextUtils.isEmpty(url) || "about:blank".equalsIgnoreCase(url)) {
+            AuraUiHelper.showInfoBulletin(this, "Open a webpage first");
+            return;
+        }
+        final String title = isLiveWebView() ? webView.getTitle() : AuraCloudBrowserEngine.getState().pageTitle;
+        final String prof = AuraCloudBrowserEngine.getActiveProfileName(ctx);
+        final Context app = ctx.getApplicationContext();
+        Thread t = new Thread(() -> {
+            String raw = AuraCloudBrowserEngine.evalInActiveBrowserSync(
+                    app,
+                    "(function(){try{return (document.body&&document.body.innerText?document.body.innerText:'').replace(/\\s+/g,' ').trim().slice(0,2200);}catch(e){return '';}})()",
+                    2);
+            final String excerpt = (raw != null && !raw.startsWith("ERROR:")) ? raw.trim() : "";
+            AndroidUtilities.runOnUIThread(() -> {
+                if (isFinishing() || getParentActivity() == null) return;
+                StringBuilder prompt = new StringBuilder();
+                prompt.append("Help me with the webpage currently open in Cloud Browser (profile: ")
+                        .append(prof).append("):\n");
+                if (!TextUtils.isEmpty(title)) prompt.append("Title: ").append(title).append("\n");
+                prompt.append("URL: ").append(url);
+                if (!TextUtils.isEmpty(excerpt)) {
+                    prompt.append("\n\nPage excerpt:\n").append(excerpt);
+                }
+                prompt.append("\n\nSummarize the key points and tell me what I can do next on this page.");
+                AuraAiChatFragment.openWithContext(this, prompt.toString());
+            });
+        }, "AuraCbAskAi");
+        t.setDaemon(true);
+        t.start();
     }
 
     private FrameLayout makeCircleGlassBtn(Context ctx, int iconRes) {

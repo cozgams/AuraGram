@@ -891,6 +891,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         int mcpOn = AuraMcpClient.countEnabledServers(ctx);
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.msg_folders, "Sessions & Branches", () -> showSessionsDialog(ctx));
+        o.add(R.drawable.msg_search, "Search Messages", () -> showSearchMessagesSheet(ctx, ""));
         o.add(R.drawable.aura_ic_mic, "Voice Talk Mode (Hands-Free)", () -> startVoiceTalkMode(ctx));
         o.add(R.drawable.aura_ic_sparkle, "AI Workflows (1-Tap Recipes)", () ->
                 AuraWorkflowManager.showWorkflowsSheet(this, ctx, (wf, resolved) -> sendUserPrompt(ctx, resolved, null, null)));
@@ -1095,6 +1096,12 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     private void sendUserPrompt(Context ctx, String text, String imgB64, String imgMime) {
         if (ctx == null || isFinished || resolveHostActivity() == null) return;
+        String trimmedCheck = text != null ? text.trim() : "";
+        if (trimmedCheck.equalsIgnoreCase("/search") || trimmedCheck.toLowerCase(java.util.Locale.US).startsWith("/search ")) {
+            String q = trimmedCheck.length() > 7 ? trimmedCheck.substring(7).trim() : "";
+            showSearchMessagesSheet(ctx, q);
+            return;
+        }
         if (isRunning) {
             int oldLiveIdx = findMessageIndexById(activeLiveMessageId);
             if (oldLiveIdx >= 0 && oldLiveIdx < messages.size()) {
@@ -1485,6 +1492,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         div.setBackgroundColor(AuraUiHelper.dividerCol());
         listCol.addView(div, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1, 0, 4, 0, 10));
 
+        listCol.addView(buildSheetRow(ctx, "Search Messages", "Find messages in workspace sessions (/search)", "/search", false, 0, () -> {
+            sheet.dismiss();
+            showSearchMessagesSheet(ctx, "");
+        }), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
+
         listCol.addView(buildSheetRow(ctx, "Compress Context Now", "Summarize earlier turns (/compact)", "/compact", false, 0, () -> {
             sheet.dismiss();
             sendUserPrompt(ctx, "/compact", null, null);
@@ -1511,6 +1523,192 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             AuraUiHelper.showDeleteBulletin(this, "Cleared current chat");
         }), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 4));
 
+        showDialog(sheet);
+    }
+
+    private static final class SearchEntry {
+        final String sessionId;
+        final String sessionTitle;
+        final boolean isCurrent;
+        final int msgIndex;
+        final String role;
+        final String text;
+
+        SearchEntry(String sessionId, String sessionTitle, boolean isCurrent, int msgIndex, String role, String text) {
+            this.sessionId = sessionId;
+            this.sessionTitle = sessionTitle;
+            this.isCurrent = isCurrent;
+            this.msgIndex = msgIndex;
+            this.role = role;
+            this.text = text;
+        }
+    }
+
+    private void showSearchMessagesSheet(Context ctx, String initialQuery) {
+        if (ctx == null || isFinished || resolveHostActivity() == null) return;
+        final String initQ = initialQuery != null ? initialQuery.trim() : "";
+        final String curSid = sessionId;
+        final List<SearchEntry> pool = new ArrayList<>();
+        synchronized (pool) {
+            for (int i = 0; i < messages.size(); i++) {
+                AuraAiAgent.UiMessage m = messages.get(i);
+                if (m != null && !TextUtils.isEmpty(m.text)) {
+                    pool.add(new SearchEntry(curSid, "Current", true, i, m.role, m.text));
+                }
+            }
+        }
+
+        AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(
+                ctx, "Search AI Chat", "Find messages in current & workspace sessions");
+
+        EditText searchEt = AuraUiHelper.createStyledInput(ctx, "Search messages...", initQ, false);
+        searchEt.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        root.addView(searchEt, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 6, 0, 6));
+
+        TextView statusTv = new TextView(ctx);
+        statusTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f);
+        statusTv.setTextColor(AuraUiHelper.textSecondary());
+        statusTv.setPadding(AndroidUtilities.dp(2), 0, AndroidUtilities.dp(2), AndroidUtilities.dp(6));
+        root.addView(statusTv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        ScrollView sv = new ScrollView(ctx);
+        sv.setVerticalScrollBarEnabled(false);
+        LinearLayout listCol = new LinearLayout(ctx);
+        listCol.setOrientation(LinearLayout.VERTICAL);
+        listCol.setPadding(0, AndroidUtilities.dp(2), 0, AndroidUtilities.dp(6));
+        sv.addView(listCol, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        int maxH = Math.min(AndroidUtilities.dp(360), (int) (ctx.getResources().getDisplayMetrics().heightPixels * 0.50f));
+        root.addView(sv, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, maxH));
+        root.setFlexChild(sv, maxH);
+
+        final BottomSheet sheet = new BottomSheet.Builder(ctx, true)
+                .setApplyTopPadding(false)
+                .setApplyBottomPadding(false)
+                .setCustomView(root)
+                .create();
+        AuraUiHelper.configureScrollableSheet(sheet, sv, true);
+        final java.util.concurrent.atomic.AtomicBoolean sheetDismissed = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicBoolean allLoaded = new java.util.concurrent.atomic.AtomicBoolean(false);
+        sheet.setOnDismissListener(d -> sheetDismissed.set(true));
+
+        Runnable render = () -> {
+            if (sheetDismissed.get() || isFinished || resolveHostActivity() == null) return;
+            String q = searchEt.getText() != null ? searchEt.getText().toString().trim() : "";
+            String qLow = q.toLowerCase(java.util.Locale.US);
+            listCol.removeAllViews();
+            List<SearchEntry> hits = new ArrayList<>();
+            synchronized (pool) {
+                if (qLow.isEmpty()) {
+                    for (int i = pool.size() - 1; i >= 0 && hits.size() < 40; i--) {
+                        SearchEntry e = pool.get(i);
+                        if (e.isCurrent) hits.add(e);
+                    }
+                } else {
+                    for (int i = pool.size() - 1; i >= 0 && hits.size() < 40; i--) {
+                        SearchEntry e = pool.get(i);
+                        if (e.text.toLowerCase(java.util.Locale.US).contains(qLow)) {
+                            hits.add(e);
+                        }
+                    }
+                }
+            }
+            if (qLow.isEmpty()) {
+                statusTv.setText(allLoaded.get()
+                        ? ("Showing recent messages · type to search all sessions")
+                        : "Loading other workspace sessions...");
+            } else {
+                statusTv.setText(hits.size() + (hits.size() >= 40 ? "+" : "") + " match"
+                        + (hits.size() == 1 ? "" : "es")
+                        + (allLoaded.get() ? "" : " (loading other sessions...)"));
+            }
+            if (hits.isEmpty()) {
+                TextView empty = new TextView(ctx);
+                empty.setText(qLow.isEmpty() ? "No messages in this chat yet." : "No matching messages found.");
+                empty.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+                empty.setTextColor(AuraUiHelper.textSecondary());
+                empty.setGravity(Gravity.CENTER);
+                empty.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(24), AndroidUtilities.dp(12), AndroidUtilities.dp(24));
+                listCol.addView(empty, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+                return;
+            }
+            for (final SearchEntry hit : hits) {
+                String flat = hit.text.replace('\n', ' ').replaceAll("\\s+", " ").trim();
+                String snippet = flat;
+                if (!qLow.isEmpty()) {
+                    int pos = flat.toLowerCase(java.util.Locale.US).indexOf(qLow);
+                    if (pos >= 0 && flat.length() > 110) {
+                        int start = Math.max(0, pos - 38);
+                        int end = Math.min(flat.length(), start + 110);
+                        snippet = (start > 0 ? "..." : "") + flat.substring(start, end) + (end < flat.length() ? "..." : "");
+                    }
+                } else if (snippet.length() > 110) {
+                    snippet = snippet.substring(0, 110) + "...";
+                }
+                String who = "user".equals(hit.role) ? "You" : "Aura AI";
+                String badge = hit.isCurrent ? "Current" : (hit.sessionTitle.length() > 16 ? hit.sessionTitle.substring(0, 16) + "..." : hit.sessionTitle);
+                View row = buildSheetRow(ctx, who, snippet, badge, hit.isCurrent, 0, () -> {
+                    sheet.dismiss();
+                    if (hit.sessionId.equals(sessionId)) {
+                        if (recyclerView != null && hit.msgIndex >= 0 && hit.msgIndex < messages.size()) {
+                            recyclerView.smoothScrollToPosition(hit.msgIndex);
+                        }
+                    } else {
+                        cancelActiveTurnIfAny(ctx);
+                        sessionId = hit.sessionId;
+                        AuraAiAgent.switchSession(ctx, sessionId);
+                        reloadSession(ctx);
+                        if (recyclerView != null && hit.msgIndex >= 0 && hit.msgIndex < messages.size()) {
+                            final int targetPos = hit.msgIndex;
+                            recyclerView.post(() -> {
+                                if (recyclerView != null && targetPos < messages.size()) {
+                                    recyclerView.scrollToPosition(targetPos);
+                                }
+                            });
+                        }
+                    }
+                });
+                listCol.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
+            }
+        };
+
+        searchEt.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) { render.run(); }
+        });
+
+        final Context appCtx = ctx.getApplicationContext();
+        Thread loadT = new Thread(() -> {
+            List<SearchEntry> otherEntries = new ArrayList<>();
+            try {
+                List<AuraAiAgent.SessionInfo> sessions = AuraAiAgent.listSessions(appCtx);
+                for (AuraAiAgent.SessionInfo s : sessions) {
+                    if (sheetDismissed.get()) return;
+                    if (s == null || curSid.equals(s.id)) continue;
+                    List<AuraAiAgent.UiMessage> sm = AuraAiAgent.loadMessages(appCtx, s.id);
+                    for (int i = 0; i < sm.size(); i++) {
+                        AuraAiAgent.UiMessage m = sm.get(i);
+                        if (m != null && !TextUtils.isEmpty(m.text)) {
+                            otherEntries.add(new SearchEntry(s.id, s.title, false, i, m.role, m.text));
+                        }
+                    }
+                }
+            } catch (Throwable ignore) {
+            }
+            AndroidUtilities.runOnUIThread(() -> {
+                if (sheetDismissed.get() || isFinished || resolveHostActivity() == null) return;
+                synchronized (pool) {
+                    pool.addAll(otherEntries);
+                }
+                allLoaded.set(true);
+                render.run();
+            });
+        }, "AuraChatSearchLoad");
+        loadT.setDaemon(true);
+        loadT.start();
+
+        render.run();
         showDialog(sheet);
     }
 

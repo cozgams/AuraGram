@@ -44,7 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 /**
- * Smart Message Trigger Rules for AuraGram v45.2.
+ * Smart Message Trigger Rules for AuraGram v45.3.
  * Zero-overhead when no rules are enabled (<1 us fast path).
  * Protects 777000, secret chats, own outgoing messages, and enforces per-rule + global rate limits.
  */
@@ -688,7 +688,7 @@ public final class AuraTriggerEngine {
             }
         }
         EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Rule name (e.g. Save OTP Links)", existing != null ? existing.name : "", false);
-        EditText chatEt = AuraUiHelper.createStyledInput(ctx, "Chat filter (* = all, name, @user, or ID)", existing != null ? existing.chatFilter : "*", false);
+        EditText chatEt = AuraUiHelper.createStyledInput(ctx, "Chat filter (*, name, @user, ID)", existing != null ? existing.chatFilter : "*", false);
         EditText kwEt = AuraUiHelper.createStyledInput(ctx, "Keywords (comma-separated or /regex/)", existing != null ? existing.keywordFilter : "", false);
         EditText instEt = AuraUiHelper.createStyledInput(ctx, "AI instruction (optional)", existing != null ? existing.instruction : "", false);
         TextView actionBtn = new TextView(ctx);

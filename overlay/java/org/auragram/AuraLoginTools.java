@@ -382,7 +382,9 @@ public final class AuraLoginTools {
                             ? "Google Password Manager restricts passkeys to official Telegram. Use a third-party passkey manager (Bitwarden, KeePassDX, Proton Pass, or 1Password), or sign in via QR Login right now."
                             : ("Passkey returned: " + err + "\n\nYou can sign in via QR Login right now.");
                     b.setMessage(msg);
-                    b.setPositiveButton("Use QR Login", (d, w) -> showQrLoginDialog(fragment, act, currentAccount, authCallback));
+                    b.setPositiveButton("Use QR Login", (d, w) -> MAIN.post(() -> {
+                        if (!isDead(fragment, act)) showQrLoginDialog(fragment, act, currentAccount, authCallback);
+                    }));
                     b.setNegativeButton("Close", null);
                     fragment.showDialog(b.create());
                 }
@@ -406,19 +408,25 @@ public final class AuraLoginTools {
             AuraConfig.setCustomApi(act, 0, "");
             AuraUiHelper.showSuccessBulletin(fragment, "Restored default AuraGram API credentials");
         });
-        b.setPositiveButton("Save", (d, w) -> {
-            int parsedId = 0;
-            try { parsedId = Integer.parseInt(idEt.getText().toString().trim()); } catch (Throwable ignore) {}
-            String h = hashEt.getText().toString().trim();
-            if (parsedId <= 0 || !h.matches("^[0-9a-fA-F]{32}$")) {
-                AuraUiHelper.showErrorBulletin(fragment, "Enter a valid numeric API ID and 32-hex API Hash");
-                return;
-            }
-            AuraConfig.setCustomApi(act, parsedId, h);
-            AuraUiHelper.showSuccessBulletin(fragment, "Saved Custom API ID " + parsedId + " (restart app to apply)");
-        });
+        b.setPositiveButton("Save", null);
         b.setNegativeButton("Cancel", null);
-        fragment.showDialog(b.create());
+        AlertDialog apiDlg = b.create();
+        fragment.showDialog(apiDlg);
+        android.view.View apiPos = apiDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (apiPos != null) {
+            apiPos.setOnClickListener(v -> {
+                int parsedId = 0;
+                try { parsedId = Integer.parseInt(idEt.getText().toString().trim()); } catch (Throwable ignore) {}
+                String h = hashEt.getText().toString().trim();
+                if (parsedId <= 0 || !h.matches("^[0-9a-fA-F]{32}$")) {
+                    AuraUiHelper.showErrorBulletin(fragment, "Enter a valid numeric API ID and 32-hex API Hash");
+                    return;
+                }
+                apiDlg.dismiss();
+                AuraConfig.setCustomApi(act, parsedId, h);
+                AuraUiHelper.showSuccessBulletin(fragment, "Saved Custom API ID " + parsedId + " (restart app to apply)");
+            });
+        }
     }
 
     // ---- 5. Custom Backend / Datacenter Switcher ----
@@ -448,7 +456,9 @@ public final class AuraLoginTools {
                 }
                 AuraUiHelper.showInfoBulletin(fragment, "Switched to Test Backend (+999661/2/3XXXX)");
             } else {
-                showCustomDcEndpointDialog(fragment, act, cm);
+                MAIN.post(() -> {
+                    if (!isDead(fragment, act)) showCustomDcEndpointDialog(fragment, act, cm);
+                });
             }
         });
         b.setNegativeButton("Cancel", null);
@@ -465,22 +475,28 @@ public final class AuraLoginTools {
         AlertDialog.Builder b = new AlertDialog.Builder(act);
         b.setTitle("Custom Datacenter Endpoint");
         b.setView(AuraUiHelper.wrapDialogField(act, dcEt, ipEt, portEt));
-        b.setPositiveButton("Apply", (d, w) -> {
-            int dcId = 2;
-            int port = 443;
-            try { dcId = Integer.parseInt(dcEt.getText().toString().trim()); } catch (Throwable ignore) {}
-            try { port = Integer.parseInt(portEt.getText().toString().trim()); } catch (Throwable ignore) {}
-            String ip = ipEt.getText().toString().trim();
-            if (dcId < 1 || dcId > 5 || port < 1 || port > 65535 || TextUtils.isEmpty(ip)) {
-                AuraUiHelper.showErrorBulletin(fragment, "Enter valid DC ID (1..5), IP address, and port (1..65535)");
-                return;
-            }
-            AuraConfig.setCustomBackendDc(act, dcId, ip, port);
-            cm.applyDatacenterAddress(dcId, ip, port);
-            AuraUiHelper.showSuccessBulletin(fragment, String.format(Locale.US, "Applied DC%d -> %s:%d", dcId, ip, port));
-        });
+        b.setPositiveButton("Apply", null);
         b.setNegativeButton("Cancel", null);
-        fragment.showDialog(b.create());
+        AlertDialog dcDlg = b.create();
+        fragment.showDialog(dcDlg);
+        android.view.View dcPos = dcDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (dcPos != null) {
+            dcPos.setOnClickListener(v -> {
+                int dcId = 2;
+                int port = 443;
+                try { dcId = Integer.parseInt(dcEt.getText().toString().trim()); } catch (Throwable ignore) {}
+                try { port = Integer.parseInt(portEt.getText().toString().trim()); } catch (Throwable ignore) {}
+                String ip = ipEt.getText().toString().trim();
+                if (dcId < 1 || dcId > 5 || port < 1 || port > 65535 || TextUtils.isEmpty(ip)) {
+                    AuraUiHelper.showErrorBulletin(fragment, "Enter valid DC ID (1..5), IP address, and port (1..65535)");
+                    return;
+                }
+                dcDlg.dismiss();
+                AuraConfig.setCustomBackendDc(act, dcId, ip, port);
+                cm.applyDatacenterAddress(dcId, ip, port);
+                AuraUiHelper.showSuccessBulletin(fragment, String.format(Locale.US, "Applied DC%d -> %s:%d", dcId, ip, port));
+            });
+        }
     }
 
     // ---- Shared 2FA Password Prompt (for QR / Passkey accounts with 2FA enabled) ----
@@ -504,40 +520,47 @@ public final class AuraLoginTools {
         b.setTitle("2FA Cloud Password");
         b.setMessage("This account has Two-Step Verification enabled. Enter your password to finish login.");
         b.setView(body);
-        b.setPositiveButton("Verify", (d, w) -> {
-            final String pw = pwEt.getText().toString();
-            if (TextUtils.isEmpty(pw)) {
-                AuraUiHelper.showInfoBulletin(fragment, "Enter your 2FA password first");
-                show2faPasswordDialog(fragment, act, currentAccount, authCallback);
-                return;
-            }
-            AuraUiHelper.showInfoBulletin(fragment, "Verifying 2FA password...");
-            EXEC.execute(() -> {
-                java.util.concurrent.atomic.AtomicReference<String> errRef = new java.util.concurrent.atomic.AtomicReference<>("");
-                TLRPC.TL_auth_authorization auth = AuraRemoteLogin.check2faPasswordSync(currentAccount, pw, errRef);
-                if (auth != null && authCallback == null) {
-                    AuraRemoteLogin.finalizeAuthorization(act.getApplicationContext(), currentAccount, auth);
+        b.setPositiveButton("Verify", null);
+        b.setNegativeButton("Cancel", null);
+        AlertDialog pwDlg = b.create();
+        fragment.showDialog(pwDlg);
+        android.view.View pwPos = pwDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (pwPos != null) {
+            pwPos.setOnClickListener(v -> {
+                final String pw = pwEt.getText().toString();
+                if (TextUtils.isEmpty(pw)) {
+                    AuraUiHelper.showInfoBulletin(fragment, "Enter your 2FA password first");
+                    return;
                 }
-                MAIN.post(() -> {
-                    if (isDead(fragment, act)) return;
-                    if (auth != null) {
-                        if (authCallback != null) {
-                            authCallback.onAuthSuccess(auth);
-                        }
-                    } else {
-                        String err = errRef.get();
-                        AlertDialog.Builder eb = new AlertDialog.Builder(act);
-                        eb.setTitle("2FA Failed");
-                        eb.setMessage(!TextUtils.isEmpty(err) ? err : "2FA verification failed");
-                        eb.setPositiveButton("Try Again", (ed, ew) -> show2faPasswordDialog(fragment, act, currentAccount, authCallback));
-                        eb.setNegativeButton("Cancel", null);
-                        fragment.showDialog(eb.create());
+                pwDlg.dismiss();
+                AuraUiHelper.showInfoBulletin(fragment, "Verifying 2FA password...");
+                EXEC.execute(() -> {
+                    java.util.concurrent.atomic.AtomicReference<String> errRef = new java.util.concurrent.atomic.AtomicReference<>("");
+                    TLRPC.TL_auth_authorization auth = AuraRemoteLogin.check2faPasswordSync(currentAccount, pw, errRef);
+                    if (auth != null && authCallback == null) {
+                        AuraRemoteLogin.finalizeAuthorization(act.getApplicationContext(), currentAccount, auth);
                     }
+                    MAIN.post(() -> {
+                        if (isDead(fragment, act)) return;
+                        if (auth != null) {
+                            if (authCallback != null) {
+                                authCallback.onAuthSuccess(auth);
+                            }
+                        } else {
+                            String err = errRef.get();
+                            AlertDialog.Builder eb = new AlertDialog.Builder(act);
+                            eb.setTitle("2FA Failed");
+                            eb.setMessage(!TextUtils.isEmpty(err) ? err : "2FA verification failed");
+                            eb.setPositiveButton("Try Again", (ed, ew) -> MAIN.post(() -> {
+                                if (!isDead(fragment, act)) show2faPasswordDialog(fragment, act, currentAccount, authCallback);
+                            }));
+                            eb.setNegativeButton("Cancel", null);
+                            fragment.showDialog(eb.create());
+                        }
+                    });
                 });
             });
-        });
-        b.setNegativeButton("Cancel", null);
-        fragment.showDialog(b.create());
+        }
     }
 
     private static void showErrorDialog(BaseFragment fragment, Activity act, String title, String msg) {

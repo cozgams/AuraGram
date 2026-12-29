@@ -1406,7 +1406,7 @@ public final class AuraCloudBrowserEngine {
                 + "  out.elements.push({i:idx,tag:el.tagName.toLowerCase(),type:type,label:lbl,href:(el.href||'').slice(0,120)});"
                 + "}"
                 + "return JSON.stringify(out);"
-                + "}catch(e){return 'ERROR:'+e.message;}})()";
+                + "}catch(e){return 'ERROR: '+e.message;}})()";
         String res = evalInActiveBrowserSync(ctx, js, 8);
         captureActiveWebViewThumbnailAsync(ctx);
         return res;
@@ -1461,7 +1461,7 @@ public final class AuraCloudBrowserEngine {
                         + "el.scrollIntoView({block:'center'});"
                         + "el.click();"
                         + "return 'CLICKED: '+(el.tagName||'')+' '+(el.innerText||el.value||el.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim().slice(0,60);"
-                        + "}catch(e){return 'ERROR:'+e.message;}})()";
+                        + "}catch(e){return 'ERROR: '+e.message;}})()";
                 String r = evalInActiveBrowserSync(ctx, js, 8);
                 AndroidUtilities.runOnUIThread(() -> captureActiveWebViewThumbnailAsync(ctx), 900);
                 return r;
@@ -1496,7 +1496,7 @@ public final class AuraCloudBrowserEngine {
                         + "  }"
                         + "}"
                         + "return 'TYPED into '+(el.tagName||'')+(doSub?' + submitted':'');"
-                        + "}catch(e){return 'ERROR:'+e.message;}})()";
+                        + "}catch(e){return 'ERROR: '+e.message;}})()";
                 String r = evalInActiveBrowserSync(ctx, js, 8);
                 AndroidUtilities.runOnUIThread(() -> captureActiveWebViewThumbnailAsync(ctx), 900);
                 return r;
@@ -1552,23 +1552,61 @@ public final class AuraCloudBrowserEngine {
                 if (!didReload[0]) return "ERROR: No active page to reload.";
                 return "Reloaded page.";
             }
+            case "eval":
             case "eval_js":
                 if (TextUtils.isEmpty(script)) return "ERROR: script is required for eval_js.";
                 setAiWorking("Running page script...", null);
                 try {
-                    return evalInActiveBrowserSync(ctx, "(function(){try{return String((function(){" + script + "})());}catch(e){return 'ERROR:'+e.message;}})()", 10);
+                    return evalUserScriptInActiveBrowser(ctx, script);
                 } finally {
                     setAiIdleRestorePage();
                 }
             case "paste": {
                 String valJs = JSONObject.quote(text != null ? text : "");
-                return evalInActiveBrowserSync(ctx, "(function(){try{var ae=document.activeElement;var el=(ae && (ae.tagName==='INPUT'||ae.tagName==='TEXTAREA'||ae.isContentEditable))?ae:document.querySelector('input:not([type=hidden]),textarea,[contenteditable=\"true\"]');if(!el)return 'NO_INPUT';el.focus();var val=(el.value||'')+" + valJs + ";if(el.isContentEditable){el.innerText=(el.innerText||'')+" + valJs + ";}else if(el.tagName==='TEXTAREA'){var d=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value');if(d&&d.set)d.set.call(el,val);else el.value=val;}else if(el.tagName==='INPUT'){var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');if(d&&d.set)d.set.call(el,val);else el.value=val;}else{el.value=val;}el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));return 'PASTED';}catch(e){return 'ERROR:'+e.message;}})()", 5);
+                return evalInActiveBrowserSync(ctx, "(function(){try{var ae=document.activeElement;var el=(ae && (ae.tagName==='INPUT'||ae.tagName==='TEXTAREA'||ae.isContentEditable))?ae:document.querySelector('input:not([type=hidden]),textarea,[contenteditable=\"true\"]');if(!el)return 'NO_INPUT';el.focus();var val=(el.value||'')+" + valJs + ";if(el.isContentEditable){el.innerText=(el.innerText||'')+" + valJs + ";}else if(el.tagName==='TEXTAREA'){var d=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value');if(d&&d.set)d.set.call(el,val);else el.value=val;}else if(el.tagName==='INPUT'){var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');if(d&&d.set)d.set.call(el,val);else el.value=val;}else{el.value=val;}el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));return 'PASTED';}catch(e){return 'ERROR: '+e.message;}})()", 5);
             }
             case "close":
                 destroySession(ctx);
                 return "Cloud Browser session closed and RAM released.";
             default:
                 return "ERROR: Unknown browser action '" + action + "'. Use: inspect, click, type, scroll, back, reload, eval_js, wait_for_human, close.";
+        }
+    }
+
+    private static String buildBrowserEvalWrapper(String code, boolean asExpression) {
+        String body = asExpression
+                ? ("  var __r=(function(){return (\n" + code + "\n);})();")
+                : ("  var __r=(function(){\n" + code + "\n})();");
+        return "(function(){"
+                + "var __ser=function(v){if(v===undefined)return 'undefined';if(typeof v==='string')return v;try{return JSON.stringify(v);}catch(e){return String(v);}};"
+                + "try{"
+                + body
+                + "  return JSON.stringify({ok:true,val:__ser(__r)});"
+                + "}catch(e){"
+                + "  return JSON.stringify({ok:false,err:(e&&e.message?e.message:String(e))});"
+                + "}"
+                + "})()";
+    }
+
+    private static String evalUserScriptInActiveBrowser(Context ctx, String script) {
+        String raw = evalInActiveBrowserSync(ctx, buildBrowserEvalWrapper(script, true), 10);
+        if (raw != null && raw.startsWith("ERROR:")) return raw;
+        if (raw == null || raw.isEmpty() || !raw.startsWith("{")) {
+            raw = evalInActiveBrowserSync(ctx, buildBrowserEvalWrapper(script, false), 10);
+            if (raw != null && raw.startsWith("ERROR:")) return raw;
+            if (raw == null || raw.isEmpty() || !raw.startsWith("{")) {
+                return "ERROR: Syntax error in script.";
+            }
+        }
+        try {
+            JSONObject obj = new JSONObject(raw);
+            if (!obj.optBoolean("ok", false)) {
+                return "ERROR: " + obj.optString("err", "Script execution failed.");
+            }
+            String val = obj.isNull("val") ? "null" : obj.optString("val", "");
+            return val.length() > 16000 ? (val.substring(0, 16000) + "... [truncated]") : val;
+        } catch (Throwable e) {
+            return raw;
         }
     }
 
@@ -2395,7 +2433,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.1");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -2789,7 +2827,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/45.0");
+                conn.setRequestProperty("User-Agent", "AuraGram/45.1");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -2892,7 +2930,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/45.0");
+                c.setRequestProperty("User-Agent", "AuraGram/45.1");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}

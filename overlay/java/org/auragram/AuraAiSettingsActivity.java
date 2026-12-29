@@ -520,9 +520,18 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 String last = t.lastRunMs > 0 ? (" · " + AuraVaultMonitor.formatRelativeTime(t.lastRunMs)) : "";
                 rows[i] = state + "every " + t.intervalMinutes + "m" + runs + stat + last + " · " + prompt;
             }
-            b.setItems(rows, (d, which) -> showLoopItemActionsDialog(ctx, loops.get(which).id));
+            b.setItems(rows, (d, which) -> {
+                final String selId = loops.get(which).id;
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity a = activeParent(this);
+                    if (a != null) showLoopItemActionsDialog(a, selId);
+                });
+            });
         }
-        b.setPositiveButton("+ New Automation", (d, w) -> promptCreateLoopDialog(ctx));
+        b.setPositiveButton("+ New Automation", (d, w) -> AndroidUtilities.runOnUIThread(() -> {
+            Activity a = activeParent(this);
+            if (a != null) promptCreateLoopDialog(a);
+        }));
         b.setNegativeButton("Close", null);
         showDialog(b.create());
     }
@@ -556,7 +565,10 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 boolean nextEnabled = toggled != null && toggled.enabled;
                 AuraUiHelper.showInfoBulletin(this, nextEnabled ? "Automation resumed (runs in background)" : "Automation paused");
                 safeUpdateList(true);
-                showLoopsManagerDialog(ctx);
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity a = activeParent(this);
+                    if (a != null) showLoopsManagerDialog(a);
+                });
             } else if (which == 1) {
                 AuraUiHelper.showInfoBulletin(this, "Running automation " + task.id + "...");
                 IO_EXEC.execute(() -> {
@@ -574,25 +586,38 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     });
                 });
             } else if (which == 2) {
-                promptEditLoopDialog(ctx, task.id);
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity a = activeParent(this);
+                    if (a != null) promptEditLoopDialog(a, task.id);
+                });
             } else if (which == 3) {
-                String msg = "Status: " + (TextUtils.isEmpty(task.lastRunStatus) ? "Not run yet" : task.lastRunStatus)
+                final String msg = "Status: " + (TextUtils.isEmpty(task.lastRunStatus) ? "Not run yet" : task.lastRunStatus)
                         + "\nRuns: " + task.runCount
                         + (task.lastRunMs > 0 ? ("\nLast run: " + AuraVaultMonitor.formatRelativeTime(task.lastRunMs)) : "")
                         + "\n\nLast Output:\n" + (TextUtils.isEmpty(task.lastRunOutput) ? "(none)" : task.lastRunOutput);
-                AlertDialog.Builder rb = new AlertDialog.Builder(ctx);
-                rb.setTitle("Last Run · " + task.id);
-                rb.setMessage(msg);
-                rb.setPositiveButton("Close", null);
-                showDialog(rb.create());
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity a = activeParent(this);
+                    if (a == null) return;
+                    AlertDialog.Builder rb = new AlertDialog.Builder(a);
+                    rb.setTitle("Last Run · " + task.id);
+                    rb.setMessage(msg);
+                    rb.setPositiveButton("Close", null);
+                    showDialog(rb.create());
+                });
             } else if (which == 4) {
                 AuraAiWorkspace.deleteLoop(ctx, loopId);
                 AuraUiHelper.showDeleteBulletin(this, "Deleted automation");
                 safeUpdateList(true);
-                showLoopsManagerDialog(ctx);
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity a = activeParent(this);
+                    if (a != null) showLoopsManagerDialog(a);
+                });
             }
         });
-        b.setNegativeButton("Back", (d, w) -> showLoopsManagerDialog(ctx));
+        b.setNegativeButton("Back", (d, w) -> AndroidUtilities.runOnUIThread(() -> {
+            Activity a = activeParent(this);
+            if (a != null) showLoopsManagerDialog(a);
+        }));
         showDialog(b.create());
     }
 
@@ -654,7 +679,10 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 dlg.dismiss();
                 AuraUiHelper.showSuccessBulletin(this, "Updated automation");
                 safeUpdateList(true);
-                showLoopsManagerDialog(ctx);
+                AndroidUtilities.runOnUIThread(() -> {
+                    Activity a = activeParent(this);
+                    if (a != null) showLoopsManagerDialog(a);
+                });
             });
         }
     }
@@ -955,52 +983,63 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                         org.json.JSONObject item = validItems.get(which);
                         final String cid = optJsonStr(item, "id", "");
                         final String cname = optJsonStr(item, "name", cid);
-                        CharSequence[] acts = new CharSequence[]{"Run Now", "Delete Trigger"};
-                        AlertDialog.Builder ab = new AlertDialog.Builder(act);
-                        ab.setTitle(cname);
-                        ab.setItems(acts, (d2, w2) -> {
-                            if (w2 == 0) {
-                                AuraUiHelper.showInfoBulletin(frag, "Running " + cname + "...");
-                                IO_EXEC.execute(() -> {
-                                    String res = AuraAiKeyRouter.runCloudCronSync(app, cid);
-                                    AndroidUtilities.runOnUIThread(() -> {
-                                        Activity a2 = activeParent(frag);
-                                        if (a2 == null) return;
-                                        AlertDialog.Builder rb = new AlertDialog.Builder(a2);
-                                        rb.setTitle(cname + " Result");
-                                        rb.setMessage(res);
-                                        rb.setPositiveButton("OK", null);
-                                        frag.showDialog(rb.create());
-                                    });
-                                });
-                            } else {
-                                AlertDialog.Builder cb = new AlertDialog.Builder(act);
-                                cb.setTitle("Delete Trigger?");
-                                cb.setMessage("Remove 24/7 cloud automation \"" + cname + "\"?");
-                                cb.setPositiveButton("Delete", (d3, w3) -> {
+                        AndroidUtilities.runOnUIThread(() -> {
+                            Activity a1 = activeParent(frag);
+                            if (a1 == null) return;
+                            CharSequence[] acts = new CharSequence[]{"Run Now", "Delete Trigger"};
+                            AlertDialog.Builder ab = new AlertDialog.Builder(a1);
+                            ab.setTitle(cname);
+                            ab.setItems(acts, (d2, w2) -> {
+                                if (w2 == 0) {
+                                    AuraUiHelper.showInfoBulletin(frag, "Running " + cname + "...");
                                     IO_EXEC.execute(() -> {
-                                        String res = AuraAiKeyRouter.deleteCloudCronSync(app, cid);
+                                        String res = AuraAiKeyRouter.runCloudCronSync(app, cid);
                                         AndroidUtilities.runOnUIThread(() -> {
                                             Activity a2 = activeParent(frag);
                                             if (a2 == null) return;
-                                            if (res.startsWith("ERROR:")) AuraUiHelper.showErrorBulletin(frag, res);
-                                            else AuraUiHelper.showDeleteBulletin(frag, res);
-                                            if (!res.startsWith("ERROR:")) {
-                                                showCloudCronsManagerDialog(frag, a2);
-                                            }
+                                            AlertDialog.Builder rb = new AlertDialog.Builder(a2);
+                                            rb.setTitle(cname + " Result");
+                                            rb.setMessage(res);
+                                            rb.setPositiveButton("OK", null);
+                                            frag.showDialog(rb.create());
                                         });
                                     });
-                                });
-                                cb.setNegativeButton("Cancel", null);
-                                cb.makeRed(AlertDialog.BUTTON_POSITIVE);
-                                frag.showDialog(cb.create());
-                            }
+                                } else {
+                                    AndroidUtilities.runOnUIThread(() -> {
+                                        Activity a2 = activeParent(frag);
+                                        if (a2 == null) return;
+                                        AlertDialog.Builder cb = new AlertDialog.Builder(a2);
+                                        cb.setTitle("Delete Trigger?");
+                                        cb.setMessage("Remove 24/7 cloud automation \"" + cname + "\"?");
+                                        cb.setPositiveButton("Delete", (d3, w3) -> {
+                                            IO_EXEC.execute(() -> {
+                                                String res = AuraAiKeyRouter.deleteCloudCronSync(app, cid);
+                                                AndroidUtilities.runOnUIThread(() -> {
+                                                    Activity a3 = activeParent(frag);
+                                                    if (a3 == null) return;
+                                                    if (res.startsWith("ERROR:")) AuraUiHelper.showErrorBulletin(frag, res);
+                                                    else AuraUiHelper.showDeleteBulletin(frag, res);
+                                                    if (!res.startsWith("ERROR:")) {
+                                                        showCloudCronsManagerDialog(frag, a3);
+                                                    }
+                                                });
+                                            });
+                                        });
+                                        cb.setNegativeButton("Cancel", null);
+                                        cb.makeRed(AlertDialog.BUTTON_POSITIVE);
+                                        frag.showDialog(cb.create());
+                                    });
+                                }
+                            });
+                            ab.setNegativeButton("Close", null);
+                            frag.showDialog(ab.create());
                         });
-                        ab.setNegativeButton("Close", null);
-                        frag.showDialog(ab.create());
                     });
                 }
-                b.setPositiveButton("+ New Trigger", (d, w) -> promptCreateCloudCronDialog(frag, act));
+                b.setPositiveButton("+ New Trigger", (d, w) -> AndroidUtilities.runOnUIThread(() -> {
+                    Activity a1 = activeParent(frag);
+                    if (a1 != null) promptCreateCloudCronDialog(frag, a1);
+                }));
                 b.setNegativeButton("Close", null);
                 frag.showDialog(b.create());
             });
@@ -1162,44 +1201,52 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                         final String siteUrl = optJsonStr(s, "url", "");
                         final String slug = optJsonStr(s, "slug", "");
                         final String title = optJsonStr(s, "title", slug);
-                        CharSequence[] acts = new CharSequence[]{"Open in Browser", "Copy Live URL", "Delete Site"};
-                        AlertDialog.Builder ab = new AlertDialog.Builder(act);
-                        ab.setTitle(title);
-                        ab.setItems(acts, (d2, w2) -> {
-                            if (w2 == 0) {
-                                try {
-                                    act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(siteUrl)));
-                                } catch (Throwable ignore) {
-                                    AuraUiHelper.showErrorBulletin(frag, "No browser available to open URL");
-                                }
-                            } else if (w2 == 1) {
-                                AuraWebAppHelper.copyToClipboard(act, "Published URL", siteUrl);
-                                AuraUiHelper.showCopyBulletin(frag, "Copied live site URL");
-                            } else {
-                                AlertDialog.Builder cb = new AlertDialog.Builder(act);
-                                cb.setTitle("Delete Published Site?");
-                                cb.setMessage("Unpublish \"" + title + "\" (" + slug + ") from Cloudflare Hub?");
-                                cb.setPositiveButton("Delete", (d3, w3) -> {
-                                    IO_EXEC.execute(() -> {
-                                        String res = AuraAiKeyRouter.deleteSiteSync(app, slug);
-                                        AndroidUtilities.runOnUIThread(() -> {
-                                            Activity a2 = activeParent(frag);
-                                            if (a2 == null) return;
-                                            if (res.startsWith("ERROR:")) AuraUiHelper.showErrorBulletin(frag, res);
-                                            else AuraUiHelper.showDeleteBulletin(frag, res);
-                                            if (!res.startsWith("ERROR:")) {
-                                                showPublishedSitesManagerDialog(frag, a2);
-                                            }
+                        AndroidUtilities.runOnUIThread(() -> {
+                            Activity a1 = activeParent(frag);
+                            if (a1 == null) return;
+                            CharSequence[] acts = new CharSequence[]{"Open in Browser", "Copy Live URL", "Delete Site"};
+                            AlertDialog.Builder ab = new AlertDialog.Builder(a1);
+                            ab.setTitle(title);
+                            ab.setItems(acts, (d2, w2) -> {
+                                if (w2 == 0) {
+                                    try {
+                                        a1.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(siteUrl)));
+                                    } catch (Throwable ignore) {
+                                        AuraUiHelper.showErrorBulletin(frag, "No browser available to open URL");
+                                    }
+                                } else if (w2 == 1) {
+                                    AuraWebAppHelper.copyToClipboard(a1, "Published URL", siteUrl);
+                                    AuraUiHelper.showCopyBulletin(frag, "Copied live site URL");
+                                } else {
+                                    AndroidUtilities.runOnUIThread(() -> {
+                                        Activity a2 = activeParent(frag);
+                                        if (a2 == null) return;
+                                        AlertDialog.Builder cb = new AlertDialog.Builder(a2);
+                                        cb.setTitle("Delete Published Site?");
+                                        cb.setMessage("Unpublish \"" + title + "\" (" + slug + ") from Cloudflare Hub?");
+                                        cb.setPositiveButton("Delete", (d3, w3) -> {
+                                            IO_EXEC.execute(() -> {
+                                                String res = AuraAiKeyRouter.deleteSiteSync(app, slug);
+                                                AndroidUtilities.runOnUIThread(() -> {
+                                                    Activity a3 = activeParent(frag);
+                                                    if (a3 == null) return;
+                                                    if (res.startsWith("ERROR:")) AuraUiHelper.showErrorBulletin(frag, res);
+                                                    else AuraUiHelper.showDeleteBulletin(frag, res);
+                                                    if (!res.startsWith("ERROR:")) {
+                                                        showPublishedSitesManagerDialog(frag, a3);
+                                                    }
+                                                });
+                                            });
                                         });
+                                        cb.setNegativeButton("Cancel", null);
+                                        cb.makeRed(AlertDialog.BUTTON_POSITIVE);
+                                        frag.showDialog(cb.create());
                                     });
-                                });
-                                cb.setNegativeButton("Cancel", null);
-                                cb.makeRed(AlertDialog.BUTTON_POSITIVE);
-                                frag.showDialog(cb.create());
-                            }
+                                }
+                            });
+                            ab.setNegativeButton("Close", null);
+                            frag.showDialog(ab.create());
                         });
-                        ab.setNegativeButton("Close", null);
-                        frag.showDialog(ab.create());
                     });
                 }
                 b.setPositiveButton("Close", null);

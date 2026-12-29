@@ -83,6 +83,7 @@ public final class AuraBuiltInPlugins {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private static final Map<String, String> COIN_ALIASES = new HashMap<>();
+    private static final Map<String, String> COIN_TO_SYMBOL = new HashMap<>();
     static {
         COIN_ALIASES.put("btc", "bitcoin");
         COIN_ALIASES.put("eth", "ethereum");
@@ -114,6 +115,35 @@ public final class AuraBuiltInPlugins {
         COIN_ALIASES.put("xlm", "stellar");
         COIN_ALIASES.put("hbar", "hedera-hashgraph");
         COIN_ALIASES.put("bch", "bitcoin-cash");
+
+        COIN_TO_SYMBOL.put("bitcoin", "BTC");
+        COIN_TO_SYMBOL.put("ethereum", "ETH");
+        COIN_TO_SYMBOL.put("the-open-network", "TON");
+        COIN_TO_SYMBOL.put("solana", "SOL");
+        COIN_TO_SYMBOL.put("notcoin", "NOT");
+        COIN_TO_SYMBOL.put("dogs-2", "DOGS");
+        COIN_TO_SYMBOL.put("tether", "USDT");
+        COIN_TO_SYMBOL.put("binancecoin", "BNB");
+        COIN_TO_SYMBOL.put("tron", "TRX");
+        COIN_TO_SYMBOL.put("dogecoin", "DOGE");
+        COIN_TO_SYMBOL.put("ripple", "XRP");
+        COIN_TO_SYMBOL.put("cardano", "ADA");
+        COIN_TO_SYMBOL.put("avalanche-2", "AVAX");
+        COIN_TO_SYMBOL.put("litecoin", "LTC");
+        COIN_TO_SYMBOL.put("chainlink", "LINK");
+        COIN_TO_SYMBOL.put("sui", "SUI");
+        COIN_TO_SYMBOL.put("pepe", "PEPE");
+        COIN_TO_SYMBOL.put("shiba-inu", "SHIB");
+        COIN_TO_SYMBOL.put("polkadot", "DOT");
+        COIN_TO_SYMBOL.put("matic-network", "POL");
+        COIN_TO_SYMBOL.put("uniswap", "UNI");
+        COIN_TO_SYMBOL.put("near", "NEAR");
+        COIN_TO_SYMBOL.put("aptos", "APT");
+        COIN_TO_SYMBOL.put("arbitrum", "ARB");
+        COIN_TO_SYMBOL.put("optimism", "OP");
+        COIN_TO_SYMBOL.put("stellar", "XLM");
+        COIN_TO_SYMBOL.put("hedera-hashgraph", "HBAR");
+        COIN_TO_SYMBOL.put("bitcoin-cash", "BCH");
     }
 
     public interface TestCallback {
@@ -274,7 +304,7 @@ public final class AuraBuiltInPlugins {
             conn.setReadTimeout(12000);
             conn.setInstanceFollowRedirects(false);
             conn.setDoOutput(true);
-            conn.setRequestProperty("User-Agent", "AuraGram/45.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.1");
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
 
             String cleanTitle = !TextUtils.isEmpty(title) ? title.replaceAll("[\\r\\n]+", " ").trim() : "AuraGram AI";
@@ -648,7 +678,7 @@ public final class AuraBuiltInPlugins {
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
-            conn.setRequestProperty("User-Agent", !TextUtils.isEmpty(userAgent) ? userAgent : "AuraGram/45.0");
+            conn.setRequestProperty("User-Agent", !TextUtils.isEmpty(userAgent) ? userAgent : "AuraGram/45.1");
             byte[] payload = jsonBody.getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(payload);
@@ -676,13 +706,15 @@ public final class AuraBuiltInPlugins {
         StringBuilder sb = new StringBuilder();
 
         if (!"pubmed".equals(src)) {
+            boolean gotPapers = false;
+            String arxivErr = "";
             try {
                 String url = "https://export.arxiv.org/api/query?search_query=all:"
                         + URLEncoder.encode(query.trim(), "UTF-8") + "&max_results=4";
-                String xml = httpGet(url, 65_536, null);
+                String xml = httpGet(url, 65_536, null, 6000, 7000);
                 Matcher entryM = Pattern.compile("<entry>([\\s\\S]*?)</entry>").matcher(xml);
                 int idx = 0;
-                sb.append("arXiv Papers:\n");
+                StringBuilder axSb = new StringBuilder("arXiv Papers:\n");
                 while (entryM.find() && idx < 4) {
                     idx++;
                     String block = entryM.group(1);
@@ -690,11 +722,90 @@ public final class AuraBuiltInPlugins {
                     String id = extractXmlTag(block, "id");
                     String sum = extractXmlTag(block, "summary").replaceAll("\\s+", " ");
                     if (sum.length() > 260) sum = sum.substring(0, 260) + "...";
-                    sb.append(idx).append(". ").append(title).append("\n   ").append(id).append("\n   ").append(sum).append("\n");
+                    axSb.append(idx).append(". ").append(title).append("\n   ").append(id).append("\n   ").append(sum).append("\n");
                 }
-                if (idx == 0) sb.append("(No arXiv matches)\n");
+                if (idx > 0) {
+                    sb.append(axSb);
+                    gotPapers = true;
+                }
             } catch (Throwable e) {
-                sb.append("arXiv error: ").append(AuraUiHelper.friendlyNetworkError(e, "unavailable")).append("\n");
+                arxivErr = AuraUiHelper.friendlyNetworkError(e, "unavailable");
+            }
+            if (!gotPapers) {
+                // Fallback 1: OpenAlex (zero-key fast academic index)
+                try {
+                    String oaUrl = "https://api.openalex.org/works?search="
+                            + URLEncoder.encode(query.trim(), "UTF-8")
+                            + "&per-page=4&select=id,title,publication_year,doi,primary_location";
+                    JSONObject oa = new JSONObject(httpGet(oaUrl, 65_536, null, 6000, 8000));
+                    JSONArray resArr = oa.optJSONArray("results");
+                    if (resArr != null && resArr.length() > 0) {
+                        StringBuilder oaSb = new StringBuilder("Academic Papers (OpenAlex):\n");
+                        int idx = 0;
+                        for (int i = 0; i < resArr.length() && idx < 4; i++) {
+                            JSONObject it = resArr.optJSONObject(i);
+                            if (it == null) continue;
+                            String title = optJsonStr(it, "title", "Untitled").trim();
+                            int year = it.optInt("publication_year", 0);
+                            String paperUrl = optJsonStr(it, "doi", "");
+                            if (paperUrl.isEmpty()) {
+                                JSONObject loc = it.optJSONObject("primary_location");
+                                paperUrl = loc != null ? optJsonStr(loc, "landing_page_url", "") : "";
+                            }
+                            if (paperUrl.isEmpty()) paperUrl = optJsonStr(it, "id", "");
+                            idx++;
+                            oaSb.append(idx).append(". ").append(title)
+                                    .append(year > 0 ? (" (" + year + ")") : "")
+                                    .append(paperUrl.isEmpty() ? "" : ("\n   " + paperUrl)).append("\n");
+                        }
+                        if (idx > 0) {
+                            sb.append(oaSb);
+                            gotPapers = true;
+                        }
+                    }
+                } catch (Throwable ignore) {
+                }
+            }
+            if (!gotPapers) {
+                // Fallback 2: Europe PMC
+                try {
+                    String epUrl = "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query="
+                            + URLEncoder.encode(query.trim(), "UTF-8") + "&format=json&pageSize=4";
+                    JSONObject ep = new JSONObject(httpGet(epUrl, 65_536, null, 6000, 8000));
+                    JSONObject rl = ep.optJSONObject("resultList");
+                    JSONArray items = rl != null ? rl.optJSONArray("result") : null;
+                    if (items != null && items.length() > 0) {
+                        StringBuilder epSb = new StringBuilder("Academic Papers (Europe PMC):\n");
+                        int idx = 0;
+                        for (int i = 0; i < items.length() && idx < 4; i++) {
+                            JSONObject it = items.optJSONObject(i);
+                            if (it == null) continue;
+                            String title = optJsonStr(it, "title", "Untitled").trim();
+                            String journal = optJsonStr(it, "journalTitle", "").trim();
+                            String year = optJsonStr(it, "pubYear", "").trim();
+                            String pmid = optJsonStr(it, "pmid", "").trim();
+                            String doi = optJsonStr(it, "doi", "").trim();
+                            String paperUrl = !pmid.isEmpty()
+                                    ? ("https://pubmed.ncbi.nlm.nih.gov/" + pmid + "/")
+                                    : (!doi.isEmpty() ? ("https://doi.org/" + doi) : "");
+                            idx++;
+                            epSb.append(idx).append(". ").append(title);
+                            if (!journal.isEmpty() || !year.isEmpty()) {
+                                epSb.append(" (").append(journal).append((!journal.isEmpty() && !year.isEmpty()) ? " " : "").append(year).append(")");
+                            }
+                            if (!paperUrl.isEmpty()) epSb.append("\n   ").append(paperUrl);
+                            epSb.append("\n");
+                        }
+                        if (idx > 0) {
+                            sb.append(epSb);
+                            gotPapers = true;
+                        }
+                    }
+                } catch (Throwable ignore) {
+                }
+            }
+            if (!gotPapers) {
+                sb.append(!TextUtils.isEmpty(arxivErr) ? ("arXiv error: " + arxivErr) : "(No arXiv matches)").append("\n");
             }
         }
 
@@ -741,42 +852,144 @@ public final class AuraBuiltInPlugins {
         return res.isEmpty() ? ("No " + src + " matches found for: " + query) : res;
     }
 
-    // ---- 3. Crypto & Market Prices (CoinGecko) ----
+    // ---- 3. Crypto & Market Prices (CoinGecko + Binance Data / Coinbase fallback) ----
     public static String cryptoPrices(String coins) {
         String input = TextUtils.isEmpty(coins) ? "bitcoin,ethereum,the-open-network,solana" : coins.trim().toLowerCase(Locale.US);
         String[] parts = input.split("[,\\s]+");
+        List<String> requestedIds = new ArrayList<>();
         StringBuilder resolved = new StringBuilder();
         for (String p : parts) {
             if (p.isEmpty()) continue;
             String clean = p.replaceAll("^\\$+", "").replaceAll("/(usd|usdt)$", "").replaceAll("-(usd|usdt)$", "");
             if (clean.isEmpty()) continue;
             String mapped = COIN_ALIASES.containsKey(clean) ? COIN_ALIASES.get(clean) : clean;
-            if (resolved.length() > 0) resolved.append(",");
-            resolved.append(mapped);
+            if (!requestedIds.contains(mapped)) {
+                requestedIds.add(mapped);
+                if (resolved.length() > 0) resolved.append(",");
+                resolved.append(mapped);
+            }
         }
-        if (resolved.length() == 0) return "ERROR: Provide valid coin symbols or IDs (e.g. btc, eth, ton, sol).";
+        if (requestedIds.isEmpty()) return "ERROR: Provide valid coin symbols or IDs (e.g. btc, eth, ton, sol).";
+
+        Throwable cgError = null;
         try {
             String url = "https://api.coingecko.com/api/v3/simple/price?ids="
                     + URLEncoder.encode(resolved.toString(), "UTF-8")
                     + "&vs_currencies=usd&include_24hr_change=true";
-            JSONObject obj = new JSONObject(httpGet(url, 32_768, null));
-            if (obj.length() == 0) return "No CoinGecko results for: " + resolved;
-            StringBuilder sb = new StringBuilder("Live Crypto Prices (USD):\n");
-            Iterator<String> keys = obj.keys();
-            while (keys.hasNext()) {
-                String k = keys.next();
-                JSONObject row = obj.optJSONObject(k);
-                if (row == null) continue;
-                double price = row.optDouble("usd", 0.0);
-                double chg = row.optDouble("usd_24h_change", 0.0);
-                sb.append("- ").append(k).append(": $")
-                        .append(price >= 1.0 ? String.format(Locale.US, "%,.2f", price) : String.format(Locale.US, "%.6f", price))
-                        .append(String.format(Locale.US, " (%+.2f%% 24h)", chg)).append("\n");
+            JSONObject obj = new JSONObject(httpGet(url, 32_768, null, 6000, 7000));
+            if (obj.length() > 0) {
+                StringBuilder sb = new StringBuilder("Live Crypto Prices (USD):\n");
+                Iterator<String> keys = obj.keys();
+                int count = 0;
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    JSONObject row = obj.optJSONObject(k);
+                    if (row == null || !row.has("usd") || row.isNull("usd")) continue;
+                    double price = row.optDouble("usd", Double.NaN);
+                    if (Double.isNaN(price) || Double.isInfinite(price)) continue;
+                    double chg = row.optDouble("usd_24h_change", 0.0);
+                    sb.append("- ").append(k).append(": $")
+                            .append(price >= 1.0 ? String.format(Locale.US, "%,.2f", price) : String.format(Locale.US, "%.6f", price))
+                            .append(String.format(Locale.US, " (%+.2f%% 24h)", chg)).append("\n");
+                    count++;
+                }
+                if (count > 0) return sb.toString().trim();
+            }
+        } catch (Throwable e) {
+            cgError = e;
+        }
+
+        // Fallback 1: Binance Market Data CDN + Fallback 2: Coinbase Spot
+        Map<String, double[]> fallbackMap = new java.util.LinkedHashMap<>();
+        boolean usedBinance = false;
+        boolean usedCoinbase = false;
+        Map<String, String> pairToId = new HashMap<>();
+        JSONArray pairArr = new JSONArray();
+        List<String> pairList = new ArrayList<>();
+        for (String cid : requestedIds) {
+            String sym = COIN_TO_SYMBOL.containsKey(cid) ? COIN_TO_SYMBOL.get(cid) : cid.toUpperCase(Locale.US);
+            if ("tether".equals(cid) || "USDT".equals(sym)) {
+                fallbackMap.put(cid, new double[]{1.0, 0.0, 1.0});
+                continue;
+            }
+            if (sym.matches("^[A-Z0-9]{2,12}$")) {
+                String pair = sym + "USDT";
+                if (!pairToId.containsKey(pair)) {
+                    pairToId.put(pair, cid);
+                    pairList.add(pair);
+                    pairArr.put(pair);
+                }
+            }
+        }
+        if (!pairList.isEmpty()) {
+            try {
+                String bUrl = "https://data-api.binance.vision/api/v3/ticker/24hr?symbols="
+                        + URLEncoder.encode(pairArr.toString(), "UTF-8");
+                JSONArray rows = new JSONArray(httpGet(bUrl, 65_536, null, 6000, 7000));
+                for (int i = 0; i < rows.length(); i++) {
+                    JSONObject row = rows.optJSONObject(i);
+                    if (row == null) continue;
+                    String cid = pairToId.get(optJsonStr(row, "symbol", "").toUpperCase(Locale.US));
+                    if (cid == null) continue;
+                    double price = Double.parseDouble(optJsonStr(row, "lastPrice", "NaN"));
+                    double chg = Double.parseDouble(optJsonStr(row, "priceChangePercent", "0"));
+                    if (!Double.isNaN(price) && price > 0) {
+                        fallbackMap.put(cid, new double[]{price, Double.isNaN(chg) ? 0.0 : chg, 1.0});
+                        usedBinance = true;
+                    }
+                }
+            } catch (Throwable batchErr) {
+                for (int i = 0; i < Math.min(pairList.size(), 5); i++) {
+                    String pair = pairList.get(i);
+                    try {
+                        JSONObject row = new JSONObject(httpGet("https://data-api.binance.vision/api/v3/ticker/24hr?symbol=" + URLEncoder.encode(pair, "UTF-8"), 16_384, null, 5000, 6000));
+                        String cid = pairToId.get(pair);
+                        double price = Double.parseDouble(optJsonStr(row, "lastPrice", "NaN"));
+                        double chg = Double.parseDouble(optJsonStr(row, "priceChangePercent", "0"));
+                        if (cid != null && !Double.isNaN(price) && price > 0) {
+                            fallbackMap.put(cid, new double[]{price, Double.isNaN(chg) ? 0.0 : chg, 1.0});
+                            usedBinance = true;
+                        }
+                    } catch (Throwable ignore) {
+                    }
+                }
+            }
+        }
+        int cbTried = 0;
+        for (String cid : requestedIds) {
+            if (fallbackMap.containsKey(cid) || cbTried >= 5) continue;
+            String sym = COIN_TO_SYMBOL.containsKey(cid) ? COIN_TO_SYMBOL.get(cid) : cid.toUpperCase(Locale.US);
+            if (!sym.matches("^[A-Z0-9]{2,12}$")) continue;
+            cbTried++;
+            try {
+                JSONObject j = new JSONObject(httpGet("https://api.coinbase.com/v2/prices/" + URLEncoder.encode(sym, "UTF-8") + "-USD/spot", 16_384, null, 5000, 6000));
+                JSONObject data = j.optJSONObject("data");
+                double price = data != null ? Double.parseDouble(optJsonStr(data, "amount", "NaN")) : Double.NaN;
+                if (!Double.isNaN(price) && price > 0) {
+                    fallbackMap.put(cid, new double[]{price, 0.0, 0.0});
+                    usedCoinbase = true;
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+        if (!fallbackMap.isEmpty()) {
+            String srcLabel = usedBinance && usedCoinbase ? "Binance/Coinbase" : (usedBinance ? "Binance" : "Coinbase");
+            StringBuilder sb = new StringBuilder("Live Crypto Prices (USD) (via " + srcLabel + " fallback):\n");
+            for (Map.Entry<String, double[]> en : fallbackMap.entrySet()) {
+                double price = en.getValue()[0];
+                double chg = en.getValue()[1];
+                boolean hasChg = en.getValue()[2] > 0.5;
+                sb.append("- ").append(en.getKey()).append(": $")
+                        .append(price >= 1.0 ? String.format(Locale.US, "%,.2f", price) : String.format(Locale.US, "%.6f", price));
+                if (hasChg) sb.append(String.format(Locale.US, " (%+.2f%% 24h)", chg));
+                sb.append("\n");
             }
             return sb.toString().trim();
-        } catch (Throwable e) {
-            return "ERROR: " + AuraUiHelper.friendlyNetworkError(e, "Crypto price lookup failed");
         }
+        if (cgError != null) {
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(cgError, "Crypto price lookup failed");
+        }
+        return "No crypto price results for: " + resolved;
     }
 
     // ---- 4. Weather & Forecast (Open-Meteo) ----
@@ -1046,7 +1259,7 @@ public final class AuraBuiltInPlugins {
             conn.setReadTimeout(20000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.0");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.1");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(req.toString().getBytes(StandardCharsets.UTF_8));
             }
@@ -1164,6 +1377,10 @@ public final class AuraBuiltInPlugins {
     }
 
     private static String httpGet(String urlStr, int maxChars, String bearerPat) throws Exception {
+        return httpGet(urlStr, maxChars, bearerPat, 10000, 15000);
+    }
+
+    private static String httpGet(String urlStr, int maxChars, String bearerPat, int connectMs, int readMs) throws Exception {
         HttpURLConnection conn = null;
         try {
             URL initialUrl = new URL(urlStr);
@@ -1178,10 +1395,10 @@ public final class AuraBuiltInPlugins {
                 }
                 conn = (HttpURLConnection) targetUrl.openConnection();
                 conn.setRequestMethod("GET");
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(15000);
+                conn.setConnectTimeout(connectMs);
+                conn.setReadTimeout(readMs);
                 conn.setInstanceFollowRedirects(false);
-                conn.setRequestProperty("User-Agent", "AuraGram/45.0");
+                conn.setRequestProperty("User-Agent", "AuraGram/45.1");
                 int tPort = targetUrl.getPort() != -1 ? targetUrl.getPort() : targetUrl.getDefaultPort();
                 if (!TextUtils.isEmpty(bearerPat)
                         && "https".equals(tScheme)

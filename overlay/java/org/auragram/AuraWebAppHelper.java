@@ -468,6 +468,19 @@ public final class AuraWebAppHelper {
                 + "})()";
     }
 
+    private static String noActiveWebViewHint() {
+        try {
+            AuraCloudBrowserEngine.SessionState st = AuraCloudBrowserEngine.getState();
+            if (st != null && st.active) {
+                return " (Cloud Browser is active"
+                        + (!TextUtils.isEmpty(st.currentUrl) ? (" on " + st.currentUrl) : "")
+                        + " — use cloud_browser_action instead.)";
+            }
+        } catch (Throwable ignore) {
+        }
+        return "";
+    }
+
     /**
      * Evaluates synchronous or Promise/async JavaScript inside the active Mini App or Browser WebView.
      */
@@ -478,7 +491,7 @@ public final class AuraWebAppHelper {
         }
         WebView wv = getBestActiveWebView();
         if (wv == null) {
-            return "ERROR: No active WebView is currently open. Open a Mini App or Browser first.";
+            return "ERROR: No active WebView is currently open. Open a Mini App or Browser first." + noActiveWebViewHint();
         }
         if (AuraBrowserActivity.isUserInControl(wv)) {
             return AuraBrowserActivity.userInControlMessage();
@@ -555,7 +568,8 @@ public final class AuraWebAppHelper {
         WebView wv = getBestActiveWebView();
         if (wv == null) {
             return "ERROR: No active WebView open. Open tabs=" + getOpenWebViewCount()
-                    + (TextUtils.isEmpty(lastCapturedUrl) ? "" : (", lastUrl=" + lastCapturedUrl));
+                    + (TextUtils.isEmpty(lastCapturedUrl) ? "" : (", lastUrl=" + lastCapturedUrl))
+                    + noActiveWebViewHint();
         }
         String js = "(function(){"
                 + "var esc=function(x){return (window.CSS&&CSS.escape)?CSS.escape(x):String(x).replace(/[^a-zA-Z0-9_-]/g,'\\\\$&');};"
@@ -616,7 +630,7 @@ public final class AuraWebAppHelper {
         }
         WebView wv = getBestActiveWebView();
         if (wv == null) {
-            return "ERROR: No active WebView open. Open a Mini App or Browser first.";
+            return "ERROR: No active WebView open. Open a Mini App or Browser first." + noActiveWebViewHint();
         }
         if (AuraBrowserActivity.isUserInControl(wv)) {
             return AuraBrowserActivity.userInControlMessage();

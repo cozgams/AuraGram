@@ -44,7 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 /**
- * Smart Message Trigger Rules for AuraGram v45.0.
+ * Smart Message Trigger Rules for AuraGram v45.1.
  * Zero-overhead when no rules are enabled (<1 us fast path).
  * Protects 777000, secret chats, own outgoing messages, and enforces per-rule + global rate limits.
  */

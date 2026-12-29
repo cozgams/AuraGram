@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v45.0)
+ * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v45.1)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -1662,19 +1662,19 @@ public final class AuraAiAgent {
                     return new ToolOutcome(sb.length() > 0 ? sb.toString().trim() : "No skills.", "", "");
                 }
                 case "skill_read": {
-                    String n = resolveSkillFilename(ctx, optStr(args, "name", ""));
+                    String n = resolveSkillFilename(ctx, optStr(args, "name", optStr(args, "filename", optStr(args, "path", ""))));
                     if (n.isEmpty()) return new ToolOutcome("ERROR: Provide valid skill filename.", "", "");
                     return new ToolOutcome(AuraAiWorkspace.readFile(ctx, "skills/" + n), "", "");
                 }
                 case "skill_save": {
-                    String n = optStr(args, "name", "custom.md").replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("^\\.+", "");
+                    String n = optStr(args, "name", optStr(args, "filename", "custom.md")).replaceAll("[^a-zA-Z0-9._-]", "_").replaceAll("^\\.+", "");
                     if (n.isEmpty()) n = "custom.md";
                     if (!n.endsWith(".md")) n += ".md";
                     AuraAiWorkspace.EditResult r = AuraAiWorkspace.writeFile(ctx, "skills/" + n, optStr(args, "content", ""));
                     return new ToolOutcome(r.message, r.diff, "");
                 }
                 case "skill_delete": {
-                    String n = resolveSkillFilename(ctx, optStr(args, "name", ""));
+                    String n = resolveSkillFilename(ctx, optStr(args, "name", optStr(args, "filename", optStr(args, "path", ""))));
                     if (n.isEmpty()) return new ToolOutcome("ERROR: Provide valid skill filename.", "", "");
                     return new ToolOutcome(AuraAiWorkspace.deleteFile(ctx, "skills/" + n), "", "");
                 }
@@ -1704,9 +1704,9 @@ public final class AuraAiAgent {
                     return new ToolOutcome("Created automation " + t.id + (!TextUtils.isEmpty(t.name) ? (" (" + t.name + ")") : "") + " (every " + t.intervalMinutes + " min, workspace=" + t.workspace + ").", "", "");
                 }
                 case "loop_run":
-                    return new ToolOutcome(toolRunLoopNow(ctx, optStr(args, "id", ""), cancelled), "", "");
+                    return new ToolOutcome(toolRunLoopNow(ctx, optStr(args, "id", optStr(args, "name", "")), cancelled), "", "");
                 case "loop_delete": {
-                    String id = optStr(args, "id", "").trim();
+                    String id = optStr(args, "id", optStr(args, "name", "")).trim();
                     boolean removed = AuraAiWorkspace.deleteLoop(ctx, id);
                     return new ToolOutcome(removed ? ("Removed automation " + id) : ("ERROR: Automation not found: " + id), "", "");
                 }
@@ -1985,13 +1985,14 @@ public final class AuraAiAgent {
                     return new ToolOutcome(AuraCloudBrowserEngine.handleProfileTool(ctx, optStr(args, "action", "list"), optStr(args, "name", "")), "", "");
                 case "workflow_manage":
                     return new ToolOutcome(AuraWorkflowManager.handleTool(
-                            ctx, optStr(args, "action", "list"), optStr(args, "name", ""),
+                            ctx, optStr(args, "action", "list"), optStr(args, "name", optStr(args, "id", optStr(args, "workflowId", ""))),
                             optStr(args, "description", ""), optStr(args, "prompt", ""), optStr(args, "input", ""), cancelled), "", "");
                 case "trigger_manage":
                     return new ToolOutcome(AuraTriggerEngine.handleTool(
-                            ctx, optStr(args, "action", "list"), optStr(args, "name", ""),
-                            optStr(args, "chatFilter", "*"), optStr(args, "keywordFilter", ""),
-                            optStr(args, "actionType", "ai_notify"), optStr(args, "instruction", ""),
+                            ctx, optStr(args, "action", "list"), optStr(args, "name", optStr(args, "id", optStr(args, "ruleId", ""))),
+                            optStr(args, "chatFilter", "*"), optStr(args, "keywordFilter", optStr(args, "keywords", "")),
+                            optStr(args, "actionType", optStr(args, "triggerAction", optStr(args, "action_type", "ai_notify"))),
+                            optStr(args, "instruction", ""),
                             args.optInt("cooldownSec", 60), args.optBoolean("enabled", true)), "", "");
                 case "cloud_browser_pdf": {
                     String url = optStr(args, "url", "");
@@ -3347,10 +3348,12 @@ public final class AuraAiAgent {
                         break;
                     case "chats":
                     case "ai":
+                    case "ai_chat":
                     case "contacts":
                     case "settings":
                     case "profile": {
-                        if ("ai".equals(target) && !AuraConfig.showAiBottomTab) {
+                        boolean isAiTarget = "ai".equals(target) || "ai_chat".equals(target);
+                        if (isAiTarget && !AuraConfig.showAiBottomTab) {
                             act.presentFragment(new AuraAiChatFragment());
                             resRef.set("Opened Aura AI screen.");
                             break;
@@ -3381,7 +3384,7 @@ public final class AuraAiAgent {
                                 last = nav.getLastFragment();
                             }
                             if (!(last instanceof MainTabsActivity)) {
-                                if ("ai".equals(target)) {
+                                if (isAiTarget) {
                                     act.presentFragment(new AuraAiChatFragment());
                                     resRef.set("Opened Aura AI Chat.");
                                     break;
@@ -3398,7 +3401,7 @@ public final class AuraAiAgent {
                                 pm.setAccessible(true);
                                 pos = (Integer) pm.invoke(mta);
                             } catch (Throwable ignore) { pos = 0; }
-                        } else if ("ai".equals(target) || "contacts".equals(target)) {
+                        } else if (isAiTarget || "contacts".equals(target)) {
                             try {
                                 Method pm = MainTabsActivity.class.getDeclaredMethod("positionNewsOrContacts");
                                 pm.setAccessible(true);
@@ -3510,6 +3513,18 @@ public final class AuraAiAgent {
                         act.presentFragment(new AuraAiSettingsActivity("triggers"));
                         resRef.set("Opened Message Triggers.");
                         break;
+                    case "loops":
+                        act.presentFragment(new AuraAiSettingsActivity("loops"));
+                        resRef.set("Opened Scheduled Automations (/loop).");
+                        break;
+                    case "cloud_crons":
+                        act.presentFragment(new AuraAiSettingsActivity("cloud_crons"));
+                        resRef.set("Opened 24/7 Cloud Automations.");
+                        break;
+                    case "published_sites":
+                        act.presentFragment(new AuraAiSettingsActivity("published_sites"));
+                        resRef.set("Opened Published Sites.");
+                        break;
                     case "cloud_browser": {
                         AuraCloudBrowserEngine.openOrReuseBrowserOnMain(ctx, act, checkedBrowserUrl, true);
                         resRef.set("Opened Cloud Browser" + (TextUtils.isEmpty(checkedBrowserUrl) ? "." : " at " + checkedBrowserUrl + "."));
@@ -3566,7 +3581,7 @@ public final class AuraAiAgent {
                         resRef.set("Opened Passkeys.");
                         break;
                     default:
-                        resRef.set("ERROR: Unknown screen '" + target + "'. Use chats, ai, settings, profile, chat, vault, aura_settings, ai_settings, ai_keys, ai_store, mini_apps, cloud, cache, privacy, general, remote_control, diagnostics, workspace, preview, browser, cloud_browser, voice_talk, workflows, triggers, terminal, vps, nodes, compute_nodes, phone_control, wallet, passkeys, stars, or back.");
+                        resRef.set("ERROR: Unknown screen '" + target + "'. Use chats, ai, ai_chat, settings, profile, chat, vault, aura_settings, ai_settings, ai_keys, ai_store, mini_apps, cloud, cache, privacy, general, remote_control, diagnostics, workspace, preview, browser, cloud_browser, voice_talk, workflows, triggers, loops, cloud_crons, published_sites, terminal, vps, nodes, compute_nodes, phone_control, wallet, passkeys, stars, or back.");
                         break;
                 }
             } catch (Throwable e) {

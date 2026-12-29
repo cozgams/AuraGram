@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Cloud Hub Worker (v45.0.0)
+ * AuraGram Cloud Hub Worker (v45.1.0)
  * 100% Free Tier (Workers + D1 + SQLite Durable Objects + Cron Triggers + Workers AI + Cloud Browser Rendering)
  *
  * Endpoints:
@@ -51,7 +51,7 @@ const NODE_BUSY_STALE_MS = 90_000;
 
 const AURA_NODE_SCRIPT = `#!/usr/bin/env python3
 """
-AuraGram Cloud Compute Node Agent (v45.0.0)
+AuraGram Cloud Compute Node Agent (v45.1.0)
 Zero-dependency Python 3 reverse-connect bridge for:
   - Google Colab (free T4 GPU / 12 GB RAM)
   - Google Cloud Shell (free 5 GB persistent $HOME)
@@ -128,7 +128,7 @@ def http_json(hub, token, method, path, payload=None, timeout=30):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {
         "Authorization": "Bearer " + token,
-        "User-Agent": "AuraNode/45.0.0",
+        "User-Agent": "AuraNode/45.1.0",
         "Accept": "application/json"
     }
     if data is not None:
@@ -859,8 +859,156 @@ const COIN_ALIASES = {
   doge: "dogecoin",
   xrp: "ripple",
   ada: "cardano",
-  sui: "sui"
+  avax: "avalanche-2",
+  ltc: "litecoin",
+  link: "chainlink",
+  sui: "sui",
+  pepe: "pepe",
+  shib: "shiba-inu",
+  dot: "polkadot",
+  pol: "matic-network",
+  matic: "matic-network",
+  uni: "uniswap",
+  near: "near",
+  apt: "aptos",
+  arb: "arbitrum",
+  op: "optimism",
+  xlm: "stellar",
+  hbar: "hedera-hashgraph",
+  bch: "bitcoin-cash"
 };
+
+const COINGECKO_TO_SYMBOL = {
+  bitcoin: "BTC",
+  ethereum: "ETH",
+  "the-open-network": "TON",
+  solana: "SOL",
+  notcoin: "NOT",
+  "dogs-2": "DOGS",
+  tether: "USDT",
+  binancecoin: "BNB",
+  tron: "TRX",
+  dogecoin: "DOGE",
+  ripple: "XRP",
+  cardano: "ADA",
+  "avalanche-2": "AVAX",
+  litecoin: "LTC",
+  chainlink: "LINK",
+  sui: "SUI",
+  pepe: "PEPE",
+  "shiba-inu": "SHIB",
+  polkadot: "DOT",
+  "matic-network": "POL",
+  uniswap: "UNI",
+  near: "NEAR",
+  aptos: "APT",
+  arbitrum: "ARB",
+  optimism: "OP",
+  stellar: "XLM",
+  "hedera-hashgraph": "HBAR",
+  "bitcoin-cash": "BCH"
+};
+
+async function fetchCryptoPricesWithFallback(idList) {
+  const uniqueIds = [...new Set(idList.map(x => String(x || "").trim().toLowerCase()).filter(Boolean))].slice(0, 5);
+  if (!uniqueIds.length) throw new Error("No coin specified");
+  const firstId = uniqueIds[0];
+  const out = {};
+
+  // 1. Primary: CoinGecko
+  try {
+    const cgUrl = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(uniqueIds.join(","))}&vs_currencies=usd&include_24hr_change=true`;
+    const res = await fetch(cgUrl, {
+      signal: AbortSignal.timeout(6000),
+      headers: { "User-Agent": "AuraGram-Hub/45.1.0", "Accept": "application/json" }
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data[firstId] && typeof data[firstId].usd === "number" && Number.isFinite(data[firstId].usd)) {
+        return { data, provider: "CoinGecko" };
+      }
+    }
+  } catch (_) {}
+
+  // 2. Fallback 1: Binance Market Data CDN (no US geo-block, no shared CF 429)
+  let providerUsed = "";
+  const pairToCid = new Map();
+  const pairs = [];
+  for (const cid of uniqueIds) {
+    const sym = (COINGECKO_TO_SYMBOL[cid] || cid).toUpperCase();
+    if (cid === "tether" || sym === "USDT") {
+      out[cid] = { usd: 1.0, usd_24h_change: 0 };
+      continue;
+    }
+    if (/^[A-Z0-9]{2,12}$/.test(sym)) {
+      const pair = `${sym}USDT`;
+      if (!pairToCid.has(pair)) {
+        pairToCid.set(pair, cid);
+        pairs.push(pair);
+      }
+    }
+  }
+  if (pairs.length > 0) {
+    const applyTickerRow = (row) => {
+      if (!row || !row.symbol) return;
+      const cid = pairToCid.get(String(row.symbol).toUpperCase());
+      if (!cid) return;
+      const price = Number(row.lastPrice);
+      const chg = Number(row.priceChangePercent);
+      if (Number.isFinite(price) && price > 0) {
+        out[cid] = Number.isFinite(chg) ? { usd: price, usd_24h_change: chg } : { usd: price };
+        providerUsed = "Binance Data";
+      }
+    };
+    try {
+      const bUrl = `https://data-api.binance.vision/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(pairs))}`;
+      const bRes = await fetch(bUrl, {
+        signal: AbortSignal.timeout(7000),
+        headers: { "User-Agent": "AuraGram-Hub/45.1.0", "Accept": "application/json" }
+      });
+      if (bRes.ok) {
+        const rows = await bRes.json();
+        if (Array.isArray(rows)) rows.forEach(applyTickerRow);
+      } else if (bRes.status === 400 && pairs.length > 1) {
+        for (const pair of pairs) {
+          try {
+            const oneRes = await fetch(`https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${encodeURIComponent(pair)}`, {
+              signal: AbortSignal.timeout(5000),
+              headers: { "User-Agent": "AuraGram-Hub/45.1.0", "Accept": "application/json" }
+            });
+            if (oneRes.ok) applyTickerRow(await oneRes.json());
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 3. Fallback 2: Coinbase Spot API for any coin still missing
+  for (const cid of uniqueIds) {
+    if (out[cid] && typeof out[cid].usd === "number" && Number.isFinite(out[cid].usd)) continue;
+    const sym = (COINGECKO_TO_SYMBOL[cid] || cid).toUpperCase();
+    if (!/^[A-Z0-9]{2,12}$/.test(sym)) continue;
+    try {
+      const cbRes = await fetch(`https://api.coinbase.com/v2/prices/${encodeURIComponent(sym)}-USD/spot`, {
+        signal: AbortSignal.timeout(6000),
+        headers: { "User-Agent": "AuraGram-Hub/45.1.0", "Accept": "application/json" }
+      });
+      if (cbRes.ok) {
+        const j = await cbRes.json();
+        const amt = Number(j?.data?.amount);
+        if (Number.isFinite(amt) && amt > 0) {
+          out[cid] = { usd: amt };
+          providerUsed = providerUsed ? `${providerUsed}/Coinbase` : "Coinbase";
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (!out[firstId] || typeof out[firstId].usd !== "number" || !Number.isFinite(out[firstId].usd)) {
+    throw new Error("Coin not found or price providers unavailable: " + firstId);
+  }
+  return { data: out, provider: providerUsed || "fallback" };
+}
 
 const rateBuckets = new Map();
 let lastPruneAt = 0;
@@ -1082,7 +1230,7 @@ async function safeFetchText(rawUrl, maxBytes = 128_000, timeoutMs = 10_000) {
     const res = await fetch(current, {
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { "User-Agent": "AuraGram-Hub/45.0.0" }
+      headers: { "User-Agent": "AuraGram-Hub/45.1.0" }
     });
     if (res.status >= 300 && res.status < 400) {
       try { await res.body?.cancel(); } catch (_) {}
@@ -1164,7 +1312,7 @@ async function sendNtfy(topic, title, message, priority = 3) {
       signal: AbortSignal.timeout(8000),
       headers: {
         "Content-Type": "application/json; charset=utf-8",
-        "User-Agent": "AuraGram-Hub/45.0.0"
+        "User-Agent": "AuraGram-Hub/45.1.0"
       },
       body: JSON.stringify({
         topic: topic.trim(),
@@ -1194,16 +1342,10 @@ async function executeCronJob(env, job, force = false) {
   try {
     if (jobType === "crypto_alert") {
       const tokens = target.split(/[,\s]+/).filter(Boolean).slice(0, 5);
-      const ids = tokens.map(t => COIN_ALIASES[t.toLowerCase()] || t.toLowerCase()).join(",");
-      if (!ids) throw new Error("No coin specified");
-      const cgUrl = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=usd&include_24hr_change=true`;
-      const res = await fetch(cgUrl, {
-        signal: AbortSignal.timeout(10000),
-        headers: { "User-Agent": "AuraGram-Hub/45.0.0" }
-      });
-      if (!res.ok) throw new Error("CoinGecko HTTP " + res.status);
-      const data = await res.json();
-      const firstId = ids.split(",")[0];
+      const idList = tokens.map(t => COIN_ALIASES[t.toLowerCase()] || t.toLowerCase()).filter(Boolean);
+      if (!idList.length) throw new Error("No coin specified");
+      const { data, provider } = await fetchCryptoPricesWithFallback(idList);
+      const firstId = idList[0];
       const firstObj = data[firstId];
       if (!firstObj || typeof firstObj.usd !== "number") {
         throw new Error("Coin not found: " + firstId);
@@ -1216,6 +1358,9 @@ async function executeCronJob(env, job, force = false) {
         if (!p || typeof p.usd !== "number") continue;
         const chg = typeof p.usd_24h_change === "number" ? ` (${p.usd_24h_change >= 0 ? "+" : ""}${p.usd_24h_change.toFixed(2)}%)` : "";
         lines.push(`${cid}: $${p.usd}${chg}`);
+      }
+      if (provider && provider !== "CoinGecko") {
+        lines.push(`(via ${provider})`);
       }
       const lowerCond = cond.toLowerCase();
       if (lowerCond.startsWith("above:")) {
@@ -1318,7 +1463,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-hub",
-        version: "45.0.0",
+        version: "45.1.0",
         d1Ready: Boolean(env.DB),
         aiReady: Boolean(env.AI),
         browserRenderingReady: Boolean(env.CF_BR_TOKEN && env.CF_ACCOUNT_ID),

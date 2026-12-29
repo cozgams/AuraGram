@@ -845,6 +845,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             initialPrompt = null;
             autoSendInitialPrompt = false;
             AndroidUtilities.runOnUIThread(() -> {
+                if (isFinished || resolveHostActivity() == null) return;
                 if (autoSend && !isRunning) {
                     sendUserPrompt(context, p, null, null);
                 } else if (inputBox != null) {
@@ -855,7 +856,10 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         }
         if (pendingStartVoiceTalk) {
             pendingStartVoiceTalk = false;
-            AndroidUtilities.runOnUIThread(() -> startVoiceTalkMode(context), 300);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (isFinished || resolveHostActivity() == null) return;
+                startVoiceTalkMode(context);
+            }, 300);
         }
         return fragmentView;
     }
@@ -1292,18 +1296,26 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("New Project Workspace");
         b.setView(AuraUiHelper.wrapDialogField(ctx, et));
-        b.setPositiveButton("Create", (d, w) -> {
-            String name = et.getText().toString().trim();
-            if (!name.isEmpty()) {
+        b.setPositiveButton("Create", null);
+        b.setNegativeButton("Cancel", null);
+        AlertDialog wsDlg = b.create();
+        showDialog(wsDlg);
+        View posBtn = wsDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (posBtn != null) {
+            posBtn.setOnClickListener(pv -> {
+                String name = et.getText().toString().trim();
+                if (name.isEmpty()) {
+                    AuraUiHelper.showErrorBulletin(this, "Enter a workspace name");
+                    return;
+                }
+                wsDlg.dismiss();
                 cancelActiveTurnIfAny(ctx);
                 AuraAiWorkspace.setActiveWorkspace(ctx, name);
                 sessionId = AuraAiAgent.getActiveSessionId(ctx);
                 refreshTopBarState(ctx);
                 reloadSession(ctx);
-            }
-        });
-        b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+            });
+        }
     }
 
     private View buildSheetRow(Context ctx, String title, String subtitle, String badgeText, boolean active, int titleColor, Runnable onClick) {
@@ -1418,6 +1430,14 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 .setCustomView(container)
                 .create();
         AuraUiHelper.configureScrollableSheet(sheet, scroll, true);
+        final AlertDialog[] childDlgRef = new AlertDialog[1];
+        sheet.setOnDismissListener(d -> {
+            AlertDialog cd = childDlgRef[0];
+            childDlgRef[0] = null;
+            if (cd != null) {
+                try { if (cd.isShowing()) cd.dismiss(); } catch (Throwable ignore) {}
+            }
+        });
 
         for (AuraAiAgent.SessionInfo s : sessions) {
             boolean active = s.id.equals(sessionId);
@@ -1431,7 +1451,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             });
             if (sessions.size() > 1) {
                 row.setOnLongClickListener(v -> {
-                    AlertDialog.Builder db = new AlertDialog.Builder(ctx);
+                    Activity act = resolveHostActivity();
+                    if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return true;
+                    AlertDialog.Builder db = new AlertDialog.Builder(act);
                     db.setTitle("Delete Session");
                     db.setMessage("Delete \"" + s.title + "\" permanently?");
                     db.setPositiveButton("Delete", (d, w) -> {
@@ -1444,7 +1466,15 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         showSessionsDialog(ctx);
                     });
                     db.setNegativeButton("Cancel", null);
-                    showDialog(db.create());
+                    if (childDlgRef[0] != null) {
+                        try { if (childDlgRef[0].isShowing()) childDlgRef[0].dismiss(); } catch (Throwable ignore) {}
+                    }
+                    AlertDialog delDlg = db.create();
+                    childDlgRef[0] = delDlg;
+                    delDlg.setOnDismissListener(d -> {
+                        if (childDlgRef[0] == delDlg) childDlgRef[0] = null;
+                    });
+                    delDlg.show();
                     return true;
                 });
             }
@@ -1485,8 +1515,14 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     }
 
     private void exportChatMarkdown(Context ctx) {
+        if (messages == null || messages.isEmpty()) {
+            AuraUiHelper.showInfoBulletin(this, "No messages to export yet");
+            return;
+        }
         try {
-            StringBuilder md = new StringBuilder("# Aura AI Chat (" + AuraAiWorkspace.getActiveWorkspace(ctx) + ")\n\n");
+            String ws = AuraAiWorkspace.getActiveWorkspace(ctx);
+            String wsTitle = AuraAiWorkspace.DEFAULT_WORKSPACE.equals(ws) ? "General" : ws;
+            StringBuilder md = new StringBuilder("# Aura AI Chat (" + wsTitle + ")\n\n");
             for (AuraAiAgent.UiMessage m : messages) {
                 md.append("## ").append("user".equals(m.role) ? "You" : "Aura AI").append("\n").append(m.text).append("\n\n");
             }

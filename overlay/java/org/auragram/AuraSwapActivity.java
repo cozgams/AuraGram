@@ -72,6 +72,20 @@ public class AuraSwapActivity extends Activity {
             }
         } catch (Throwable ignore) {
         }
+        try {
+            SharedPreferences tp = getApplicationContext().getSharedPreferences("themeconfig", MODE_PRIVATE);
+            String themeName = tp.getString("theme", "");
+            if (themeName != null && !themeName.isEmpty()) {
+                String low = themeName.toLowerCase(java.util.Locale.US);
+                if (low.contains("night") || low.contains("dark")) {
+                    return true;
+                }
+                if (low.contains("day") || low.contains("blue") || low.contains("classic") || low.contains("arctic")) {
+                    return false;
+                }
+            }
+        } catch (Throwable ignore) {
+        }
         int night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         return night == Configuration.UI_MODE_NIGHT_YES;
     }

@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v44.9)
+ * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v45.0)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -3503,9 +3503,12 @@ public final class AuraAiAgent {
                         break;
                     }
                     case "workflows":
+                        act.presentFragment(new AuraAiSettingsActivity("workflows"));
+                        resRef.set("Opened AI Workflows.");
+                        break;
                     case "triggers":
-                        act.presentFragment(new AuraAiSettingsActivity());
-                        resRef.set("Opened Aura AI Settings (" + target + ").");
+                        act.presentFragment(new AuraAiSettingsActivity("triggers"));
+                        resRef.set("Opened Message Triggers.");
                         break;
                     case "cloud_browser": {
                         AuraCloudBrowserEngine.openOrReuseBrowserOnMain(ctx, act, checkedBrowserUrl, true);
@@ -3563,7 +3566,7 @@ public final class AuraAiAgent {
                         resRef.set("Opened Passkeys.");
                         break;
                     default:
-                        resRef.set("ERROR: Unknown screen '" + target + "'. Use chats, ai, settings, profile, chat, vault, aura_settings, ai_settings, ai_keys, ai_store, mini_apps, cloud, cache, privacy, general, remote_control, diagnostics, workspace, preview, browser, cloud_browser, terminal, vps, nodes, compute_nodes, phone_control, wallet, passkeys, stars, or back.");
+                        resRef.set("ERROR: Unknown screen '" + target + "'. Use chats, ai, settings, profile, chat, vault, aura_settings, ai_settings, ai_keys, ai_store, mini_apps, cloud, cache, privacy, general, remote_control, diagnostics, workspace, preview, browser, cloud_browser, voice_talk, workflows, triggers, terminal, vps, nodes, compute_nodes, phone_control, wallet, passkeys, stars, or back.");
                         break;
                 }
             } catch (Throwable e) {

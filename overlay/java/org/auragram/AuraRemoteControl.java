@@ -49,7 +49,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v44.9.0):
+ * AuraGram Remote AI Control Engine (v45.0.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -70,7 +70,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "44.9.0";
+    public static final String SERVER_VERSION = "45.0.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -229,23 +229,35 @@ public final class AuraRemoteControl {
     }
 
     public static void setCloudflareUrl(Context ctx, String url) {
+        setCloudflareUrlChecked(ctx, url);
+    }
+
+    public static boolean setCloudflareUrlChecked(Context ctx, String url) {
         SharedPreferences p = prefs(ctx);
-        if (p != null) {
-            String clean = url != null ? url.replaceAll("\\s+", "") : "";
-            if (!clean.isEmpty()) {
-                if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
-                    clean = "https://" + clean;
-                }
-                clean = clean.replaceAll("/+$", "");
-                if (clean.endsWith("/mcp")) {
-                    clean = clean.substring(0, clean.length() - 4).replaceAll("/+$", "");
-                }
-                if (AuraMcpClient.isBlockedSelfMcpUrl(clean)) {
-                    return;
-                }
-            }
-            p.edit().putString(KEY_CF_URL, clean.isEmpty() ? DEFAULT_CLOUDFLARE_URL : clean).apply();
+        if (p == null) return false;
+        String clean = url != null ? url.replaceAll("\\s+", "") : "";
+        if (clean.isEmpty()) {
+            p.edit().putString(KEY_CF_URL, DEFAULT_CLOUDFLARE_URL).apply();
+            return true;
         }
+        if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
+            clean = "https://" + clean;
+        }
+        clean = clean.replaceAll("/+$", "");
+        if (clean.endsWith("/mcp")) {
+            clean = clean.substring(0, clean.length() - 4).replaceAll("/+$", "");
+        }
+        try {
+            URL parsed = new URL(clean);
+            if (TextUtils.isEmpty(parsed.getHost())) return false;
+        } catch (Throwable ignore) {
+            return false;
+        }
+        if (!AuraCloudBrowserEngine.isSafePublicUrl(clean) || AuraMcpClient.isBlockedSelfMcpUrl(clean)) {
+            return false;
+        }
+        p.edit().putString(KEY_CF_URL, clean).apply();
+        return true;
     }
 
     public static boolean isFullControl(Context ctx) {

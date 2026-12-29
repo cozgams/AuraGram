@@ -622,21 +622,30 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("New Workspace File");
         b.setView(AuraUiHelper.wrapDialogField(ctx, nameEt, contentEt));
-        b.setPositiveButton("Create", (d, w) -> {
-            String rawName = nameEt.getText().toString().trim().replace('\\', '/');
-            while (rawName.startsWith("/")) rawName = rawName.substring(1);
-            if (rawName.isEmpty()) return;
-            String rel = TextUtils.isEmpty(currentRelDir) ? rawName : (currentRelDir + "/" + rawName);
-            AuraAiWorkspace.EditResult er = AuraAiWorkspace.writeFile(ctx, rel, contentEt.getText().toString());
-            if (er.ok) {
-                AuraUiHelper.showSuccessBulletin(this, er.message);
-            } else {
-                AuraUiHelper.showErrorBulletin(this, er.message);
-            }
-            safeUpdateList(true);
-        });
+        b.setPositiveButton("Create", null);
         b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+        AlertDialog nfDlg = b.create();
+        showDialog(nfDlg);
+        View nfPos = nfDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (nfPos != null) {
+            nfPos.setOnClickListener(pv -> {
+                String rawName = nameEt.getText().toString().trim().replace('\\', '/');
+                while (rawName.startsWith("/")) rawName = rawName.substring(1);
+                if (rawName.isEmpty()) {
+                    AuraUiHelper.showErrorBulletin(this, "Filename cannot be empty");
+                    return;
+                }
+                String rel = TextUtils.isEmpty(currentRelDir) ? rawName : (currentRelDir + "/" + rawName);
+                AuraAiWorkspace.EditResult er = AuraAiWorkspace.writeFile(ctx, rel, contentEt.getText().toString());
+                if (er.ok) {
+                    nfDlg.dismiss();
+                    AuraUiHelper.showSuccessBulletin(this, er.message);
+                    safeUpdateList(true);
+                } else {
+                    AuraUiHelper.showErrorBulletin(this, er.message);
+                }
+            });
+        }
     }
 
     private void promptNewFolder(Context ctx) {
@@ -644,28 +653,43 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("New Folder");
         b.setView(AuraUiHelper.wrapDialogField(ctx, nameEt));
-        b.setPositiveButton("Create", (d, w) -> {
-            String rawName = nameEt.getText().toString().trim().replace('\\', '/').replace("..", "");
-            while (rawName.startsWith("/") || rawName.startsWith(".")) rawName = rawName.substring(1);
-            if (rawName.isEmpty() || rawName.contains("/.")) {
-                AuraUiHelper.showErrorBulletin(this, "Folder name cannot be empty or start with '.'");
-                return;
-            }
-            try {
-                String rel = TextUtils.isEmpty(currentRelDir) ? rawName : (currentRelDir + "/" + rawName);
-                File dir = AuraAiWorkspace.resolveSafe(ctx, rel);
-                if (!dir.exists() && dir.mkdirs()) {
-                    AuraUiHelper.showSuccessBulletin(this, "Created folder " + rawName);
-                } else {
-                    AuraUiHelper.showInfoBulletin(this, "Folder ready");
-                }
-                safeUpdateList(true);
-            } catch (Throwable e) {
-                AuraUiHelper.showErrorBulletin(this, "Could not create item");
-            }
-        });
+        b.setPositiveButton("Create", null);
         b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+        AlertDialog ndDlg = b.create();
+        showDialog(ndDlg);
+        View ndPos = ndDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (ndPos != null) {
+            ndPos.setOnClickListener(pv -> {
+                String rawName = nameEt.getText().toString().trim().replace('\\', '/').replace("..", "");
+                while (rawName.startsWith("/") || rawName.startsWith(".")) rawName = rawName.substring(1);
+                if (rawName.isEmpty() || rawName.contains("/.")) {
+                    AuraUiHelper.showErrorBulletin(this, "Folder name cannot be empty or start with '.'");
+                    return;
+                }
+                try {
+                    String rel = TextUtils.isEmpty(currentRelDir) ? rawName : (currentRelDir + "/" + rawName);
+                    File dir = AuraAiWorkspace.resolveSafe(ctx, rel);
+                    if (dir.exists()) {
+                        if (dir.isDirectory()) {
+                            ndDlg.dismiss();
+                            AuraUiHelper.showInfoBulletin(this, "Folder already exists");
+                        } else {
+                            AuraUiHelper.showErrorBulletin(this, "A file with that name already exists");
+                        }
+                        return;
+                    }
+                    if (dir.mkdirs()) {
+                        ndDlg.dismiss();
+                        AuraUiHelper.showSuccessBulletin(this, "Created folder " + rawName);
+                        safeUpdateList(true);
+                    } else {
+                        AuraUiHelper.showErrorBulletin(this, "Could not create folder");
+                    }
+                } catch (Throwable e) {
+                    AuraUiHelper.showErrorBulletin(this, "Could not create folder");
+                }
+            });
+        }
     }
 
     private void promptRenameFile(Context ctx, String relPath, String oldName) {
@@ -680,32 +704,45 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(isDir ? "Rename Folder" : "Rename File");
         b.setView(AuraUiHelper.wrapDialogField(ctx, nameEt));
-        b.setPositiveButton("Rename", (d, w) -> {
-            String nextName = nameEt.getText().toString().trim().replace('/', '_').replace('\\', '_');
-            while (nextName.startsWith(".")) nextName = nextName.substring(1);
-            if (TextUtils.isEmpty(nextName) || nextName.equals(oldName)) return;
-            try {
-                int slash = relPath != null ? relPath.lastIndexOf('/') : -1;
-                String parentRel = slash > 0 ? relPath.substring(0, slash) : "";
-                String nextRel = TextUtils.isEmpty(parentRel) ? nextName : (parentRel + "/" + nextName);
-                File src = AuraAiWorkspace.resolveSafe(ctx, relPath);
-                File dst = AuraAiWorkspace.resolveSafe(ctx, nextRel);
-                if (dst.exists()) {
-                    AuraUiHelper.showErrorBulletin(this, isDir ? "Target folder already exists" : "Target file already exists");
+        b.setPositiveButton("Rename", null);
+        b.setNegativeButton("Cancel", null);
+        AlertDialog rnDlg = b.create();
+        showDialog(rnDlg);
+        View rnPos = rnDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (rnPos != null) {
+            rnPos.setOnClickListener(pv -> {
+                String nextName = nameEt.getText().toString().trim().replace('/', '_').replace('\\', '_');
+                while (nextName.startsWith(".")) nextName = nextName.substring(1);
+                if (TextUtils.isEmpty(nextName)) {
+                    AuraUiHelper.showErrorBulletin(this, "Name cannot be empty");
                     return;
                 }
-                if (src.renameTo(dst)) {
-                    AuraUiHelper.showSuccessBulletin(this, "Renamed to " + nextName);
-                    safeUpdateList(true);
-                } else {
-                    AuraUiHelper.showErrorBulletin(this, "Rename failed");
+                if (nextName.equals(oldName)) {
+                    rnDlg.dismiss();
+                    return;
                 }
-            } catch (Throwable e) {
-                AuraUiHelper.showErrorBulletin(this, "Could not rename item");
-            }
-        });
-        b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+                try {
+                    int slash = relPath != null ? relPath.lastIndexOf('/') : -1;
+                    String parentRel = slash > 0 ? relPath.substring(0, slash) : "";
+                    String nextRel = TextUtils.isEmpty(parentRel) ? nextName : (parentRel + "/" + nextName);
+                    File src = AuraAiWorkspace.resolveSafe(ctx, relPath);
+                    File dst = AuraAiWorkspace.resolveSafe(ctx, nextRel);
+                    if (dst.exists()) {
+                        AuraUiHelper.showErrorBulletin(this, isDir ? "Target folder already exists" : "Target file already exists");
+                        return;
+                    }
+                    if (src.renameTo(dst)) {
+                        rnDlg.dismiss();
+                        AuraUiHelper.showSuccessBulletin(this, "Renamed to " + nextName);
+                        safeUpdateList(true);
+                    } else {
+                        AuraUiHelper.showErrorBulletin(this, "Rename failed");
+                    }
+                } catch (Throwable e) {
+                    AuraUiHelper.showErrorBulletin(this, "Could not rename item");
+                }
+            });
+        }
     }
 
     private static String mimeTypeForFileName(String name) {

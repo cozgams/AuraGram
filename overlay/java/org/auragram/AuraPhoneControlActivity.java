@@ -153,8 +153,9 @@ public class AuraPhoneControlActivity extends AuraBaseFragment {
                 Thread inspT = new Thread(() -> {
                     String dump = AuraAccessibilityService.dumpUiTree(app, 25);
                     AndroidUtilities.runOnUIThread(() -> {
-                        if (!isFinishing() && getParentActivity() != null) {
-                            showTextSheet(getParentActivity(), "Screen UI Inspection", dump, false);
+                        android.app.Activity act = getParentActivity();
+                        if (act != null && !act.isFinishing() && (android.os.Build.VERSION.SDK_INT < 17 || !act.isDestroyed()) && !isFinishing()) {
+                            showTextSheet(act, "Screen UI Inspection", dump, false);
                         }
                     });
                 }, "AuraPhoneInspect");

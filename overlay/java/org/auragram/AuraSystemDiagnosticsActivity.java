@@ -389,7 +389,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                     if ("Checking...".equals(translateStatus)) translateStatus = "Timeout";
                     if ("Checking...".equals(firebaseProbeStatus)) {
                         firebaseProbeStatus = "Timeout";
-                        cloudStatus = (signedIn ? "Signed in · Timeout" : "Signed out · Timeout");
+                        cloudStatus = (signedIn ? "Active · Timeout" : "Off · Timeout");
                     }
                 }
 
@@ -533,6 +533,13 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
         sb.append("Translate API: ").append(translateStatus).append("\n");
         sb.append("Firebase Cloud: ").append(cloudStatus).append(" (Probe: ").append(firebaseProbeStatus).append(")");
         return sb.toString();
+    }
+
+    @Override
+    public void onFragmentDestroy() {
+        probeGen.incrementAndGet();
+        probing = false;
+        super.onFragmentDestroy();
     }
 
     @Override

@@ -218,13 +218,23 @@ public class AuraRemoteControlActivity extends AuraBaseFragment {
                     safeUpdateList(true);
                     AuraUiHelper.showInfoBulletin(this, "Reset Worker URL to default");
                 });
-                b.setPositiveButton("Save", (d, w) -> {
-                    AuraRemoteControl.setCloudflareUrl(ctx, et.getText() != null ? et.getText().toString() : "");
-                    AuraRemoteControl.restartIfRunning(ctx);
-                    safeUpdateList(true);
-                });
+                b.setPositiveButton("Save", null);
                 b.setNegativeButton("Cancel", null);
-                showDialog(b.create());
+                AlertDialog urlDlg = b.create();
+                showDialog(urlDlg);
+                View urlPos = urlDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+                if (urlPos != null) {
+                    urlPos.setOnClickListener(pv -> {
+                        String raw = et.getText() != null ? et.getText().toString() : "";
+                        if (!AuraRemoteControl.setCloudflareUrlChecked(ctx, raw)) {
+                            AuraUiHelper.showErrorBulletin(this, "Enter a valid public https:// Worker URL");
+                            return;
+                        }
+                        urlDlg.dismiss();
+                        AuraRemoteControl.restartIfRunning(ctx);
+                        safeUpdateList(true);
+                    });
+                }
                 break;
             }
             case ID_COPY_CF_CONFIG:

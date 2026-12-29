@@ -836,25 +836,51 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
                 box.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
             }
         };
+        final AlertDialog[] childDlgRef = new AlertDialog[1];
+        sheet.setOnDismissListener(d -> {
+            AlertDialog cd = childDlgRef[0];
+            childDlgRef[0] = null;
+            if (cd != null) {
+                try { if (cd.isShowing()) cd.dismiss(); } catch (Throwable ignore) {}
+            }
+        });
         addBtn.setOnClickListener(v -> {
+            Activity act = getParentActivity();
+            if (act == null || act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed()) || isFinishing()) return;
             EditText et = AuraUiHelper.createStyledInput(ctx, "e.g. Google #3 or Personal", "", false);
-            AlertDialog.Builder db = new AlertDialog.Builder(ctx);
+            AlertDialog.Builder db = new AlertDialog.Builder(act);
             db.setTitle("New Browser Profile");
             db.setView(AuraUiHelper.wrapDialogField(ctx, et));
-            db.setPositiveButton("Create & Switch", (d, w) -> {
-                String pName = et.getText().toString().trim();
-                if (TextUtils.isEmpty(pName)) return;
-                AuraCloudBrowserEngine.createProfile(ctx, pName);
-                sheet.dismiss();
-                AuraCloudBrowserEngine.switchProfile(ctx, pName, () -> {
-                    if (getParentActivity() != null && !isFinishing()) {
-                        applyState(AuraCloudBrowserEngine.getState());
-                        AuraUiHelper.showSuccessBulletin(this, "Switched to profile: " + pName);
-                    }
-                });
-            });
+            db.setPositiveButton("Create & Switch", null);
             db.setNegativeButton("Cancel", null);
-            showDialog(db.create());
+            if (childDlgRef[0] != null) {
+                try { if (childDlgRef[0].isShowing()) childDlgRef[0].dismiss(); } catch (Throwable ignore) {}
+            }
+            AlertDialog addDlg = db.create();
+            childDlgRef[0] = addDlg;
+            addDlg.setOnDismissListener(d -> {
+                if (childDlgRef[0] == addDlg) childDlgRef[0] = null;
+            });
+            addDlg.show();
+            View posBtn = addDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+            if (posBtn != null) {
+                posBtn.setOnClickListener(pv -> {
+                    String pName = et.getText().toString().trim();
+                    if (TextUtils.isEmpty(pName)) {
+                        AuraUiHelper.showErrorBulletin(this, "Enter a profile name");
+                        return;
+                    }
+                    addDlg.dismiss();
+                    AuraCloudBrowserEngine.createProfile(ctx, pName);
+                    sheet.dismiss();
+                    AuraCloudBrowserEngine.switchProfile(ctx, pName, () -> {
+                        if (getParentActivity() != null && !isFinishing()) {
+                            applyState(AuraCloudBrowserEngine.getState());
+                            AuraUiHelper.showSuccessBulletin(this, "Switched to profile: " + pName);
+                        }
+                    });
+                });
+            }
         });
         render[0].run();
         showDialog(sheet);

@@ -356,14 +356,14 @@ public class AuraGeneralSettingsActivity extends AuraBaseFragment {
                     b.setMessage("Ghost Read Mode is ON. Mark all unread chats as read anyway?");
                     b.setPositiveButton("Mark Read", (d, w) -> {
                         String res = AuraAiAgent.markAllDialogsRead(org.telegram.messenger.UserConfig.selectedAccount, true);
-                        if (res != null && res.startsWith("Blocked")) AuraUiHelper.showErrorBulletin(this, res);
+                        if (res != null && (res.startsWith("Blocked") || res.startsWith("ERROR:"))) AuraUiHelper.showErrorBulletin(this, res);
                         else AuraUiHelper.showSuccessBulletin(this, res);
                     });
                     b.setNegativeButton("Cancel", null);
                     showDialog(b.create());
                 } else {
                     String res = AuraAiAgent.markAllDialogsRead(org.telegram.messenger.UserConfig.selectedAccount, true);
-                    if (res != null && res.startsWith("Blocked")) AuraUiHelper.showErrorBulletin(this, res);
+                    if (res != null && (res.startsWith("Blocked") || res.startsWith("ERROR:"))) AuraUiHelper.showErrorBulletin(this, res);
                     else AuraUiHelper.showSuccessBulletin(this, res);
                 }
                 break;

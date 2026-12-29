@@ -736,7 +736,7 @@ public final class AuraWebAppHelper {
                     + "})()";
             return evalActiveWebViewJs(js);
         }
-        return "Unsupported action '" + act + "'. Use click, type (or fill), select, scroll, wait_for_text (or wait), or reload.";
+        return "ERROR: Unsupported action '" + act + "'. Use click, type (or fill), select, scroll, wait_for_text (or wait), or reload.";
     }
 
     public static synchronized List<BookmarkEntry> loadBookmarks(Context ctx) {

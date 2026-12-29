@@ -336,22 +336,28 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Add Mini App Bookmark");
         b.setView(AuraUiHelper.wrapDialogField(ctx, titleEt, urlEt));
-        b.setPositiveButton("Save", (d, w) -> {
-            String t = titleEt.getText().toString().trim();
-            String u = urlEt.getText().toString().trim();
-            if (TextUtils.isEmpty(u)) {
-                AuraUiHelper.showErrorBulletin(this, "URL is required");
-                return;
-            }
-            if (TextUtils.isEmpty(t)) t = "Mini App";
-            if (!AuraWebAppHelper.addBookmark(ctx, t, u)) {
-                AuraUiHelper.showErrorBulletin(this, "Enter a valid http://, https://, or tg:// URL");
-                return;
-            }
-            safeUpdateList(true);
-        });
+        b.setPositiveButton("Save", null);
         b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+        AlertDialog bmDlg = b.create();
+        showDialog(bmDlg);
+        View bmPos = bmDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (bmPos != null) {
+            bmPos.setOnClickListener(pv -> {
+                String t = titleEt.getText().toString().trim();
+                String u = urlEt.getText().toString().trim();
+                if (TextUtils.isEmpty(u)) {
+                    AuraUiHelper.showErrorBulletin(this, "URL is required");
+                    return;
+                }
+                if (TextUtils.isEmpty(t)) t = "Mini App";
+                if (!AuraWebAppHelper.addBookmark(ctx, t, u)) {
+                    AuraUiHelper.showErrorBulletin(this, "Enter a valid @bot, t.me/..., http(s)://, or tg:// link");
+                    return;
+                }
+                bmDlg.dismiss();
+                safeUpdateList(true);
+            });
+        }
     }
 
     private String getActiveAccountRecordId(Context ctx) {
@@ -450,29 +456,35 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
             AlertDialog.Builder eb = new AlertDialog.Builder(ctx);
             eb.setTitle("Edit Routine Bot");
             eb.setView(AuraUiHelper.wrapDialogField(ctx, tEt, uEt));
-            eb.setPositiveButton("Save", (d, w) -> {
-                String nt = tEt.getText().toString().trim();
-                String nu = AuraWebAppHelper.normalizeMiniAppUrl(uEt.getText().toString().trim());
-                if (TextUtils.isEmpty(nu)) {
-                    AuraUiHelper.showErrorBulletin(this, "Enter a valid @bot, t.me/..., http(s)://, or tg:// link");
-                    return;
-                }
-                List<AuraWebAppHelper.RoutineBot> copy = new ArrayList<>(routineBots);
-                int matchIdx = -1;
-                for (int i = 0; i < copy.size(); i++) {
-                    if (rb.url != null && rb.url.equals(copy.get(i).url)) { matchIdx = i; break; }
-                }
-                if (matchIdx < 0 && idx >= 0 && idx < copy.size()) matchIdx = idx;
-                if (matchIdx >= 0 && matchIdx < copy.size()) {
-                    copy.set(matchIdx, new AuraWebAppHelper.RoutineBot(nt.isEmpty() ? rb.title : nt, nu));
-                } else {
-                    copy.add(new AuraWebAppHelper.RoutineBot(nt.isEmpty() ? rb.title : nt, nu));
-                }
-                AuraWebAppHelper.saveRoutineBots(ctx, copy);
-                safeUpdateList(true);
-            });
+            eb.setPositiveButton("Save", null);
             eb.setNegativeButton("Cancel", null);
-            showDialog(eb.create());
+            AlertDialog edDlg = eb.create();
+            showDialog(edDlg);
+            View edPos = edDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+            if (edPos != null) {
+                edPos.setOnClickListener(pv -> {
+                    String nt = tEt.getText().toString().trim();
+                    String nu = AuraWebAppHelper.normalizeMiniAppUrl(uEt.getText().toString().trim());
+                    if (TextUtils.isEmpty(nu)) {
+                        AuraUiHelper.showErrorBulletin(this, "Enter a valid @bot, t.me/..., http(s)://, or tg:// link");
+                        return;
+                    }
+                    List<AuraWebAppHelper.RoutineBot> copy = new ArrayList<>(routineBots);
+                    int matchIdx = -1;
+                    for (int i = 0; i < copy.size(); i++) {
+                        if (rb.url != null && rb.url.equals(copy.get(i).url)) { matchIdx = i; break; }
+                    }
+                    if (matchIdx < 0 && idx >= 0 && idx < copy.size()) matchIdx = idx;
+                    if (matchIdx >= 0 && matchIdx < copy.size()) {
+                        copy.set(matchIdx, new AuraWebAppHelper.RoutineBot(nt.isEmpty() ? rb.title : nt, nu));
+                    } else {
+                        copy.add(new AuraWebAppHelper.RoutineBot(nt.isEmpty() ? rb.title : nt, nu));
+                    }
+                    AuraWebAppHelper.saveRoutineBots(ctx, copy);
+                    edDlg.dismiss();
+                    safeUpdateList(true);
+                });
+            }
         });
         o.add(R.drawable.msg_delete, "Remove from Routine", true, () -> {
             AuraWebAppHelper.removeRoutineBot(ctx, rb.url);
@@ -487,22 +499,28 @@ public class AuraMiniAppsActivity extends AuraBaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Add Daily Routine Bot");
         b.setView(AuraUiHelper.wrapDialogField(ctx, titleEt, urlEt));
-        b.setPositiveButton("Add", (d, w) -> {
-            String t = titleEt.getText().toString().trim();
-            String u = urlEt.getText().toString().trim();
-            if (TextUtils.isEmpty(u)) {
-                AuraUiHelper.showErrorBulletin(this, "Bot URL is required");
-                return;
-            }
-            if (TextUtils.isEmpty(t)) t = "Routine Bot";
-            if (!AuraWebAppHelper.addRoutineBot(ctx, t, u)) {
-                AuraUiHelper.showErrorBulletin(this, "Enter a valid http://, https://, or tg:// URL");
-                return;
-            }
-            safeUpdateList(true);
-        });
+        b.setPositiveButton("Add", null);
         b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+        AlertDialog rbDlg = b.create();
+        showDialog(rbDlg);
+        View rbPos = rbDlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (rbPos != null) {
+            rbPos.setOnClickListener(pv -> {
+                String t = titleEt.getText().toString().trim();
+                String u = urlEt.getText().toString().trim();
+                if (TextUtils.isEmpty(u)) {
+                    AuraUiHelper.showErrorBulletin(this, "Bot URL is required");
+                    return;
+                }
+                if (TextUtils.isEmpty(t)) t = "Routine Bot";
+                if (!AuraWebAppHelper.addRoutineBot(ctx, t, u)) {
+                    AuraUiHelper.showErrorBulletin(this, "Enter a valid @bot, t.me/..., http(s)://, or tg:// link");
+                    return;
+                }
+                rbDlg.dismiss();
+                safeUpdateList(true);
+            });
+        }
     }
 
     @Override

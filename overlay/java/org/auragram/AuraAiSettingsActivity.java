@@ -74,7 +74,17 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     private static final int RC_WS_IMPORT_ZIP = 9442;
 
     private int busyCloudRowId = 0;
+    private String pendingAutoOpenSheet;
     private volatile long cachedWorkspaceSize = -1L;
+
+    public AuraAiSettingsActivity() {
+        this(null);
+    }
+
+    public AuraAiSettingsActivity(String autoOpenSheet) {
+        super();
+        this.pendingAutoOpenSheet = autoOpenSheet;
+    }
     private volatile boolean loadingWorkspaceSize = false;
     private static volatile boolean loadingCrons = false;
     private static volatile boolean loadingSites = false;
@@ -109,7 +119,34 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
     public View createView(Context context) {
         View v = super.createView(context);
         refreshWorkspaceSizeAsync();
+        if (!TextUtils.isEmpty(pendingAutoOpenSheet)) {
+            final String autoSheet = pendingAutoOpenSheet;
+            pendingAutoOpenSheet = null;
+            AndroidUtilities.runOnUIThread(() -> openAutoSheet(autoSheet), 240);
+        }
         return v;
+    }
+
+    private void openAutoSheet(String target) {
+        Activity act = activeParent(this);
+        if (act == null || isFinished || TextUtils.isEmpty(target)) return;
+        switch (target) {
+            case "triggers":
+                AuraTriggerEngine.showTriggersSheet(this, act, () -> safeUpdateList(true));
+                break;
+            case "workflows":
+                AuraWorkflowManager.showWorkflowsSheet(this, act, null, () -> safeUpdateList(true));
+                break;
+            case "loops":
+                showLoopsManagerDialog(act);
+                break;
+            case "cloud_crons":
+                showCloudCronsManagerDialog(this, act);
+                break;
+            case "published_sites":
+                showPublishedSitesManagerDialog(this, act);
+                break;
+        }
     }
 
     private void refreshWorkspaceSizeAsync() {
@@ -222,7 +259,8 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         items.add(AuraUiHelper.colorRow(ID_PROJECTS, IconBackgroundColors.BLUE, R.drawable.aura_ic_preview, "Mini App Projects", projs.size() + " project(s)"));
         items.add(AuraUiHelper.colorRow(ID_WORKSPACE_BROWSER, IconBackgroundColors.CYAN, R.drawable.msg_folders, "Workspace Files", "Explore"));
         String wsName = AuraAiWorkspace.getActiveWorkspace(ctx);
-        String wsShort = wsName.length() > 11 ? wsName.substring(0, 10) + "\u2026" : wsName;
+        String wsLabel = AuraAiWorkspace.DEFAULT_WORKSPACE.equals(wsName) ? "General" : wsName;
+        String wsShort = wsLabel.length() > 11 ? wsLabel.substring(0, 10) + "\u2026" : wsLabel;
         items.add(AuraUiHelper.colorRow(ID_MEMORY, IconBackgroundColors.PURPLE, R.drawable.msg_edit, "Workspace Memory", wsShort));
         items.add(AuraUiHelper.colorRow(ID_USER_MD, IconBackgroundColors.ORANGE, R.drawable.aura_ic_sparkle, "Global USER.md", "Preferences"));
         items.add(AuraUiHelper.colorRow(ID_WS_EXPORT_ZIP, IconBackgroundColors.GREEN, R.drawable.msg_share, "Export Workspace",
@@ -575,34 +613,40 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Edit Automation");
         b.setView(sv);
-        b.setPositiveButton("Save", (d, w) -> {
-            String p = promptEt.getText().toString().trim();
-            if (TextUtils.isEmpty(p)) {
-                AuraUiHelper.showErrorBulletin(this, "Prompt cannot be empty");
-                return;
-            }
-            int mins = Math.max(5, task.intervalMinutes);
-            try {
-                mins = Math.max(5, Integer.parseInt(intervalEt.getText().toString().trim()));
-            } catch (Throwable ignore) {
-            }
-            List<AuraAiWorkspace.LoopTask> latest = AuraAiWorkspace.loadLoops(ctx);
-            for (AuraAiWorkspace.LoopTask t : latest) {
-                if (loopId.equals(t.id)) {
-                    t.name = nameEt.getText().toString().trim();
-                    t.prompt = p;
-                    t.intervalMinutes = mins;
-                    t.notifyOnComplete = notifyCb.isChecked();
-                    break;
-                }
-            }
-            AuraAiWorkspace.saveLoops(ctx, latest);
-            AuraUiHelper.showSuccessBulletin(this, "Updated automation");
-            safeUpdateList(true);
-            showLoopsManagerDialog(ctx);
-        });
+        b.setPositiveButton("Save", null);
         b.setNegativeButton("Cancel", null);
-        showDialog(b.create());
+        AlertDialog dlg = b.create();
+        showDialog(dlg);
+        View posBtn = dlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        if (posBtn != null) {
+            posBtn.setOnClickListener(v -> {
+                String p = promptEt.getText().toString().trim();
+                if (TextUtils.isEmpty(p)) {
+                    AuraUiHelper.showErrorBulletin(this, "Prompt cannot be empty");
+                    return;
+                }
+                int mins = Math.max(5, task.intervalMinutes);
+                try {
+                    mins = Math.max(5, Integer.parseInt(intervalEt.getText().toString().trim()));
+                } catch (Throwable ignore) {
+                }
+                List<AuraAiWorkspace.LoopTask> latest = AuraAiWorkspace.loadLoops(ctx);
+                for (AuraAiWorkspace.LoopTask t : latest) {
+                    if (loopId.equals(t.id)) {
+                        t.name = nameEt.getText().toString().trim();
+                        t.prompt = p;
+                        t.intervalMinutes = mins;
+                        t.notifyOnComplete = notifyCb.isChecked();
+                        break;
+                    }
+                }
+                AuraAiWorkspace.saveLoops(ctx, latest);
+                dlg.dismiss();
+                AuraUiHelper.showSuccessBulletin(this, "Updated automation");
+                safeUpdateList(true);
+                showLoopsManagerDialog(ctx);
+            });
+        }
     }
 
     private void promptCreateLoopDialog(Context ctx) {

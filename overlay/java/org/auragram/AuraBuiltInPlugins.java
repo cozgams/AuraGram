@@ -274,7 +274,7 @@ public final class AuraBuiltInPlugins {
             conn.setReadTimeout(12000);
             conn.setInstanceFollowRedirects(false);
             conn.setDoOutput(true);
-            conn.setRequestProperty("User-Agent", "AuraGram/44.9");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.0");
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
 
             String cleanTitle = !TextUtils.isEmpty(title) ? title.replaceAll("[\\r\\n]+", " ").trim() : "AuraGram AI";
@@ -648,7 +648,7 @@ public final class AuraBuiltInPlugins {
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
-            conn.setRequestProperty("User-Agent", !TextUtils.isEmpty(userAgent) ? userAgent : "AuraGram/44.9");
+            conn.setRequestProperty("User-Agent", !TextUtils.isEmpty(userAgent) ? userAgent : "AuraGram/45.0");
             byte[] payload = jsonBody.getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(payload);
@@ -1046,7 +1046,7 @@ public final class AuraBuiltInPlugins {
             conn.setReadTimeout(20000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/44.9");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.0");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(req.toString().getBytes(StandardCharsets.UTF_8));
             }
@@ -1181,7 +1181,7 @@ public final class AuraBuiltInPlugins {
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
                 conn.setInstanceFollowRedirects(false);
-                conn.setRequestProperty("User-Agent", "AuraGram/44.9");
+                conn.setRequestProperty("User-Agent", "AuraGram/45.0");
                 int tPort = targetUrl.getPort() != -1 ? targetUrl.getPort() : targetUrl.getDefaultPort();
                 if (!TextUtils.isEmpty(bearerPat)
                         && "https".equals(tScheme)

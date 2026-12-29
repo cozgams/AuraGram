@@ -317,6 +317,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         rotateBtn.setGravity(Gravity.CENTER);
         rotateBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(11), AndroidUtilities.dp(12), AndroidUtilities.dp(11));
         rotateBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softRedBg(), 0, 12));
+        final AlertDialog[] childDlgRef = new AlertDialog[1];
         rotateBtn.setOnClickListener(v -> {
             android.app.Activity act = getParentActivity();
             if (act == null || act.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) return;
@@ -340,7 +341,15 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                 AuraUiHelper.showSuccessBulletin(this, "Node token rotated · old links revoked");
             });
             cb.setNegativeButton("Cancel", null);
-            showDialog(cb.create());
+            if (childDlgRef[0] != null) {
+                try { if (childDlgRef[0].isShowing()) childDlgRef[0].dismiss(); } catch (Throwable ignore) {}
+            }
+            AlertDialog confirmDlg = cb.create();
+            childDlgRef[0] = confirmDlg;
+            confirmDlg.setOnDismissListener(d -> {
+                if (childDlgRef[0] == confirmDlg) childDlgRef[0] = null;
+            });
+            confirmDlg.show();
         });
         footerRow.addView(rotateBtn, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 6, 0));
 
@@ -358,6 +367,13 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
 
         b.setCustomView(root);
         BottomSheet sheet = b.create();
+        sheet.setOnDismissListener(d -> {
+            AlertDialog cd = childDlgRef[0];
+            childDlgRef[0] = null;
+            if (cd != null) {
+                try { if (cd.isShowing()) cd.dismiss(); } catch (Throwable ignore) {}
+            }
+        });
         AuraUiHelper.configureScrollableSheet(sheet, sv, true);
 
         refreshBtn.setOnClickListener(v -> {

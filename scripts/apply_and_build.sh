@@ -8,8 +8,11 @@ OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist}"
 
 mkdir -p "$WORK_DIR" "$OUT_DIR"
 
-echo "==> 1. Downloading official Telegram Android APK for native engine libraries..."
-curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 300 -o "$WORK_DIR/official-telegram.apk" "${OFFICIAL_TELEGRAM_APK_URL:-https://telegram.org/dl/android/apk}"
+echo "==> 1. Downloading pinned official Telegram 13.4.6 (7421) native engine libraries..."
+# telegram.org/dl/android/apk moved to Telegram 13.5.0 (whose libtmessages.49.so breaks JNI_OnLoad
+# against pinned 13.4.6 Java source), so pin to the verified 13.4.6 (7421) release archive.
+PINNED_TG_13_4_6_URL="https://github.com/cozgams/AuraGram/releases/download/v13.4.6-auragram-ci-165/AuraGram-v13.4.6-personal.apk"
+curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 300 -o "$WORK_DIR/official-telegram.apk" "${OFFICIAL_TELEGRAM_APK_URL:-$PINNED_TG_13_4_6_URL}"
 
 echo "==> 2. Checking out pinned official Telegram 13.4.6 source code..."
 export GIT_HTTP_LOW_SPEED_LIMIT=1000
@@ -54,6 +57,13 @@ for so_path in \
   "$SRC_DIR/TMessagesProj/src/main/jniLibs/armeabi-v7a/libtwidget.so"; do
   test -s "$so_path" || { echo "ERROR: Missing or empty native library: $so_path" >&2; exit 1; }
 done
+echo "==> 3b. Verifying SHA-256 of pinned official Telegram 13.4.6 (7421) native libraries..."
+sha256sum -c << EOF
+cd194adb9e4035b41155fe96f6cf44076590b49ef7abaa9b2763bcecde64c58a  $SRC_DIR/TMessagesProj/src/main/jniLibs/arm64-v8a/libtmessages.49.so
+5e7ef818d90d1e3210dfb27ec66eaa1141a27991ace395e15265d983b82c9b80  $SRC_DIR/TMessagesProj/src/main/jniLibs/arm64-v8a/libtwidget.so
+54e9425264a01d9b2d278502345ee8ac7299cfb1975a5a17f41e7724926a564d  $SRC_DIR/TMessagesProj/src/main/jniLibs/armeabi-v7a/libtmessages.49.so
+5fdb6da69ae66ffe9ffd456801efce34dea6e7b25fd5b2459a3396062b70fb98  $SRC_DIR/TMessagesProj/src/main/jniLibs/armeabi-v7a/libtwidget.so
+EOF
 
 echo "==> 4. Applying AuraGram official-source patch and overlay..."
 (cd "$SRC_DIR" && git apply --whitespace=nowarn "$ROOT_DIR/patches/telegram-13.4.6-auragram.patch")

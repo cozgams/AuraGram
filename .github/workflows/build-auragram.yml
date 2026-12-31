@@ -57,14 +57,17 @@ jobs:
           tag_name: v13.4.6-auragram-ci-${{ github.run_number }}
           name: "AuraGram v13.4.6 (Build #${{ github.run_number }})"
           body: |
-            Automated signed build of **AuraGram v43.2 (Spacious Outgoing Translate Sheet IME Delay, Zero-Clipping Platform Label & v43.2.0 Sync)** based on official Telegram 13.4.6 (`4a0740dc2a`, versionCode `7421`).
+            Automated signed build of **AuraGram v45.5 (Unified Free Cloud Chrome for Colab · Cloud Shell · Kaggle · Codespaces · Instabox · SSH VPS + Lightpanda Fast Scraper)** based on official Telegram 13.4.6 (`4a0740dc2a`, versionCode `7421`).
             - Package ID: `com.auragram.messenger` (Firebase `aaa-aura`)
-            - **What's New in `v43.2`:**
-              - **Spacious Outgoing Translate Sheet (`AuraChatTools`):** Waits `180 ms` after hiding the soft keyboard before measuring & presenting `"Translate Outgoing Message"` so `BottomSheet` sizes against the full viewport and shows 6+ languages simultaneously
-              - **Zero-Clipping Platform Row (`AuraGeneralSettingsActivity`):** Shortens `"WebApp platform"` → `"Platform"` so `"Platform"` + `"Android (Default)"` never clips on 720px displays
-              - **Unified `v43.2.0` Sync:** Syncs `AuraGram/43.2` / `43.2.0` across Java and all 3 Cloudflare Workers (`auragram-ai`, `auragram-hub`, `auragram-mcp`)
-            - **Prior `v43.1` Highlights:** Instant live in-place `"deleted <time>"` badge refresh, free whole-chat `"Translate to <Language>"` bar + `TranslateButton` customize menu unlock, crisp `⤒` `aura_ic_jump_top` vector icon, `Copy Photo` `FileProvider` fallback, daemonized export/terminal threads, redirect guards, and Cloud/Saved Messages backup parity
-            - **Prior `v43.0` Highlights:** Free whole-chat auto-translation, outgoing `"Translate Input"` / `"Translate & Send"`, instant `"Show Original"` toggle, `"Copy Photo"`, persisted `"deleted"` badge, Chat `⋮` pro tools (`Jump to First Message`, `Copy Chat Link / ID`, `Delete My Messages`), and comfort toggles
+            - **What's New in `v45.5`:**
+              - **Zero-Docker Live Cloud Chrome (`aura_live_browser.py`):** Served from `auragram-hub` — runs headless Chromium with persistent logins, Steel-compatible action API, mobile touch/swipe/keyboard Muse-style Live View, and automatic `cloudflared` HTTPS quick tunnel
+              - **1-Line Connect (`--live-browser` toggle, ON by default):** Supports Google Colab, Google Cloud Shell, Kaggle, GitHub Codespaces, Instabox, and any SSH VPS (auto-selects Steel Docker or zero-Docker Python)
+              - **Cloud Browser Providers Sheet:** Adds **Free Cloud Node (Colab · Shell · VPS)** card with 1-tap **Launch on Node** and **Connect Colab / Shell** buttons, plus **Switch to Phone Browser** menu item
+              - **Lightpanda Fast Scraper:** Auto-detected for `extract` tasks (`markdown`/`content`/`html`/`links`) with 1-tap **Install Lightpanda** on live nodes and automatic Playwright Chromium fallback
+              - **Reliability Fixes:** Pinned verified Telegram `13.4.6` (`7421`) prebuilt `.so` binaries with SHA-256 verification (fixing upstream `13.5.0` `JNI_OnLoad` mismatch), and replaced Python `urllib.request.urlretrieve` with custom `User-Agent` requests in `hub-worker` scripts to prevent Cloudflare HTTP 403
+            - **All 3 Cloudflare Workers at `45.5.0`:** `auragram-ai` (10 live free chat models + 6 media/voice/embedding models), `auragram-hub` (D1 + ComputeNodeDO + `*/15 * * * *` Cloud Crons + Sites + Browser Rendering + Live Browser scripts), and `auragram-mcp` (134 MCP tools, WebSocket relay)
+            - **Prior `v45.4` Highlights:** Sans-serif password/key/token inputs, AI reply Translate/Original & Share footer, Search AI Chat highlight & Clear, per-profile multi-tab persistence, Share Page Link, and auto-send Ask Aura AI About Page
+            - **Prior `v45.3` Highlights:** Reasoning `<think>` stripping, newest-first Summarize Unread with Markdown + Translate, Cloud Browser Bookmarks & SPA auto-idle recovery, and instant in-chat search
             - **Official Telegram 13.4.6 Unlocks (`v42`):** Telegram Wallet (`@wallet` + native `GramWallet` when enabled), Passkeys, Stars, Gifts, Business, Premium, AI Compose, News Feed, Attach Camera & Trending Stickers
-            - **Workstation & AI Capabilities:** 131-tool WebSocket MCP relay, Cloud Browser (`Take over` / `Hand back` + zero-key Cloudflare browser tools), Live Terminal, Encrypted VPS/Instabox SSH2 & SFTP, Cloud Compute Nodes, Opt-In Android Phone Agent, 15 Free Cloudflare models, Live Site Publisher, 24/7 Cloud Crons, and 100+ Account Vault Cloud/Saved Messages sync
+            - **Workstation & AI Capabilities:** 134-tool WebSocket MCP relay, Cloud Browser (`Take over` / `Hand back`), Live Terminal, Encrypted VPS/Instabox SSH2 & SFTP, Cloud Compute Nodes, Opt-In Android Phone Agent, Live Site Publisher, 24/7 Cloud Crons, and 100+ Account Vault Cloud/Saved Messages sync
           files: dist/AuraGram-v13.4.6-personal.apk

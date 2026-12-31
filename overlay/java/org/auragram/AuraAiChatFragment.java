@@ -2159,8 +2159,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     while (messages.size() > idx) messages.remove(messages.size() - 1);
                     AuraAiAgent.saveMessages(ctx, currentWorkspace, sessionId, messages);
                     if (adapter != null) adapter.notifyDataSetChanged();
-                    updateEmptyState();
-                    updateTopBar();
+                    if (emptyStateView != null) emptyStateView.setVisibility(messages.isEmpty() ? View.VISIBLE : View.GONE);
+                    refreshTopBarState(ctx);
                 }
                 AuraUiHelper.showInfoBulletin(this, "Edit and tap Send");
             });
@@ -2174,8 +2174,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     messages.remove(idx);
                     AuraAiAgent.saveMessages(ctx, currentWorkspace, sessionId, messages);
                     if (adapter != null) adapter.notifyDataSetChanged();
-                    updateEmptyState();
-                    updateTopBar();
+                    if (emptyStateView != null) emptyStateView.setVisibility(messages.isEmpty() ? View.VISIBLE : View.GONE);
+                    refreshTopBarState(ctx);
                 }
             });
         }

@@ -4601,7 +4601,7 @@ public final class AuraAiAgent {
         if (TextUtils.isEmpty(accountId)) return "ERROR: Provide accountId.";
         String target = accountId.trim();
         boolean exists = false;
-        for (AuraVaultManager.AccountRecord a : AuraVaultManager.listAllAccounts(ctx)) {
+        for (AuraVaultManager.AccountRecord a : AuraVaultManager.loadAccounts(ctx)) {
             if (target.equalsIgnoreCase(a.id)) { exists = true; target = a.id; break; }
         }
         if (!exists) return "ERROR: Account not found in Vault: " + target;

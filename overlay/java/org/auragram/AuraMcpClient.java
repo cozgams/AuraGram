@@ -2287,8 +2287,9 @@ public final class AuraMcpClient {
                 upsertServer(app, server);
                 if (p != null) p.edit().remove(KEY_PENDING_OAUTH).apply();
 
-                discoverToolsAsync(app, server, (ok, summary, tools) -> {
-                    if (cb != null) cb.onComplete(ok, server.name + ": " + summary, server);
+                final McpServer fServer = server;
+                discoverToolsAsync(app, fServer, (ok, summary, tools) -> {
+                    if (cb != null) cb.onComplete(ok, fServer.name + ": " + summary, fServer);
                 });
             } catch (Throwable e) {
                 final String msg = (e instanceof java.io.IOException)

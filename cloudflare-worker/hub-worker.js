@@ -111,7 +111,9 @@ def ensure_cloudflared():
     else:
         url = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
     print("[AuraChrome] Downloading cloudflared quick tunnel binary...", flush=True)
-    urllib.request.urlretrieve(url, dest)
+    req = urllib.request.Request(url, headers={"User-Agent": "AuraChrome/45.5.0"})
+    with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as out:
+        shutil.copyfileobj(resp, out)
     os.chmod(dest, 0o755)
     return dest
 
@@ -893,7 +895,9 @@ def start_managed_live_browser(hub, meta):
     bin_dir = os.path.expanduser("~/.auragram_bin")
     os.makedirs(bin_dir, exist_ok=True)
     sc_path = os.path.join(bin_dir, "aura_live_browser.py")
-    urllib.request.urlretrieve(hub.rstrip("/") + "/nodes/live-browser", sc_path)
+    req = urllib.request.Request(hub.rstrip("/") + "/nodes/live-browser", headers={"User-Agent": "AuraNode/45.5.0"})
+    with urllib.request.urlopen(req, timeout=20) as resp, open(sc_path, "wb") as out:
+        shutil.copyfileobj(resp, out)
     os.chmod(sc_path, 0o755)
     pr = subprocess.Popen(
         [sys.executable, sc_path],
@@ -942,7 +946,9 @@ def install_lightpanda_bin(meta):
     mach = platform.machine().lower()
     asset = "lightpanda-aarch64-linux" if mach in ("aarch64", "arm64") else "lightpanda-x86_64-linux"
     url = f"https://github.com/lightpanda-io/browser/releases/download/nightly/{asset}"
-    urllib.request.urlretrieve(url, dest)
+    req = urllib.request.Request(url, headers={"User-Agent": "AuraNode/45.5.0"})
+    with urllib.request.urlopen(req, timeout=90) as resp, open(dest, "wb") as out:
+        shutil.copyfileobj(resp, out)
     os.chmod(dest, 0o755)
     if os.path.getsize(dest) < 1000000:
         try: os.unlink(dest)

@@ -1,5 +1,5 @@
 /**
- * AuraGram Dedicated Free AI Gateway Worker (v45.5.0)
+ * AuraGram Dedicated Free AI Gateway Worker (v45.6.0)
  *
  * Strictly isolated from Telegram / Remote MCP relay (zero D1 binding, zero MCP tools):
  *   - Built-in Free Cloudflare Workers AI:
@@ -307,7 +307,7 @@ export default {
         ok: true,
         service: "auragram-ai",
         role: "ai-gateway",
-        version: "45.5.0",
+        version: "45.6.0",
         workersAiReady: Boolean(env.AI),
         capabilities: {
           chat: true,
@@ -385,6 +385,9 @@ export default {
         if (imgModel.includes("flux-2-klein")) {
           const form = new FormData();
           form.append("prompt", prompt);
+          if (body.steps !== undefined) form.append("steps", String(steps));
+          if (body.width !== undefined && Number(body.width) >= 256) form.append("width", String(Math.round(Math.min(Number(body.width), 1536))));
+          if (body.height !== undefined && Number(body.height) >= 256) form.append("height", String(Math.round(Math.min(Number(body.height), 1536))));
           const formResp = new Response(form);
           res = await env.AI.run(imgModel, {
             multipart: {
@@ -681,6 +684,12 @@ export default {
           }),
           max_tokens: Math.trunc(Math.min(Math.max(Number(body.max_tokens) || (REASONING_MODELS.has(effectiveModel) ? 3600 : 2400), 1), 4096))
         };
+        if (body.temperature !== undefined && Number.isFinite(Number(body.temperature))) {
+          aiReq.temperature = Math.min(Math.max(Number(body.temperature), 0), 2);
+        }
+        if (body.top_p !== undefined && Number.isFinite(Number(body.top_p))) {
+          aiReq.top_p = Math.min(Math.max(Number(body.top_p), 0), 1);
+        }
         if (Array.isArray(body.tools) && body.tools.length > 0) {
           aiReq.tools = body.tools;
         }
@@ -708,6 +717,10 @@ export default {
               }
               try {
                 const chunk = JSON.parse(payload);
+                if (chunk && chunk.error) {
+                  controller.enqueue(encoder.encode("data: " + JSON.stringify({ error: chunk.error }) + "\n\n"));
+                  return;
+                }
                 const c0 = chunk.choices && chunk.choices[0];
                 const d0 = c0 && c0.delta;
                 const delta = (d0 && typeof d0.content === "string")
@@ -715,7 +728,9 @@ export default {
                   : (typeof chunk.response === "string" ? chunk.response : "");
                 const reasoningDelta = (d0 && typeof d0.reasoning_content === "string")
                   ? d0.reasoning_content
-                  : (d0 && typeof d0.reasoning === "string" ? d0.reasoning : "");
+                  : ((d0 && typeof d0.reasoning === "string")
+                    ? d0.reasoning
+                    : (typeof chunk.reasoning === "string" ? chunk.reasoning : ""));
                 const finishReason = (c0 && c0.finish_reason) ? c0.finish_reason : null;
                 if (delta || reasoningDelta || finishReason) {
                   const outDelta = {};
@@ -769,12 +784,14 @@ export default {
               : (res && res.response != null
                 ? (typeof res.response === "string" ? res.response : JSON.stringify(res.response))
                 : reasoningText));
+          const outDelta = { role: "assistant", content: contentText || (res && res.response != null ? (typeof res.response === "string" ? res.response : JSON.stringify(res.response)) : "") };
+          if (reasoningText) outDelta.reasoning_content = reasoningText;
           const sseObj = {
             id: "cf-" + crypto.randomUUID().slice(0, 12),
             object: "chat.completion.chunk",
             created: Math.floor(Date.now() / 1000),
             model: effectiveModel,
-            choices: [{ index: 0, delta: { role: "assistant", content: text || "" }, finish_reason: "stop" }]
+            choices: [{ index: 0, delta: outDelta, finish_reason: "stop" }]
           };
           const sseBody = "data: " + JSON.stringify(sseObj) + "\n\ndata: [DONE]\n\n";
           return new Response(sseBody, {

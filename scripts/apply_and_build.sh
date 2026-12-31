@@ -12,7 +12,18 @@ echo "==> 1. Downloading pinned official Telegram 13.4.6 (7421) native engine li
 # telegram.org/dl/android/apk moved to Telegram 13.5.0 (whose libtmessages.49.so breaks JNI_OnLoad
 # against pinned 13.4.6 Java source), so pin to the verified 13.4.6 (7421) release archive.
 PINNED_TG_13_4_6_URL="https://github.com/cozgams/AuraGram/releases/download/v13.4.6-auragram-ci-165/AuraGram-v13.4.6-personal.apk"
-curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 300 -o "$WORK_DIR/official-telegram.apk" "${OFFICIAL_TELEGRAM_APK_URL:-$PINNED_TG_13_4_6_URL}"
+TG_SO_SHA_OK=0
+if [ -s "$WORK_DIR/official-telegram.apk" ]; then
+  if unzip -t "$WORK_DIR/official-telegram.apk" "lib/arm64-v8a/libtmessages.49.so" "lib/arm64-v8a/libtwidget.so" "lib/armeabi-v7a/libtmessages.49.so" "lib/armeabi-v7a/libtwidget.so" >/dev/null 2>&1; then
+    echo "    Reusing cached official-telegram.apk"
+    TG_SO_SHA_OK=1
+  else
+    rm -f "$WORK_DIR/official-telegram.apk"
+  fi
+fi
+if [ "$TG_SO_SHA_OK" -eq 0 ]; then
+  curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 300 -o "$WORK_DIR/official-telegram.apk" "${OFFICIAL_TELEGRAM_APK_URL:-$PINNED_TG_13_4_6_URL}"
+fi
 
 echo "==> 2. Checking out pinned official Telegram 13.4.6 source code..."
 export GIT_HTTP_LOW_SPEED_LIMIT=1000
@@ -174,6 +185,19 @@ new_tc_route = """                final String method = getMessagesController().
                 if ((org.auragram.AuraConfig.freeTranslation && org.auragram.AuraConfig.translatorProvider != org.auragram.AuraTranslator.PROVIDER_TELEGRAM) || "alternative".equals(method) || "system".equals(method)) {"""
 assert old_tc_route in s, "TranslateController alternativeTranslate route hook not found"
 s = s.replace(old_tc_route, new_tc_route, 1)
+
+old_tc_restr = """    private boolean isLanguageRestricted(String lng) {"""
+new_tc_restr = """    private boolean isLanguageRestricted(String lng) {
+        if (org.auragram.AuraConfig.freeTranslation) {
+            if ("none".equalsIgnoreCase(org.auragram.AuraConfig.translatorDoNotTranslate)) {
+                return false;
+            }
+            if (org.auragram.AuraTranslator.isDoNotTranslateLanguage(lng)) {
+                return true;
+            }
+        }"""
+assert old_tc_restr in s, "TranslateController isLanguageRestricted hook not found"
+s = s.replace(old_tc_restr, new_tc_restr, 1)
 with open(tc, "w", encoding="utf-8") as f:
     f.write(s)
 
@@ -2256,7 +2280,7 @@ caev_s = caev_s.replace(old_caev_gif, new_caev_gif, 1)
 with open(caev_p, "w", encoding="utf-8") as f:
     f.write(caev_s)
 
-# 29. AuraGram v45.5: LaunchActivity onResume pending share/shortcut hook + MessagesController Trigger Rules hook
+# 29. AuraGram v45.6: LaunchActivity onResume pending share/shortcut hook + MessagesController Trigger Rules hook
 with open(laj, "r", encoding="utf-8") as f:
     laj_s = f.read()
 old_laj_resume = "        PipCoordinator.getInstance().onActivityResume(this);"
@@ -2276,7 +2300,7 @@ assert old_mc_trig in mc_s, "MessagesController AuraTriggerEngine hook not found
 with open(mc, "w", encoding="utf-8") as f:
     f.write(mc_s.replace(old_mc_trig, new_mc_trig, 1))
 
-print("Applied AuraGram v45.5 (Browser Profiles, Voice Talk Mode, Summarize Unread, Share to Aura AI, AI Workflows, Message Triggers, Faster web_fetch & App Shortcuts) cleanly!")
+print("Applied AuraGram v45.6 (Browser Profiles, Voice Talk Mode, Summarize Unread, Share to Aura AI, AI Workflows, Message Triggers, Faster web_fetch & App Shortcuts) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

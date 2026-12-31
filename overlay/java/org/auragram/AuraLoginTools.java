@@ -323,7 +323,8 @@ public final class AuraLoginTools {
                                             show2faPasswordDialog(fragment, act, currentAccount, authCallback);
                                         } else {
                                             statusTv.setTextColor(AuraUiHelper.softRedText());
-                                            statusTv.setText("DC Import Error: " + e2.code + " " + e2.text);
+                                            statusTv.setText(friendlyLoginError(e2, "DC import failed") + "\nRefreshing QR in 3s...");
+                                            MAIN.postDelayed(pollTask[0], 3000L);
                                         }
                                     } else if (r2 instanceof TLRPC.TL_auth_loginTokenSuccess) {
                                         dlg.dismiss();

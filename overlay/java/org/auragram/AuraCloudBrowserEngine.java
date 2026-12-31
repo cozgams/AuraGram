@@ -395,6 +395,7 @@ public final class AuraCloudBrowserEngine {
     public static int resolveEffectiveEngine(Context ctx, String requested) {
         if (!TextUtils.isEmpty(requested)) {
             String r = requested.trim().toLowerCase(Locale.US);
+            if (r.startsWith("node:")) return ENGINE_CLOUD_NODE;
             if (r.contains("kernel")) return ENGINE_KERNEL;
             if (r.contains("steel")) return ENGINE_STEEL;
             if (r.contains("hyper")) return ENGINE_HYPERBROWSER;
@@ -510,20 +511,29 @@ public final class AuraCloudBrowserEngine {
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 if (view != PERSISTENT_WEBVIEW) return;
-                recordVisitedOrigin(app, url);
+                if (!isRemoteLiveViewUrl(url)) {
+                    recordVisitedOrigin(app, url);
+                }
                 synchronized (STATE_LOCK) {
                     STATE.pageLoading = true;
                     STATE.loadProgress = 10;
                     STATE.lastError = "";
                 }
-                updatePageMeta(url, view.getTitle());
+                if (!isRemoteLiveViewUrl(url)) {
+                    updatePageMeta(url, view.getTitle());
+                } else {
+                    notifyListeners();
+                }
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 if (view != PERSISTENT_WEBVIEW) return;
-                recordVisitedOrigin(app, url);
+                boolean isRemoteUi = isRemoteLiveViewUrl(url);
+                if (!isRemoteUi) {
+                    recordVisitedOrigin(app, url);
+                }
                 String t = view.getTitle();
                 synchronized (STATE_LOCK) {
                     STATE.pageLoading = false;
@@ -531,12 +541,16 @@ public final class AuraCloudBrowserEngine {
                     if (!STATE.waitingForHuman) {
                         STATE.aiDriving = false;
                         if (!"Taking control...".equals(STATE.statusText)) {
-                            STATE.statusText = formatIdleStatusLocked(t, url);
+                            STATE.statusText = formatIdleStatusLocked(isRemoteUi ? STATE.pageTitle : t, isRemoteUi ? STATE.currentUrl : url);
                         }
                     }
                 }
                 NAV_WORKING_GEN.incrementAndGet();
-                updatePageMeta(url, t);
+                if (!isRemoteUi) {
+                    updatePageMeta(url, t);
+                } else {
+                    notifyListeners();
+                }
                 captureActiveWebViewThumbnailAsync(app);
             }
 
@@ -767,10 +781,16 @@ public final class AuraCloudBrowserEngine {
         String cleanUrl = TextUtils.isEmpty(url) ? "" : normalizeUrl(url);
         WebView wv = getOrCreateWebViewOnMain(act != null ? act : ctx);
         boolean didLoad = false;
-        if (!TextUtils.isEmpty(cleanUrl)) {
-            SessionState st = getState();
-            String loadTarget = !TextUtils.isEmpty(st.remoteLiveUrl) ? st.remoteLiveUrl : cleanUrl;
-            if (loadUrlSafeOnMain(wv, loadTarget)) {
+        SessionState st = getState();
+        if (!TextUtils.isEmpty(st.remoteLiveUrl)) {
+            String curWv = wv.getUrl();
+            if (!sameRemoteUiEndpoint(curWv, st.remoteLiveUrl)) {
+                if (loadUrlSafeOnMain(wv, st.remoteLiveUrl)) {
+                    didLoad = true;
+                }
+            }
+        } else if (!TextUtils.isEmpty(cleanUrl)) {
+            if (loadUrlSafeOnMain(wv, cleanUrl)) {
                 didLoad = true;
                 updatePageMeta(cleanUrl, "Loading...");
             } else {
@@ -792,6 +812,57 @@ public final class AuraCloudBrowserEngine {
             }
         }
         act.presentFragment(new AuraCloudBrowserActivity(cleanUrl, didLoad));
+    }
+
+    static boolean isRemoteLiveViewUrl(String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        String low = url.trim().toLowerCase(Locale.US);
+        synchronized (STATE_LOCK) {
+            if (!TextUtils.isEmpty(STATE.remoteLiveUrl)) {
+                if (sameRemoteUiEndpoint(url, STATE.remoteLiveUrl)) return true;
+            }
+            if (!TextUtils.isEmpty(STATE.remoteBaseUrl)) {
+                String b = STATE.remoteBaseUrl.trim().toLowerCase(Locale.US).replaceAll("/+$", "");
+                if (!TextUtils.isEmpty(b) && low.startsWith(b)) return true;
+            }
+        }
+        return low.contains(".trycloudflare.com/ui");
+    }
+
+    private static boolean sameRemoteUiEndpoint(String a, String b) {
+        if (TextUtils.isEmpty(a) || TextUtils.isEmpty(b)) return false;
+        try {
+            Uri ua = Uri.parse(a.trim());
+            Uri ub = Uri.parse(b.trim());
+            String ha = ua.getHost() != null ? ua.getHost().toLowerCase(Locale.US) : "";
+            String hb = ub.getHost() != null ? ub.getHost().toLowerCase(Locale.US) : "";
+            String pa = ua.getPath() != null ? ua.getPath() : "";
+            String pb = ub.getPath() != null ? ub.getPath() : "";
+            return !TextUtils.isEmpty(ha) && ha.equals(hb) && pa.equals(pb);
+        } catch (Throwable ignore) {
+            return a.trim().equals(b.trim());
+        }
+    }
+
+    public static String getEffectiveCurrentUrl(WebView wv) {
+        SessionState st = getState();
+        if (!TextUtils.isEmpty(st.remoteLiveUrl) || !TextUtils.isEmpty(st.remoteBaseUrl)) {
+            if (!TextUtils.isEmpty(st.currentUrl) && !isRemoteLiveViewUrl(st.currentUrl)) return st.currentUrl;
+            return "";
+        }
+        String u = wv != null ? wv.getUrl() : st.currentUrl;
+        if (isRemoteLiveViewUrl(u)) return "";
+        return u != null ? u : "";
+    }
+
+    public static String getEffectivePageTitle(WebView wv) {
+        SessionState st = getState();
+        if (!TextUtils.isEmpty(st.remoteLiveUrl) || !TextUtils.isEmpty(st.remoteBaseUrl)) {
+            String t = st.pageTitle != null ? st.pageTitle.trim() : "";
+            return "AuraGram Cloud Chrome".equals(t) ? "" : t;
+        }
+        String t = wv != null ? wv.getTitle() : st.pageTitle;
+        return t != null ? t : "";
     }
 
     // ---- Listener & State Management ----
@@ -906,22 +977,33 @@ public final class AuraCloudBrowserEngine {
 
     public static void updatePageMeta(String url, String title) {
         if (TextUtils.isEmpty(url) && TextUtils.isEmpty(title)) return;
+        boolean remoteActive;
         synchronized (STATE_LOCK) {
             if (!STATE.active && PERSISTENT_WEBVIEW == null) return;
-            if (!TextUtils.isEmpty(url) && TextUtils.isEmpty(STATE.remoteLiveUrl)) STATE.currentUrl = url;
-            if (!TextUtils.isEmpty(title)) STATE.pageTitle = title;
-            STATE.active = true;
-            STATE.lastUpdatedMs = System.currentTimeMillis();
-            if (TABS.isEmpty()) {
-                TABS.add(new TabInfo("tab_1", STATE.pageTitle, STATE.currentUrl));
-                ACTIVE_TAB_INDEX = 0;
-            } else if (ACTIVE_TAB_INDEX >= 0 && ACTIVE_TAB_INDEX < TABS.size()) {
-                TabInfo t = TABS.get(ACTIVE_TAB_INDEX);
-                if (!TextUtils.isEmpty(url)) t.url = url;
-                if (!TextUtils.isEmpty(title)) t.title = title;
+            remoteActive = !TextUtils.isEmpty(STATE.remoteLiveUrl) || !TextUtils.isEmpty(STATE.remoteBaseUrl) || isRemoteLiveViewUrl(url);
+            if (remoteActive) {
+                if (!TextUtils.isEmpty(url) && !isRemoteLiveViewUrl(url)) STATE.currentUrl = url;
+                if (!TextUtils.isEmpty(title) && !"AuraGram Cloud Chrome".equals(title.trim())) STATE.pageTitle = title;
+                STATE.active = true;
+                STATE.lastUpdatedMs = System.currentTimeMillis();
+            } else {
+                if (!TextUtils.isEmpty(url)) STATE.currentUrl = url;
+                if (!TextUtils.isEmpty(title)) STATE.pageTitle = title;
+                STATE.active = true;
+                STATE.lastUpdatedMs = System.currentTimeMillis();
+                if (TABS.isEmpty()) {
+                    TABS.add(new TabInfo("tab_1", STATE.pageTitle, STATE.currentUrl));
+                    ACTIVE_TAB_INDEX = 0;
+                } else if (ACTIVE_TAB_INDEX >= 0 && ACTIVE_TAB_INDEX < TABS.size()) {
+                    TabInfo t = TABS.get(ACTIVE_TAB_INDEX);
+                    if (!TextUtils.isEmpty(url)) t.url = url;
+                    if (!TextUtils.isEmpty(title)) t.title = title;
+                }
             }
         }
-        saveActiveProfileTabs(ApplicationLoader.applicationContext);
+        if (!remoteActive) {
+            saveActiveProfileTabs(ApplicationLoader.applicationContext);
+        }
         notifyListeners();
     }
 
@@ -1463,21 +1545,30 @@ public final class AuraCloudBrowserEngine {
         if (st.userTookOver && !"inspect".equals(act) && !"close".equals(act) && !"paste".equals(act)) {
             return "PAUSED_USER_IN_CONTROL: The user currently tapped 'Take over'. Wait for them to tap 'Hand back'.";
         }
-        if (!TextUtils.isEmpty(st.remoteBaseUrl) && !TextUtils.isEmpty(st.remoteToken) && !"close".equals(act) && !"paste".equals(act)) {
+        if (!TextUtils.isEmpty(st.remoteBaseUrl) && !TextUtils.isEmpty(st.remoteToken) && !"close".equals(act)) {
+            boolean driveStatus = !"inspect".equals(act) && !"paste".equals(act) && !"meta".equals(act);
+            if (driveStatus) setAiWorking("Cloud Chrome: " + act + "...", null);
             try {
                 JSONObject req = new JSONObject();
-                req.put("action", act);
+                req.put("action", "paste".equals(act) ? "input_text" : act);
                 if (!TextUtils.isEmpty(selector)) req.put("selector", selector);
                 if (!TextUtils.isEmpty(text)) req.put("text", text);
                 if (!TextUtils.isEmpty(direction)) req.put("direction", direction);
                 if (!TextUtils.isEmpty(script)) req.put("script", script);
                 req.put("submit", submit);
                 JSONObject res = callRemoteNodeActionSync(st.remoteBaseUrl, st.remoteToken, req, 18000);
+                String rUrl = optJsonStr(res, "url", "");
+                String rTitle = optJsonStr(res, "title", "");
+                if (!TextUtils.isEmpty(rUrl) || !TextUtils.isEmpty(rTitle)) {
+                    updatePageMeta(rUrl, rTitle);
+                }
                 String out = optJsonStr(res, "result", "");
                 if (!TextUtils.isEmpty(out)) return out;
                 return res.optBoolean("ok", false) ? "OK" : "ERROR: Remote Cloud Chrome action failed.";
             } catch (Throwable t) {
                 return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Cloud Node Chrome action failed");
+            } finally {
+                if (driveStatus) setAiIdleRestorePage();
             }
         }
         if (!TextUtils.isEmpty(st.remoteLiveUrl) && !"close".equals(act)) {
@@ -2466,7 +2557,7 @@ public final class AuraCloudBrowserEngine {
         String cleanUrl = normalizeUrl(url);
         if (!isSafePublicUrlResolved(cleanUrl)) return "";
         try {
-            AuraComputeNodeManager.NodeInfo node = AuraComputeNodeManager.findOnlineBrowserNodeSync(ctx);
+            AuraComputeNodeManager.NodeInfo node = AuraComputeNodeManager.findOnlineBrowserNodeSync(ctx, true);
             if (node != null) {
                 JSONObject params = new JSONObject();
                 params.put("url", cleanUrl);
@@ -2513,7 +2604,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.5");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.6");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -2537,6 +2628,27 @@ public final class AuraCloudBrowserEngine {
 
     public static String cloudScreenshot(Context ctx, String url, boolean fullPage, int width, int height, String engine) {
         if (TextUtils.isEmpty(url)) {
+            SessionState curSt = getState();
+            if (!TextUtils.isEmpty(curSt.remoteBaseUrl) && !TextUtils.isEmpty(curSt.remoteToken)) {
+                try {
+                    JSONObject req = new JSONObject();
+                    req.put("action", "screenshot");
+                    JSONObject nr = callRemoteNodeActionSync(curSt.remoteBaseUrl, curSt.remoteToken, req, 20000);
+                    String b64 = optJsonStr(nr, "base64", "");
+                    if (!TextUtils.isEmpty(b64)) {
+                        byte[] png = Base64.decode(b64, Base64.DEFAULT);
+                        String rel = "projects/browser/cloud_shot_" + System.currentTimeMillis() + ".png";
+                        saveBytesToWorkspaceAtomic(ctx, png, rel);
+                        synchronized (STATE_LOCK) {
+                            STATE.latestThumbRelPath = rel;
+                            STATE.lastUpdatedMs = System.currentTimeMillis();
+                        }
+                        notifyListeners();
+                        return "Captured Cloud Chrome screenshot -> " + rel + " (" + AuraCacheManager.formatBytes(png.length) + ")";
+                    }
+                } catch (Throwable ignore) {
+                }
+            }
             String localShot = captureActiveWebViewScreenshotSync(ctx);
             if (!TextUtils.isEmpty(localShot)) return "Captured active browser screenshot -> " + localShot;
             return "ERROR: url is required when no active browser session is open.";
@@ -2747,7 +2859,7 @@ public final class AuraCloudBrowserEngine {
 
         // Tier 1: Connected Compute Node (Playwright / headless desktop Chromium)
         if (("auto".equals(eng) || "node".equals(eng)) && !"json".equals(m)) {
-            AuraComputeNodeManager.NodeInfo node = AuraComputeNodeManager.findOnlineBrowserNodeSync(ctx);
+            AuraComputeNodeManager.NodeInfo node = AuraComputeNodeManager.findOnlineBrowserNodeSync(ctx, true);
             if (node != null) {
                 setAiWorking("Extracting on " + node.name + " (" + m + ")...", null);
                 try {
@@ -2910,7 +3022,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/45.5");
+                conn.setRequestProperty("User-Agent", "AuraGram/45.6");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -2972,6 +3084,8 @@ public final class AuraCloudBrowserEngine {
             STATE.remoteCdpUrl = "";
             STATE.remoteBaseUrl = "";
             STATE.remoteToken = "";
+            STATE.statusText = formatIdleStatusLocked(STATE.pageTitle, STATE.currentUrl);
+            STATE.lastUpdatedMs = System.currentTimeMillis();
         }
         notifyListeners();
         if (TextUtils.isEmpty(sid)) return "No active remote Cloud Chrome session.";
@@ -2989,9 +3103,16 @@ public final class AuraCloudBrowserEngine {
         if (ctx == null || Looper.myLooper() == Looper.getMainLooper()) {
             return "ERROR: Start Cloud Node Chrome from a background thread.";
         }
-        AuraComputeNodeManager.NodeInfo node = AuraComputeNodeManager.findOnlineLiveBrowserNodeSync(ctx, providerHint);
+        String hint = providerHint != null ? providerHint.trim() : "";
+        if (hint.toLowerCase(Locale.US).startsWith("node:")) {
+            hint = hint.substring(5).trim();
+        }
+        if (!TextUtils.isEmpty(getState().remoteSessionId)) {
+            stopRemoteSession(ctx);
+        }
+        AuraComputeNodeManager.NodeInfo node = AuraComputeNodeManager.findOnlineLiveBrowserNodeSync(ctx, hint);
         if (node == null) {
-            AuraComputeNodeManager.NodeInfo candidate = AuraComputeNodeManager.findAnyOnlineNodeSync(ctx, providerHint);
+            AuraComputeNodeManager.NodeInfo candidate = AuraComputeNodeManager.findAnyOnlineNodeSync(ctx, hint);
             if (candidate == null) {
                 return "ERROR: No Cloud Compute Node is online. Open VPS & Cloud Nodes -> 1-Line Connect to link Google Colab, Cloud Shell, Kaggle, Codespaces, or a VPS in 5 seconds.";
             }
@@ -3022,59 +3143,109 @@ public final class AuraCloudBrowserEngine {
         }
         String baseUrl = node.liveBrowserUrl.replaceAll("/+$", "");
         String token = node.liveBrowserToken;
-        if (!isSafePublicUrl(baseUrl) || AuraMcpClient.isBlockedSelfMcpUrl(baseUrl)) {
+        if (!isSafePublicUrlResolved(baseUrl) || AuraMcpClient.isBlockedSelfMcpUrl(baseUrl)) {
             setAiIdle("Blocked URL");
             return "ERROR: Unsafe Cloud Chrome URL rejected.";
         }
-        HttpURLConnection conn = null;
-        try {
-            conn = (HttpURLConnection) new URL(baseUrl + "/v1/sessions").openConnection();
-            conn.setInstanceFollowRedirects(false);
-            conn.setRequestMethod("POST");
-            conn.setDoOutput(true);
-            conn.setConnectTimeout(12000);
-            conn.setReadTimeout(20000);
-            conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.5");
-            if (!TextUtils.isEmpty(token)) conn.setRequestProperty("Authorization", "Bearer " + token);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write("{}".getBytes(StandardCharsets.UTF_8));
-            }
-            int code = conn.getResponseCode();
-            String resp = readStream((code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream(), 64_000);
-            if (code < 200 || code >= 300) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(baseUrl + "/v1/sessions").openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(12000);
+                conn.setReadTimeout(20000);
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setRequestProperty("User-Agent", "AuraGram/45.6");
+                if (!TextUtils.isEmpty(token)) conn.setRequestProperty("Authorization", "Bearer " + token);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write("{}".getBytes(StandardCharsets.UTF_8));
+                }
+                int code = conn.getResponseCode();
+                String resp = readStream((code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream(), 64_000);
+                if (code >= 200 && code < 300) {
+                    JSONObject obj = new JSONObject(resp);
+                    String sid = firstNonNullJson(obj, "id", "session_id");
+                    String liveUrl = firstNonNullJson(obj, "sessionViewerUrl", "debugUrl");
+                    String provLabel = node.name + " (" + node.shortKindLabel() + ")";
+                    synchronized (STATE_LOCK) {
+                        STATE.active = true;
+                        STATE.aiDriving = false;
+                        STATE.remoteProvider = provLabel;
+                        STATE.remoteSessionId = sid;
+                        STATE.remoteLiveUrl = liveUrl;
+                        STATE.remoteCdpUrl = "";
+                        STATE.remoteBaseUrl = baseUrl;
+                        STATE.remoteToken = token;
+                        STATE.statusText = provLabel + " Chrome Live";
+                        STATE.lastUpdatedMs = System.currentTimeMillis();
+                    }
+                    notifyListeners();
+                    return "CLOUD_CHROME_STARTED\nprovider: " + provLabel + "\nsessionId: " + sid + "\nliveViewUrl: " + liveUrl;
+                }
+                if (attempt == 0 && (code == 502 || code == 503 || code == 530 || code == 404)) {
+                    setAiWorking("Restarting dead Cloud Chrome tunnel...", null);
+                    AuraComputeNodeManager.stopLiveBrowserOnNodeSync(ctx, node.nodeId);
+                    String restartRes = AuraComputeNodeManager.startLiveBrowserOnNodeSync(ctx, node.nodeId);
+                    if (!restartRes.startsWith("ERROR:")) {
+                        AuraComputeNodeManager.NodeInfo refreshed = AuraComputeNodeManager.findOnlineLiveBrowserNodeSync(ctx, node.nodeId);
+                        if (refreshed != null && !TextUtils.isEmpty(refreshed.liveBrowserUrl)) {
+                            node = refreshed;
+                            baseUrl = node.liveBrowserUrl.replaceAll("/+$", "");
+                            token = node.liveBrowserToken;
+                            if (isSafePublicUrlResolved(baseUrl) && !AuraMcpClient.isBlockedSelfMcpUrl(baseUrl)) continue;
+                        }
+                    }
+                }
                 setAiIdle("Cloud session error");
                 return "ERROR: Cloud Node Chrome HTTP " + code + ": " + resp.substring(0, Math.min(180, resp.length()));
+            } catch (Throwable t) {
+                if (attempt == 0) {
+                    setAiWorking("Recovering Cloud Chrome tunnel...", null);
+                    AuraComputeNodeManager.stopLiveBrowserOnNodeSync(ctx, node.nodeId);
+                    String restartRes = AuraComputeNodeManager.startLiveBrowserOnNodeSync(ctx, node.nodeId);
+                    if (!restartRes.startsWith("ERROR:")) {
+                        AuraComputeNodeManager.NodeInfo refreshed = AuraComputeNodeManager.findOnlineLiveBrowserNodeSync(ctx, node.nodeId);
+                        if (refreshed != null && !TextUtils.isEmpty(refreshed.liveBrowserUrl)) {
+                            node = refreshed;
+                            baseUrl = node.liveBrowserUrl.replaceAll("/+$", "");
+                            token = node.liveBrowserToken;
+                            if (isSafePublicUrlResolved(baseUrl) && !AuraMcpClient.isBlockedSelfMcpUrl(baseUrl)) continue;
+                        }
+                    }
+                }
+                setAiIdle("Cloud session error");
+                return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Could not connect to Cloud Node Chrome");
+            } finally {
+                if (conn != null) try { conn.disconnect(); } catch (Throwable ignore) {}
             }
-            JSONObject obj = new JSONObject(resp);
-            String sid = firstNonNullJson(obj, "id", "session_id");
-            String liveUrl = firstNonNullJson(obj, "sessionViewerUrl", "debugUrl");
-            String provLabel = node.name + " (" + node.shortKindLabel() + ")";
-            synchronized (STATE_LOCK) {
-                STATE.active = true;
-                STATE.aiDriving = false;
-                STATE.remoteProvider = provLabel;
-                STATE.remoteSessionId = sid;
-                STATE.remoteLiveUrl = liveUrl;
-                STATE.remoteCdpUrl = "";
-                STATE.remoteBaseUrl = baseUrl;
-                STATE.remoteToken = token;
-                STATE.statusText = provLabel + " Chrome Live";
-                STATE.lastUpdatedMs = System.currentTimeMillis();
+        }
+        setAiIdle("Cloud session error");
+        return "ERROR: Could not connect to Cloud Node Chrome.";
+    }
+
+    public static JSONObject fetchRemotePageMetaSync() {
+        SessionState st = getState();
+        if (TextUtils.isEmpty(st.remoteBaseUrl) || TextUtils.isEmpty(st.remoteToken)) return null;
+        try {
+            JSONObject req = new JSONObject();
+            req.put("action", "meta");
+            JSONObject res = callRemoteNodeActionSync(st.remoteBaseUrl, st.remoteToken, req, 8000);
+            String rUrl = optJsonStr(res, "url", "");
+            String rTitle = optJsonStr(res, "title", "");
+            if (!TextUtils.isEmpty(rUrl) || !TextUtils.isEmpty(rTitle)) {
+                updatePageMeta(rUrl, rTitle);
             }
-            notifyListeners();
-            return "CLOUD_CHROME_STARTED\nprovider: " + provLabel + "\nsessionId: " + sid + "\nliveViewUrl: " + liveUrl;
-        } catch (Throwable t) {
-            setAiIdle("Cloud session error");
-            return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Could not connect to Cloud Node Chrome");
-        } finally {
-            if (conn != null) try { conn.disconnect(); } catch (Throwable ignore) {}
+            return res;
+        } catch (Throwable ignore) {
+            return null;
         }
     }
 
     private static JSONObject callRemoteNodeActionSync(String baseUrl, String token, JSONObject body, int timeoutMs) throws Exception {
         String clean = baseUrl != null ? baseUrl.trim().replaceAll("/+$", "") : "";
-        if (!isSafePublicUrl(clean) || AuraMcpClient.isBlockedSelfMcpUrl(clean)) {
+        if (!isSafePublicUrlResolved(clean) || AuraMcpClient.isBlockedSelfMcpUrl(clean)) {
             throw new Exception("Blocked unsafe Cloud Chrome endpoint.");
         }
         HttpURLConnection conn = (HttpURLConnection) new URL(clean + "/v1/action").openConnection();
@@ -3085,7 +3256,7 @@ public final class AuraCloudBrowserEngine {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(Math.max(5000, timeoutMs));
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.5");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.6");
             if (!TextUtils.isEmpty(token)) conn.setRequestProperty("Authorization", "Bearer " + token);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -3109,6 +3280,11 @@ public final class AuraCloudBrowserEngine {
             req.put("action", "navigate");
             req.put("url", url);
             JSONObject res = callRemoteNodeActionSync(st.remoteBaseUrl, st.remoteToken, req, 20000);
+            String rUrl = optJsonStr(res, "url", "");
+            String rTitle = optJsonStr(res, "title", "");
+            if (!TextUtils.isEmpty(rUrl) || !TextUtils.isEmpty(rTitle)) {
+                updatePageMeta(rUrl, rTitle);
+            }
             return optJsonStr(res, "result", "Navigated -> " + url);
         } catch (Throwable t) {
             return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Cloud Chrome navigate failed");
@@ -3125,13 +3301,13 @@ public final class AuraCloudBrowserEngine {
                 + "  else docker start auragram-steel >/dev/null 2>&1 || true; fi; "
                 + "  CF=$(command -v cloudflared || echo ~/.auragram_bin/cloudflared); "
                 + "  if [ ! -x \"$CF\" ]; then ARCH=$(uname -m); case \"$ARCH\" in aarch64|arm64) U=cloudflared-linux-arm64;; *) U=cloudflared-linux-amd64;; esac; curl -fsSL \"https://github.com/cloudflare/cloudflared/releases/latest/download/$U\" -o ~/.auragram_bin/cloudflared && chmod 755 ~/.auragram_bin/cloudflared; CF=~/.auragram_bin/cloudflared; fi; "
-                + "  pkill -f 'cloudflared tunnel --url http://127.0.0.1:3000' >/dev/null 2>&1 || true; "
+                + "  pkill -f '[c]loudflared tunnel --url http://127.0.0.1:3000' >/dev/null 2>&1 || true; sleep 1; "
                 + "  nohup \"$CF\" tunnel --url http://127.0.0.1:3000 --no-autoupdate > ~/.auragram_bin/steel_tunnel.log 2>&1 </dev/null & "
                 + "  for i in $(seq 1 25); do URL=$(grep -oE 'https://[a-z0-9-]+\\.trycloudflare\\.com' ~/.auragram_bin/steel_tunnel.log | head -n1); if [ -n \"$URL\" ]; then echo \"AURA_VPS_STEEL_URL=$URL\"; exit 0; fi; sleep 1; done; "
                 + "  echo 'AURA_VPS_ERR=Tunnel timed out'; exit 1; "
                 + "else "
                 + "  curl -fsSL '" + liveScriptUrl.replace("'", "'\"'\"'") + "' -o ~/.auragram_bin/aura_live_browser.py && chmod 755 ~/.auragram_bin/aura_live_browser.py; "
-                + "  pkill -f aura_live_browser.py >/dev/null 2>&1 || true; "
+                + "  pkill -f '[a]ura_live_browser.py' >/dev/null 2>&1 || true; sleep 1; "
                 + "  nohup python3 ~/.auragram_bin/aura_live_browser.py > ~/.auragram_bin/live_browser.log 2>&1 </dev/null & "
                 + "  for i in $(seq 1 80); do LINE=$(grep 'AURA_LIVE_BROWSER_READY ' ~/.auragram_bin/live_browser.log | head -n1); if [ -n \"$LINE\" ]; then echo \"$LINE\"; exit 0; fi; sleep 1; done; "
                 + "  tail -n 3 ~/.auragram_bin/live_browser.log; exit 1; "
@@ -3145,6 +3321,7 @@ public final class AuraCloudBrowserEngine {
             if (s.startsWith("AURA_VPS_STEEL_URL=")) {
                 String u = s.substring("AURA_VPS_STEEL_URL=".length()).trim();
                 if (isValidSelfHostedSteelUrl(u) && isSafePublicUrl(u)) {
+                    stopRemoteSession(ctx);
                     setSelfHostedSteelUrl(ctx, u);
                     setEngineMode(ctx, ENGINE_STEEL);
                     return "Installed Steel Cloud Chrome on VPS!\nSaved Self-Hosted Steel URL: " + u;
@@ -3156,7 +3333,8 @@ public final class AuraCloudBrowserEngine {
                     String u = optJsonStr(obj, "liveBrowserUrl", "");
                     String t = optJsonStr(obj, "liveBrowserToken", "");
                     String lv = optJsonStr(obj, "liveViewUrl", "");
-                    if (isSafePublicUrl(u) && !AuraMcpClient.isBlockedSelfMcpUrl(u)) {
+                    if (isSafePublicUrlResolved(u) && !AuraMcpClient.isBlockedSelfMcpUrl(u)) {
+                        stopRemoteSession(ctx);
                         synchronized (STATE_LOCK) {
                             STATE.active = true;
                             STATE.aiDriving = false;
@@ -3217,7 +3395,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/45.5");
+                c.setRequestProperty("User-Agent", "AuraGram/45.6");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}

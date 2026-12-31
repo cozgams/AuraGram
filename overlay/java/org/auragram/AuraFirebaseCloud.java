@@ -402,11 +402,14 @@ public final class AuraFirebaseCloud {
     private static void saveAuthSession(Context app, JSONObject obj) {
         long expiresIn = obj.optLong("expiresIn", 3600L);
         SharedPreferences p = prefs(app);
+        // Clear old tokens first so switching users while KeyStore is locked can never pair a new UID with an old refresh token
         p.edit()
+                .remove(KEY_ID_TOKEN)
+                .remove(KEY_REFRESH_TOKEN)
                 .putString(KEY_UID, optJsonStr(obj, "localId", ""))
                 .putString(KEY_EMAIL, optJsonStr(obj, "email", ""))
                 .putLong(KEY_TOKEN_EXPIRY, System.currentTimeMillis() + (expiresIn - 120L) * 1000L)
-                .apply();
+                .commit();
         AuraSecretStore.writePrefSecret(p, KEY_ID_TOKEN, FB_AUTH_KEY_ALIAS, optJsonStr(obj, "idToken", ""));
         AuraSecretStore.writePrefSecret(p, KEY_REFRESH_TOKEN, FB_AUTH_KEY_ALIAS, optJsonStr(obj, "refreshToken", ""));
         scheduleAutoBackupJob(app);
@@ -442,7 +445,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.5");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.6");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(form.getBytes(StandardCharsets.UTF_8));
             }
@@ -513,13 +516,17 @@ public final class AuraFirebaseCloud {
             Set<String> syncedIds = new HashSet<>();
             long nowMs = System.currentTimeMillis();
 
+            int skippedMissing = 0;
             for (AuraVaultManager.AccountRecord rec : accounts) {
                 if (cancelled != null && cancelled.get()) {
                     throw new InterruptedException("Backup cancelled");
                 }
                 token = ensureFreshIdToken(app);
                 byte[] rawZip = packCompactSessionBytes(app, rec);
-                if (rawZip == null || rawZip.length == 0) continue;
+                if (rawZip == null || rawZip.length == 0) {
+                    skippedMissing++;
+                    continue;
+                }
                 EncryptedBlob enc = encryptAesGcm(rawZip, uid);
                 if (enc.cipherB64.length() > 750000) {
                     failed++;
@@ -585,6 +592,9 @@ public final class AuraFirebaseCloud {
             }
             if (failed > 0 && firstSyncErr != null) {
                 aiNote += " (first account error: " + firstSyncErr + ")";
+            }
+            if (skippedMissing > 0) {
+                aiNote += " (" + skippedMissing + " skipped — missing session files)";
             }
             if (!(synced == 0 && failed > 0)) {
                 prefs(app).edit()
@@ -2250,7 +2260,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.5");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.6");
             if (!TextUtils.isEmpty(bearerToken)) {
                 conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
             }

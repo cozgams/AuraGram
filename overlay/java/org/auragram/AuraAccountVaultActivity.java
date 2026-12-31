@@ -688,6 +688,11 @@ public class AuraAccountVaultActivity extends BaseFragment {
                     }
                 }
                 nextId = AuraVaultMonitor.markKeepAliveCurrentDoneAndPeekNext(app);
+                while (!TextUtils.isEmpty(nextId) && !AuraVaultManager.hasValidSleepingSession(app, nextId)) {
+                    String skipped = AuraVaultMonitor.markKeepAliveCurrentDoneAndPeekNext(app);
+                    if (TextUtils.equals(skipped, nextId)) { nextId = ""; break; }
+                    nextId = skipped;
+                }
             } catch (Throwable ignore) {
             }
             final String finalNextId = nextId;
@@ -1495,12 +1500,15 @@ public class AuraAccountVaultActivity extends BaseFragment {
             outer.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(12), AndroidUtilities.dp(4));
 
             card = new LinearLayout(ctx);
-            card.setOrientation(LinearLayout.HORIZONTAL);
-            card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(11), AndroidUtilities.dp(8), AndroidUtilities.dp(11));
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10));
+
+            LinearLayout topRow = new LinearLayout(ctx);
+            topRow.setOrientation(LinearLayout.HORIZONTAL);
+            topRow.setGravity(Gravity.CENTER_VERTICAL);
 
             avatarSlot = new FrameLayout(ctx);
-            card.addView(avatarSlot, LayoutHelper.createLinear(46, 46, Gravity.CENTER_VERTICAL));
+            topRow.addView(avatarSlot, LayoutHelper.createLinear(44, 44, Gravity.CENTER_VERTICAL));
 
             LinearLayout center = new LinearLayout(ctx);
             center.setOrientation(LinearLayout.VERTICAL);
@@ -1510,7 +1518,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
             titleRow.setGravity(Gravity.CENTER_VERTICAL);
 
             titleTv = new TextView(ctx);
-            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f);
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.2f);
             titleTv.setTypeface(AndroidUtilities.bold());
             titleTv.setTextColor(AuraUiHelper.textPrimary());
             titleTv.setSingleLine(true);
@@ -1520,33 +1528,17 @@ public class AuraAccountVaultActivity extends BaseFragment {
             center.addView(titleRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             subTv = new TextView(ctx);
-            subTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+            subTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.2f);
             subTv.setTextColor(AuraUiHelper.textSecondary());
             subTv.setSingleLine(true);
             subTv.setEllipsize(TextUtils.TruncateAt.END);
             subTv.setPadding(0, AndroidUtilities.dp(2), 0, 0);
             center.addView(subTv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-            pillsRow = new LinearLayout(ctx);
-            pillsRow.setOrientation(LinearLayout.HORIZONTAL);
-            pillsRow.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            prLp.topMargin = AndroidUtilities.dp(5);
-            center.addView(pillsRow, prLp);
-
-            noteTv = new TextView(ctx);
-            noteTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
-            noteTv.setTextColor(AuraUiHelper.textSecondary());
-            noteTv.setSingleLine(true);
-            noteTv.setEllipsize(TextUtils.TruncateAt.END);
-            noteTv.setPadding(0, AndroidUtilities.dp(4), 0, 0);
-            center.addView(noteTv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-
             LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            cLp.leftMargin = AndroidUtilities.dp(12);
-            cLp.rightMargin = AndroidUtilities.dp(8);
-            card.addView(center, cLp);
+            cLp.leftMargin = AndroidUtilities.dp(11);
+            cLp.rightMargin = AndroidUtilities.dp(6);
+            topRow.addView(center, cLp);
 
             actionBtn = new TextView(ctx);
             actionBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
@@ -1555,7 +1547,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
             actionBtn.setMaxWidth(AndroidUtilities.dp(88));
             actionBtn.setEllipsize(TextUtils.TruncateAt.END);
             actionBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(6), AndroidUtilities.dp(10), AndroidUtilities.dp(6));
-            card.addView(actionBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
+            topRow.addView(actionBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
 
             doneBtn = new TextView(ctx);
             doneBtn.setText("\u2713");
@@ -1567,7 +1559,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
                     AndroidUtilities.dp(28), AndroidUtilities.dp(28));
             dLp.leftMargin = AndroidUtilities.dp(6);
             dLp.gravity = Gravity.CENTER_VERTICAL;
-            card.addView(doneBtn, dLp);
+            topRow.addView(doneBtn, dLp);
 
             moreBtn = new TextView(ctx);
             moreBtn.setText("\u22EE");
@@ -1578,7 +1570,27 @@ public class AuraAccountVaultActivity extends BaseFragment {
             moreBtn.setGravity(Gravity.CENTER);
             moreBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(Color.TRANSPARENT, 0, 14));
             moreBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(4), AndroidUtilities.dp(6), AndroidUtilities.dp(4));
-            card.addView(moreBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
+            topRow.addView(moreBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
+
+            card.addView(topRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            // Full-width metadata & pills row so pills/storage/time never crush on 720x1280 phones!
+            pillsRow = new LinearLayout(ctx);
+            pillsRow.setOrientation(LinearLayout.HORIZONTAL);
+            pillsRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            prLp.topMargin = AndroidUtilities.dp(7);
+            prLp.leftMargin = AndroidUtilities.dp(55);
+            card.addView(pillsRow, prLp);
+
+            noteTv = new TextView(ctx);
+            noteTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            noteTv.setTextColor(AuraUiHelper.textSecondary());
+            noteTv.setSingleLine(true);
+            noteTv.setEllipsize(TextUtils.TruncateAt.END);
+            noteTv.setPadding(AndroidUtilities.dp(55), AndroidUtilities.dp(4), 0, 0);
+            card.addView(noteTv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             outer.addView(card, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         }
@@ -1966,6 +1978,10 @@ public class AuraAccountVaultActivity extends BaseFragment {
             } else if (LaunchActivity.instance != null) {
                 LaunchActivity.instance.switchToAccount(rec.activeSlot, true);
             }
+            return;
+        }
+        if (!AuraVaultManager.hasValidSleepingSession(act, rec.id)) {
+            AuraUiHelper.showErrorBulletin(this, "Session files missing for " + rec.getEffectiveTitle() + " — restore from Cloud or log in again.");
             return;
         }
         int targetSlot = AuraVaultManager.pickTargetSlot(act);

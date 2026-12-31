@@ -812,7 +812,7 @@ public class AuraAiStoreActivity extends BaseFragment {
             btnRow.setOrientation(LinearLayout.HORIZONTAL);
             btnRow.setGravity(Gravity.CENTER_VERTICAL);
 
-            importBtn = makeQuickPill(ctx, "Paste Link / JSON");
+            importBtn = makeQuickPill(ctx, "Import MCP");
             starterBtn = makeQuickPill(ctx, "Free Starter");
             testBtn = makeQuickPill(ctx, "Test All");
 
@@ -1429,12 +1429,14 @@ public class AuraAiStoreActivity extends BaseFragment {
     private void showImportMcpDialog(final Context ctx) {
         EditText pasteEt = AuraUiHelper.createStyledInput(ctx,
                 "Paste mcpServers JSON, VS Code/OpenCode JSON, claude mcp add command, or https:// URLs...", "", true);
-        pasteEt.setMinLines(5);
-        LinearLayout box = AuraUiHelper.wrapDialogField(ctx, pasteEt);
+        pasteEt.setMinLines(4);
+        pasteEt.setMaxLines(6);
+        ScrollView formSv = new ScrollView(ctx);
+        formSv.addView(AuraUiHelper.wrapDialogField(ctx, pasteEt));
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Import MCP JSON / CLI / URL");
         b.setMessage("Works with Claude, Cursor, Antigravity, VS Code, OpenCode configs, terminal commands, and web connector links.");
-        b.setView(box);
+        b.setView(formSv);
         b.setPositiveButton("Import & Connect", null);
         b.setNegativeButton("Cancel", null);
         AlertDialog dlg = b.create();
@@ -1941,11 +1943,14 @@ public class AuraAiStoreActivity extends BaseFragment {
                 s.enabled ? AuraUiHelper.softGrayBg() : AuraUiHelper.softGreenBg(), 0, 12));
         toggleBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
         toggleBtn.setOnClickListener(v -> {
-            s.enabled = !s.enabled;
-            AuraMcpClient.upsertServer(ctx, s);
+            AuraMcpClient.McpServer latest = AuraMcpClient.findServerById(ctx, s.id);
+            AuraMcpClient.McpServer target = latest != null ? latest : s;
+            target.enabled = !target.enabled;
+            s.enabled = target.enabled;
+            AuraMcpClient.upsertServer(ctx, target);
             rebuildRows(ctx);
             sheet.dismiss();
-            AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, s.name + (s.enabled ? " enabled" : " paused"));
+            AuraUiHelper.showInfoBulletin(AuraAiStoreActivity.this, target.name + (target.enabled ? " enabled" : " paused"));
         });
         primaryRow.addView(toggleBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f));
         body.addView(primaryRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
@@ -2167,8 +2172,11 @@ public class AuraAiStoreActivity extends BaseFragment {
             for (int i = 0; i < readTools.size(); i++) {
                 final AuraMcpClient.McpTool t = readTools.get(i);
                 c1.addView(buildPermissionToggleRow(ctx, humanizeToolLabel(t.name), s.isToolAllowed(t.name), i < readTools.size() - 1, allowed -> {
+                    AuraMcpClient.McpServer latest = AuraMcpClient.findServerById(ctx, s.id);
+                    AuraMcpClient.McpServer target = latest != null ? latest : s;
+                    target.setToolAllowed(t.name, allowed);
                     s.setToolAllowed(t.name, allowed);
-                    AuraMcpClient.upsertServer(ctx, s);
+                    AuraMcpClient.upsertServer(ctx, target);
                     syncResetLabel.run();
                 }));
             }
@@ -2188,8 +2196,11 @@ public class AuraAiStoreActivity extends BaseFragment {
             for (int i = 0; i < writeTools.size(); i++) {
                 final AuraMcpClient.McpTool t = writeTools.get(i);
                 c2.addView(buildPermissionToggleRow(ctx, humanizeToolLabel(t.name), s.isToolAllowed(t.name), i < writeTools.size() - 1, allowed -> {
+                    AuraMcpClient.McpServer latest = AuraMcpClient.findServerById(ctx, s.id);
+                    AuraMcpClient.McpServer target = latest != null ? latest : s;
+                    target.setToolAllowed(t.name, allowed);
                     s.setToolAllowed(t.name, allowed);
-                    AuraMcpClient.upsertServer(ctx, s);
+                    AuraMcpClient.upsertServer(ctx, target);
                     syncResetLabel.run();
                 }));
             }
@@ -2217,8 +2228,11 @@ public class AuraAiStoreActivity extends BaseFragment {
 
         LinearLayout c3 = buildPermissionCard(ctx);
         c3.addView(buildPermissionToggleRow(ctx, "Background automations", s.allowBackground, false, allowed -> {
+            AuraMcpClient.McpServer latest = AuraMcpClient.findServerById(ctx, s.id);
+            AuraMcpClient.McpServer target = latest != null ? latest : s;
+            target.allowBackground = allowed;
             s.allowBackground = allowed;
-            AuraMcpClient.upsertServer(ctx, s);
+            AuraMcpClient.upsertServer(ctx, target);
             syncResetLabel.run();
         }));
         body.addView(c3, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 16));
@@ -2229,10 +2243,13 @@ public class AuraAiStoreActivity extends BaseFragment {
         resetBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(11), AndroidUtilities.dp(14), AndroidUtilities.dp(11));
         syncResetLabel.run();
         resetBtn.setOnClickListener(v -> {
+            AuraMcpClient.McpServer latest = AuraMcpClient.findServerById(ctx, s.id);
+            AuraMcpClient.McpServer target = latest != null ? latest : s;
+            target.allowAllTools();
             s.allowAllTools();
-            AuraMcpClient.upsertServer(ctx, s);
+            AuraMcpClient.upsertServer(ctx, target);
             sheet.dismiss();
-            AuraUiHelper.showSuccessBulletin(AuraAiStoreActivity.this, "All " + s.name + " permissions set to Allow (Auto)");
+            AuraUiHelper.showSuccessBulletin(AuraAiStoreActivity.this, "All " + target.name + " permissions set to Allow (Auto)");
         });
         body.addView(resetBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 6));
 
@@ -2760,9 +2777,12 @@ public class AuraAiStoreActivity extends BaseFragment {
                         && !TextUtils.isEmpty(nextTok)) {
                     s.authType = "oauth";
                 } else {
+                    boolean looksLikeBearer = TextUtils.isEmpty(s.customHeaderName)
+                            || ("Authorization".equalsIgnoreCase(s.customHeaderName)
+                                && (!s.authToken.contains(" ") || s.authToken.regionMatches(true, 0, "Bearer ", 0, 7)));
                     s.authType = TextUtils.isEmpty(s.authToken)
                             ? (parsedExtra.isEmpty() ? "none" : "header")
-                            : (TextUtils.isEmpty(s.customHeaderName) ? "bearer" : "header");
+                            : (looksLikeBearer ? "bearer" : "header");
                 }
                 if (urlChanged || !"oauth".equalsIgnoreCase(s.authType)) {
                     s.refreshToken = "";
@@ -2916,9 +2936,13 @@ public class AuraAiStoreActivity extends BaseFragment {
 
     private void showImportCurlDialog(final Context ctx) {
         EditText curlEt = AuraUiHelper.createStyledInput(ctx, "Paste cURL command (curl ...)", "", true);
+        curlEt.setMinLines(4);
+        curlEt.setMaxLines(6);
+        ScrollView cSv = new ScrollView(ctx);
+        cSv.addView(AuraUiHelper.wrapDialogField(ctx, curlEt));
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Import Plugin from cURL");
-        b.setView(AuraUiHelper.wrapDialogField(ctx, curlEt));
+        b.setView(cSv);
         b.setPositiveButton("Parse & Review", null);
         b.setNegativeButton("Cancel", null);
         AlertDialog cDlg = b.create();
@@ -2944,9 +2968,13 @@ public class AuraAiStoreActivity extends BaseFragment {
     private void showSkillEditorDialog(final Context ctx, final String existingName, final String existingBody) {
         EditText nameEt = AuraUiHelper.createStyledInput(ctx, "Skill file (e.g. tone_helper.md)", existingName, false);
         EditText bodyEt = AuraUiHelper.createStyledInput(ctx, "Markdown instructions for Aura AI...", existingBody, true);
+        bodyEt.setMinLines(4);
+        bodyEt.setMaxLines(6);
+        ScrollView skSv = new ScrollView(ctx);
+        skSv.addView(AuraUiHelper.wrapDialogField(ctx, nameEt, bodyEt));
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle(TextUtils.isEmpty(existingName) ? "New AI Skill (.md)" : "Edit " + existingName);
-        b.setView(AuraUiHelper.wrapDialogField(ctx, nameEt, bodyEt));
+        b.setView(skSv);
         b.setPositiveButton("Save", null);
         b.setNegativeButton("Cancel", null);
         AlertDialog skDlg = b.create();

@@ -153,7 +153,6 @@ public final class AuraTranslator {
             }
         }
         if (bestScore >= 2) return bestLang;
-        if (bestScore == 1 && !"en".equals(bestLang)) return bestLang;
         return "und";
     }
 
@@ -225,9 +224,39 @@ public final class AuraTranslator {
         return "en";
     }
 
+    public static boolean isDoNotTranslateLanguage(String lang) {
+        AuraConfig.ensureLoaded();
+        if (TextUtils.isEmpty(lang)
+                || "auto".equalsIgnoreCase(lang)
+                || "und".equalsIgnoreCase(lang)
+                || TextUtils.isEmpty(AuraConfig.translatorDoNotTranslate)
+                || "none".equalsIgnoreCase(AuraConfig.translatorDoNotTranslate)) {
+            return false;
+        }
+        String baseFrom = lang.split("[-_]")[0];
+        String[] skipTokens = AuraConfig.translatorDoNotTranslate.split("[,\\s;]+");
+        for (String tok : skipTokens) {
+            if (TextUtils.isEmpty(tok)) continue;
+            String baseTok = tok.split("[-_]")[0];
+            if (lang.equalsIgnoreCase(tok) || baseFrom.equalsIgnoreCase(baseTok)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static void translate(String text, String fromLng, String toLng, Utilities.Callback2<String, Boolean> done) {
         AuraConfig.ensureLoaded();
         translateInternal(text, fromLng, toLng, AuraConfig.translatorWithOriginal, true, done);
+    }
+
+    /**
+     * Explicit user-initiated message translation — honors With Original preference while
+     * never silently skipping languages listed under Do Not Translate (which gates auto-translate).
+     */
+    public static void translateManual(String text, String fromLng, String toLng, Utilities.Callback2<String, Boolean> done) {
+        AuraConfig.ensureLoaded();
+        translateInternal(text, fromLng, toLng, AuraConfig.translatorWithOriginal, false, done);
     }
 
     /**
@@ -253,22 +282,9 @@ public final class AuraTranslator {
         AuraConfig.ensureLoaded();
         final String targetLang = (!TextUtils.isEmpty(toLng) && !"app".equals(toLng)) ? toLng : resolveTargetLanguage(null);
         // Respect "Do Not Translate" language setting (comma/whitespace-separated codes allowed)
-        if (checkDoNotTranslate
-                && !TextUtils.isEmpty(fromLng)
-                && !"auto".equalsIgnoreCase(fromLng)
-                && !"und".equalsIgnoreCase(fromLng)
-                && !TextUtils.isEmpty(AuraConfig.translatorDoNotTranslate)
-                && !"none".equalsIgnoreCase(AuraConfig.translatorDoNotTranslate)) {
-            String baseFrom = fromLng.split("[-_]")[0];
-            String[] skipTokens = AuraConfig.translatorDoNotTranslate.split("[,\\s;]+");
-            for (String tok : skipTokens) {
-                if (TextUtils.isEmpty(tok)) continue;
-                String baseTok = tok.split("[-_]")[0];
-                if (fromLng.equalsIgnoreCase(tok) || baseFrom.equalsIgnoreCase(baseTok)) {
-                    AndroidUtilities.runOnUIThread(() -> done.run(text, false));
-                    return;
-                }
-            }
+        if (checkDoNotTranslate && isDoNotTranslateLanguage(fromLng)) {
+            AndroidUtilities.runOnUIThread(() -> done.run(text, false));
+            return;
         }
         final int provider = AuraConfig.translatorProvider;
         final String cacheKey = makeCacheKey(provider, fromLng, targetLang, withOriginal, text);
@@ -516,7 +532,7 @@ public final class AuraTranslator {
             conn.setReadTimeout(18000);
             conn.setRequestProperty("Authorization", "Bearer " + tok);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.5");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.6");
             JSONArray msgs = new JSONArray();
             msgs.put(new JSONObject()
                     .put("role", "system")
@@ -556,7 +572,7 @@ public final class AuraTranslator {
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(8000);
-            conn.setRequestProperty("User-Agent", "AuraGram/45.5");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.6");
             if (conn.getResponseCode() == 200) {
                 JSONObject j = new JSONObject(readAll(conn));
                 if (j.optBoolean("quotaFinished", false)) return null;

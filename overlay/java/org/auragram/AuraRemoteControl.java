@@ -49,7 +49,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v45.5.0):
+ * AuraGram Remote AI Control Engine (v45.6.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -70,7 +70,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "45.5.0";
+    public static final String SERVER_VERSION = "45.6.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -203,7 +203,7 @@ public final class AuraRemoteControl {
                         + "Phone Relay: " + (online ? ("Online (" + transport + ")") : "Standby (turn Master ON to connect)") + "\n"
                         + "Instant WebSocket: " + (wsReady ? "Ready" : "Off") + "\n"
                         + "MCP Tools: " + tools + " ready\n"
-                        + "Built-in Free AI: " + (ai ? "Ready (Gemma 4 + Aura-2 + Flux 2)" : "Off");
+                        + "Built-in Free AI: " + (ai ? "Ready (Gemma 4 + Llama 3.3 + Flux 2)" : "Off");
             }
             readStream(conn.getErrorStream());
             return "Cloudflare HTTP " + code + " (" + ms + " ms)";
@@ -763,6 +763,8 @@ public final class AuraRemoteControl {
                 || out.startsWith("PAUSED_USER_IN_CONTROL:")
                 || out.startsWith("USER_IN_CONTROL:")
                 || out.startsWith("CANCELLED:")
+                || out.startsWith("Cancelled")
+                || out.startsWith("Interrupted ")
                 || out.startsWith("[Command stopped]")
                 || out.startsWith("[Timed out]")
                 || out.endsWith(" cancelled]");

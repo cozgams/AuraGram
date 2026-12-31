@@ -37,7 +37,7 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
 
     @Override
     protected CharSequence getTitle() {
-        return "Performance & Privacy";
+        return "Privacy & Performance";
     }
 
     @Override

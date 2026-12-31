@@ -122,6 +122,31 @@
       font-weight: 600;
       cursor: pointer;
     }
+    .release-notes {
+      display: none;
+      margin-top: 14px;
+      text-align: left;
+      background: var(--card-alt);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 14px;
+    }
+    .release-notes summary {
+      cursor: pointer;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--soft-blue-text);
+      user-select: none;
+    }
+    .release-notes pre {
+      margin-top: 10px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
     .steps {
       margin-top: 18px;
       background: var(--card);
@@ -175,7 +200,7 @@
         <span class="pill">com.auragram.messenger</span>
       </div>
       <p class="subtitle">
-        Personal flagship Android client engineered for 100+ Telegram accounts with official Telegram 13.4.6 Wallet, Passkeys, Stars &amp; Gifts unlocked, native glass UI &amp; tactile haptics, Aura AI Studio, Voice Talk Mode, AI Workflows, Message Triggers, Multi-Profile Cloud Browser (Take over / Hand back), Share to Aura AI, Home Screen Shortcuts, 48+ Official MCPs, Live Terminal &amp; 1-Line Cloud Compute Nodes, Opt-In Phone Control, and 134-Tool Instant WebSocket Remote MCP.
+        Personal flagship Android client engineered for 100+ Telegram accounts with official Telegram 13.4.6 Wallet, Passkeys, Stars &amp; Gifts unlocked, native glass UI &amp; tactile haptics, Aura AI Studio, Voice Talk Mode, AI Workflows, Message Triggers, Free Cloud Chrome (Colab · Cloud Shell · Kaggle · Codespaces · VPS) + Lightpanda Fast Scraper, Multi-Profile Cloud Browser (Take over / Hand back), Summarize Unread with Translate, Share to Aura AI, 48+ Official MCPs, Live Terminal &amp; 1-Line Cloud Compute Nodes, Opt-In Phone Control, and 134-Tool Instant WebSocket Remote MCP.
       </p>
       <div class="actions">
         <a id="apkBtn" class="btn btn-primary" href="https://github.com/cozgams/AuraGram/releases/latest">Download Latest APK</a>
@@ -185,6 +210,10 @@
         <span id="releaseMeta">Fetching latest signed release...</span>
         <button id="copyShaBtn" class="copy-sha" type="button">Copy SHA-256</button>
       </div>
+      <details id="releaseNotes" class="release-notes">
+        <summary>What's New</summary>
+        <pre id="releaseNotesBody"></pre>
+      </details>
     </section>
 
     <section class="steps" aria-label="Quick Android install steps">
@@ -216,7 +245,7 @@
       </div>
       <div class="card">
         <h2>134-Tool Instant WebSocket MCP</h2>
-        <p>Instant WebSocket relay pushes AI &amp; automation commands to your phone in &lt;50ms with automatic fallback, isolated cleanly from <code>auragram-ai</code> and <code>auragram-hub</code>. Includes Browser Login Profiles, AI Workflows, and Message Triggers.</p>
+        <p>Official Telegram 13.4.6 + 134-tool instant WebSocket MCP relay, zero-Docker Free Cloud Chrome (Google Colab, Cloud Shell, Kaggle, Codespaces &amp; SSH VPS), Lightpanda fast scraper, Browser Login Profiles, AI Workflows, and Message Triggers.</p>
       </div>
     </section>
 
@@ -227,12 +256,22 @@
   </div>
 
   <script>
+    function parseBuildNumber(tag) {
+      if (typeof tag !== 'string') return -1;
+      const m = tag.match(/-ci-(\d+)/i);
+      return m ? parseInt(m[1], 10) : 0;
+    }
     function renderReleaseMeta(rel) {
       if (!rel) return;
       const apk = (rel.assets || []).find(a => a.name && a.name.endsWith('.apk'))
         || (rel.download_url ? { browser_download_url: rel.download_url, name: rel.apk_name || 'AuraGram-v13.4.6-personal.apk', size: Number(rel.size || 0) } : null);
       const metaEl = document.getElementById('releaseMeta');
       const copyBtn = document.getElementById('copyShaBtn');
+      const notesEl = document.getElementById('releaseNotes');
+      const notesBody = document.getElementById('releaseNotesBody');
+      const label = (typeof rel.name === 'string' && rel.name.trim())
+        ? `${rel.name.trim()} (${rel.tag_name})`
+        : rel.tag_name;
       if (apk && typeof apk.browser_download_url === 'string' && /^https:\/\//.test(apk.browser_download_url)) {
         document.getElementById('apkBtn').href = apk.browser_download_url;
         const mb = apk.size > 0 ? ` (${(apk.size / (1024 * 1024)).toFixed(1)} MB)` : '';
@@ -241,7 +280,7 @@
           || (typeof apk.digest === 'string' ? apk.digest.replace(/^sha256:/i, '') : '');
         const validSha = /^[0-9a-f]{64}$/i.test(rawSha);
         const sha = validSha ? (` · SHA-256 ${rawSha.slice(0, 12)}...`) : '';
-        metaEl.textContent = `Latest: ${rel.tag_name} · ${apk.name}${mb}${date}${sha}`;
+        metaEl.textContent = `Latest: ${label} · ${apk.name}${mb}${date}${sha}`;
         if (validSha && copyBtn && navigator.clipboard) {
           copyBtn.style.display = 'inline-block';
           copyBtn.onclick = () => {
@@ -252,29 +291,45 @@
           };
         }
       } else {
-        metaEl.textContent = `Latest release: ${rel.tag_name}`;
+        metaEl.textContent = `Latest release: ${label}`;
+      }
+      if (notesEl && notesBody && typeof rel.body === 'string' && rel.body.trim()) {
+        notesBody.textContent = rel.body.trim();
+        notesEl.style.display = 'block';
       }
     }
-    fetch('./latest.json', { cache: 'no-cache' })
-      .then(r => {
-        if (!r.ok) throw new Error(r.status);
-        return r.json();
-      })
-      .then(rel => {
-        if (!rel || !rel.tag_name) throw new Error('invalid manifest');
-        renderReleaseMeta(rel);
-      })
-      .catch(() =>
-        fetch('https://api.github.com/repos/cozgams/AuraGram/releases/latest')
-          .then(r => {
-            if (!r.ok) throw new Error(r.status);
-            return r.json();
-          })
-          .then(renderReleaseMeta)
-          .catch(() => {
-            document.getElementById('releaseMeta').textContent = 'Direct APK available on GitHub Releases.';
-          })
-      );
+    const localPromise = fetch('./latest.json', { cache: 'no-cache' })
+      .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(rel => { if (!rel || !rel.tag_name) throw new Error('invalid manifest'); return rel; });
+    const ghPromise = fetch('https://api.github.com/repos/cozgams/AuraGram/releases/latest')
+      .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(rel => { if (!rel || !rel.tag_name) throw new Error('invalid release'); return rel; });
+    Promise.allSettled([localPromise, ghPromise]).then(results => {
+      const localRel = results[0].status === 'fulfilled' ? results[0].value : null;
+      const ghRel = results[1].status === 'fulfilled' ? results[1].value : null;
+      let chosen = null;
+      if (localRel && ghRel) {
+        const localBuild = parseBuildNumber(localRel.tag_name);
+        const ghBuild = parseBuildNumber(ghRel.tag_name);
+        chosen = ghBuild > localBuild ? ghRel : localRel;
+        if (!chosen.body && (chosen === localRel ? ghRel.body : localRel.body)) {
+          chosen = Object.assign({}, chosen, { body: chosen === localRel ? ghRel.body : localRel.body });
+        }
+        if (!chosen.published_at && (chosen === localRel ? ghRel.published_at : localRel.published_at)) {
+          chosen = Object.assign({}, chosen, { published_at: chosen === localRel ? ghRel.published_at : localRel.published_at });
+        }
+        if (!chosen.name && (chosen === localRel ? ghRel.name : localRel.name)) {
+          chosen = Object.assign({}, chosen, { name: chosen === localRel ? ghRel.name : localRel.name });
+        }
+      } else {
+        chosen = localRel || ghRel;
+      }
+      if (chosen) {
+        renderReleaseMeta(chosen);
+      } else {
+        document.getElementById('releaseMeta').textContent = 'Direct APK available on GitHub Releases.';
+      }
+    });
   </script>
 </body>
 </html>

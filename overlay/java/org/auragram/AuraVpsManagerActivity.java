@@ -134,8 +134,13 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
             AuraComputeNodeManager.NodeInfo n = liveNodes.get(i);
             String label = n.name;
             if (label.length() > 15) label = label.substring(0, 14) + "\u2026";
-            String right = n.shortSpecBadge();
-            if (right.length() > 11) right = right.substring(0, 10) + "\u2026";
+            String right;
+            if (!TextUtils.isEmpty(n.liveBrowserUrl)) right = "Chrome";
+            else if (n.capabilities.contains("lightpanda")) right = "Lightpanda";
+            else {
+                right = n.shortSpecBadge();
+                if (right.length() > 11) right = right.substring(0, 10) + "\u2026";
+            }
             items.add(AuraUiHelper.colorRow(
                     ID_NODE_BASE + i,
                     !TextUtils.isEmpty(n.gpu) ? IconBackgroundColors.PURPLE : IconBackgroundColors.GREEN,
@@ -204,25 +209,41 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
 
     private void showLiveNodeOptions(Context ctx, View anchor, AuraComputeNodeManager.NodeInfo n) {
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
-        o.add(R.drawable.aura_ic_globe, "Launch Live Cloud Chrome", () -> {
+        o.add(R.drawable.aura_ic_globe, TextUtils.isEmpty(n.liveBrowserUrl) ? "Launch Live Cloud Chrome" : "Open Live Cloud Chrome", () -> {
             AuraUiHelper.showInfoBulletin(this, "Starting Live Cloud Chrome on " + n.name + "...");
             final Context app = ctx.getApplicationContext();
             Thread lbThread = new Thread(() -> {
-                String res = AuraCloudBrowserEngine.startRemoteSession(app, n.nodeId);
+                String res = AuraCloudBrowserEngine.startRemoteSession(app, "node:" + n.nodeId);
                 AndroidUtilities.runOnUIThread(() -> {
                     if (isFinished || getParentActivity() == null) return;
-                    if (res.startsWith("ERROR:")) {
+                    if (!res.startsWith("CLOUD_CHROME_STARTED")) {
                         AuraUiHelper.showErrorBulletin(this, res);
                         return;
                     }
                     AuraUiHelper.showSuccessBulletin(this, "Cloud Chrome live on " + n.name);
-                    String live = AuraCloudBrowserEngine.getState().remoteLiveUrl;
-                    presentFragment(new AuraCloudBrowserActivity(live));
+                    AuraCloudBrowserEngine.openOrReuseBrowserOnMain(app, org.telegram.ui.LaunchActivity.instance, "", true);
                 });
             }, "AuraNodeChrome");
             lbThread.setDaemon(true);
             lbThread.start();
         });
+        if (!TextUtils.isEmpty(n.liveBrowserUrl)) {
+            o.add(R.drawable.msg_close, "Stop Live Cloud Chrome", true, () -> {
+                AuraUiHelper.showInfoBulletin(this, "Stopping Live Cloud Chrome on " + n.name + "...");
+                final Context app = ctx.getApplicationContext();
+                Thread stopLbT = new Thread(() -> {
+                    String res = AuraComputeNodeManager.stopLiveBrowserOnNodeSync(app, n.nodeId);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (isFinished || getParentActivity() == null) return;
+                        if (res.startsWith("ERROR:")) AuraUiHelper.showErrorBulletin(this, res);
+                        else AuraUiHelper.showSuccessBulletin(this, res);
+                        refreshLiveNodesAsync(ctx, false);
+                    });
+                }, "AuraNodeChromeStop");
+                stopLbT.setDaemon(true);
+                stopLbT.start();
+            });
+        }
         o.add(R.drawable.aura_ic_sparkle, "Install Lightpanda (Fast Scraper)", () -> {
             AuraUiHelper.showInfoBulletin(this, "Installing Lightpanda on " + n.name + "...");
             final Context app = ctx.getApplicationContext();
@@ -330,18 +351,27 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
             return;
         }
         TextView liveToggle = new TextView(ctx);
-        liveToggle.setText("Include Live Cloud Chrome (--live-browser): ON");
-        liveToggle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        liveToggle.setText("Live Cloud Chrome (--live-browser): ON");
+        liveToggle.setSingleLine(true);
+        liveToggle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f);
         liveToggle.setTypeface(AndroidUtilities.bold());
         liveToggle.setTextColor(AuraUiHelper.softBlueText());
         liveToggle.setGravity(Gravity.CENTER);
-        liveToggle.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(9), AndroidUtilities.dp(12), AndroidUtilities.dp(9));
+        liveToggle.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(9), AndroidUtilities.dp(10), AndroidUtilities.dp(9));
         liveToggle.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 12));
-        body.addView(liveToggle, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 10));
+        body.addView(liveToggle, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
 
         TextView colabCodeTv = addCommandCard(ctx, body, "1. Google Colab (Free GPU · 12 GB)",
                 colabCmd,
                 "Copy Command", "Open Colab", "https://colab.research.google.com/#create=true");
+
+        TextView nbBtn = makePresetPill(ctx, "Open Colab Notebook (.ipynb)", () -> {
+            try {
+                ctx.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(AuraComputeNodeManager.getColabNotebookUrl(ctx))));
+            } catch (Throwable ignore) {
+            }
+        });
+        body.addView(nbBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, -4, 0, 10));
 
         TextView shellCodeTv = addCommandCard(ctx, body, "2. Cloud Shell / Linux VPS / Instabox",
                 shellCmd,
@@ -352,15 +382,22 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                 "Copy Command", "Open Kaggle", "https://www.kaggle.com/code");
 
         liveToggle.setOnClickListener(v -> {
-            includeLiveChrome[0] = !includeLiveChrome[0];
-            boolean on = includeLiveChrome[0];
-            liveToggle.setText("Include Live Cloud Chrome (--live-browser): " + (on ? "ON" : "OFF"));
-            liveToggle.setTextColor(on ? AuraUiHelper.softBlueText() : AuraUiHelper.softGrayText());
+            boolean nextOn = !includeLiveChrome[0];
+            String cNext = AuraComputeNodeManager.buildConnectCommand(ctx, "colab", nextOn);
+            String sNext = AuraComputeNodeManager.buildConnectCommand(ctx, "cloud_shell", nextOn);
+            String kNext = AuraComputeNodeManager.buildConnectCommand(ctx, "kaggle", nextOn);
+            if (TextUtils.isEmpty(cNext) || TextUtils.isEmpty(sNext) || TextUtils.isEmpty(kNext)) {
+                AuraUiHelper.showErrorBulletin(this, "Secure storage temporarily locked — retry shortly.");
+                return;
+            }
+            includeLiveChrome[0] = nextOn;
+            liveToggle.setText("Live Cloud Chrome (--live-browser): " + (nextOn ? "ON" : "OFF"));
+            liveToggle.setTextColor(nextOn ? AuraUiHelper.softBlueText() : AuraUiHelper.softGrayText());
             liveToggle.setBackground(AuraUiHelper.makeRippleRoundedDrawable(
-                    on ? AuraUiHelper.softBlueBg() : AuraUiHelper.softGrayBg(), 0, 12));
-            colabCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "colab", on));
-            shellCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "cloud_shell", on));
-            kaggleCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "kaggle", on));
+                    nextOn ? AuraUiHelper.softBlueBg() : AuraUiHelper.softGrayBg(), 0, 12));
+            colabCodeTv.setText(cNext);
+            shellCodeTv.setText(sNext);
+            kaggleCodeTv.setText(kNext);
         });
 
         LinearLayout footerRow = new LinearLayout(ctx);
@@ -459,10 +496,9 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         TextView codeTv = new TextView(ctx);
         codeTv.setText(command);
         codeTv.setTypeface(Typeface.MONOSPACE);
-        codeTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        codeTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f);
         codeTv.setTextColor(0xFFE2E8F0);
-        codeTv.setMaxLines(2);
-        codeTv.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        codeTv.setMaxLines(4);
         codeTv.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(8));
         codeTv.setBackground(AuraUiHelper.makeRippleRoundedDrawable(0xFF0F172A, 0x33FFFFFF, 10));
         codeTv.setOnClickListener(v -> {
@@ -508,7 +544,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                         AuraUiHelper.showSuccessBulletin(this, res.split("\n")[0]);
                         String live = AuraCloudBrowserEngine.getState().remoteLiveUrl;
                         if (!TextUtils.isEmpty(live)) {
-                            presentFragment(new AuraCloudBrowserActivity(live));
+                            AuraCloudBrowserEngine.openOrReuseBrowserOnMain(app, org.telegram.ui.LaunchActivity.instance, "", true);
                         }
                     }
                 });

@@ -40,7 +40,7 @@ public final class AuraComputeNodeManager {
     private static final String KEYSTORE_ALIAS = "auragram_node_aes_v2";
     private static final int MAX_FILE_BYTES = 6 * 1024 * 1024;
     private static final long NODE_LIST_CACHE_TTL_MS = 15_000L;
-    private static final String USER_AGENT = "AuraGram/45.5";
+    private static final String USER_AGENT = "AuraGram/45.6";
 
     private static String optJsonStr(JSONObject o, String key, String fallback) {
         if (o == null || o.isNull(key)) return fallback;
@@ -455,6 +455,10 @@ public final class AuraComputeNodeManager {
      * Never performs network calls on the Android UI thread.
      */
     public static NodeInfo findOnlineBrowserNodeSync(Context ctx) {
+        return findOnlineBrowserNodeSync(ctx, false);
+    }
+
+    public static NodeInfo findOnlineBrowserNodeSync(Context ctx, boolean allowLightpandaOnly) {
         if (ctx == null || android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
             return null;
         }
@@ -465,7 +469,9 @@ public final class AuraComputeNodeManager {
         for (NodeInfo n : list) {
             if (n == null || n.busy || n.capabilities == null) continue;
             for (String cap : n.capabilities) {
-                if ("browser".equalsIgnoreCase(cap) || "lightpanda".equalsIgnoreCase(cap)) return n;
+                if ("browser".equalsIgnoreCase(cap) || (allowLightpandaOnly && "lightpanda".equalsIgnoreCase(cap))) {
+                    return n;
+                }
             }
         }
         return null;
@@ -578,7 +584,7 @@ public final class AuraComputeNodeManager {
                 }
             }
             String cfgB64 = Base64.encodeToString(cfg.toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
-            String pyScript = "import base64, json, os, re, shutil, subprocess, tempfile, time\n"
+            String pyScript = "import base64, glob, json, os, re, shutil, subprocess, tempfile, time\n"
                     + "cfg = json.loads(base64.b64decode('" + cfgB64 + "').decode('utf-8'))\n"
                     + "task = str(cfg.get('task','')).lower()\n"
                     + "url = str(cfg.get('url','')).strip()\n"
@@ -593,6 +599,10 @@ public final class AuraComputeNodeManager {
                     + "    for b in ('chromium','chromium-browser','google-chrome','chrome'):\n"
                     + "        p = shutil.which(b)\n"
                     + "        if p: return p\n"
+                    + "    pw_root = os.environ.get('PLAYWRIGHT_BROWSERS_PATH','').strip() or os.path.expanduser('~/.cache/ms-playwright')\n"
+                    + "    for pat in (os.path.join(pw_root,'chromium-*/chrome-linux/chrome'), os.path.join(pw_root,'chromium-*/chrome-linux64/chrome'), os.path.join(pw_root,'chromium_headless_shell-*/chrome-linux/headless_shell'), os.path.join(pw_root,'chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell')):\n"
+                    + "        hits = sorted(glob.glob(pat))\n"
+                    + "        if hits: return hits[-1]\n"
                     + "    return None\n"
                     + "def valid_pdf(p):\n"
                     + "    if not os.path.isfile(p) or os.path.getsize(p) < 500: return False\n"
@@ -651,8 +661,11 @@ public final class AuraComputeNodeManager {
                     + "                    for s in sels[:20]:\n"
                     + "                        ss = str(s).strip()\n"
                     + "                        if not ss: continue\n"
-                    + "                        vals = pg.evaluate('(sel) => Array.from(document.querySelectorAll(sel)).slice(0,30).map(e=>(e.innerText||e.textContent||\"\").trim()).filter(Boolean)', ss)\n"
-                    + "                        data[ss] = [str(v)[:500] for v in (vals or [])][:30]\n"
+                    + "                        try:\n"
+                    + "                            vals = pg.evaluate('(sel) => Array.from(document.querySelectorAll(sel)).slice(0,30).map(e=>(e.innerText||e.textContent||\"\").trim()).filter(Boolean)', ss)\n"
+                    + "                            data[ss] = [str(v)[:500] for v in (vals or [])][:30]\n"
+                    + "                        except Exception:\n"
+                    + "                            data[ss] = []\n"
                     + "                    res = {'result': data}\n"
                     + "                else:\n"
                     + "                    md = html_to_md(pg.content())\n"
@@ -715,8 +728,13 @@ public final class AuraComputeNodeManager {
                     + "        return False\n"
                     + "    lp = shutil.which('lightpanda') or os.path.expanduser('~/.auragram_bin/lightpanda')\n"
                     + "    if not lp or not os.path.isfile(lp) or not os.access(lp, os.X_OK): return False\n"
-                    + "    r = subprocess.run([lp, 'fetch', '--dump', url], timeout=20, capture_output=True, text=True)\n"
+                    + "    dump_fmt = 'markdown' if mode == 'markdown' else 'html'\n"
+                    + "    r = subprocess.run([lp, 'fetch', '--dump', dump_fmt, url], timeout=20, capture_output=True, text=True)\n"
                     + "    dom = r.stdout or ''\n"
+                    + "    if (r.returncode != 0 or len(dom) < 20) and dump_fmt == 'markdown':\n"
+                    + "        r = subprocess.run([lp, 'fetch', '--dump', 'html', url], timeout=20, capture_output=True, text=True)\n"
+                    + "        dom = r.stdout or ''\n"
+                    + "        dump_fmt = 'html'\n"
                     + "    if r.returncode != 0 or len(dom) < 20: return False\n"
                     + "    if mode in ('content','html'):\n"
                     + "        print('__AURA_NODE_JSON__:' + json.dumps({'html': dom[:12000]}, ensure_ascii=False))\n"
@@ -726,6 +744,8 @@ public final class AuraComputeNodeManager {
                     + "            if m not in links: links.append(m[:500])\n"
                     + "            if len(links) >= 80: break\n"
                     + "        print('__AURA_NODE_JSON__:' + json.dumps({'links': links}, ensure_ascii=False))\n"
+                    + "    elif dump_fmt == 'markdown':\n"
+                    + "        print('__AURA_NODE_JSON__:' + json.dumps({'markdown': dom[:12000]}, ensure_ascii=False))\n"
                     + "    else:\n"
                     + "        print('__AURA_NODE_JSON__:' + json.dumps({'markdown': html_to_md(dom)[:12000]}, ensure_ascii=False))\n"
                     + "    return True\n"
@@ -747,7 +767,7 @@ public final class AuraComputeNodeManager {
                     + "if not ok:\n"
                     + "    print('__AURA_NODE_MISS__')\n";
 
-            String out = execPythonSync(ctx, node.nodeId, pyScript, 40);
+            String out = execPythonSync(ctx, node.nodeId, pyScript, 40, null, true);
             if (TextUtils.isEmpty(out) || out.startsWith("ERROR:") || out.startsWith("CANCELLED:")) {
                 return null;
             }
@@ -770,7 +790,7 @@ public final class AuraComputeNodeManager {
                     if (TextUtils.isEmpty(remotePath) || TextUtils.isEmpty(localDestRelPath)) return null;
                     String dl = downloadFileSync(ctx, node.nodeId, remotePath, localDestRelPath);
                     try {
-                        execCommandSync(ctx, node.nodeId, "rm -f " + shQuote(remotePath), 8);
+                        execCommandSync(ctx, node.nodeId, "rm -f " + shQuote(remotePath), 8, null, true);
                     } catch (Throwable ignore) {
                     }
                     if (TextUtils.isEmpty(dl) || dl.startsWith("ERROR:")) return null;
@@ -832,10 +852,14 @@ public final class AuraComputeNodeManager {
     }
 
     public static String execCommandSync(Context ctx, String nodeHint, String command, int timeoutSec, AtomicBoolean externalCancel) {
+        return execCommandSync(ctx, nodeHint, command, timeoutSec, externalCancel, false);
+    }
+
+    public static String execCommandSync(Context ctx, String nodeHint, String command, int timeoutSec, AtomicBoolean externalCancel, boolean quiet) {
         if (TextUtils.isEmpty(command)) return "ERROR: Command is required.";
         int sec = Math.max(6, Math.min(50, timeoutSec > 0 ? timeoutSec : 40));
         String label = TextUtils.isEmpty(nodeHint) || "auto".equalsIgnoreCase(nodeHint) ? "CloudNode" : nodeHint;
-        AuraVpsManager.appendTerminalLine("[" + label + "] $ " + command, 1);
+        if (!quiet) AuraVpsManager.appendTerminalLine("[" + label + "] $ " + command, 1);
         final AtomicBoolean callCancel = externalCancel != null ? externalCancel : new AtomicBoolean(false);
         try {
             JSONObject req = new JSONObject();
@@ -848,7 +872,7 @@ public final class AuraComputeNodeManager {
             }
             if (!res.optBoolean("ok", false)) {
                 String err = optJsonStr(res, "error", "Compute node command failed");
-                AuraVpsManager.appendTerminalLine("NODE ERROR: " + err, 2);
+                if (!quiet) AuraVpsManager.appendTerminalLine("NODE ERROR: " + err, 2);
                 return "ERROR: " + err;
             }
             String nodeName = optJsonStr(res, "nodeName", label);
@@ -858,9 +882,11 @@ public final class AuraComputeNodeManager {
             String stderr = optJsonStr(res, "stderr", "");
             long ms = res.optLong("durationMs", 0L);
 
-            if (!TextUtils.isEmpty(stdout)) AuraVpsManager.appendTerminalLine(stdout.trim(), 0);
-            if (!TextUtils.isEmpty(stderr)) AuraVpsManager.appendTerminalLine(stderr.trim(), 2);
-            if (exitCode != 0) AuraVpsManager.appendTerminalLine("[exit " + exitCode + "]", 2);
+            if (!quiet) {
+                if (!TextUtils.isEmpty(stdout)) AuraVpsManager.appendTerminalLine(stdout.trim(), 0);
+                if (!TextUtils.isEmpty(stderr)) AuraVpsManager.appendTerminalLine(stderr.trim(), 2);
+                if (exitCode != 0) AuraVpsManager.appendTerminalLine("[exit " + exitCode + "]", 2);
+            }
 
             StringBuilder out = new StringBuilder();
             out.append("[").append(nodeName).append(" (").append(kind).append(") exit=").append(exitCode).append(" · ").append(ms).append("ms]\n");
@@ -886,12 +912,16 @@ public final class AuraComputeNodeManager {
     }
 
     public static String execPythonSync(Context ctx, String nodeHint, String code, int timeoutSec, AtomicBoolean externalCancel) {
+        return execPythonSync(ctx, nodeHint, code, timeoutSec, externalCancel, false);
+    }
+
+    public static String execPythonSync(Context ctx, String nodeHint, String code, int timeoutSec, AtomicBoolean externalCancel, boolean quiet) {
         if (TextUtils.isEmpty(code)) return "ERROR: Python code is required.";
         int sec = Math.max(6, Math.min(50, timeoutSec > 0 ? timeoutSec : 45));
         String label = TextUtils.isEmpty(nodeHint) || "auto".equalsIgnoreCase(nodeHint) ? "CloudNode" : nodeHint;
         String firstLine = code.trim().split("\n")[0];
         if (firstLine.length() > 64) firstLine = firstLine.substring(0, 64) + "...";
-        AuraVpsManager.appendTerminalLine("[" + label + " py] " + firstLine, 1);
+        if (!quiet) AuraVpsManager.appendTerminalLine("[" + label + " py] " + firstLine, 1);
         final AtomicBoolean callCancel = externalCancel != null ? externalCancel : new AtomicBoolean(false);
         try {
             JSONObject req = new JSONObject();
@@ -906,7 +936,7 @@ public final class AuraComputeNodeManager {
             }
             if (!res.optBoolean("ok", false)) {
                 String err = optJsonStr(res, "error", "Compute node Python execution failed");
-                AuraVpsManager.appendTerminalLine("NODE ERROR: " + err, 2);
+                if (!quiet) AuraVpsManager.appendTerminalLine("NODE ERROR: " + err, 2);
                 return "ERROR: " + err;
             }
             String nodeName = optJsonStr(res, "nodeName", label);
@@ -916,8 +946,10 @@ public final class AuraComputeNodeManager {
             String stderr = optJsonStr(res, "stderr", "");
             long ms = res.optLong("durationMs", 0L);
 
-            if (!TextUtils.isEmpty(stdout)) AuraVpsManager.appendTerminalLine(stdout.trim(), 0);
-            if (!TextUtils.isEmpty(stderr)) AuraVpsManager.appendTerminalLine(stderr.trim(), 2);
+            if (!quiet) {
+                if (!TextUtils.isEmpty(stdout)) AuraVpsManager.appendTerminalLine(stdout.trim(), 0);
+                if (!TextUtils.isEmpty(stderr)) AuraVpsManager.appendTerminalLine(stderr.trim(), 2);
+            }
 
             StringBuilder out = new StringBuilder();
             out.append("[").append(nodeName);

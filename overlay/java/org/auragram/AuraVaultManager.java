@@ -1141,6 +1141,12 @@ public final class AuraVaultManager {
         }
     }
 
+    public static boolean hasValidSleepingSession(Context ctx, String vaultId) {
+        if (ctx == null || TextUtils.isEmpty(vaultId)) return false;
+        File dir = getProfileDir(ctx, vaultId);
+        return hasAnyFiles(new File(dir, "files")) && hasAnyFiles(new File(dir, "prefs"));
+    }
+
     private static void launchSwapTrampoline(Activity activity, String statusMessage) {
         try {
             // Synchronously commit active UserConfig prefs before launching :swap kill,
@@ -1192,6 +1198,16 @@ public final class AuraVaultManager {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             activity.startActivity(intent);
             activity.overridePendingTransition(0, 0);
+            final Context appCtx = activity.getApplicationContext();
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                if (SWAP_IN_FLIGHT.get()) {
+                    try {
+                        File pf = new File(getVaultRoot(appCtx), PENDING_SWAP_FILE_NAME);
+                        if (pf.exists()) pf.delete();
+                    } catch (Throwable ignore) {}
+                    SWAP_IN_FLIGHT.set(false);
+                }
+            }, 5000L);
         } catch (Throwable e) {
             SWAP_IN_FLIGHT.set(false);
             FileLog.e(e);

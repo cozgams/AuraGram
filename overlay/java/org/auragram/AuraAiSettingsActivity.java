@@ -689,12 +689,16 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
 
     private void promptCreateLoopDialog(Context ctx) {
         EditText promptEt = AuraUiHelper.createStyledInput(ctx, "Prompt (e.g. Summarize unread)", "", true);
+        promptEt.setMinLines(3);
+        promptEt.setMaxLines(6);
         EditText intervalEt = AuraUiHelper.createStyledInput(ctx, "Interval minutes (min 5)", "60", false);
         intervalEt.setInputType(InputType.TYPE_CLASS_NUMBER);
 
+        android.widget.ScrollView lpSv = new android.widget.ScrollView(ctx);
+        lpSv.addView(AuraUiHelper.wrapDialogField(ctx, promptEt, intervalEt));
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("New Scheduled Automation (/loop)");
-        b.setView(AuraUiHelper.wrapDialogField(ctx, promptEt, intervalEt));
+        b.setView(lpSv);
         b.setPositiveButton("Create", null);
         b.setNegativeButton("Cancel", null);
         AlertDialog lpDlg = b.create();
@@ -924,8 +928,10 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                     String mTok = modalTokEt.getText() != null ? modalTokEt.getText().toString().trim() : "";
                     String eKey = e2bKeyEt.getText() != null ? e2bKeyEt.getText().toString().trim() : "";
                     String ocKey = ocKeyEt.getText() != null ? ocKeyEt.getText().toString().trim() : "";
-                    if (!mUrl.isEmpty() && !mUrl.startsWith("http://") && !mUrl.startsWith("https://")) {
-                        AuraUiHelper.showErrorBulletin(frag, "Modal URL must start with http:// or https://");
+                    if (!mUrl.isEmpty() && ((!mUrl.startsWith("http://") && !mUrl.startsWith("https://"))
+                            || AuraMcpClient.isBlockedSelfMcpUrl(mUrl)
+                            || !AuraCloudBrowserEngine.isSafePublicUrl(mUrl))) {
+                        AuraUiHelper.showErrorBulletin(frag, "Enter a valid public http(s):// Modal URL (or leave blank)");
                         return;
                     }
                     sbDlg.dismiss();
@@ -951,6 +957,8 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         AuraUiHelper.showInfoBulletin(frag, "Loading 24/7 Cloud Automations...");
         final Context app = ctx.getApplicationContext();
         IO_EXEC.execute(() -> {
+            boolean posted = false;
+            try {
             org.json.JSONArray arr = null;
             String err = "";
             try {
@@ -1056,6 +1064,10 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 b.setNegativeButton("Close", null);
                 frag.showDialog(b.create());
             });
+            posted = true;
+            } finally {
+                if (!posted) loadingCrons = false;
+            }
         });
     }
 
@@ -1173,6 +1185,8 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
         AuraUiHelper.showInfoBulletin(frag, "Loading Published Sites...");
         final Context app = ctx.getApplicationContext();
         IO_EXEC.execute(() -> {
+            boolean posted = false;
+            try {
             org.json.JSONArray arr = null;
             String err = "";
             try {
@@ -1265,6 +1279,10 @@ public class AuraAiSettingsActivity extends AuraBaseFragment {
                 b.setPositiveButton("Close", null);
                 frag.showDialog(b.create());
             });
+            posted = true;
+            } finally {
+                if (!posted) loadingSites = false;
+            }
         });
     }
 

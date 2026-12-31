@@ -603,12 +603,18 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                     db.setTitle("Delete File");
                     db.setMessage("Delete \"" + f.getName() + "\"?");
                     db.setPositiveButton("Delete", (d, w) -> {
-                        AuraAiWorkspace.deleteFile(ctx, childRel);
-                        AuraUiHelper.showDeleteBulletin(this, "Deleted " + f.getName());
+                        String delRes = AuraAiWorkspace.deleteFile(ctx, childRel);
+                        if (delRes != null && delRes.startsWith("ERROR")) {
+                            AuraUiHelper.showErrorBulletin(this, delRes);
+                        } else {
+                            AuraUiHelper.showDeleteBulletin(this, "Deleted " + f.getName());
+                        }
                         safeUpdateList(true);
                     });
                     db.setNegativeButton("Cancel", null);
-                    showDialog(db.create());
+                    AlertDialog delDlg = db.create();
+                    showDialog(delDlg);
+                    delDlg.makeRed(AlertDialog.BUTTON_POSITIVE);
                 });
                 o.setGravity(Gravity.RIGHT).show();
             }
@@ -872,6 +878,7 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
         et.setGravity(Gravity.TOP | Gravity.START);
         et.setHorizontallyScrolling(false);
         et.setVerticalScrollBarEnabled(true);
+        et.setMinHeight(AndroidUtilities.dp(180));
         et.setBackground(AuraUiHelper.makeRoundedDrawable(0xFF0F172A, 0xFF334155, 12));
         et.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
         int displayH = ctx.getResources().getDisplayMetrics().heightPixels;

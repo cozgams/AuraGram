@@ -81,14 +81,24 @@ public final class AuraChatTools {
      * Records remotely deleted message IDs when Anti-Delete is enabled so AuraGram can
      * display a subtle "deleted" badge next to the timestamp (AyuGram / Nagram style).
      */
+    private static String deletedOwnerKey(int account) {
+        try {
+            long uid = org.telegram.messenger.UserConfig.getInstance(account).getClientUserId();
+            if (uid > 0) return "u" + uid;
+        } catch (Throwable ignore) {
+        }
+        return "s" + account;
+    }
+
     public static void markMessagesDeleted(int account, long dialogId, java.util.List<Integer> msgIds) {
         if (msgIds == null || msgIds.isEmpty()) return;
         ensureDeletedLoaded();
+        String ownerKey = deletedOwnerKey(account);
         boolean changed = false;
         synchronized (DELETED_MSG_KEYS) {
             for (Integer id : msgIds) {
                 if (id == null || id <= 0) continue;
-                String k = account + ":" + dialogId + ":" + id;
+                String k = ownerKey + ":" + dialogId + ":" + id;
                 if (DELETED_MSG_KEYS.add(k)) {
                     changed = true;
                 }
@@ -135,7 +145,7 @@ public final class AuraChatTools {
         int id = msg.getId();
         if (id <= 0) return false;
         long keyDialog = (msg.messageOwner.peer_id instanceof TLRPC.TL_peerChannel) ? msg.getDialogId() : 0L;
-        return DELETED_MSG_KEYS.contains(msg.currentAccount + ":" + keyDialog + ":" + id);
+        return DELETED_MSG_KEYS.contains(deletedOwnerKey(msg.currentAccount) + ":" + keyDialog + ":" + id);
     }
 
     public static String formatTimeWithDeletedBadge(MessageObject current, String baseTime) {
@@ -275,13 +285,13 @@ public final class AuraChatTools {
                     }
                     deliverInlineTranslation(chat, currentAccount, msg, key, resolvedTo, outTw, null, false);
                 } else {
-                    AuraTranslator.translate(text, resolvedFrom, resolvedTo, (translated, rateErr) -> AndroidUtilities.runOnUIThread(() ->
+                    AuraTranslator.translateManual(text, resolvedFrom, resolvedTo, (translated, rateErr) -> AndroidUtilities.runOnUIThread(() ->
                             deliverInlineTranslation(chat, currentAccount, msg, key, resolvedTo, null, translated, Boolean.TRUE.equals(rateErr))));
                 }
             }));
             return false;
         }
-        AuraTranslator.translate(text, resolvedFrom, resolvedTo, (translated, err) -> AndroidUtilities.runOnUIThread(() ->
+        AuraTranslator.translateManual(text, resolvedFrom, resolvedTo, (translated, err) -> AndroidUtilities.runOnUIThread(() ->
                 deliverInlineTranslation(chat, currentAccount, msg, key, resolvedTo, null, translated, Boolean.TRUE.equals(err))));
         return false;
     }
@@ -1190,14 +1200,14 @@ public final class AuraChatTools {
             transBtn.setEnabled(false);
             transBtn.setAlpha(0.6f);
             transBtn.setText("...");
-            AuraTranslator.translateOutgoing(summaryHolder[0], targetLang, (res, ok) -> {
+            AuraTranslator.translateOutgoing(summaryHolder[0], targetLang, (res, rateLimited) -> {
                 translating[0] = false;
                 android.app.Activity hostAct = chat.getParentActivity();
                 if (cancelled.get() || hostAct == null || hostAct.isFinishing()
                         || (android.os.Build.VERSION.SDK_INT >= 17 && hostAct.isDestroyed())) return;
                 transBtn.setEnabled(true);
                 transBtn.setAlpha(1f);
-                if (Boolean.TRUE.equals(ok) && !TextUtils.isEmpty(res)) {
+                if (!Boolean.TRUE.equals(rateLimited) && !TextUtils.isEmpty(res)) {
                     translatedHolder[0] = res.trim();
                     AuraAiMarkdown.renderInto(hostAct, bodyBox, translatedHolder[0]);
                     showingTranslated[0] = true;
@@ -1205,7 +1215,9 @@ public final class AuraChatTools {
                     statusTv.setText("Translated (" + AuraTranslator.getLanguageDisplayName(targetLang) + ")");
                 } else {
                     transBtn.setText("Translate");
-                    AuraUiHelper.showErrorBulletin(chat, "Could not translate summary");
+                    AuraUiHelper.showErrorBulletin(chat, Boolean.TRUE.equals(rateLimited)
+                            ? "Translator busy — try again in a moment"
+                            : "Could not translate summary");
                 }
             });
         });

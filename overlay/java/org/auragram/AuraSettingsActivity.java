@@ -243,19 +243,23 @@ public class AuraSettingsActivity extends AuraBaseFragment {
         boolean signedIn = AuraFirebaseCloud.isSignedIn(ctx);
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
         if (signedIn) {
-            o.add(R.drawable.aura_ic_cloud_upload, "Sync to Cloud", "Upload encrypted vault & settings", () ->
-                    AuraFirebaseCloud.syncAllToCloud(ctx, (ok, msg) -> {
-                        if (isFinished || getParentActivity() == null) return;
-                        if (ok) AuraUiHelper.showSuccessBulletin(this, msg);
-                        else AuraUiHelper.showErrorBulletin(this, msg);
-                    }));
-            o.add(R.drawable.aura_ic_cloud_download, "Restore from Cloud", "Restore accounts & settings", () ->
-                    AuraFirebaseCloud.restoreAllFromCloud(ctx, (ok, msg) -> {
-                        if (isFinished || getParentActivity() == null) return;
-                        if (ok) AuraUiHelper.showSuccessBulletin(this, msg);
-                        else AuraUiHelper.showErrorBulletin(this, msg);
-                        safeUpdateList(true);
-                    }));
+            o.add(R.drawable.aura_ic_cloud_upload, "Sync to Cloud", "Upload encrypted vault & settings", () -> {
+                AuraUiHelper.showInfoBulletin(this, "Syncing to encrypted Cloud...");
+                AuraFirebaseCloud.syncAllToCloud(ctx, (ok, msg) -> {
+                    if (isFinished || getParentActivity() == null) return;
+                    if (ok) AuraUiHelper.showSuccessBulletin(this, msg);
+                    else AuraUiHelper.showErrorBulletin(this, msg);
+                });
+            });
+            o.add(R.drawable.aura_ic_cloud_download, "Restore from Cloud", "Restore accounts & settings", () -> {
+                AuraUiHelper.showInfoBulletin(this, "Restoring from encrypted Cloud...");
+                AuraFirebaseCloud.restoreAllFromCloud(ctx, (ok, msg) -> {
+                    if (isFinished || getParentActivity() == null) return;
+                    if (ok) AuraUiHelper.showSuccessBulletin(this, msg);
+                    else AuraUiHelper.showErrorBulletin(this, msg);
+                    safeUpdateList(true);
+                });
+            });
             o.addGap();
             boolean autoOn = AuraFirebaseCloud.isAutoSyncEnabled(ctx);
             o.add(R.drawable.aura_ic_sync, "Auto Sync · " + (autoOn ? "On" : "Off"), () -> {

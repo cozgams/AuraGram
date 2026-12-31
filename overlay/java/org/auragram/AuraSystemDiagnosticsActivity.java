@@ -40,7 +40,7 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
     private static final int ID_OPEN_VAULT = 4;
     private static final int ID_CLEAR_TR_CACHE = 5;
 
-    private static final ExecutorService EXEC = Executors.newFixedThreadPool(6, r -> {
+    private static final ExecutorService EXEC = Executors.newFixedThreadPool(10, r -> {
         Thread t = new Thread(r, "AuraDiagProbe");
         t.setDaemon(true);
         return t;
@@ -220,10 +220,12 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
                         final long fFreed = freed;
                         long managed = AuraCacheManager.getTotalManagedCacheBytes(app);
                         long ws = AuraAiWorkspace.computeWorkspaceSize(app);
+                        AuraVaultMonitor.VaultSummary mon = AuraVaultMonitor.scanLightSync(app);
                         trimming = false;
                         AndroidUtilities.runOnUIThread(() -> {
                             managedCacheBytes = managed;
                             workspaceBytes = ws;
+                            cachedMonitorSummary = mon;
                             if (!isFinished && getParentActivity() != null) {
                                 AuraUiHelper.showSuccessBulletin(this, "Freed " + AuraCacheManager.formatBytes(fFreed) + " & compacted memory");
                             }

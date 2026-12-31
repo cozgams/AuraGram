@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v45.5)
+ * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v45.6)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -414,7 +414,11 @@ public final class AuraAiAgent {
     }
 
     public static String compactSessionNow(Context ctx, String sessionId, int keepRecentTurns, RunCallback cb, AtomicBoolean cancelled) {
-        List<UiMessage> history = loadMessages(ctx, sessionId);
+        return compactSessionNow(ctx, AuraAiWorkspace.getActiveWorkspace(ctx), sessionId, keepRecentTurns, cb, cancelled);
+    }
+
+    public static String compactSessionNow(Context ctx, String workspace, String sessionId, int keepRecentTurns, RunCallback cb, AtomicBoolean cancelled) {
+        List<UiMessage> history = loadMessages(ctx, workspace, sessionId);
         int keep = Math.max(2, keepRecentTurns);
         if (history.size() <= keep) {
             return "Context is already compact (" + history.size() + " messages, ~" + estimateHistoryTokens(history) + " tokens).";
@@ -480,7 +484,7 @@ public final class AuraAiAgent {
         for (int i = cut; i < history.size(); i++) {
             compacted.add(history.get(i));
         }
-        saveMessages(ctx, sessionId, compacted);
+        saveMessages(ctx, workspace, sessionId, compacted);
 
         int afterTokens = estimateHistoryTokens(compacted);
         int saved = Math.max(0, beforeTokens - afterTokens);
@@ -546,10 +550,11 @@ public final class AuraAiAgent {
                     return;
                 }
                 final int turnAccount = currentAccount >= 0 ? currentAccount : UserConfig.selectedAccount;
+                final String turnWorkspace = AuraAiWorkspace.getActiveWorkspace(ctx);
                 // 1. Instant local & OpenCode slash commands
                 String trimmed = userText != null ? userText.trim() : "";
                 if (trimmed.equalsIgnoreCase("/compact")) {
-                    String summary = compactSessionNow(ctx, sessionId, 4, cb, cancelled);
+                    String summary = compactSessionNow(ctx, turnWorkspace, sessionId, 4, cb, cancelled);
                     reply.text = summary;
                     reply.meta = "Context Compressor";
                     finish(cb, reply);
@@ -590,9 +595,9 @@ public final class AuraAiAgent {
                 int mode = getMode(ctx);
                 // 1b. Automatic OpenCode-style Context Compression before prompt exceeds free-tier budget
                 if (isAutoCompact(ctx)) {
-                    List<UiMessage> curHist = loadMessages(ctx, sessionId);
+                    List<UiMessage> curHist = loadMessages(ctx, turnWorkspace, sessionId);
                     if (curHist.size() > 14 || estimateHistoryTokens(curHist) > AUTO_COMPRESS_TOKEN_THRESHOLD) {
-                        compactSessionNow(ctx, sessionId, 6, cb, cancelled);
+                        compactSessionNow(ctx, turnWorkspace, sessionId, 6, cb, cancelled);
                     }
                 }
                 String effectivePrompt = expandFileMentions(ctx, userText);
@@ -613,7 +618,7 @@ public final class AuraAiAgent {
                         : (mode == MODE_PLAN || mode == MODE_BUILD || mode == MODE_RESEARCH) ? AuraAiKeyRouter.TIER_SMART
                         : AuraAiKeyRouter.TIER_ANY;
 
-                List<AuraAiKeyRouter.ChatMsg> convo = buildPromptConversation(ctx, sessionId, mode, userText, effectivePrompt, attachedImageBase64, attachedImageMime);
+                List<AuraAiKeyRouter.ChatMsg> convo = buildPromptConversation(ctx, turnWorkspace, sessionId, mode, userText, effectivePrompt, attachedImageBase64, attachedImageMime);
                 StringBuilder traceBuf = new StringBuilder();
                 int toolCount = 0;
                 long totalLatency = 0;
@@ -915,12 +920,12 @@ public final class AuraAiAgent {
     }
 
     private static List<AuraAiKeyRouter.ChatMsg> buildPromptConversation(
-            Context ctx, String sessionId, int mode, String rawUserText, String userText, String imgB64, String imgMime
+            Context ctx, String workspace, String sessionId, int mode, String rawUserText, String userText, String imgB64, String imgMime
     ) {
         List<AuraAiKeyRouter.ChatMsg> out = new ArrayList<>();
         out.add(new AuraAiKeyRouter.ChatMsg("system", buildSystemPrompt(ctx, mode)));
 
-        List<UiMessage> history = new ArrayList<>(loadMessages(ctx, sessionId));
+        List<UiMessage> history = new ArrayList<>(loadMessages(ctx, workspace, sessionId));
         while (!history.isEmpty()) {
             UiMessage last = history.get(history.size() - 1);
             if ("assistant".equals(last.role) && "...".equals(last.text != null ? last.text.trim() : "")) {
@@ -1942,10 +1947,16 @@ public final class AuraAiAgent {
                     String statusMsg = optStr(args, "status", "Opening " + normUrl);
                     boolean openUi = args.optBoolean("openUi", true);
                     int eng = AuraCloudBrowserEngine.resolveEffectiveEngine(ctx, engReq);
+                    AuraCloudBrowserEngine.SessionState curCb = AuraCloudBrowserEngine.getState();
+                    String curProvLow = (curCb.remoteProvider != null ? curCb.remoteProvider : "").toLowerCase(Locale.US);
+                    boolean providerMatches = (eng == AuraCloudBrowserEngine.ENGINE_CLOUD_NODE && !TextUtils.isEmpty(curCb.remoteBaseUrl))
+                            || (eng == AuraCloudBrowserEngine.ENGINE_KERNEL && curProvLow.contains("kernel"))
+                            || (eng == AuraCloudBrowserEngine.ENGINE_STEEL && curProvLow.contains("steel"))
+                            || (eng == AuraCloudBrowserEngine.ENGINE_HYPERBROWSER && curProvLow.contains("hyper"));
                     String extra = "";
-                    if (eng == AuraCloudBrowserEngine.ENGINE_BUILTIN && !TextUtils.isEmpty(AuraCloudBrowserEngine.getState().remoteLiveUrl)) {
+                    if (eng == AuraCloudBrowserEngine.ENGINE_BUILTIN && !TextUtils.isEmpty(curCb.remoteLiveUrl)) {
                         AuraCloudBrowserEngine.stopRemoteSession(ctx);
-                    } else if (eng != AuraCloudBrowserEngine.ENGINE_BUILTIN && TextUtils.isEmpty(AuraCloudBrowserEngine.getState().remoteLiveUrl)) {
+                    } else if (eng != AuraCloudBrowserEngine.ENGINE_BUILTIN && (TextUtils.isEmpty(curCb.remoteLiveUrl) || !providerMatches)) {
                         String startRes = AuraCloudBrowserEngine.startRemoteSession(ctx, engReq);
                         if (startRes.startsWith("ERROR:")) {
                             return new ToolOutcome(startRes, "", "");
@@ -2620,10 +2631,14 @@ public final class AuraAiAgent {
         } catch (Throwable ignore) {
         }
 
-        if (!lines.isEmpty()) {
-            StringBuilder sb = new StringBuilder("Recent " + lines.size() + " message(s) in " + name + " [dialogId=" + dialogId + "]:\n");
-            for (int i = lines.size() - 1; i >= 0; i--) {
-                sb.append("- ").append(lines.get(i)).append("\n");
+        List<String> snap;
+        synchronized (lines) {
+            snap = new ArrayList<>(lines);
+        }
+        if (!snap.isEmpty()) {
+            StringBuilder sb = new StringBuilder("Recent " + snap.size() + " message(s) in " + name + " [dialogId=" + dialogId + "]:\n");
+            for (int i = snap.size() - 1; i >= 0; i--) {
+                sb.append("- ").append(snap.get(i)).append("\n");
             }
             return sb.toString().trim();
         }
@@ -2823,33 +2838,32 @@ public final class AuraAiAgent {
         TLRPC.InputPeer peer = resolveInputPeerSync(account, dialogId);
         if (peer == null) return "ERROR: Could not resolve peer for dialog " + dialogId;
 
+        TLRPC.TL_messages_sendMessage req = new TLRPC.TL_messages_sendMessage();
+        req.peer = peer;
+        req.message = text;
+        req.random_id = Math.abs(UUID.randomUUID().getMostSignificantBits());
         if (replyToMsgId > 0) {
-            TLRPC.TL_messages_sendMessage req = new TLRPC.TL_messages_sendMessage();
-            req.peer = peer;
-            req.message = text;
-            req.random_id = Math.abs(UUID.randomUUID().getMostSignificantBits());
             TLRPC.TL_inputReplyToMessage rep = new TLRPC.TL_inputReplyToMessage();
             rep.reply_to_msg_id = replyToMsgId;
             req.reply_to = rep;
             req.flags |= 1;
-            return sendRpcSync(account, req, "Sent reply (to #" + replyToMsgId + ") in dialog " + dialogId + ".");
         }
-
-        AtomicReference<String> errRef = new AtomicReference<>("");
-        boolean completed = runOnMainSync(() -> {
-            try {
-                SendMessagesHelper.getInstance(account).sendMessage(SendMessagesHelper.SendMessageParams.of(text, dialogId));
-            } catch (Throwable e) {
-                errRef.set(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
-            }
-        }, 4L);
-        if (!completed) {
-            return "Timed out waiting to send message.";
+        String[] rpcErr = new String[1];
+        TLObject sentRes = sendRpcRawSync(account, req, 15, rpcErr);
+        if (sentRes == null) {
+            return !TextUtils.isEmpty(rpcErr[0]) ? rpcErr[0] : "ERROR: Failed to send message.";
         }
-        if (!TextUtils.isEmpty(errRef.get())) {
-            return "ERROR sending message: " + errRef.get();
+        if (sentRes instanceof TLRPC.Updates) {
+            final TLRPC.Updates ups = (TLRPC.Updates) sentRes;
+            MAIN.post(() -> {
+                try {
+                    MessagesController.getInstance(account).processUpdates(ups, false);
+                } catch (Throwable ignore) {}
+            });
         }
-        return "Sent message to dialog " + dialogId + ".";
+        return replyToMsgId > 0
+                ? ("Sent reply (to #" + replyToMsgId + ") in dialog " + dialogId + ".")
+                : ("Sent message to dialog " + dialogId + ".");
     }
 
     private static String guessMimeTypeForFile(String name) {
@@ -4585,8 +4599,14 @@ public final class AuraAiAgent {
 
     private static String toolVaultMarkDone(Context ctx, String accountId, boolean done) {
         if (TextUtils.isEmpty(accountId)) return "ERROR: Provide accountId.";
-        AuraVaultManager.setDoneToday(ctx, accountId.trim(), done);
-        return "Marked " + accountId + (done ? " done today." : " undone today.");
+        String target = accountId.trim();
+        boolean exists = false;
+        for (AuraVaultManager.AccountRecord a : AuraVaultManager.listAllAccounts(ctx)) {
+            if (target.equalsIgnoreCase(a.id)) { exists = true; target = a.id; break; }
+        }
+        if (!exists) return "ERROR: Account not found in Vault: " + target;
+        AuraVaultManager.setDoneToday(ctx, target, done);
+        return "Marked " + target + (done ? " done today." : " undone today.");
     }
 
     private static String toolVaultNextUndone(Context ctx, String group) {
@@ -5115,12 +5135,15 @@ public final class AuraAiAgent {
         if (lower.equals("/model") || lower.equals("/models")) {
             List<AuraAiKeyRouter.KeyEntry> ks = AuraAiKeyRouter.loadKeys(ctx);
             int enabled = 0;
-            String firstLabel = "(none)";
+            String firstLabel = "Built-in Free AI (Cloudflare · Llama 3.3)";
             for (AuraAiKeyRouter.KeyEntry ke : ks) {
                 if (ke.enabled) {
-                    if (enabled == 0) firstLabel = ke.label + " · " + AuraAiKeyRouter.prettyModelName(ke.model);
+                    if (enabled == 0) firstLabel = ke.displayName() + " · " + AuraAiKeyRouter.prettyModelName(ke.model);
                     enabled++;
                 }
+            }
+            if (enabled == 0) {
+                return "Active: Built-in Free AI (Cloudflare · Llama 3.3)\nCustom keys: 0/" + ks.size() + "\nMode: " + MODE_NAMES[getMode(ctx)];
             }
             return "Enabled AI keys: " + enabled + "/" + ks.size() + "\nPrimary: " + firstLabel + "\nMode: " + MODE_NAMES[getMode(ctx)];
         }

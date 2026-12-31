@@ -100,7 +100,21 @@ public final class AuraUpdateChecker {
         EXEC.execute(() -> {
             try {
                 String jsonBody = fetchReleaseManifestJson(CDN_MANIFEST_URL, false);
-                if (TextUtils.isEmpty(jsonBody)) {
+                if (!TextUtils.isEmpty(jsonBody)) {
+                    try {
+                        JSONObject cdnRel = new JSONObject(jsonBody);
+                        if (parseCiBuild(optJsonStr(cdnRel, "tag_name", "")) <= AuraConfig.BUILD_NUMBER) {
+                            String ghBody = fetchReleaseManifestJson(LATEST_RELEASE_API, true);
+                            if (!TextUtils.isEmpty(ghBody)) {
+                                JSONObject ghRel = new JSONObject(ghBody);
+                                if (parseCiBuild(optJsonStr(ghRel, "tag_name", "")) > parseCiBuild(optJsonStr(cdnRel, "tag_name", ""))) {
+                                    jsonBody = ghBody;
+                                }
+                            }
+                        }
+                    } catch (Throwable ignore) {
+                    }
+                } else {
                     jsonBody = fetchReleaseManifestJson(LATEST_RELEASE_API, true);
                 }
                 if (TextUtils.isEmpty(jsonBody)) {

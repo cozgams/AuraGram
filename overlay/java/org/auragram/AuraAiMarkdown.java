@@ -48,16 +48,16 @@ public final class AuraAiMarkdown {
     private static final Pattern NUMBERED_RE = Pattern.compile("^(\\d+\\.)\\s+(.*)$");
     private static final Pattern HR_RE = Pattern.compile("^([-*_])(?:\\s*\\1){2,}\\s*$");
     private static final Pattern TABLE_SEP_RE = Pattern.compile("^\\|?(?:\\s*:?-{2,}:?\\s*\\|)+\\s*:?-{2,}:?\\s*\\|?\\s*$");
-    // Numbered capture groups (1..5) for API 23-25 compatibility (Matcher.group(String) requires API 26+)!
+    // Put strings BEFORE comments so "//" and "#" inside quotes never corrupt highlighting!
     private static final Pattern CODE_TOKEN_SLASH_RE = Pattern.compile(
-            "((?<![:'\"\\w])//[^\\n]*|/\\*[\\s\\S]*?\\*/)"
-                    + "|(\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`(?:\\\\.|[^`\\\\\\n])*`)"
+            "(\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`(?:\\\\.|[^`\\\\\\n])*`)"
+                    + "|((?<![:'\"\\w])//[^\\n]*|/\\*[\\s\\S]*?\\*/)"
                     + "|(</?[A-Za-z][A-Za-z0-9:-]*)"
                     + "|(\\b(?:const|let|var|function|return|if|else|for|while|import|export|from|class|public|private|static|void|new|true|false|null|undefined|async|await|def|try|catch|final|int|boolean|String)\\b)"
                     + "|(\\b\\d+(?:\\.\\d+)?\\b)");
     private static final Pattern CODE_TOKEN_HASH_RE = Pattern.compile(
-            "((?<![&'\"\\w])#[^\\n]*)"
-                    + "|(\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`(?:\\\\.|[^`\\\\\\n])*`)"
+            "(\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`(?:\\\\.|[^`\\\\\\n])*`)"
+                    + "|((?<![&'\"\\w])#[^\\n]*)"
                     + "|(</?[A-Za-z][A-Za-z0-9:-]*)"
                     + "|(\\b(?:const|let|var|function|return|if|else|for|while|import|export|from|class|public|private|static|void|new|true|false|null|undefined|async|await|def|try|catch|final|int|boolean|String|elif|None|True|False|lambda|with|as|pass|yield)\\b)"
                     + "|(\\b\\d+(?:\\.\\d+)?\\b)");
@@ -422,9 +422,9 @@ public final class AuraAiMarkdown {
             while (m.find()) {
                 int color = 0;
                 if (m.group(1) != null) {
-                    color = 0xFF64748B;
-                } else if (m.group(2) != null) {
                     color = 0xFF86EFAC;
+                } else if (m.group(2) != null) {
+                    color = 0xFF64748B;
                 } else if (m.group(3) != null) {
                     color = 0xFFF472B6;
                 } else if (m.group(4) != null) {
@@ -486,9 +486,13 @@ public final class AuraAiMarkdown {
             }
 
             // Blockquote (>) — defer ParagraphStyle spans until after '\n' exists to respect Android paragraph boundaries
-            if (trimmed.startsWith("> ")) {
+            if (trimmed.startsWith("> ") || trimmed.equals(">")) {
                 int qStart = out.length();
-                appendInlineFormatted(out, trimmed.substring(2), hasLinks);
+                if (trimmed.length() > 2) {
+                    appendInlineFormatted(out, trimmed.substring(2), hasLinks);
+                } else {
+                    out.append(" ");
+                }
                 int qEnd = out.length();
                 if (qEnd > qStart) {
                     if (quoteRanges == null) quoteRanges = new ArrayList<>();
@@ -640,9 +644,17 @@ public final class AuraAiMarkdown {
             if (c == 'h' && (text.startsWith("https://", i) || text.startsWith("http://", i))
                     && (i == 0 || !Character.isLetterOrDigit(text.charAt(i - 1)))) {
                 int end = i;
+                int parenDepth = 0;
                 while (end < n && !Character.isWhitespace(text.charAt(end))) {
                     char ch = text.charAt(end);
-                    if (ch == ')' || ch == ']' || ch == '>' || ch == '"' || ch == '\'') break;
+                    if (ch == '(') {
+                        parenDepth++;
+                    } else if (ch == ')') {
+                        if (parenDepth == 0) break;
+                        parenDepth--;
+                    } else if (ch == ']' || ch == '>' || ch == '"' || ch == '\'') {
+                        break;
+                    }
                     end++;
                 }
                 while (end > i + 8 && (text.charAt(end - 1) == '.' || text.charAt(end - 1) == ',' || text.charAt(end - 1) == ';'

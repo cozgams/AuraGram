@@ -121,8 +121,8 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                     title = k.displayName() + " (" + k.maskedKey() + ")";
                 }
                 String rawStat = k.lastStatus != null ? k.lastStatus : "";
-                String status = (k.enabled ? "" : "[OFF] ") + rawStat;
-                if (status.length() > 20) status = status.substring(0, 19) + "\u2026";
+                String status = (k.enabled ? "" : "OFF ") + rawStat;
+                if (status.length() > 12) status = status.substring(0, 11) + "\u2026";
                 items.add(AuraUiHelper.colorRow(ID_KEY_BASE + i,
                         !k.enabled ? IconBackgroundColors.GRAY : (free ? IconBackgroundColors.BLUE_LIGHT : IconBackgroundColors.ORANGE),
                         icon, title, status));
@@ -522,7 +522,17 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
 
         final Runnable[] triggerFetchRef = new Runnable[1];
         final boolean[] autoFillAllowed = new boolean[]{isNew || TextUtils.isEmpty(entry.model)};
+        final boolean[] programmaticModelSet = new boolean[]{false};
         final AlertDialog[] dlgRef = new AlertDialog[1];
+        modelEt.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (!programmaticModelSet[0]) {
+                    autoFillAllowed[0] = false;
+                }
+            }
+        });
 
         Utilities.Callback<Boolean> runLiveFetch = openPickerAfter -> {
             String rawKey = keyEt.getText().toString().trim();
@@ -559,13 +569,17 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                     fetchedModels.clear();
                     fetchedModels.addAll(models);
                     if (autoFillAllowed[0] || TextUtils.isEmpty(modelEt.getText().toString().trim())) {
+                        programmaticModelSet[0] = true;
                         modelEt.setText(models.get(0));
+                        programmaticModelSet[0] = false;
                         autoFillAllowed[0] = false;
                     }
                     fetchModelBtn.setText("Pick Live Model (" + models.size() + " available) \u25BE");
                     if (openPickerAfter) {
                         showSearchableModelPicker(act, "Live Models (" + models.size() + ")", fetchedModels, picked -> {
+                            programmaticModelSet[0] = true;
                             modelEt.setText(picked);
+                            programmaticModelSet[0] = false;
                             autoFillAllowed[0] = false;
                         });
                     }
@@ -581,7 +595,9 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
         fetchModelBtn.setOnClickListener(v -> {
             if (!fetchedModels.isEmpty()) {
                 showSearchableModelPicker(ctx, "Live Models (" + fetchedModels.size() + ")", fetchedModels, picked -> {
+                    programmaticModelSet[0] = true;
                     modelEt.setText(picked);
+                    programmaticModelSet[0] = false;
                     autoFillAllowed[0] = false;
                 });
             } else {
@@ -673,6 +689,10 @@ public class AuraAiKeysActivity extends AuraBaseFragment {
                 }
                 if (!TextUtils.isEmpty(nextBaseUrl) && !nextBaseUrl.startsWith("http://") && !nextBaseUrl.startsWith("https://")) {
                     AuraUiHelper.showErrorBulletin(this, "Base URL must start with http:// or https://");
+                    return;
+                }
+                if (!TextUtils.isEmpty(nextBaseUrl) && AuraMcpClient.isBlockedSelfMcpUrl(nextBaseUrl)) {
+                    AuraUiHelper.showErrorBulletin(this, "Cannot point AI Base URL to AuraGram's own local MCP port (8765)");
                     return;
                 }
                 if (TextUtils.isEmpty(nextApiKey) && !AuraAiKeyRouter.isKeylessAllowed(entry.providerId, nextBaseUrl)) {

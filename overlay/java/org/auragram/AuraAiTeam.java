@@ -120,24 +120,52 @@ public final class AuraAiTeam {
             if (lower.startsWith(qp)) return false;
         }
         // Never hijack Telegram, App Control, MCP, Vault, Loop, or Workspace tool workflows into tool-less Team mode!
-        String[] toolKeywords = new String[]{
-                "telegram", "chat", "message", "unread", "vault", "account", "slot", "switch ", "setting",
-                "/loop", "automation", "schedule", "routine", "cloud", "backup", "cache", "login",
-                "bot", "button", "click", "open ", "send ", "forward", "pin ", "react", "mcp",
+        String[] shortWordKeywords = new String[]{
+                "bot", "pin", "tap", "read", "join", "leave", "open", "send", "resolve",
+                "edit", "delete", "convert", "search", "chat", "cloud", "phone"
+        };
+        String[] phraseKeywords = new String[]{
+                "telegram", "message", "unread", "vault", "account", "slot", "switch ", "setting",
+                "/loop", "automation", "schedule", "routine", "backup", "cache", "login",
+                "button", "click", "forward", "react", "mcp",
                 "plugin", "skill", "shell", "termux", "inspect", "navigate", "mute", "archive",
-                "join ", "leave ", "resolve ", "read ", "edit ", "delete ", "translate", "mark all",
-                "vps", "ssh", "node", "colab", "browser", "screenshot", "pdf", "phone", "tap ",
-                "qr ", "qr code", "chart", "graph", "image", "picture", "draw ", "imagine",
-                "transcribe", "voice", "tts", "speak", "publish", "cron", "terminal", "sandbox",
-                "currency", "convert ", "wikipedia", "weather", "crypto", "bitcoin", "youtube", "paper",
-                "wallet", "passkey", "stars",
+                "translate", "mark all", "vps", "ssh", "node", "colab", "browser", "screenshot", "pdf",
+                "qr ", "qr code", "transcribe", "voice", "tts", "speak", "publish", "cron", "terminal", "sandbox",
+                "currency", "wikipedia", "bitcoin", "youtube", "paper", "wallet", "passkey", "stars",
                 "connector", "connect ", "notion", "linear", "asana", "todoist", "zapier", "pipedream",
                 "supabase", "slack", "jira", "figma", "canva", "github", "hubspot", "intercom", "stripe", "paypal",
-                "opentable", "restaurant", "reservation", "arxiv", "pubmed", "tinyasr", "permission", "search ",
-                "trigger", "workflow", "recipe", "profile"
+                "opentable", "restaurant", "reservation", "arxiv", "pubmed", "tinyasr", "permission",
+                "trigger", "workflow", "recipe"
         };
-        for (String tk : toolKeywords) {
-            if (lower.contains(tk)) return false;
+        boolean hasBuildVerb = lower.matches(".*\\b(build|create|make|design|generate|code|develop|write)\\b.*");
+        String[] buildNouns = new String[]{
+                "mini app", "miniapp", "website", "web app", "landing page", "dashboard",
+                "game", "calculator", "tracker", "app for", "html"
+        };
+        boolean isBuildAppPrompt = false;
+        if (hasBuildVerb) {
+            for (String kw : buildNouns) {
+                if (lower.contains(kw)) { isBuildAppPrompt = true; break; }
+            }
+        }
+        if (!isBuildAppPrompt) {
+            for (String wk : shortWordKeywords) {
+                if (java.util.regex.Pattern.compile("\\b" + wk + "\\b").matcher(lower).find()) return false;
+            }
+            for (String tk : phraseKeywords) {
+                if (lower.contains(tk)) return false;
+            }
+            // Domain nouns only suppress Team mode on non-app-building prompts
+            String[] domainToolWords = new String[]{"weather", "crypto", "image", "picture", "draw ", "imagine", "chart", "graph", "profile"};
+            for (String dw : domainToolWords) {
+                if (lower.contains(dw)) return false;
+            }
+        } else {
+            // Hard-block even on build prompts only for explicit Telegram/Vault/MCP actions
+            String[] hardBlock = new String[]{"vault", "mcp", "telegram account", "switch account", "/loop", "cron", "ssh", "vps", "passkey"};
+            for (String hb : hardBlock) {
+                if (lower.contains(hb)) return false;
+            }
         }
         if (tm == TEAM_ALWAYS) return true;
         if (lower.length() < 18) return false;
@@ -145,17 +173,7 @@ public final class AuraAiTeam {
                 || lower.contains("multi-model") || lower.contains("ai team")) {
             return true;
         }
-        boolean hasBuildVerb = lower.matches(".*\\b(build|create|make|design|generate|code|develop|write)\\b.*");
-        String[] buildNouns = new String[]{
-                "mini app", "miniapp", "website", "web app", "landing page", "dashboard",
-                "game", "calculator", "tracker", "app for", "html"
-        };
-        if (hasBuildVerb) {
-            for (String kw : buildNouns) {
-                if (lower.contains(kw)) return true;
-            }
-        }
-        return false;
+        return isBuildAppPrompt;
     }
 
     public static String describeRoster(Context ctx) {

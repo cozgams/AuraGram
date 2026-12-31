@@ -181,7 +181,10 @@ public class AuraPhoneControlActivity extends AuraBaseFragment {
 
     private void showTextSheet(Context ctx, String title, String content, boolean allowClear) {
         BottomSheet.Builder b = new BottomSheet.Builder(ctx, true);
-        AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(ctx, title, "Live Android Accessibility view");
+        b.setApplyTopPadding(false);
+        b.setApplyBottomPadding(false);
+        AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(
+                ctx, title, allowClear ? "Recent Phone Agent actions" : "Live Android Accessibility view");
 
         ScrollView sv = new ScrollView(ctx);
         sv.setBackground(AuraUiHelper.makeRoundedDrawable(0xFF0F172A, 0x22FFFFFF, 14));

@@ -102,12 +102,14 @@ public final class AuraCloudBrowserEngine {
     public static final int ENGINE_KERNEL = 1;
     public static final int ENGINE_STEEL = 2;
     public static final int ENGINE_HYPERBROWSER = 3;
+    public static final int ENGINE_CLOUD_NODE = 4;
 
     public static final String[] ENGINE_NAMES = new String[]{
-            "Built-In Agent Browser (Free)",
+            "Built-In Phone Browser (Free)",
             "Kernel Cloud Chrome ($5/mo free)",
             "Steel.dev Cloud Chrome ($30 credit)",
-            "Hyperbrowser Cloud Chrome (5k free)"
+            "Hyperbrowser Cloud Chrome (5k free)",
+            "Free Cloud Node (Colab · Shell · VPS)"
     };
 
     public static final String DESKTOP_UA =
@@ -143,6 +145,8 @@ public final class AuraCloudBrowserEngine {
         public String remoteSessionId = "";
         public String remoteLiveUrl = "";
         public String remoteCdpUrl = "";
+        public String remoteBaseUrl = "";
+        String remoteToken = "";
 
         public SessionState copy() {
             SessionState s = new SessionState();
@@ -163,6 +167,8 @@ public final class AuraCloudBrowserEngine {
             s.remoteSessionId = remoteSessionId;
             s.remoteLiveUrl = remoteLiveUrl;
             s.remoteCdpUrl = remoteCdpUrl;
+            s.remoteBaseUrl = remoteBaseUrl;
+            s.remoteToken = remoteToken;
             return s;
         }
     }
@@ -306,6 +312,7 @@ public final class AuraCloudBrowserEngine {
             case ENGINE_KERNEL: return "Kernel";
             case ENGINE_STEEL: return "Steel.dev";
             case ENGINE_HYPERBROWSER: return "Hyperbrowser";
+            case ENGINE_CLOUD_NODE: return "Cloud Node";
             default: return "Built-In";
         }
     }
@@ -391,10 +398,15 @@ public final class AuraCloudBrowserEngine {
             if (r.contains("kernel")) return ENGINE_KERNEL;
             if (r.contains("steel")) return ENGINE_STEEL;
             if (r.contains("hyper")) return ENGINE_HYPERBROWSER;
+            if (r.contains("node") || r.contains("colab") || r.contains("shell")
+                    || r.contains("kaggle") || r.contains("codespace") || r.contains("vps")) {
+                return ENGINE_CLOUD_NODE;
+            }
             if (r.contains("builtin") || r.contains("local") || r.contains("phone")) return ENGINE_BUILTIN;
         }
         int sel = getEngineMode(ctx);
         if (sel != ENGINE_BUILTIN) {
+            if (sel == ENGINE_CLOUD_NODE) return ENGINE_CLOUD_NODE;
             if (sel == ENGINE_STEEL && !TextUtils.isEmpty(getSelfHostedSteelUrl(ctx))) return ENGINE_STEEL;
             if (!TextUtils.isEmpty(getProviderKey(ctx, sel))) return sel;
         }
@@ -1451,6 +1463,23 @@ public final class AuraCloudBrowserEngine {
         if (st.userTookOver && !"inspect".equals(act) && !"close".equals(act) && !"paste".equals(act)) {
             return "PAUSED_USER_IN_CONTROL: The user currently tapped 'Take over'. Wait for them to tap 'Hand back'.";
         }
+        if (!TextUtils.isEmpty(st.remoteBaseUrl) && !TextUtils.isEmpty(st.remoteToken) && !"close".equals(act) && !"paste".equals(act)) {
+            try {
+                JSONObject req = new JSONObject();
+                req.put("action", act);
+                if (!TextUtils.isEmpty(selector)) req.put("selector", selector);
+                if (!TextUtils.isEmpty(text)) req.put("text", text);
+                if (!TextUtils.isEmpty(direction)) req.put("direction", direction);
+                if (!TextUtils.isEmpty(script)) req.put("script", script);
+                req.put("submit", submit);
+                JSONObject res = callRemoteNodeActionSync(st.remoteBaseUrl, st.remoteToken, req, 18000);
+                String out = optJsonStr(res, "result", "");
+                if (!TextUtils.isEmpty(out)) return out;
+                return res.optBoolean("ok", false) ? "OK" : "ERROR: Remote Cloud Chrome action failed.";
+            } catch (Throwable t) {
+                return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Cloud Node Chrome action failed");
+            }
+        }
         if (!TextUtils.isEmpty(st.remoteLiveUrl) && !"close".equals(act)) {
             return "REMOTE_LIVE_VIEW_ACTIVE: Currently streaming " + st.remoteProvider
                     + " Live View. User can interact directly via 'Take over' / 'Hand back', or use cloud_browser_extract / cloud_browser_screenshot for headless data, or switch to Built-In Agent Browser for direct DOM click/type.";
@@ -2484,7 +2513,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.4");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.5");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -2824,8 +2853,11 @@ public final class AuraCloudBrowserEngine {
 
     public static String startRemoteSession(Context ctx, String providerHint) {
         int engine = resolveEffectiveEngine(ctx, providerHint);
+        if (engine == ENGINE_CLOUD_NODE) {
+            return startCloudNodeLiveSession(ctx, providerHint);
+        }
         if (engine == ENGINE_BUILTIN) {
-            return "Built-In Agent Browser is active (unlimited $0 on-device WebView with Desktop Mode). To stream remote Cloud Desktop Chrome, add a free no-card API key for Kernel, Steel.dev, or Hyperbrowser in Aura AI Settings -> Cloud Browser.";
+            return "Built-In Agent Browser is active (unlimited $0 on-device WebView with Desktop Mode). Connect Google Colab, Cloud Shell, Kaggle, or a VPS in VPS & Cloud Nodes -> 1-Line Connect for free Cloud Chrome, or add a Kernel/Steel.dev/Hyperbrowser API key.";
         }
         String apiKey = getProviderKey(ctx, engine);
         String selfSteel = getSelfHostedSteelUrl(ctx);
@@ -2878,7 +2910,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/45.4");
+                conn.setRequestProperty("User-Agent", "AuraGram/45.5");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -2928,32 +2960,236 @@ public final class AuraCloudBrowserEngine {
     }
 
     public static String stopRemoteSession(Context ctx) {
-        final String prov, sid;
+        final String prov, sid, baseUrl, token;
         synchronized (STATE_LOCK) {
             prov = STATE.remoteProvider;
             sid = STATE.remoteSessionId;
+            baseUrl = STATE.remoteBaseUrl;
+            token = STATE.remoteToken;
             STATE.remoteProvider = "";
             STATE.remoteSessionId = "";
             STATE.remoteLiveUrl = "";
             STATE.remoteCdpUrl = "";
+            STATE.remoteBaseUrl = "";
+            STATE.remoteToken = "";
         }
         notifyListeners();
         if (TextUtils.isEmpty(sid)) return "No active remote Cloud Chrome session.";
         final Context appCtx = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
-            Thread stopThread = new Thread(() -> releaseRemoteSessionHttp(appCtx, prov, sid), "AuraCbStopRemote");
+            Thread stopThread = new Thread(() -> releaseRemoteSessionHttp(appCtx, prov, sid, baseUrl, token), "AuraCbStopRemote");
             stopThread.setDaemon(true);
             stopThread.start();
             return "Releasing " + prov + " session " + sid + "...";
         }
-        return releaseRemoteSessionHttp(appCtx, prov, sid);
+        return releaseRemoteSessionHttp(appCtx, prov, sid, baseUrl, token);
     }
 
-    private static String releaseRemoteSessionHttp(Context ctx, String prov, String sid) {
+    private static String startCloudNodeLiveSession(Context ctx, String providerHint) {
+        if (ctx == null || Looper.myLooper() == Looper.getMainLooper()) {
+            return "ERROR: Start Cloud Node Chrome from a background thread.";
+        }
+        AuraComputeNodeManager.NodeInfo node = AuraComputeNodeManager.findOnlineLiveBrowserNodeSync(ctx, providerHint);
+        if (node == null) {
+            AuraComputeNodeManager.NodeInfo candidate = AuraComputeNodeManager.findAnyOnlineNodeSync(ctx, providerHint);
+            if (candidate == null) {
+                return "ERROR: No Cloud Compute Node is online. Open VPS & Cloud Nodes -> 1-Line Connect to link Google Colab, Cloud Shell, Kaggle, Codespaces, or a VPS in 5 seconds.";
+            }
+            setAiWorking("Starting Cloud Chrome on " + candidate.name + "...", null);
+            String stRes = AuraComputeNodeManager.startLiveBrowserOnNodeSync(ctx, candidate.nodeId);
+            if (stRes.startsWith("ERROR:")) {
+                setAiIdle("Cloud Chrome start error");
+                return stRes;
+            }
+            node = AuraComputeNodeManager.findOnlineLiveBrowserNodeSync(ctx, candidate.nodeId);
+            if (node == null) {
+                try {
+                    JSONObject obj = new JSONObject(stRes);
+                    String u = optJsonStr(obj, "liveBrowserUrl", "");
+                    String t = optJsonStr(obj, "liveBrowserToken", "");
+                    if (!TextUtils.isEmpty(u)) {
+                        candidate.liveBrowserUrl = u;
+                        candidate.liveBrowserToken = t;
+                        node = candidate;
+                    }
+                } catch (Throwable ignore) {
+                }
+            }
+        }
+        if (node == null || TextUtils.isEmpty(node.liveBrowserUrl)) {
+            setAiIdle("Cloud Chrome error");
+            return "ERROR: Cloud Chrome started but did not report an HTTPS Live View URL.";
+        }
+        String baseUrl = node.liveBrowserUrl.replaceAll("/+$", "");
+        String token = node.liveBrowserToken;
+        if (!isSafePublicUrl(baseUrl) || AuraMcpClient.isBlockedSelfMcpUrl(baseUrl)) {
+            setAiIdle("Blocked URL");
+            return "ERROR: Unsafe Cloud Chrome URL rejected.";
+        }
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(baseUrl + "/v1/sessions").openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(20000);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.5");
+            if (!TextUtils.isEmpty(token)) conn.setRequestProperty("Authorization", "Bearer " + token);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write("{}".getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            String resp = readStream((code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream(), 64_000);
+            if (code < 200 || code >= 300) {
+                setAiIdle("Cloud session error");
+                return "ERROR: Cloud Node Chrome HTTP " + code + ": " + resp.substring(0, Math.min(180, resp.length()));
+            }
+            JSONObject obj = new JSONObject(resp);
+            String sid = firstNonNullJson(obj, "id", "session_id");
+            String liveUrl = firstNonNullJson(obj, "sessionViewerUrl", "debugUrl");
+            String provLabel = node.name + " (" + node.shortKindLabel() + ")";
+            synchronized (STATE_LOCK) {
+                STATE.active = true;
+                STATE.aiDriving = false;
+                STATE.remoteProvider = provLabel;
+                STATE.remoteSessionId = sid;
+                STATE.remoteLiveUrl = liveUrl;
+                STATE.remoteCdpUrl = "";
+                STATE.remoteBaseUrl = baseUrl;
+                STATE.remoteToken = token;
+                STATE.statusText = provLabel + " Chrome Live";
+                STATE.lastUpdatedMs = System.currentTimeMillis();
+            }
+            notifyListeners();
+            return "CLOUD_CHROME_STARTED\nprovider: " + provLabel + "\nsessionId: " + sid + "\nliveViewUrl: " + liveUrl;
+        } catch (Throwable t) {
+            setAiIdle("Cloud session error");
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Could not connect to Cloud Node Chrome");
+        } finally {
+            if (conn != null) try { conn.disconnect(); } catch (Throwable ignore) {}
+        }
+    }
+
+    private static JSONObject callRemoteNodeActionSync(String baseUrl, String token, JSONObject body, int timeoutMs) throws Exception {
+        String clean = baseUrl != null ? baseUrl.trim().replaceAll("/+$", "") : "";
+        if (!isSafePublicUrl(clean) || AuraMcpClient.isBlockedSelfMcpUrl(clean)) {
+            throw new Exception("Blocked unsafe Cloud Chrome endpoint.");
+        }
+        HttpURLConnection conn = (HttpURLConnection) new URL(clean + "/v1/action").openConnection();
+        try {
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(Math.max(5000, timeoutMs));
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.5");
+            if (!TextUtils.isEmpty(token)) conn.setRequestProperty("Authorization", "Bearer " + token);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            String resp = readStream((code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream(), 256_000);
+            if (code < 200 || code >= 300) {
+                throw new Exception("Cloud Node Chrome HTTP " + code);
+            }
+            return TextUtils.isEmpty(resp) ? new JSONObject() : new JSONObject(resp);
+        } finally {
+            try { conn.disconnect(); } catch (Throwable ignore) {}
+        }
+    }
+
+    public static String navigateRemoteLiveChromeSync(Context ctx, String url) {
+        SessionState st = getState();
+        if (TextUtils.isEmpty(st.remoteBaseUrl) || TextUtils.isEmpty(st.remoteToken)) return "";
+        try {
+            JSONObject req = new JSONObject();
+            req.put("action", "navigate");
+            req.put("url", url);
+            JSONObject res = callRemoteNodeActionSync(st.remoteBaseUrl, st.remoteToken, req, 20000);
+            return optJsonStr(res, "result", "Navigated -> " + url);
+        } catch (Throwable t) {
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Cloud Chrome navigate failed");
+        }
+    }
+
+    public static String installCloudChromeOnVpsSync(Context ctx, String profileId) {
+        if (ctx == null || TextUtils.isEmpty(profileId)) return "ERROR: Select a VPS first.";
+        String liveScriptUrl = AuraAiKeyRouter.getHubGatewayUrl(ctx) + "/nodes/live-browser";
+        String cmd = "set -e; mkdir -p ~/.auragram_bin; "
+                + "if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then "
+                + "  if ! docker ps -a --format '{{.Names}}' | grep -q '^auragram-steel$'; then "
+                + "    docker run -d --restart unless-stopped --name auragram-steel -p 127.0.0.1:3000:3000 ghcr.io/steel-dev/steel-browser:latest >/dev/null; "
+                + "  else docker start auragram-steel >/dev/null 2>&1 || true; fi; "
+                + "  CF=$(command -v cloudflared || echo ~/.auragram_bin/cloudflared); "
+                + "  if [ ! -x \"$CF\" ]; then ARCH=$(uname -m); case \"$ARCH\" in aarch64|arm64) U=cloudflared-linux-arm64;; *) U=cloudflared-linux-amd64;; esac; curl -fsSL \"https://github.com/cloudflare/cloudflared/releases/latest/download/$U\" -o ~/.auragram_bin/cloudflared && chmod 755 ~/.auragram_bin/cloudflared; CF=~/.auragram_bin/cloudflared; fi; "
+                + "  pkill -f 'cloudflared tunnel --url http://127.0.0.1:3000' >/dev/null 2>&1 || true; "
+                + "  nohup \"$CF\" tunnel --url http://127.0.0.1:3000 --no-autoupdate > ~/.auragram_bin/steel_tunnel.log 2>&1 </dev/null & "
+                + "  for i in $(seq 1 25); do URL=$(grep -oE 'https://[a-z0-9-]+\\.trycloudflare\\.com' ~/.auragram_bin/steel_tunnel.log | head -n1); if [ -n \"$URL\" ]; then echo \"AURA_VPS_STEEL_URL=$URL\"; exit 0; fi; sleep 1; done; "
+                + "  echo 'AURA_VPS_ERR=Tunnel timed out'; exit 1; "
+                + "else "
+                + "  curl -fsSL '" + liveScriptUrl.replace("'", "'\"'\"'") + "' -o ~/.auragram_bin/aura_live_browser.py && chmod 755 ~/.auragram_bin/aura_live_browser.py; "
+                + "  pkill -f aura_live_browser.py >/dev/null 2>&1 || true; "
+                + "  nohup python3 ~/.auragram_bin/aura_live_browser.py > ~/.auragram_bin/live_browser.log 2>&1 </dev/null & "
+                + "  for i in $(seq 1 80); do LINE=$(grep 'AURA_LIVE_BROWSER_READY ' ~/.auragram_bin/live_browser.log | head -n1); if [ -n \"$LINE\" ]; then echo \"$LINE\"; exit 0; fi; sleep 1; done; "
+                + "  tail -n 3 ~/.auragram_bin/live_browser.log; exit 1; "
+                + "fi";
+        String out = AuraVpsManager.execSshCommand(ctx, profileId, cmd, 110);
+        if (TextUtils.isEmpty(out) || out.startsWith("ERROR:")) {
+            return TextUtils.isEmpty(out) ? "ERROR: VPS setup failed." : out;
+        }
+        for (String line : out.split("\n")) {
+            String s = line.trim();
+            if (s.startsWith("AURA_VPS_STEEL_URL=")) {
+                String u = s.substring("AURA_VPS_STEEL_URL=".length()).trim();
+                if (isValidSelfHostedSteelUrl(u) && isSafePublicUrl(u)) {
+                    setSelfHostedSteelUrl(ctx, u);
+                    setEngineMode(ctx, ENGINE_STEEL);
+                    return "Installed Steel Cloud Chrome on VPS!\nSaved Self-Hosted Steel URL: " + u;
+                }
+            }
+            if (s.startsWith("AURA_LIVE_BROWSER_READY ")) {
+                try {
+                    JSONObject obj = new JSONObject(s.substring("AURA_LIVE_BROWSER_READY ".length()).trim());
+                    String u = optJsonStr(obj, "liveBrowserUrl", "");
+                    String t = optJsonStr(obj, "liveBrowserToken", "");
+                    String lv = optJsonStr(obj, "liveViewUrl", "");
+                    if (isSafePublicUrl(u) && !AuraMcpClient.isBlockedSelfMcpUrl(u)) {
+                        synchronized (STATE_LOCK) {
+                            STATE.active = true;
+                            STATE.aiDriving = false;
+                            STATE.remoteProvider = "VPS Cloud Chrome";
+                            STATE.remoteSessionId = "vps_live";
+                            STATE.remoteLiveUrl = lv;
+                            STATE.remoteBaseUrl = u;
+                            STATE.remoteToken = t;
+                            STATE.statusText = "VPS Cloud Chrome Live";
+                            STATE.lastUpdatedMs = System.currentTimeMillis();
+                        }
+                        notifyListeners();
+                        return "Started Zero-Docker Cloud Chrome on VPS!\nLive View URL: " + lv;
+                    }
+                } catch (Throwable ignore) {
+                }
+            }
+        }
+        return "ERROR: Could not parse Cloud Chrome URL from VPS output: " + (out.length() > 220 ? out.substring(0, 220) : out);
+    }
+
+    private static String releaseRemoteSessionHttp(Context ctx, String prov, String sid, String baseUrl, String token) {
         HttpURLConnection c = null;
         try {
             String encSid = Uri.encode(sid);
-            if ("Steel.dev".equals(prov) || "Self-Hosted Steel".equals(prov)) {
+            if (!TextUtils.isEmpty(baseUrl) && isSafePublicUrl(baseUrl) && !AuraMcpClient.isBlockedSelfMcpUrl(baseUrl)) {
+                c = (HttpURLConnection) new URL(baseUrl.replaceAll("/+$", "") + "/v1/sessions/" + encSid + "/release").openConnection();
+                c.setInstanceFollowRedirects(false);
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setFixedLengthStreamingMode(0);
+                if (!TextUtils.isEmpty(token)) c.setRequestProperty("Authorization", "Bearer " + token);
+            } else if ("Steel.dev".equals(prov) || "Self-Hosted Steel".equals(prov)) {
                 String base = "Self-Hosted Steel".equals(prov) ? getSelfHostedSteelUrl(ctx) : "https://api.steel.dev";
                 if (TextUtils.isEmpty(base) || AuraMcpClient.isBlockedSelfMcpUrl(base)) {
                     return "Cleared local session state (blocked/empty endpoint).";
@@ -2981,7 +3217,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/45.4");
+                c.setRequestProperty("User-Agent", "AuraGram/45.5");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}
@@ -2999,9 +3235,9 @@ public final class AuraCloudBrowserEngine {
         sb.append("Active Engine: ").append(ENGINE_NAMES[getEngineMode(ctx)]).append('\n');
         sb.append("Active Profile: ").append(getActiveProfileName(ctx)).append('\n');
         sb.append("Desktop Mode: ").append(isDesktopMode(ctx) ? "ON" : "OFF").append('\n');
-        sb.append("- Routing Order (screenshot/pdf/extract): 1) Compute Node Chromium -> 2) On-Device Chromium (unlimited) -> 3) Cloudflare backup\n");
+        sb.append("- Routing Order (screenshot/pdf/extract): 1) Compute Node (Lightpanda/Chromium) -> 2) On-Device Chromium (unlimited) -> 3) Cloudflare backup\n");
         sb.append("- On-Device Chromium (Built-In): Ready (Unlimited $0, Desktop Mode, Multi-Tab, Multi-Profile, PDF/Screenshot/Extract)\n");
-        sb.append("- Compute Node Chromium (VPS/Instabox/Colab): ").append(AuraComputeNodeManager.getCachedSummary()).append(" (unlimited Playwright/Chrome when connected)\n");
+        sb.append("- Free Cloud Node Chrome (Colab/Cloud Shell/Kaggle/Codespaces/VPS): ").append(AuraComputeNodeManager.getCachedSummary()).append(" (zero-Docker Muse-style Live View + Lightpanda fast scraper)\n");
         sb.append("- Kernel Cloud Chrome: ").append(TextUtils.isEmpty(getProviderKey(ctx, ENGINE_KERNEL)) ? "Not configured (~$5/mo renewing free)" : "Configured").append('\n');
         sb.append("- Steel.dev Cloud Chrome: ").append((TextUtils.isEmpty(getProviderKey(ctx, ENGINE_STEEL)) && TextUtils.isEmpty(getSelfHostedSteelUrl(ctx))) ? "Not configured ($30 free credit or self-hosted)" : "Configured").append('\n');
         sb.append("- Hyperbrowser Cloud Chrome: ").append(TextUtils.isEmpty(getProviderKey(ctx, ENGINE_HYPERBROWSER)) ? "Not configured (5,000 free credits)" : "Configured").append('\n');

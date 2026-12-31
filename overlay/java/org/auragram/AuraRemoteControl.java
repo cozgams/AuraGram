@@ -49,7 +49,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * AuraGram Remote AI Control Engine (v45.4.0):
+ * AuraGram Remote AI Control Engine (v45.5.0):
  * Lets Antigravity, OpenCode, Claude Code, Cursor, or any MCP client remotely control AuraGram.
  *
  * Supports two clean modes behind 1 Master Kill Switch (0 MB RAM & 0% battery when OFF):
@@ -70,7 +70,7 @@ public final class AuraRemoteControl {
     private static final String KEY_DEVICE_NAME = "remote_device_name";
 
     public static final int LOCAL_PORT = 8765;
-    public static final String SERVER_VERSION = "45.4.0";
+    public static final String SERVER_VERSION = "45.5.0";
     private static final int MAX_TOOL_RESULT_CHARS = 60_000;
     private static final Semaphore UNAUTH_HTTP_SLOTS = new Semaphore(4);
     public static final String DEFAULT_CLOUDFLARE_URL = "https://auragram-mcp.aaateam2.workers.dev";
@@ -1194,12 +1194,12 @@ public final class AuraRemoteControl {
             {"mcp_read_resource", "Read a resource URI from an external MCP connector", "server:string,uri:string", "server,uri"},
             {"mcp_list_prompts", "List prompt templates exposed by an external MCP connector", "server:string", "server"},
             {"mcp_get_prompt", "Expand a prompt template on an external MCP connector", "server:string,name:string,args:object", "server,name"},
-            {"cloud_browser_open", "Open a URL in Aura Cloud Browser (Built-in Agent Browser or Kernel/Steel/Hyperbrowser Live Cloud Chrome) with Take over / Hand back", "url:string,engine:string,status:string,openUi:boolean", "url"},
+            {"cloud_browser_open", "Open a URL in Aura Cloud Browser (Built-in Phone Browser, Free Cloud Node Chrome on Colab/Cloud Shell/VPS, or Kernel/Steel/Hyperbrowser) with Take over / Hand back", "url:string,engine:string,status:string,openUi:boolean", "url"},
             {"cloud_browser_action", "Control active Aura Cloud Browser (inspect, click, type, scroll, back, reload, eval_js, wait_for_human, close)", "action:string,selector:string,text:string,direction:string,script:string,prompt:string,submit:boolean,timeoutSeconds:integer", "action"},
             {"cloud_browser_screenshot", "Capture desktop or mobile PNG screenshot via Compute Node Chromium, On-Device Chromium (unlimited), or Cloudflare backup", "url:string,fullPage:boolean,width:integer,height:integer,engine:string", ""},
             {"cloud_browser_pdf", "Render a webpage URL or HTML into a downloadable PDF via Compute Node Chromium, On-Device Chromium (unlimited), or Cloudflare backup", "url:string,html:string,landscape:boolean,engine:string", ""},
             {"cloud_browser_extract", "Extract structured data from JS-heavy pages via Compute Node Chromium, On-Device Chromium (unlimited), or Cloudflare backup (scrape, links, json, content, markdown)", "url:string,mode:string,selectors:array,prompt:string,engine:string", "url"},
-            {"cloud_browser_session", "Manage real Cloud Chrome sessions (start, status, stop, providers) on Kernel, Steel.dev, or Hyperbrowser", "action:string,provider:string", "action"},
+            {"cloud_browser_session", "Manage real Cloud Chrome sessions (start, status, stop, providers) on Free Cloud Nodes (Colab/Cloud Shell/VPS), Kernel, Steel.dev, or Hyperbrowser", "action:string,provider:string", "action"},
             {"cloud_browser_profile", "Manage isolated Cloud Browser login profiles (list, create, switch, delete) for separate Google/Drive/site sessions", "action:string,name:string", "action"},
             {"workflow_manage", "Manage 1-tap AI Workflow recipes (list, create, run, delete)", "action:string,name:string,description:string,prompt:string,input:string", "action"},
             {"trigger_manage", "Manage smart incoming Telegram message trigger rules (list, create, toggle, delete, logs, clear_logs)", "action:string,name:string,chatFilter:string,keywordFilter:string,actionType:string,instruction:string,cooldownSec:integer,enabled:boolean", "action"},

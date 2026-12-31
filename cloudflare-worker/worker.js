@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v45.4.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v45.5.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -130,12 +130,12 @@ const TOOLS = [
   { name: "mcp_read_resource", description: "Read a resource URI from an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" }, uri: { type: "string" } }, required: ["server", "uri"] } },
   { name: "mcp_list_prompts", description: "List prompt templates exposed by an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" } }, required: ["server"] } },
   { name: "mcp_get_prompt", description: "Expand a prompt template on an external MCP connector", inputSchema: { type: "object", properties: { server: { type: "string" }, name: { type: "string" }, args: { type: "object" } }, required: ["server", "name"] } },
-  { name: "cloud_browser_open", description: "Open a URL in Aura Cloud Browser (Built-in Agent Browser or Kernel/Steel/Hyperbrowser Live Cloud Chrome) with live chat card & Take over / Hand back", inputSchema: { type: "object", properties: { url: { type: "string" }, engine: { type: "string" }, status: { type: "string" }, openUi: { type: "boolean" } }, required: ["url"] } },
+  { name: "cloud_browser_open", description: "Open a URL in Aura Cloud Browser (Built-in Phone Browser, Free Cloud Node Chrome on Colab/Cloud Shell/VPS, or Kernel/Steel/Hyperbrowser) with live chat card & Take over / Hand back", inputSchema: { type: "object", properties: { url: { type: "string" }, engine: { type: "string" }, status: { type: "string" }, openUi: { type: "boolean" } }, required: ["url"] } },
   { name: "cloud_browser_action", description: "Control active Aura Cloud Browser (inspect, click, type, scroll, back, reload, eval_js, wait_for_human, close)", inputSchema: { type: "object", properties: { action: { type: "string" }, selector: { type: "string" }, text: { type: "string" }, direction: { type: "string" }, script: { type: "string" }, prompt: { type: "string" }, submit: { type: "boolean" }, timeoutSeconds: { type: "integer" } }, required: ["action"] } },
   { name: "cloud_browser_screenshot", description: "Capture desktop or mobile PNG screenshot via Compute Node Chromium, On-Device Chromium (unlimited), or Cloudflare backup", inputSchema: { type: "object", properties: { url: { type: "string" }, fullPage: { type: "boolean" }, width: { type: "integer" }, height: { type: "integer" }, engine: { type: "string" } } } },
   { name: "cloud_browser_pdf", description: "Render a webpage URL or HTML into a downloadable PDF via Compute Node Chromium, On-Device Chromium (unlimited), or Cloudflare backup", inputSchema: { type: "object", properties: { url: { type: "string" }, html: { type: "string" }, landscape: { type: "boolean" }, engine: { type: "string" } } } },
   { name: "cloud_browser_extract", description: "Extract structured data from JS-heavy pages via Compute Node Chromium, On-Device Chromium (unlimited), or Cloudflare backup (scrape, links, json, content, markdown)", inputSchema: { type: "object", properties: { url: { type: "string" }, mode: { type: "string" }, selectors: { type: "array", items: { type: "string" } }, prompt: { type: "string" }, engine: { type: "string" } }, required: ["url"] } },
-  { name: "cloud_browser_session", description: "Manage real Cloud Chrome sessions (start, status, stop, providers) on Kernel, Steel.dev, or Hyperbrowser", inputSchema: { type: "object", properties: { action: { type: "string" }, provider: { type: "string" } }, required: ["action"] } },
+  { name: "cloud_browser_session", description: "Manage real Cloud Chrome sessions (start, status, stop, providers) on Free Cloud Nodes (Colab/Cloud Shell/VPS), Kernel, Steel.dev, or Hyperbrowser", inputSchema: { type: "object", properties: { action: { type: "string" }, provider: { type: "string" } }, required: ["action"] } },
   { name: "cloud_browser_profile", description: "Manage isolated Cloud Browser login profiles (list, create, switch, delete) for separate Google/Drive/site sessions", inputSchema: { type: "object", properties: { action: { type: "string" }, name: { type: "string" } }, required: ["action"] } },
   { name: "workflow_manage", description: "Manage 1-tap AI Workflow recipes (list, create, run, delete)", inputSchema: { type: "object", properties: { action: { type: "string" }, name: { type: "string" }, description: { type: "string" }, prompt: { type: "string" }, input: { type: "string" } }, required: ["action"] } },
   { name: "trigger_manage", description: "Manage smart incoming Telegram message trigger rules (list, create, toggle, delete, logs, clear_logs)", inputSchema: { type: "object", properties: { action: { type: "string" }, name: { type: "string" }, chatFilter: { type: "string" }, keywordFilter: { type: "string" }, actionType: { type: "string" }, instruction: { type: "string" }, cooldownSec: { type: "integer" }, enabled: { type: "boolean" } }, required: ["action"] } },
@@ -848,7 +848,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "45.4.0",
+        version: "45.5.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -1378,7 +1378,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "45.4.0" }
+        serverInfo: { name: "auragram-mcp", version: "45.5.0" }
       }
     };
   }

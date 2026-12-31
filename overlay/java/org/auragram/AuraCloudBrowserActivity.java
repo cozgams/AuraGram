@@ -631,6 +631,18 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         boolean hasValidPage = !TextUtils.isEmpty(curUrl) && !"about:blank".equalsIgnoreCase(curUrl);
         boolean bookmarked = hasValidPage && AuraCloudBrowserEngine.isBookmarked(ctx, curUrl);
         o.add(R.drawable.aura_ic_sparkle, "Ask Aura AI About Page", () -> askAuraAiAboutCurrentPage(ctx));
+        if (!TextUtils.isEmpty(AuraCloudBrowserEngine.getState().remoteLiveUrl)) {
+            o.add(R.drawable.msg_reset, "Switch to Phone Browser", () -> {
+                AuraCloudBrowserEngine.stopRemoteSession(ctx);
+                if (isLiveWebView()) {
+                    String fallback = !TextUtils.isEmpty(AuraCloudBrowserEngine.getState().currentUrl)
+                            ? AuraCloudBrowserEngine.getState().currentUrl : "https://www.google.com";
+                    AuraCloudBrowserEngine.loadUrlSafeOnMain(webView, fallback);
+                }
+                applyState(AuraCloudBrowserEngine.getState());
+                AuraUiHelper.showSuccessBulletin(this, "Switched to Built-In Phone Browser");
+            });
+        }
         o.add(R.drawable.msg_saved, bookmarked ? "Remove Bookmark" : "Bookmark Page", () -> {
             String u = isLiveWebView() ? webView.getUrl() : AuraCloudBrowserEngine.getState().currentUrl;
             if (TextUtils.isEmpty(u) || "about:blank".equalsIgnoreCase(u)) {
@@ -1149,6 +1161,44 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
         }
         radioViews[selectedEngine[0]].performClick();
 
+        LinearLayout nodeCard = new LinearLayout(ctx);
+        nodeCard.setOrientation(LinearLayout.VERTICAL);
+        nodeCard.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+        nodeCard.setBackground(AuraUiHelper.makeRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 12));
+        TextView ncTitle = new TextView(ctx);
+        ncTitle.setText("Free Cloud Chrome (Colab · Shell · VPS)");
+        ncTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f);
+        ncTitle.setTypeface(AndroidUtilities.bold());
+        ncTitle.setTextColor(AuraUiHelper.softBlueText());
+        nodeCard.addView(ncTitle, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 4));
+        TextView ncSub = new TextView(ctx);
+        ncSub.setText("Stream real Chrome from Google Colab, Cloud Shell, Kaggle, or any VPS with zero Docker and $0 cost.");
+        ncSub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        ncSub.setTextColor(AuraUiHelper.textSecondary());
+        nodeCard.addView(ncSub, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
+        LinearLayout ncBtns = new LinearLayout(ctx);
+        ncBtns.setOrientation(LinearLayout.HORIZONTAL);
+        TextView launchNodeBtn = new TextView(ctx);
+        launchNodeBtn.setText("Launch on Node");
+        launchNodeBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        launchNodeBtn.setTypeface(AndroidUtilities.bold());
+        launchNodeBtn.setTextColor(Color.WHITE);
+        launchNodeBtn.setGravity(Gravity.CENTER);
+        launchNodeBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(9), AndroidUtilities.dp(10), AndroidUtilities.dp(9));
+        launchNodeBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.accentBlue(), 0, 10));
+        ncBtns.addView(launchNodeBtn, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 6, 0));
+        TextView connectNodeBtn = new TextView(ctx);
+        connectNodeBtn.setText("Connect Colab / Shell");
+        connectNodeBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        connectNodeBtn.setTypeface(AndroidUtilities.bold());
+        connectNodeBtn.setTextColor(AuraUiHelper.softBlueText());
+        connectNodeBtn.setGravity(Gravity.CENTER);
+        connectNodeBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(9), AndroidUtilities.dp(10), AndroidUtilities.dp(9));
+        connectNodeBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.cardBg(), AuraUiHelper.cardBorder(), 10));
+        ncBtns.addView(connectNodeBtn, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 6, 0, 0, 0));
+        nodeCard.addView(ncBtns, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        body.addView(nodeCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 2, 0, 8));
+
         int keyInputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
         String kVal = AuraCloudBrowserEngine.getProviderKeyOrNull(ctx, AuraCloudBrowserEngine.ENGINE_KERNEL);
         String sVal = AuraCloudBrowserEngine.getProviderKeyOrNull(ctx, AuraCloudBrowserEngine.ENGINE_STEEL);
@@ -1208,6 +1258,38 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             sheet.dismiss();
             if (onSaved != null) onSaved.run();
             AuraUiHelper.showSuccessBulletin(host, "Cloud Browser settings saved (" + AuraCloudBrowserEngine.getEngineShortLabel(ctx) + ")");
+        });
+        connectNodeBtn.setOnClickListener(v -> {
+            sheet.dismiss();
+            host.presentFragment(new AuraVpsManagerActivity());
+        });
+        launchNodeBtn.setOnClickListener(v -> {
+            sheet.dismiss();
+            final Context app = ctx.getApplicationContext();
+            AuraUiHelper.showInfoBulletin(host, "Starting Free Cloud Chrome on connected node...");
+            Thread t = new Thread(() -> {
+                String res = AuraCloudBrowserEngine.startRemoteSession(app, "node");
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (host.getParentActivity() == null) return;
+                    if (res.startsWith("ERROR:")) {
+                        AuraUiHelper.showErrorBulletin(host, res);
+                        return;
+                    }
+                    AuraUiHelper.showSuccessBulletin(host, "Cloud Chrome connected!");
+                    String live = AuraCloudBrowserEngine.getState().remoteLiveUrl;
+                    if (host instanceof AuraCloudBrowserActivity) {
+                        AuraCloudBrowserActivity cba = (AuraCloudBrowserActivity) host;
+                        if (cba.isLiveWebView() && !TextUtils.isEmpty(live)) {
+                            AuraCloudBrowserEngine.loadUrlSafeOnMain(cba.webView, live);
+                        }
+                        cba.applyState(AuraCloudBrowserEngine.getState());
+                    } else if (!TextUtils.isEmpty(live)) {
+                        host.presentFragment(new AuraCloudBrowserActivity(live));
+                    }
+                });
+            }, "AuraNodeLiveStart");
+            t.setDaemon(true);
+            t.start();
         });
         host.showDialog(sheet);
     }

@@ -40,7 +40,7 @@ public final class AuraComputeNodeManager {
     private static final String KEYSTORE_ALIAS = "auragram_node_aes_v2";
     private static final int MAX_FILE_BYTES = 6 * 1024 * 1024;
     private static final long NODE_LIST_CACHE_TTL_MS = 15_000L;
-    private static final String USER_AGENT = "AuraGram/45.4";
+    private static final String USER_AGENT = "AuraGram/45.5";
 
     private static String optJsonStr(JSONObject o, String key, String fallback) {
         if (o == null || o.isNull(key)) return fallback;
@@ -63,6 +63,8 @@ public final class AuraComputeNodeManager {
         public String python = "";
         public String cwd = "";
         public List<String> capabilities = new ArrayList<>();
+        public String liveBrowserUrl = "";
+        public String liveBrowserToken = "";
         public boolean busy = false;
         public String activeTask = "";
         public int ageSec = 0;
@@ -117,6 +119,11 @@ public final class AuraComputeNodeManager {
                     String c = caps.optString(i, "");
                     if (!TextUtils.isEmpty(c)) n.capabilities.add(c);
                 }
+            }
+            String lbUrl = optJsonStr(o, "liveBrowserUrl", "").trim();
+            if (lbUrl.startsWith("https://") && AuraCloudBrowserEngine.isSafePublicUrl(lbUrl) && !AuraMcpClient.isBlockedSelfMcpUrl(lbUrl)) {
+                n.liveBrowserUrl = lbUrl;
+                n.liveBrowserToken = optJsonStr(o, "liveBrowserToken", "").trim();
             }
             return n;
         }
@@ -250,22 +257,27 @@ public final class AuraComputeNodeManager {
     }
 
     public static String buildConnectCommand(Context ctx, String kind) {
+        return buildConnectCommand(ctx, kind, false);
+    }
+
+    public static String buildConnectCommand(Context ctx, String kind, boolean withLiveBrowser) {
         String tok = getOrCreateNodeToken(ctx);
         if (TextUtils.isEmpty(tok)) return "";
         String hubUrl = AuraAiKeyRouter.getHubGatewayUrl(ctx);
         String scriptUrl = getScriptUrl(ctx);
         String hubFlag = AuraAiKeyRouter.DEFAULT_HUB_GATEWAY_URL.equalsIgnoreCase(hubUrl) ? "" : (" --hub " + shQuote(hubUrl));
+        String lbFlag = withLiveBrowser ? " --live-browser" : "";
         String k = TextUtils.isEmpty(kind) ? "vps" : kind.trim().toLowerCase(Locale.US);
         if ("colab".equals(k)) {
-            return "!curl -sSL " + shQuote(scriptUrl) + " | python3 -" + hubFlag + " --token " + shQuote(tok) + " --name colab-gpu";
+            return "!curl -sSL " + shQuote(scriptUrl) + " | python3 -" + hubFlag + " --token " + shQuote(tok) + " --name colab-gpu" + lbFlag;
         }
         if ("kaggle".equals(k)) {
-            return "!curl -sSL " + shQuote(scriptUrl) + " | python3 -" + hubFlag + " --token " + shQuote(tok) + " --name kaggle-gpu";
+            return "!curl -sSL " + shQuote(scriptUrl) + " | python3 -" + hubFlag + " --token " + shQuote(tok) + " --name kaggle-gpu" + lbFlag;
         }
         if ("cloud_shell".equals(k) || "shell".equals(k)) {
-            return "curl -sSL " + shQuote(scriptUrl) + " | python3 -" + hubFlag + " --token " + shQuote(tok) + " --name cloud-shell";
+            return "curl -sSL " + shQuote(scriptUrl) + " | python3 -" + hubFlag + " --token " + shQuote(tok) + " --name cloud-shell" + lbFlag;
         }
-        return "curl -sSL " + shQuote(scriptUrl) + " | python3 -" + hubFlag + " --token " + shQuote(tok) + " --name my-vps";
+        return "curl -sSL " + shQuote(scriptUrl) + " | python3 -" + hubFlag + " --token " + shQuote(tok) + " --name my-vps" + lbFlag;
     }
 
     public static List<NodeInfo> getCachedNodes() {
@@ -453,10 +465,97 @@ public final class AuraComputeNodeManager {
         for (NodeInfo n : list) {
             if (n == null || n.busy || n.capabilities == null) continue;
             for (String cap : n.capabilities) {
-                if ("browser".equalsIgnoreCase(cap)) return n;
+                if ("browser".equalsIgnoreCase(cap) || "lightpanda".equalsIgnoreCase(cap)) return n;
             }
         }
         return null;
+    }
+
+    public static NodeInfo findOnlineLiveBrowserNodeSync(Context ctx, String hint) {
+        if (ctx == null || android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            return null;
+        }
+        List<NodeInfo> list = fetchNodesSync(ctx, 4000);
+        if (list == null || list.isEmpty()) return null;
+        String q = hint != null ? hint.trim().toLowerCase(Locale.US) : "";
+        boolean generic = q.isEmpty() || "auto".equals(q) || "node".equals(q) || "cloud_node".equals(q) || "live_node".equals(q);
+        for (NodeInfo n : list) {
+            if (n == null || TextUtils.isEmpty(n.liveBrowserUrl)) continue;
+            if (generic || n.nodeId.equalsIgnoreCase(q) || n.name.toLowerCase(Locale.US).contains(q) || n.kind.equalsIgnoreCase(q)) {
+                return n;
+            }
+        }
+        return null;
+    }
+
+    public static NodeInfo findAnyOnlineNodeSync(Context ctx, String hint) {
+        if (ctx == null || android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            return null;
+        }
+        List<NodeInfo> list = fetchNodesSync(ctx, 4000);
+        if (list == null || list.isEmpty()) return null;
+        String q = hint != null ? hint.trim().toLowerCase(Locale.US) : "";
+        boolean generic = q.isEmpty() || "auto".equals(q) || "node".equals(q) || "cloud_node".equals(q) || "live_node".equals(q);
+        for (NodeInfo n : list) {
+            if (n == null || n.busy) continue;
+            if (generic || n.nodeId.equalsIgnoreCase(q) || n.name.toLowerCase(Locale.US).contains(q) || n.kind.equalsIgnoreCase(q)) {
+                return n;
+            }
+        }
+        return null;
+    }
+
+    public static String startLiveBrowserOnNodeSync(Context ctx, String nodeHint) {
+        try {
+            JSONObject req = new JSONObject();
+            req.put("type", "start_live_browser");
+            req.put("node", TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim());
+            req.put("timeoutSeconds", 115);
+            JSONObject res = httpJson(ctx, "POST", "/nodes/exec", req, 125_000, true, null);
+            if (!res.optBoolean("ok", false)) {
+                return "ERROR: " + optJsonStr(res, "error", "Could not start Live Cloud Chrome on node");
+            }
+            fetchNodesSync(ctx, 5000);
+            String out = optJsonStr(res, "stdout", "").trim();
+            return TextUtils.isEmpty(out) ? "Live Cloud Chrome started." : out;
+        } catch (Throwable t) {
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Live Cloud Chrome start failed");
+        }
+    }
+
+    public static String stopLiveBrowserOnNodeSync(Context ctx, String nodeHint) {
+        try {
+            JSONObject req = new JSONObject();
+            req.put("type", "stop_live_browser");
+            req.put("node", TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim());
+            req.put("timeoutSeconds", 25);
+            JSONObject res = httpJson(ctx, "POST", "/nodes/exec", req, 35_000, false, null);
+            fetchNodesSync(ctx, 4000);
+            if (!res.optBoolean("ok", false)) {
+                return "ERROR: " + optJsonStr(res, "error", "Could not stop Live Cloud Chrome");
+            }
+            return "Live Cloud Chrome stopped.";
+        } catch (Throwable t) {
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Stop failed");
+        }
+    }
+
+    public static String installLightpandaOnNodeSync(Context ctx, String nodeHint) {
+        try {
+            JSONObject req = new JSONObject();
+            req.put("type", "install_lightpanda");
+            req.put("node", TextUtils.isEmpty(nodeHint) ? "auto" : nodeHint.trim());
+            req.put("timeoutSeconds", 115);
+            JSONObject res = httpJson(ctx, "POST", "/nodes/exec", req, 125_000, true, null);
+            if (!res.optBoolean("ok", false)) {
+                return "ERROR: " + optJsonStr(res, "error", "Lightpanda install failed");
+            }
+            fetchNodesSync(ctx, 5000);
+            String out = optJsonStr(res, "stdout", "").trim();
+            return TextUtils.isEmpty(out) ? "Installed Lightpanda fast scraper." : out;
+        } catch (Throwable t) {
+            return "ERROR: " + AuraUiHelper.friendlyNetworkError(t, "Lightpanda install failed");
+        }
     }
 
     /**
@@ -611,11 +710,35 @@ public final class AuraComputeNodeManager {
                     + "            try: os.unlink(tmp_html)\n"
                     + "            except Exception: pass\n"
                     + "    return False\n"
+                    + "def run_lightpanda():\n"
+                    + "    if task != 'extract' or mode not in ('markdown','content','html','links') or not url.startswith(('http://','https://')):\n"
+                    + "        return False\n"
+                    + "    lp = shutil.which('lightpanda') or os.path.expanduser('~/.auragram_bin/lightpanda')\n"
+                    + "    if not lp or not os.path.isfile(lp) or not os.access(lp, os.X_OK): return False\n"
+                    + "    r = subprocess.run([lp, 'fetch', '--dump', url], timeout=20, capture_output=True, text=True)\n"
+                    + "    dom = r.stdout or ''\n"
+                    + "    if r.returncode != 0 or len(dom) < 20: return False\n"
+                    + "    if mode in ('content','html'):\n"
+                    + "        print('__AURA_NODE_JSON__:' + json.dumps({'html': dom[:12000]}, ensure_ascii=False))\n"
+                    + "    elif mode == 'links':\n"
+                    + "        links = []\n"
+                    + "        for m in re.findall(r'''href=[\"\'](https?://[^\"\'\\s>]+)[\"\']''', dom, flags=re.I):\n"
+                    + "            if m not in links: links.append(m[:500])\n"
+                    + "            if len(links) >= 80: break\n"
+                    + "        print('__AURA_NODE_JSON__:' + json.dumps({'links': links}, ensure_ascii=False))\n"
+                    + "    else:\n"
+                    + "        print('__AURA_NODE_JSON__:' + json.dumps({'markdown': html_to_md(dom)[:12000]}, ensure_ascii=False))\n"
+                    + "    return True\n"
                     + "ok = False\n"
                     + "try:\n"
-                    + "    ok = run_pw()\n"
+                    + "    ok = run_lightpanda()\n"
                     + "except Exception:\n"
                     + "    ok = False\n"
+                    + "if not ok:\n"
+                    + "    try:\n"
+                    + "        ok = run_pw()\n"
+                    + "    except Exception:\n"
+                    + "        ok = False\n"
                     + "if not ok:\n"
                     + "    try:\n"
                     + "        ok = run_cli()\n"

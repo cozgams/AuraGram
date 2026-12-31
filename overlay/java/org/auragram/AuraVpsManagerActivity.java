@@ -204,6 +204,40 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
 
     private void showLiveNodeOptions(Context ctx, View anchor, AuraComputeNodeManager.NodeInfo n) {
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
+        o.add(R.drawable.aura_ic_globe, "Launch Live Cloud Chrome", () -> {
+            AuraUiHelper.showInfoBulletin(this, "Starting Live Cloud Chrome on " + n.name + "...");
+            final Context app = ctx.getApplicationContext();
+            Thread lbThread = new Thread(() -> {
+                String res = AuraCloudBrowserEngine.startRemoteSession(app, n.nodeId);
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (isFinished || getParentActivity() == null) return;
+                    if (res.startsWith("ERROR:")) {
+                        AuraUiHelper.showErrorBulletin(this, res);
+                        return;
+                    }
+                    AuraUiHelper.showSuccessBulletin(this, "Cloud Chrome live on " + n.name);
+                    String live = AuraCloudBrowserEngine.getState().remoteLiveUrl;
+                    presentFragment(new AuraCloudBrowserActivity(live));
+                });
+            }, "AuraNodeChrome");
+            lbThread.setDaemon(true);
+            lbThread.start();
+        });
+        o.add(R.drawable.aura_ic_sparkle, "Install Lightpanda (Fast Scraper)", () -> {
+            AuraUiHelper.showInfoBulletin(this, "Installing Lightpanda on " + n.name + "...");
+            final Context app = ctx.getApplicationContext();
+            Thread lpThread = new Thread(() -> {
+                String res = AuraComputeNodeManager.installLightpandaOnNodeSync(app, n.nodeId);
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (isFinished || getParentActivity() == null) return;
+                    if (res.startsWith("ERROR:")) AuraUiHelper.showErrorBulletin(this, res);
+                    else AuraUiHelper.showSuccessBulletin(this, res);
+                    refreshLiveNodesAsync(ctx, false);
+                });
+            }, "AuraNodeLp");
+            lpThread.setDaemon(true);
+            lpThread.start();
+        });
         o.add(R.drawable.aura_ic_terminal, "Open in Live Terminal", () -> {
             String tid = AuraComputeNodeManager.makeNodeTarget(n.nodeId);
             AuraVpsManager.setActiveTarget(ctx, tid);
@@ -287,13 +321,24 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         root.addView(sv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 6, 0, 10));
         root.setFlexChild(sv, AndroidUtilities.dp(370));
 
-        String colabCmd = AuraComputeNodeManager.buildConnectCommand(ctx, "colab");
-        String shellCmd = AuraComputeNodeManager.buildConnectCommand(ctx, "cloud_shell");
-        String kaggleCmd = AuraComputeNodeManager.buildConnectCommand(ctx, "kaggle");
+        final boolean[] includeLiveChrome = new boolean[]{true};
+        String colabCmd = AuraComputeNodeManager.buildConnectCommand(ctx, "colab", includeLiveChrome[0]);
+        String shellCmd = AuraComputeNodeManager.buildConnectCommand(ctx, "cloud_shell", includeLiveChrome[0]);
+        String kaggleCmd = AuraComputeNodeManager.buildConnectCommand(ctx, "kaggle", includeLiveChrome[0]);
         if (TextUtils.isEmpty(colabCmd) || TextUtils.isEmpty(shellCmd) || TextUtils.isEmpty(kaggleCmd)) {
             AuraUiHelper.showErrorBulletin(this, "Secure storage temporarily locked — please retry in a moment.");
             return;
         }
+        TextView liveToggle = new TextView(ctx);
+        liveToggle.setText("Include Live Cloud Chrome (--live-browser): ON");
+        liveToggle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        liveToggle.setTypeface(AndroidUtilities.bold());
+        liveToggle.setTextColor(AuraUiHelper.softBlueText());
+        liveToggle.setGravity(Gravity.CENTER);
+        liveToggle.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(9), AndroidUtilities.dp(12), AndroidUtilities.dp(9));
+        liveToggle.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softBlueBg(), 0, 12));
+        body.addView(liveToggle, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 10));
+
         TextView colabCodeTv = addCommandCard(ctx, body, "1. Google Colab (Free GPU · 12 GB)",
                 colabCmd,
                 "Copy Command", "Open Colab", "https://colab.research.google.com/#create=true");
@@ -305,6 +350,18 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         TextView kaggleCodeTv = addCommandCard(ctx, body, "3. Kaggle Notebook (30h/wk GPU)",
                 kaggleCmd,
                 "Copy Command", "Open Kaggle", "https://www.kaggle.com/code");
+
+        liveToggle.setOnClickListener(v -> {
+            includeLiveChrome[0] = !includeLiveChrome[0];
+            boolean on = includeLiveChrome[0];
+            liveToggle.setText("Include Live Cloud Chrome (--live-browser): " + (on ? "ON" : "OFF"));
+            liveToggle.setTextColor(on ? AuraUiHelper.softBlueText() : AuraUiHelper.softGrayText());
+            liveToggle.setBackground(AuraUiHelper.makeRippleRoundedDrawable(
+                    on ? AuraUiHelper.softBlueBg() : AuraUiHelper.softGrayBg(), 0, 12));
+            colabCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "colab", on));
+            shellCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "cloud_shell", on));
+            kaggleCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "kaggle", on));
+        });
 
         LinearLayout footerRow = new LinearLayout(ctx);
         footerRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -333,9 +390,9 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
                 if (AuraComputeNodeManager.isNodeTarget(AuraVpsManager.getTerminalSnapshot().targetId)) {
                     AuraVpsManager.setActiveTarget(ctx, AuraVpsManager.TARGET_LOCAL);
                 }
-                colabCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "colab"));
-                shellCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "cloud_shell"));
-                kaggleCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "kaggle"));
+                colabCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "colab", includeLiveChrome[0]));
+                shellCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "cloud_shell", includeLiveChrome[0]));
+                kaggleCodeTv.setText(AuraComputeNodeManager.buildConnectCommand(ctx, "kaggle", includeLiveChrome[0]));
                 liveNodes = new ArrayList<>();
                 safeUpdateList(true);
                 AuraUiHelper.showSuccessBulletin(this, "Node token rotated · old links revoked");
@@ -438,6 +495,27 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
 
     private void showServerOptions(Context ctx, View anchor, AuraVpsManager.VpsProfile p) {
         ItemOptions o = ItemOptions.makeOptions(this, anchor);
+        o.add(R.drawable.aura_ic_globe, "Install Free Cloud Chrome on VPS", () -> {
+            AuraUiHelper.showInfoBulletin(this, "Setting up Cloud Chrome on " + p.name + " (Steel or zero-Docker)...");
+            final Context app = ctx.getApplicationContext();
+            Thread vpsChromeT = new Thread(() -> {
+                String res = AuraCloudBrowserEngine.installCloudChromeOnVpsSync(app, p.id);
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (isFinished || getParentActivity() == null) return;
+                    if (res.startsWith("ERROR:")) {
+                        AuraUiHelper.showErrorBulletin(this, res);
+                    } else {
+                        AuraUiHelper.showSuccessBulletin(this, res.split("\n")[0]);
+                        String live = AuraCloudBrowserEngine.getState().remoteLiveUrl;
+                        if (!TextUtils.isEmpty(live)) {
+                            presentFragment(new AuraCloudBrowserActivity(live));
+                        }
+                    }
+                });
+            }, "AuraVpsChrome");
+            vpsChromeT.setDaemon(true);
+            vpsChromeT.start();
+        });
         o.add(R.drawable.aura_ic_terminal, "Open in Live Terminal", () -> {
             AuraVpsManager.setActiveTarget(ctx, p.id);
             presentFragment(new AuraTerminalActivity(p.id));

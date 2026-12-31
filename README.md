@@ -59,6 +59,13 @@
 - **Smarter In-Chat Search**: Added bold blue match highlighting and a 1-tap **✕ Clear** button inside **Search AI Chat**.
 - **Cloud Browser Tab Persistence, Share & Instant Ask AI**: Open tabs persist across restarts and browser profiles (up to 12 public tabs per profile), the `⋮` menu adds **Share Page Link**, and **Ask Aura AI About Page** now auto-sends immediately.
 
+### 8. What's New in AuraGram v45.5 — Unified Free Cloud Chrome (Colab · Cloud Shell · Kaggle · VPS) & Lightpanda
+- **Zero-Docker Free Cloud Chrome (`/nodes/live-browser`)**: Turn **Google Colab, Google Cloud Shell, Kaggle, GitHub Codespaces, Instabox, or any Linux VPS** into a live Muse AI–style Cloud Chrome with persistent cookies, CDP control, mobile touch/keyboard Live View, and an automatic free `cloudflared` HTTPS tunnel — no Docker or root required.
+- **1-Line Connect Toggle**: In **VPS & Cloud Nodes → 1-Line Connect**, toggle **Include Live Cloud Chrome (`--live-browser`)** ON/OFF for Colab, Cloud Shell / VPS, and Kaggle commands.
+- **1-Tap Auto-Install on SSH VPS**: Long-tap or open any SSH server menu → **Install Free Cloud Chrome on VPS** — automatically deploys **Steel Browser** (if Docker is installed) or zero-Docker **Cloud Chrome** and saves the link straight into AuraGram.
+- **Lightpanda Fast Scraper Support**: Tap any online node → **Install Lightpanda (Fast Scraper)** to add the ultra-light ~30 MB headless engine for instant JS page extraction before falling back to Chromium.
+- **Unified Provider Sheet**: **Cloud Browser → `⋮` → Providers** now includes **Free Cloud Node (Colab · Shell · VPS)** with 1-tap **Launch on Node** and **Connect Colab / Shell** buttons, plus **Switch to Phone Browser** when returning from a remote session.
+
 ---
 
 ## How to Install on Your Phone

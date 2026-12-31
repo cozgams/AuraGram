@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v45.4)
+ * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v45.5)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -1037,9 +1037,9 @@ public final class AuraAiAgent {
             sb.append("- chart_generate {chartJson?:object, type?:string, title?:string, labels?:string[], values?:number[], datasetLabel?:string}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_CHARTS) ? "" : " (disabled in Store)").append("\n");
             sb.append("- qr_generate {content:string, filename?:string, size?:number}").append(AuraBuiltInPlugins.isEnabled(ctx, AuraBuiltInPlugins.ID_QR) ? "" : " (disabled in Store)").append("\n");
             sb.append("- aura_notify_push {message:string, title?:string, topic?:string, priority?:string}, cloud_sandbox_run {code:string, language?:string, provider?:string}, aura_saved_backup {action:\"backup\"|\"restore\", passphrase?:string}\n");
-            sb.append("- cloud_browser_open {url:string, engine?:string, status?:string, openUi?:boolean}, cloud_browser_action {action:\"inspect\"|\"click\"|\"type\"|\"scroll\"|\"back\"|\"reload\"|\"eval_js\"|\"wait_for_human\"|\"close\", selector?:string, text?:string, direction?:string, script?:string, prompt?:string, submit?:boolean, timeoutSeconds?:number}, cloud_browser_profile {action:\"list\"|\"create\"|\"switch\"|\"delete\", name?:string}\n");
+            sb.append("- cloud_browser_open {url:string, engine?:string, status?:string, openUi?:boolean} (engine: builtin|node|colab|cloud_shell|vps|steel|kernel|hyperbrowser), cloud_browser_action {action:\"inspect\"|\"click\"|\"type\"|\"scroll\"|\"back\"|\"reload\"|\"eval_js\"|\"wait_for_human\"|\"close\", selector?:string, text?:string, direction?:string, script?:string, prompt?:string, submit?:boolean, timeoutSeconds?:number}, cloud_browser_profile {action:\"list\"|\"create\"|\"switch\"|\"delete\", name?:string}\n");
             sb.append("- workflow_manage {action:\"list\"|\"create\"|\"run\"|\"delete\", name?:string, description?:string, prompt?:string, input?:string}, trigger_manage {action:\"list\"|\"create\"|\"toggle\"|\"delete\"|\"logs\"|\"clear_logs\", name?:string, chatFilter?:string, keywordFilter?:string, actionType?:\"ai_notify\"|\"save_note\"|\"ai_reply\"|\"ai_run\", instruction?:string, cooldownSec?:number, enabled?:boolean}\n");
-            sb.append("- cloud_browser_screenshot {url?:string, fullPage?:boolean, width?:number, height?:number, engine?:\"auto\"|\"node\"|\"local\"|\"cloudflare\"}, cloud_browser_pdf {url?:string, html?:string, landscape?:boolean, engine?:\"auto\"|\"node\"|\"local\"|\"cloudflare\"}, cloud_browser_extract {url:string, mode?:\"markdown\"|\"scrape\"|\"links\"|\"json\"|\"content\", selectors?:string[], prompt?:string, engine?:\"auto\"|\"node\"|\"local\"|\"cloudflare\"}, cloud_browser_session {action:\"start\"|\"status\"|\"stop\"|\"providers\", provider?:string}\n");
+            sb.append("- cloud_browser_screenshot {url?:string, fullPage?:boolean, width?:number, height?:number, engine?:\"auto\"|\"node\"|\"local\"|\"cloudflare\"}, cloud_browser_pdf {url?:string, html?:string, landscape?:boolean, engine?:\"auto\"|\"node\"|\"local\"|\"cloudflare\"}, cloud_browser_extract {url:string, mode?:\"markdown\"|\"scrape\"|\"links\"|\"json\"|\"content\", selectors?:string[], prompt?:string, engine?:\"auto\"|\"node\"|\"local\"|\"cloudflare\"}, cloud_browser_session {action:\"start\"|\"status\"|\"stop\"|\"providers\", provider?:string} (provider: node|colab|cloud_shell|vps|steel|kernel|hyperbrowser)\n");
             sb.append("- vps_list {}, vps_exec {command:string, server?:string, timeoutSeconds?:number}, vps_upload {localPath:string, remotePath:string, server?:string}, vps_download {remotePath:string, localPath:string, server?:string}\n");
             sb.append("- node_list {}, node_exec {command:string, node?:string, timeoutSeconds?:number}, node_python {code:string, node?:string, timeoutSeconds?:number}, node_upload {localPath:string, remotePath:string, node?:string}, node_download {remotePath:string, localPath:string, node?:string}\n");
             sb.append("- phone_ui_tree {maxNodes?:number}, phone_tap {text?:string, x?:number, y?:number}, phone_type {text:string, target?:string}, phone_swipe {direction?:\"up\"|\"down\"|\"left\"|\"right\", x1?:number, y1?:number, x2?:number, y2?:number, durationMs?:number}, phone_key {key:\"back\"|\"home\"|\"recents\"|\"notifications\"|\"quick_settings\"}, phone_open_app {app:string}\n");
@@ -1951,6 +1951,10 @@ public final class AuraAiAgent {
                             return new ToolOutcome(startRes, "", "");
                         }
                         extra = "\n" + startRes;
+                    }
+                    if (!TextUtils.isEmpty(AuraCloudBrowserEngine.getState().remoteBaseUrl)) {
+                        String navRes = AuraCloudBrowserEngine.navigateRemoteLiveChromeSync(ctx, normUrl);
+                        if (!TextUtils.isEmpty(navRes)) extra = extra + "\n" + navRes;
                     }
                     AuraCloudBrowserEngine.setAiWorking(statusMsg, normUrl);
                     runOnMainSync(() -> {

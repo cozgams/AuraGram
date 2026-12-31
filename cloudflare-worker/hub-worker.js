@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Cloud Hub Worker (v45.4.0)
+ * AuraGram Cloud Hub Worker (v45.5.0)
  * 100% Free Tier (Workers + D1 + SQLite Durable Objects + Cron Triggers + Workers AI + Cloud Browser Rendering)
  *
  * Endpoints:
@@ -47,11 +47,694 @@ const RESERVED_SLUGS = new Set(["api", "health", "admin", "sites", "cron", "brow
 const MAX_NODE_FILE_B64 = 8_400_000; // ~6 MB binary decoded
 const MAX_NODES_PER_OWNER = 8;
 const NODE_STALE_MS = 48_000;
-const NODE_BUSY_STALE_MS = 90_000;
+const NODE_BUSY_STALE_MS = 150_000;
+
+const AURA_LIVE_BROWSER_SCRIPT = `#!/usr/bin/env python3
+"""
+AuraGram Zero-Docker Live Cloud Chrome (v45.5.0)
+Runs real headless Chromium over CDP with a mobile-ready Muse-style Live View UI,
+Steel-compatible /v1/sessions REST API, AI /v1/action endpoint, persistent profile,
+and optional zero-root cloudflared HTTPS quick tunnel.
+Works on Google Colab, Cloud Shell, Kaggle, Codespaces, Instabox, and Linux VPS.
+"""
+import argparse, base64, glob, hashlib, hmac, json, os, platform, re, secrets, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+DEFAULT_PROFILE_DIR = os.path.expanduser("~/.auragram_browser_profile")
+BIN_DIR = os.path.expanduser("~/.auragram_bin")
+VIEW_W = 1280
+VIEW_H = 800
+STOP_EVENT = threading.Event()
+
+
+def find_chromium():
+    for b in ("google-chrome", "chromium", "chromium-browser", "chrome"):
+        p = shutil.which(b)
+        if p:
+            return p
+    patterns = [
+        os.path.expanduser("~/.cache/ms-playwright/chromium-*/chrome-linux/chrome"),
+        os.path.expanduser("~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome"),
+        os.path.expanduser("~/.cache/ms-playwright/chromium_headless_shell-*/chrome-linux/headless_shell"),
+    ]
+    for pat in patterns:
+        hits = sorted(glob.glob(pat))
+        if hits:
+            return hits[-1]
+    return None
+
+
+def ensure_chromium():
+    p = find_chromium()
+    if p:
+        return p
+    print("[AuraChrome] Installing Playwright Chromium (one-time)...", flush=True)
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "playwright"], check=False, timeout=90)
+    subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"], check=False, timeout=180)
+    p = find_chromium()
+    if p:
+        return p
+    raise RuntimeError("Could not find or install Chromium. Run: python3 -m pip install playwright && python3 -m playwright install chromium")
+
+
+def ensure_cloudflared():
+    p = shutil.which("cloudflared")
+    if p:
+        return p
+    os.makedirs(BIN_DIR, exist_ok=True)
+    dest = os.path.join(BIN_DIR, "cloudflared")
+    if os.path.isfile(dest) and os.access(dest, os.X_OK):
+        return dest
+    mach = platform.machine().lower()
+    if mach in ("aarch64", "arm64"):
+        url = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64"
+    else:
+        url = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
+    print("[AuraChrome] Downloading cloudflared quick tunnel binary...", flush=True)
+    urllib.request.urlretrieve(url, dest)
+    os.chmod(dest, 0o755)
+    return dest
+
+
+def free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class CdpClient:
+    """Minimal stdlib RFC 6455 WebSocket client for localhost CDP only."""
+    def __init__(self, ws_url, on_event=None):
+        self.ws_url = ws_url
+        self.on_event = on_event
+        self.lock = threading.Lock()
+        self.pending = {}
+        self.next_id = 1
+        self.sock = None
+        self.alive = False
+        self.buf = b""
+
+    def connect(self):
+        u = urllib.parse.urlparse(self.ws_url)
+        host = u.hostname or "127.0.0.1"
+        port = u.port or 80
+        path = (u.path or "/") + (("?" + u.query) if u.query else "")
+        self.sock = socket.create_connection((host, port), timeout=10)
+        self.sock.settimeout(None)
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        req = (
+            f"GET {path} HTTP/1.1\\r\\n"
+            f"Host: {host}:{port}\\r\\n"
+            "Upgrade: websocket\\r\\n"
+            "Connection: Upgrade\\r\\n"
+            f"Sec-WebSocket-Key: {key}\\r\\n"
+            "Sec-WebSocket-Version: 13\\r\\n\\r\\n"
+        ).encode("ascii")
+        self.sock.sendall(req)
+        header = b""
+        while b"\\r\\n\\r\\n" not in header:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise RuntimeError("CDP WebSocket handshake closed")
+            header += chunk
+        sep = header.index(b"\\r\\n\\r\\n") + 4
+        self.buf = header[sep:]
+        self.alive = True
+        t = threading.Thread(target=self._reader, daemon=True)
+        t.start()
+
+    def _recv_exact(self, n):
+        while len(self.buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                return None
+            self.buf += chunk
+        out = self.buf[:n]
+        self.buf = self.buf[n:]
+        return out
+
+    def _send_frame(self, payload, opcode=1):
+        mask = os.urandom(4)
+        length = len(payload)
+        head = bytearray([0x80 | opcode])
+        if length < 126:
+            head.append(0x80 | length)
+        elif length < 65536:
+            head.append(0x80 | 126)
+            head.extend(struct.pack("!H", length))
+        else:
+            head.append(0x80 | 127)
+            head.extend(struct.pack("!Q", length))
+        head.extend(mask)
+        masked = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+        with self.lock:
+            if not self.alive:
+                raise RuntimeError("CDP disconnected")
+            self.sock.sendall(bytes(head) + masked)
+
+    def _reader(self):
+        try:
+            while self.alive:
+                h2 = self._recv_exact(2)
+                if not h2:
+                    break
+                op = h2[0] & 0x0F
+                masked = (h2[1] & 0x80) != 0
+                length = h2[1] & 0x7F
+                if length == 126:
+                    ext = self._recv_exact(2)
+                    if not ext:
+                        break
+                    length = struct.unpack("!H", ext)[0]
+                elif length == 127:
+                    ext = self._recv_exact(8)
+                    if not ext:
+                        break
+                    length = struct.unpack("!Q", ext)[0]
+                mask = self._recv_exact(4) if masked else None
+                data = self._recv_exact(length) if length > 0 else b""
+                if data is None:
+                    break
+                if masked and mask:
+                    data = bytes(b ^ mask[i & 3] for i, b in enumerate(data))
+                if op == 8:
+                    break
+                if op == 9:
+                    try:
+                        self._send_frame(data, opcode=10)
+                    except Exception:
+                        pass
+                    continue
+                if op == 1:
+                    try:
+                        msg = json.loads(data.decode("utf-8", errors="replace"))
+                    except Exception:
+                        continue
+                    mid = msg.get("id")
+                    if mid is not None:
+                        ev, holder = self.pending.get(mid, (None, None))
+                        if ev is not None:
+                            holder["msg"] = msg
+                            ev.set()
+                    elif self.on_event:
+                        try:
+                            self.on_event(msg)
+                        except Exception:
+                            pass
+        finally:
+            self.alive = False
+            for ev, holder in list(self.pending.values()):
+                holder["msg"] = {"error": {"message": "CDP closed"}}
+                ev.set()
+            try:
+                if self.sock:
+                    self.sock.close()
+            except Exception:
+                pass
+
+    def call(self, method, params=None, timeout=15):
+        with self.lock:
+            mid = self.next_id
+            self.next_id += 1
+            ev = threading.Event()
+            holder = {}
+            self.pending[mid] = (ev, holder)
+        payload = json.dumps({"id": mid, "method": method, "params": params or {}}).encode("utf-8")
+        try:
+            self._send_frame(payload)
+            if not ev.wait(timeout):
+                raise RuntimeError(f"CDP timeout on {method}")
+            msg = holder.get("msg") or {}
+            if "error" in msg:
+                raise RuntimeError(str(msg["error"].get("message", msg["error"])))
+            return msg.get("result") or {}
+        finally:
+            self.pending.pop(mid, None)
+
+
+class LiveBrowserState:
+    def __init__(self, cdp_port, token):
+        self.cdp_port = cdp_port
+        self.token = token
+        self.public_base = ""
+        self.session_id = "sess_" + secrets.token_hex(6)
+        self.cdp = None
+        self.cdp_lock = threading.Lock()
+        self.last_frame = ""
+        self.frame_seq = 0
+        self.frame_cond = threading.Condition()
+        self.screencast_on = False
+        self.sse_clients = 0
+
+    def _on_cdp_event(self, msg):
+        if msg.get("method") == "Page.screencastFrame":
+            params = msg.get("params") or {}
+            data = params.get("data") or ""
+            sid = params.get("sessionId")
+            if sid is not None and self.cdp and self.cdp.alive:
+                threading.Thread(target=self._ack_frame, args=(sid,), daemon=True).start()
+            if data:
+                with self.frame_cond:
+                    self.last_frame = data
+                    self.frame_seq += 1
+                    self.frame_cond.notify_all()
+
+    def _ack_frame(self, sid):
+        try:
+            if self.cdp and self.cdp.alive:
+                self.cdp.call("Page.screencastFrameAck", {"sessionId": sid}, timeout=5)
+        except Exception:
+            pass
+
+    def ensure_cdp(self):
+        with self.cdp_lock:
+            if self.cdp and self.cdp.alive:
+                return self.cdp
+            raw = urllib.request.urlopen(f"http://127.0.0.1:{self.cdp_port}/json/list", timeout=6).read()
+            targets = json.loads(raw.decode("utf-8", errors="replace"))
+            page = next((t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")), None)
+            if not page:
+                req = urllib.request.Request(f"http://127.0.0.1:{self.cdp_port}/json/new?about:blank", method="PUT")
+                page = json.loads(urllib.request.urlopen(req, timeout=6).read().decode("utf-8", errors="replace"))
+            client = CdpClient(page["webSocketDebuggerUrl"], on_event=self._on_cdp_event)
+            client.connect()
+            client.call("Page.enable")
+            client.call("Runtime.enable")
+            client.call("Emulation.setDeviceMetricsOverride", {"width": VIEW_W, "height": VIEW_H, "deviceScaleFactor": 1, "mobile": False})
+            self.cdp = client
+            self.screencast_on = False
+            if self.sse_clients > 0:
+                self.set_screencast(True)
+            return client
+
+    def set_screencast(self, enabled):
+        try:
+            if not self.cdp or not self.cdp.alive:
+                return
+            if enabled and not self.screencast_on:
+                self.cdp.call("Page.startScreencast", {"format": "jpeg", "quality": 65, "maxWidth": VIEW_W, "maxHeight": VIEW_H, "everyNthFrame": 1}, timeout=6)
+                self.screencast_on = True
+            elif not enabled and self.screencast_on:
+                self.cdp.call("Page.stopScreencast", {}, timeout=6)
+                self.screencast_on = False
+        except Exception:
+            pass
+
+    def eval_js(self, expr):
+        c = self.ensure_cdp()
+        res = c.call("Runtime.evaluate", {"expression": expr, "returnByValue": True, "awaitPromise": True}, timeout=12)
+        if res.get("exceptionDetails"):
+            desc = (res["exceptionDetails"].get("exception") or {}).get("description") or res["exceptionDetails"].get("text") or "Script error"
+            return {"ok": False, "error": str(desc)}
+        return {"ok": True, "value": (res.get("result") or {}).get("value")}
+
+    def do_action(self, body):
+        act = str(body.get("action") or "").strip().lower()
+        c = self.ensure_cdp()
+        if act == "navigate":
+            u = str(body.get("url") or "").strip()
+            if not u.startswith(("http://", "https://")):
+                return {"ok": False, "result": "ERROR: Only http(s):// URLs are allowed."}
+            c.call("Page.navigate", {"url": u}, timeout=15)
+            time.sleep(0.8)
+            return {"ok": True, "result": "Navigated -> " + u}
+        if act == "inspect":
+            js = r"""(function(){try{var out={url:location.href,title:document.title||'',text:(document.body?document.body.innerText:'').slice(0,2400),elements:[]};var els=document.querySelectorAll('a,button,input,textarea,select,[role="button"],[contenteditable="true"]');var idx=0;for(var i=0;i<els.length&&idx<45;i++){var el=els[i];var r=el.getBoundingClientRect();if(r.width<4||r.height<4)continue;idx++;el.setAttribute('data-aura-idx',String(idx));var lbl=(el.innerText||el.value||el.placeholder||el.getAttribute('aria-label')||el.name||'').replace(/\\s+/g,' ').trim().slice(0,80);var tp=(el.type||'').toLowerCase();if(tp==='password')lbl='[password input]';out.elements.push({i:idx,tag:el.tagName.toLowerCase(),type:tp,label:lbl,href:(el.href||'').slice(0,120)});}return JSON.stringify(out);}catch(e){return 'ERROR: '+e.message;}})()"""
+            ev = self.eval_js(js)
+            return {"ok": ev["ok"], "result": str(ev.get("value") if ev["ok"] else ("ERROR: " + ev["error"]))}
+        if act == "click":
+            if body.get("x") is not None and body.get("y") is not None:
+                x = max(0, min(VIEW_W, float(body["x"])))
+                y = max(0, min(VIEW_H, float(body["y"])))
+                c.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1})
+                c.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1})
+                return {"ok": True, "result": f"CLICKED ({int(x)},{int(y)})"}
+            sel_js = json.dumps(str(body.get("selector") or "").strip())
+            txt_js = json.dumps(str(body.get("text") or "").strip())
+            js = f"(function(){{try{{var sel={sel_js},txt={txt_js};var el=null;if(/^\\\\d+$/.test(sel))el=document.querySelector('[data-aura-idx=\\"'+sel+'\\"]');if(!el&&sel)el=document.querySelector(sel);if(!el&&txt){{var low=txt.toLowerCase();var all=document.querySelectorAll('a,button,[role=\\"button\\"],input[type=submit],label,span,div');for(var i=0;i<all.length;i++){{var t=(all[i].innerText||all[i].value||all[i].getAttribute('aria-label')||'').trim().toLowerCase();if(t===low||t.indexOf(low)>=0){{el=all[i];if(all[i].tagName==='A'||all[i].tagName==='BUTTON')break;}}}}}}if(!el)return 'NOT_FOUND';el.scrollIntoView({{block:'center'}});el.click();return 'CLICKED: '+(el.innerText||el.value||el.tagName).toString().slice(0,80);}}catch(e){{return 'ERROR: '+e.message;}}}})()"
+            ev = self.eval_js(js)
+            return {"ok": ev["ok"], "result": str(ev.get("value") if ev["ok"] else ("ERROR: " + ev["error"]))}
+        if act == "type":
+            sel_js = json.dumps(str(body.get("selector") or "").strip())
+            txt_js = json.dumps(str(body.get("text") or ""))
+            sub_js = "true" if body.get("submit") else "false"
+            js = f"(function(){{try{{var sel={sel_js},val={txt_js},sub={sub_js};var el=null;if(/^\\\\d+$/.test(sel))el=document.querySelector('[data-aura-idx=\\"'+sel+'\\"]');if(!el&&sel)el=document.querySelector(sel);if(!el){{var ae=document.activeElement;el=(ae&&(ae.tagName==='INPUT'||ae.tagName==='TEXTAREA'||ae.isContentEditable))?ae:document.querySelector('input:not([type=hidden]),textarea,[contenteditable=\\"true\\"]');}}if(!el)return 'NO_INPUT';el.focus();if(el.isContentEditable){{el.innerText=val;}}else{{var proto=el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;var d=Object.getOwnPropertyDescriptor(proto,'value');if(d&&d.set)d.set.call(el,val);else el.value=val;}}el.dispatchEvent(new Event('input',{{bubbles:true}}));el.dispatchEvent(new Event('change',{{bubbles:true}}));if(sub){{if(el.form&&el.form.requestSubmit)el.form.requestSubmit();else el.dispatchEvent(new KeyboardEvent('keydown',{{key:'Enter',code:'Enter',keyCode:13,bubbles:true}}));}}return 'TYPED';}}catch(e){{return 'ERROR: '+e.message;}}}})()"
+            ev = self.eval_js(js)
+            return {"ok": ev["ok"], "result": str(ev.get("value") if ev["ok"] else ("ERROR: " + ev["error"]))}
+        if act == "scroll":
+            d = str(body.get("direction") or "down").lower()
+            dy = -600 if d == "up" else (1800 if d == "bottom" else (-1800 if d == "top" else 600))
+            ev = self.eval_js(f"(function(){{window.scrollBy(0,{dy});return 'SCROLLED y='+window.scrollY;}})()")
+            return {"ok": ev["ok"], "result": str(ev.get("value") if ev["ok"] else ("ERROR: " + ev["error"]))}
+        if act == "back":
+            hist = c.call("Page.getNavigationHistory")
+            idx = int(hist.get("currentIndex") or 0)
+            entries = hist.get("entries") or []
+            if idx > 0:
+                c.call("Page.navigateToHistoryEntry", {"entryId": entries[idx - 1]["id"]})
+                return {"ok": True, "result": "Navigated back."}
+            return {"ok": True, "result": "No previous page in browser history."}
+        if act == "reload":
+            c.call("Page.reload")
+            return {"ok": True, "result": "Reloaded page."}
+        if act in ("eval", "eval_js"):
+            sc = str(body.get("script") or "")
+            if not sc:
+                return {"ok": False, "result": "ERROR: script is required for eval_js."}
+            ev = self.eval_js(sc)
+            if not ev["ok"]:
+                return {"ok": False, "result": "ERROR: " + str(ev["error"])}
+            v = ev.get("value")
+            if isinstance(v, str):
+                return {"ok": True, "result": v[:16000]}
+            try:
+                return {"ok": True, "result": json.dumps(v, ensure_ascii=False)[:16000]}
+            except Exception:
+                return {"ok": True, "result": str(v)[:16000]}
+        if act == "screenshot":
+            shot = c.call("Page.captureScreenshot", {"format": "png"}, timeout=12)
+            return {"ok": True, "base64": shot.get("data", "")}
+        if act == "input_text":
+            txt = str(body.get("text") or "")
+            if txt:
+                c.call("Input.insertText", {"text": txt})
+            return {"ok": True, "result": "OK"}
+        if act == "key":
+            k = str(body.get("key") or "Enter")
+            kmap = {
+                "Enter": (13, "Enter"), "Backspace": (8, "Backspace"),
+                "Tab": (9, "Tab"), "Escape": (27, "Escape"),
+                "ArrowUp": (38, "ArrowUp"), "ArrowDown": (40, "ArrowDown"),
+            }
+            vk, code = kmap.get(k, (0, k))
+            c.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": k, "code": code, "windowsVirtualKeyCode": vk})
+            c.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": k, "code": code, "windowsVirtualKeyCode": vk})
+            return {"ok": True, "result": "OK"}
+        if act == "wheel":
+            x = max(0, min(VIEW_W, float(body.get("x") or 640)))
+            y = max(0, min(VIEW_H, float(body.get("y") or 400)))
+            dy = max(-1200, min(1200, float(body.get("dy") or 300)))
+            c.call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy})
+            return {"ok": True, "result": "OK"}
+        return {"ok": False, "result": "ERROR: Unknown action " + act}
+
+
+LIVE_UI_HTML = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>AuraGram Cloud Chrome</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#0f172a;color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+  #stage{flex:1;position:relative;display:flex;align-items:center;justify-content:center;background:#020617;overflow:hidden;touch-action:none}
+  #screen{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;user-select:none;-webkit-user-drag:none;background:#fff}
+  #status{position:absolute;top:10px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,.82);color:#e2e8f0;padding:5px 12px;border-radius:999px;font-size:12px;pointer-events:none}
+  #bar{display:flex;gap:6px;padding:8px;background:#1e293b;border-top:1px solid #334155;align-items:center}
+  #txt{flex:1;min-width:0;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:10px;padding:9px 11px;font-size:14px;outline:none}
+  button{background:#2563eb;color:#fff;border:0;border-radius:10px;padding:9px 11px;font-size:13px;font-weight:600}
+  button.sec{background:#334155;color:#e2e8f0}
+</style>
+</head>
+<body>
+  <div id="stage">
+    <img id="screen" alt="Cloud Chrome Live View">
+    <div id="status">Connecting to Cloud Chrome...</div>
+  </div>
+  <div id="bar">
+    <input id="txt" placeholder="Type text into active field..." autocomplete="off">
+    <button id="send">Send</button>
+    <button class="sec" data-k="Enter">Enter</button>
+    <button class="sec" data-k="Backspace">Del</button>
+    <button class="sec" data-k="Tab">Tab</button>
+  </div>
+<script>
+const tok = new URLSearchParams(location.search).get("t") || "";
+const img = document.getElementById("screen");
+const st = document.getElementById("status");
+const txt = document.getElementById("txt");
+const post = (body) => fetch("/v1/action?t=" + encodeURIComponent(tok), {
+  method: "POST",
+  headers: {"Content-Type": "application/json"},
+  body: JSON.stringify(body)
+}).catch(() => {});
+
+const es = new EventSource("/events?t=" + encodeURIComponent(tok));
+es.onmessage = (ev) => {
+  if (ev.data) {
+    img.src = "data:image/jpeg;base64," + ev.data;
+    st.style.display = "none";
+  }
+};
+es.onerror = () => { st.style.display = "block"; st.textContent = "Reconnecting live view..."; };
+
+let touchStartY = null;
+img.addEventListener("click", (e) => {
+  const r = img.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const x = (e.clientX - r.left) * (1280 / r.width);
+  const y = (e.clientY - r.top) * (800 / r.height);
+  post({action: "click", x, y});
+});
+img.addEventListener("touchstart", (e) => {
+  if (e.touches.length === 1) touchStartY = e.touches[0].clientY;
+}, {passive: true});
+img.addEventListener("touchmove", (e) => {
+  if (touchStartY !== null && e.touches.length === 1) {
+    const dy = touchStartY - e.touches[0].clientY;
+    if (Math.abs(dy) > 36) {
+      post({action: "wheel", x: 640, y: 400, dy: dy * 2.5});
+      touchStartY = e.touches[0].clientY;
+    }
+  }
+}, {passive: true});
+img.addEventListener("touchend", () => { touchStartY = null; }, {passive: true});
+
+document.getElementById("send").onclick = () => {
+  if (txt.value) { post({action: "input_text", text: txt.value}); txt.value = ""; }
+};
+txt.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); document.getElementById("send").click(); post({action: "key", key: "Enter"}); }
+});
+document.querySelectorAll("button[data-k]").forEach(b => b.onclick = () => post({action: "key", key: b.dataset.k}));
+</script>
+</body>
+</html>
+"""
+
+
+def make_handler(state):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            return
+
+        def _auth_ok(self, qs):
+            tok = ""
+            auth = self.headers.get("Authorization") or ""
+            if auth.lower().startswith("bearer "):
+                tok = auth[7:].strip()
+            if not tok:
+                tok = (self.headers.get("Steel-Api-Key") or "").strip()
+            if not tok:
+                tok = (qs.get("t") or [""])[0].strip()
+            return bool(tok) and hmac.compare_digest(tok, state.token)
+
+        def _json(self, code, obj):
+            raw = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self):
+            u = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(u.query)
+            if u.path == "/health":
+                return self._json(200, {"ok": True, "engine": "aura-cloud-chrome", "cdpPort": state.cdp_port, "hasLiveView": True})
+            if not self._auth_ok(qs):
+                return self._json(401, {"ok": False, "error": "Unauthorized"})
+            if u.path == "/ui":
+                raw = LIVE_UI_HTML.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                return self.wfile.write(raw)
+            if u.path == "/events":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "keep-alive")
+                self.end_headers()
+                state.sse_clients += 1
+                try:
+                    state.ensure_cdp()
+                    state.set_screencast(True)
+                    seq = 0
+                    while not STOP_EVENT.is_set():
+                        with state.frame_cond:
+                            if state.frame_seq == seq:
+                                state.frame_cond.wait(timeout=10)
+                            if state.frame_seq != seq and state.last_frame:
+                                seq = state.frame_seq
+                                data = state.last_frame
+                            else:
+                                data = ""
+                        if data:
+                            self.wfile.write(f"data: {data}\\n\\n".encode("ascii"))
+                        else:
+                            self.wfile.write(b": ping\\n\\n")
+                        self.wfile.flush()
+                except Exception:
+                    pass
+                finally:
+                    state.sse_clients = max(0, state.sse_clients - 1)
+                    if state.sse_clients == 0:
+                        state.set_screencast(False)
+                return
+            return self._json(404, {"ok": False, "error": "Not found"})
+
+        def do_POST(self):
+            u = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(u.query)
+            if not self._auth_ok(qs):
+                return self._json(401, {"ok": False, "error": "Unauthorized"})
+            ln = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(min(ln, 262144)) if ln > 0 else b"{}"
+            try:
+                body = json.loads(raw.decode("utf-8", errors="replace")) if raw.strip() else {}
+            except Exception:
+                return self._json(400, {"ok": False, "error": "Invalid JSON"})
+            if u.path == "/v1/sessions":
+                state.ensure_cdp()
+                viewer = (state.public_base or f"http://127.0.0.1:{self.server.server_port}") + "/ui?t=" + urllib.parse.quote(state.token)
+                return self._json(200, {"id": state.session_id, "status": "live", "sessionViewerUrl": viewer, "debugUrl": viewer})
+            if u.path.startswith("/v1/sessions/") and u.path.endswith("/release"):
+                return self._json(200, {"ok": True, "released": True})
+            if u.path == "/v1/action":
+                try:
+                    return self._json(200, state.do_action(body))
+                except Exception as e:
+                    return self._json(500, {"ok": False, "result": "ERROR: " + str(e)})
+            return self._json(404, {"ok": False, "error": "Not found"})
+    return Handler
+
+
+def main():
+    ap = argparse.ArgumentParser(description="AuraGram Zero-Docker Live Cloud Chrome")
+    ap.add_argument("--port", type=int, default=0, help="Local HTTP port (0 = auto)")
+    ap.add_argument("--token", default="", help="Bearer token (auto-generated if omitted)")
+    ap.add_argument("--profile-dir", default=DEFAULT_PROFILE_DIR, help="Persistent Chromium profile directory")
+    ap.add_argument("--no-tunnel", action="store_true", help="Run locally on 127.0.0.1 without cloudflared")
+    ap.add_argument("--initial-url", default="https://www.google.com", help="Initial webpage URL")
+    args = ap.parse_args()
+
+    token = args.token.strip() or secrets.token_urlsafe(18)
+    port = args.port or free_port()
+    cdp_port = free_port()
+    os.makedirs(args.profile_dir, exist_ok=True)
+    chrome_bin = ensure_chromium()
+
+    chrome_cmd = [
+        chrome_bin,
+        f"--remote-debugging-port={cdp_port}",
+        "--remote-debugging-address=127.0.0.1",
+        f"--user-data-dir={args.profile_dir}",
+        "--headless=new",
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--disable-gpu",
+        f"--window-size={VIEW_W},{VIEW_H}",
+        "--disable-blink-features=AutomationControlled",
+        "--no-first-run",
+        "--no-default-browser-check",
+        args.initial_url if args.initial_url.startswith(("http://", "https://")) else "about:blank",
+    ]
+    chrome_proc = subprocess.Popen(chrome_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    tunnel_proc = None
+
+    def cleanup(signum=None, frame=None):
+        STOP_EVENT.set()
+        for pr in (tunnel_proc, chrome_proc):
+            if pr is not None and pr.poll() is None:
+                try:
+                    os.killpg(pr.pid, signal.SIGTERM)
+                except Exception:
+                    try:
+                        pr.terminate()
+                    except Exception:
+                        pass
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            signal.signal(sig, cleanup)
+        except Exception:
+            pass
+
+    state = LiveBrowserState(cdp_port, token)
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(state))
+    srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    srv_thread.start()
+
+    try:
+        ready = False
+        for _ in range(30):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/version", timeout=1).read()
+                ready = True
+                break
+            except Exception:
+                time.sleep(0.3)
+        if not ready:
+            raise RuntimeError("Chromium CDP failed to start on localhost")
+
+        public_base = f"http://127.0.0.1:{port}"
+        if not args.no_tunnel:
+            cf_bin = ensure_cloudflared()
+            tunnel_proc = subprocess.Popen(
+                [cf_bin, "tunnel", "--url", f"http://127.0.0.1:{port}", "--no-autoupdate"],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True
+            )
+            deadline = time.time() + 45
+            while time.time() < deadline and not STOP_EVENT.is_set():
+                line = tunnel_proc.stdout.readline()
+                if not line:
+                    if tunnel_proc.poll() is not None:
+                        break
+                    continue
+                m = re.search(r"(https://[a-z0-9-]+\\.trycloudflare\\.com)", line, re.I)
+                if m:
+                    public_base = m.group(1)
+                    break
+            if not public_base.startswith("https://"):
+                raise RuntimeError("cloudflared quick tunnel did not return an HTTPS URL")
+        state.public_base = public_base
+        print("AURA_LIVE_BROWSER_READY " + json.dumps({
+            "liveBrowserUrl": public_base,
+            "liveBrowserToken": token,
+            "liveViewUrl": public_base + "/ui?t=" + urllib.parse.quote(token),
+        }), flush=True)
+        while not STOP_EVENT.is_set():
+            if chrome_proc.poll() is not None:
+                break
+            time.sleep(1)
+    finally:
+        cleanup()
+        try:
+            server.shutdown()
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    main()
+`;
 
 const AURA_NODE_SCRIPT = `#!/usr/bin/env python3
 """
-AuraGram Cloud Compute Node Agent (v45.4.0)
+AuraGram Cloud Compute Node Agent (v45.5.0)
 Zero-dependency Python 3 reverse-connect bridge for:
   - Google Colab (free T4 GPU / 12 GB RAM)
   - Google Cloud Shell (free 5 GB persistent $HOME)
@@ -120,6 +803,9 @@ def detect_capabilities(gpu):
         caps.append("node")
     if any(shutil.which(b) for b in ("playwright", "chromium", "chromium-browser", "google-chrome", "chrome")):
         caps.append("browser")
+    lp_bin = shutil.which("lightpanda") or os.path.expanduser("~/.auragram_bin/lightpanda")
+    if lp_bin and os.path.isfile(lp_bin) and os.access(lp_bin, os.X_OK):
+        caps.append("lightpanda")
     return caps
 
 
@@ -128,7 +814,7 @@ def http_json(hub, token, method, path, payload=None, timeout=30):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {
         "Authorization": "Bearer " + token,
-        "User-Agent": "AuraNode/45.4.0",
+        "User-Agent": "AuraNode/45.5.0",
         "Accept": "application/json"
     }
     if data is not None:
@@ -180,7 +866,96 @@ def run_subprocess_safe(argv_or_cmd, shell, workdir, timeout):
         return 124, (out_b or b"").decode("utf-8", errors="replace"), (err_b or b"").decode("utf-8", errors="replace") + "\\n[Command timed out]", True
 
 
-def run_job(job, workdir):
+LIVE_PROC = None
+LIVE_INFO = {}
+
+
+def stop_managed_live_browser():
+    global LIVE_PROC, LIVE_INFO
+    pr = LIVE_PROC
+    LIVE_PROC = None
+    LIVE_INFO = {}
+    if pr is not None and pr.poll() is None:
+        try:
+            os.killpg(pr.pid, signal.SIGTERM)
+        except Exception:
+            try:
+                pr.terminate()
+            except Exception:
+                pass
+
+
+def start_managed_live_browser(hub, meta):
+    global LIVE_PROC, LIVE_INFO
+    if LIVE_PROC is not None and LIVE_PROC.poll() is None and LIVE_INFO.get("liveBrowserUrl"):
+        return {"ok": True, **LIVE_INFO}
+    stop_managed_live_browser()
+    bin_dir = os.path.expanduser("~/.auragram_bin")
+    os.makedirs(bin_dir, exist_ok=True)
+    sc_path = os.path.join(bin_dir, "aura_live_browser.py")
+    urllib.request.urlretrieve(hub.rstrip("/") + "/nodes/live-browser", sc_path)
+    os.chmod(sc_path, 0o755)
+    pr = subprocess.Popen(
+        [sys.executable, sc_path],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True
+    )
+    deadline = time.time() + 115
+    info = None
+    lines = []
+    while time.time() < deadline:
+        line = pr.stdout.readline()
+        if not line:
+            if pr.poll() is not None:
+                break
+            time.sleep(0.1)
+            continue
+        ls = line.strip()
+        if ls:
+            lines.append(ls)
+            print("[AuraChrome] " + ls[:180], flush=True)
+        if ls.startswith("AURA_LIVE_BROWSER_READY "):
+            info = json.loads(ls[len("AURA_LIVE_BROWSER_READY "):])
+            break
+    if not info or not info.get("liveBrowserUrl"):
+        try:
+            os.killpg(pr.pid, signal.SIGTERM)
+        except Exception:
+            pass
+        return {"ok": False, "error": "Live Cloud Chrome failed to start: " + " | ".join(lines[-4:])[:240]}
+    LIVE_PROC = pr
+    LIVE_INFO = info
+    if meta is not None:
+        meta["liveBrowserUrl"] = info["liveBrowserUrl"]
+        meta["liveBrowserToken"] = info.get("liveBrowserToken", "")
+        caps = meta.setdefault("capabilities", [])
+        if "live_browser" not in caps:
+            caps.append("live_browser")
+        if "browser" not in caps:
+            caps.append("browser")
+    return {"ok": True, **info}
+
+
+def install_lightpanda_bin(meta):
+    bin_dir = os.path.expanduser("~/.auragram_bin")
+    os.makedirs(bin_dir, exist_ok=True)
+    dest = os.path.join(bin_dir, "lightpanda")
+    mach = platform.machine().lower()
+    asset = "lightpanda-aarch64-linux" if mach in ("aarch64", "arm64") else "lightpanda-x86_64-linux"
+    url = f"https://github.com/lightpanda-io/browser/releases/download/nightly/{asset}"
+    urllib.request.urlretrieve(url, dest)
+    os.chmod(dest, 0o755)
+    if os.path.getsize(dest) < 1000000:
+        try: os.unlink(dest)
+        except Exception: pass
+        return {"ok": False, "error": "Lightpanda download was incomplete"}
+    if meta is not None:
+        caps = meta.setdefault("capabilities", [])
+        if "lightpanda" not in caps:
+            caps.append("lightpanda")
+    return {"ok": True, "stdout": f"Installed Lightpanda ({asset}, {os.path.getsize(dest)//(1024*1024)} MB) -> {dest}", "exitCode": 0}
+
+
+def run_job(job, workdir, hub=None, token=None, meta=None):
     jtype = str(job.get("type") or "exec").lower()
     t0 = time.time()
     try:
@@ -259,6 +1034,40 @@ def run_job(job, workdir):
                 "durationMs": int((time.time() - t0) * 1000)
             }
 
+        if jtype == "start_live_browser":
+            res = start_managed_live_browser(hub or DEFAULT_HUB, meta)
+            if meta is not None and hub and token and res.get("ok"):
+                try:
+                    http_json(hub, token, "POST", "/nodes/register", meta, timeout=12)
+                except Exception:
+                    pass
+            if res.get("ok"):
+                return {"ok": True, "exitCode": 0, "stdout": json.dumps(res), "durationMs": int((time.time() - t0) * 1000)}
+            return {"ok": False, "error": res.get("error", "Live browser start failed"), "durationMs": int((time.time() - t0) * 1000)}
+
+        if jtype == "stop_live_browser":
+            stop_managed_live_browser()
+            if meta is not None:
+                meta["liveBrowserUrl"] = ""
+                meta["liveBrowserToken"] = ""
+                meta["capabilities"] = [c for c in meta.get("capabilities", []) if c != "live_browser"]
+                if hub and token:
+                    try:
+                        http_json(hub, token, "POST", "/nodes/register", meta, timeout=12)
+                    except Exception:
+                        pass
+            return {"ok": True, "exitCode": 0, "stdout": "Live Cloud Chrome stopped.", "durationMs": int((time.time() - t0) * 1000)}
+
+        if jtype == "install_lightpanda":
+            res = install_lightpanda_bin(meta)
+            if meta is not None and hub and token and res.get("ok"):
+                try:
+                    http_json(hub, token, "POST", "/nodes/register", meta, timeout=12)
+                except Exception:
+                    pass
+            res["durationMs"] = int((time.time() - t0) * 1000)
+            return res
+
         return {"ok": False, "error": "Unknown job type: " + jtype}
     except subprocess.TimeoutExpired as e:
         return {
@@ -279,6 +1088,7 @@ def main():
     ap.add_argument("--hub", default=os.environ.get("AURA_HUB_URL", DEFAULT_HUB), help="AuraGram Cloud Hub URL")
     ap.add_argument("--kind", default="", help="Override node kind (colab, cloud_shell, kaggle, codespaces, vps)")
     ap.add_argument("--cwd", default="", help="Working directory (default: current directory)")
+    ap.add_argument("--live-browser", action="store_true", help="Auto-start zero-Docker Live Cloud Chrome (Muse-style Live View)")
     args = ap.parse_args()
 
     token = args.token.strip()
@@ -327,6 +1137,14 @@ def main():
         http_json(args.hub, token, "POST", "/nodes/register", meta, timeout=15)
         print(f"[AuraNode] ONLINE as {node_id} -> {args.hub}", flush=True)
         print("[AuraNode] Ready! Leave this running while using AuraGram on your phone. Press Ctrl+C to stop.", flush=True)
+        if args.live_browser:
+            print("[AuraNode] Starting Live Cloud Chrome...", flush=True)
+            lb = start_managed_live_browser(args.hub, meta)
+            if lb.get("ok"):
+                http_json(args.hub, token, "POST", "/nodes/register", meta, timeout=12)
+                print(f"[AuraNode] LIVE CHROME READY -> {lb.get('liveBrowserUrl')}", flush=True)
+            else:
+                print(f"[AuraNode] Live Chrome skipped: {lb.get('error')}", flush=True)
     except Exception as e:
         print(f"[AuraNode] Registration failed: {e}", flush=True)
         sys.exit(1)
@@ -357,7 +1175,7 @@ def main():
                         print("[AuraNode] Disconnect requested by AuraGram. Exiting cleanly.", flush=True)
                         STOP_EVENT.set()
                         break
-                    out = run_job(job, workdir)
+                    out = run_job(job, workdir, hub=args.hub, token=token, meta=meta)
                     out["jobId"] = jid
                     out["nodeId"] = node_id
                     # Retry result upload up to 2 times on transient network/5xx errors (never retry 401)
@@ -403,6 +1221,7 @@ def main():
     except KeyboardInterrupt:
         STOP_EVENT.set()
 
+    stop_managed_live_browser()
     try:
         http_json(args.hub, token, "POST", "/nodes/offline", {"nodeId": node_id}, timeout=6)
     except Exception:
@@ -442,7 +1261,8 @@ function buildColabNotebookJson(origin) {
           "#@title Connect Colab to AuraGram\n",
           "AURA_NODE_TOKEN = \"PASTE_YOUR_AURA_NODE_TOKEN_HERE\" #@param {type:\"string\"}\n",
           "NODE_NAME = \"colab-gpu\" #@param {type:\"string\"}\n",
-          `!curl -sSL ${scriptUrl} | python3 - --hub ${origin} --token "$AURA_NODE_TOKEN" --name "$NODE_NAME"`
+          "ENABLE_LIVE_BROWSER = True #@param {type:\"boolean\"}\n",
+          `!FLAG=""; if [ "$ENABLE_LIVE_BROWSER" = "True" ]; then FLAG="--live-browser"; fi; curl -sSL ${scriptUrl} | python3 - --hub ${origin} --token "$AURA_NODE_TOKEN" --name "$NODE_NAME" $FLAG`
         ]
       }
     ]
@@ -575,7 +1395,9 @@ export class ComputeNodeDO extends DurableObject {
         gpu: String(body.gpu || "").slice(0, 80),
         python: String(body.python || "").slice(0, 24),
         cwd: String(body.cwd || "").slice(0, 240),
-        capabilities: Array.isArray(body.capabilities) ? body.capabilities.slice(0, 12).map(s => String(s).slice(0, 24)) : ["shell", "python", "files"],
+        capabilities: Array.isArray(body.capabilities) ? body.capabilities.slice(0, 14).map(s => String(s).slice(0, 24)) : ["shell", "python", "files"],
+        liveBrowserUrl: (typeof body.liveBrowserUrl === "string" && body.liveBrowserUrl.startsWith("https://") && !body.liveBrowserUrl.includes("localhost") && !body.liveBrowserUrl.includes("127.0.0.1")) ? body.liveBrowserUrl.slice(0, 256) : "",
+        liveBrowserToken: typeof body.liveBrowserToken === "string" ? body.liveBrowserToken.slice(0, 128) : "",
         connectedAt: prev ? prev.connectedAt : now,
         lastSeenMs: now,
         busy: prev ? prev.busy : false,
@@ -737,6 +1559,8 @@ export class ComputeNodeDO extends DurableObject {
         python: n.python,
         cwd: n.cwd,
         capabilities: n.capabilities,
+        liveBrowserUrl: n.liveBrowserUrl || "",
+        liveBrowserToken: n.liveBrowserToken || "",
         busy: Boolean(n.busy),
         activeTask: n.activeTask || "",
         ageSec: Math.max(0, Math.round((now - (n.lastSeenMs || now)) / 1000)),
@@ -761,7 +1585,8 @@ export class ComputeNodeDO extends DurableObject {
       }
 
       const jobId = "job_" + crypto.randomUUID().slice(0, 10);
-      const timeoutSec = Math.max(6, Math.min(52, Math.trunc(Number(body.timeoutSeconds) || 40)));
+      const isCtrlJob = ["start_live_browser", "stop_live_browser", "install_lightpanda"].includes(String(body.type || ""));
+      const timeoutSec = Math.max(6, Math.min(isCtrlJob ? 120 : 52, Math.trunc(Number(body.timeoutSeconds) || 40)));
       const job = {
         id: jobId,
         type: String(body.type),
@@ -920,7 +1745,7 @@ async function fetchCryptoPricesWithFallback(idList) {
     const cgUrl = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(uniqueIds.join(","))}&vs_currencies=usd&include_24hr_change=true`;
     const res = await fetch(cgUrl, {
       signal: AbortSignal.timeout(6000),
-      headers: { "User-Agent": "AuraGram-Hub/45.4.0", "Accept": "application/json" }
+      headers: { "User-Agent": "AuraGram-Hub/45.5.0", "Accept": "application/json" }
     });
     if (res.ok) {
       const data = await res.json();
@@ -964,7 +1789,7 @@ async function fetchCryptoPricesWithFallback(idList) {
       const bUrl = `https://data-api.binance.vision/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(pairs))}`;
       const bRes = await fetch(bUrl, {
         signal: AbortSignal.timeout(7000),
-        headers: { "User-Agent": "AuraGram-Hub/45.4.0", "Accept": "application/json" }
+        headers: { "User-Agent": "AuraGram-Hub/45.5.0", "Accept": "application/json" }
       });
       if (bRes.ok) {
         const rows = await bRes.json();
@@ -974,7 +1799,7 @@ async function fetchCryptoPricesWithFallback(idList) {
           try {
             const oneRes = await fetch(`https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${encodeURIComponent(pair)}`, {
               signal: AbortSignal.timeout(5000),
-              headers: { "User-Agent": "AuraGram-Hub/45.4.0", "Accept": "application/json" }
+              headers: { "User-Agent": "AuraGram-Hub/45.5.0", "Accept": "application/json" }
             });
             if (oneRes.ok) applyTickerRow(await oneRes.json());
           } catch (_) {}
@@ -991,7 +1816,7 @@ async function fetchCryptoPricesWithFallback(idList) {
     try {
       const cbRes = await fetch(`https://api.coinbase.com/v2/prices/${encodeURIComponent(sym)}-USD/spot`, {
         signal: AbortSignal.timeout(6000),
-        headers: { "User-Agent": "AuraGram-Hub/45.4.0", "Accept": "application/json" }
+        headers: { "User-Agent": "AuraGram-Hub/45.5.0", "Accept": "application/json" }
       });
       if (cbRes.ok) {
         const j = await cbRes.json();
@@ -1230,7 +2055,7 @@ async function safeFetchText(rawUrl, maxBytes = 128_000, timeoutMs = 10_000) {
     const res = await fetch(current, {
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { "User-Agent": "AuraGram-Hub/45.4.0" }
+      headers: { "User-Agent": "AuraGram-Hub/45.5.0" }
     });
     if (res.status >= 300 && res.status < 400) {
       try { await res.body?.cancel(); } catch (_) {}
@@ -1312,7 +2137,7 @@ async function sendNtfy(topic, title, message, priority = 3) {
       signal: AbortSignal.timeout(8000),
       headers: {
         "Content-Type": "application/json; charset=utf-8",
-        "User-Agent": "AuraGram-Hub/45.4.0"
+        "User-Agent": "AuraGram-Hub/45.5.0"
       },
       body: JSON.stringify({
         topic: topic.trim(),
@@ -1463,7 +2288,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-hub",
-        version: "45.4.0",
+        version: "45.5.0",
         d1Ready: Boolean(env.DB),
         aiReady: Boolean(env.AI),
         browserRenderingReady: Boolean(env.CF_BR_TOKEN && env.CF_ACCOUNT_ID),
@@ -1479,6 +2304,17 @@ export default {
         `DEFAULT_HUB = ${JSON.stringify(url.origin)}`
       );
       return new Response(dynamicScript, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/x-python; charset=utf-8",
+          "Cache-Control": "public, max-age=60",
+          ...CORS
+        }
+      });
+    }
+
+    if (path === "/nodes/live-browser" && request.method === "GET") {
+      return new Response(AURA_LIVE_BROWSER_SCRIPT, {
         status: 200,
         headers: {
           "Content-Type": "text/x-python; charset=utf-8",
@@ -1615,16 +2451,18 @@ export default {
         const parsed = await readJsonObject(request, 160_000);
         if (!parsed.ok) return parsed.resp;
         const b = parsed.body;
-        const isPy = String(b.language || b.type || "").toLowerCase() === "python";
+        const reqType = String(b.type || b.language || "").toLowerCase();
+        const isCtrl = ["start_live_browser", "stop_live_browser", "install_lightpanda"].includes(reqType);
+        const isPy = !isCtrl && reqType === "python";
         const payload = {
-          type: isPy ? "python" : "exec",
+          type: isCtrl ? reqType : (isPy ? "python" : "exec"),
           node: String(b.node || "auto"),
-          command: isPy ? undefined : String(b.command || ""),
+          command: (isCtrl || isPy) ? undefined : String(b.command || ""),
           code: isPy ? String(b.code || b.command || "") : undefined,
           preferGpu: Boolean(b.preferGpu || isPy),
-          timeoutSeconds: Number(b.timeoutSeconds) || 40
+          timeoutSeconds: Number(b.timeoutSeconds) || (isCtrl ? 115 : 40)
         };
-        if (isPy ? !payload.code.trim() : !payload.command.trim()) {
+        if (!isCtrl && (isPy ? !payload.code.trim() : !payload.command.trim())) {
           return jsonResp({ ok: false, error: isPy ? "code is required" : "command is required" }, 400);
         }
         return await stub.fetch("https://do/dispatch", {

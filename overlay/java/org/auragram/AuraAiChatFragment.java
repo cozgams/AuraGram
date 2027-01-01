@@ -131,6 +131,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private ChatAdapter adapter;
     private RecyclerView recyclerView;
     private LinearLayout emptyStateView;
+    private android.widget.ScrollView emptyScroll;
     private FrameLayout halo;
     private TextView heroTitle;
     private TextView heroSub;
@@ -453,7 +454,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         // Clean flagship empty-state hero (ZERO quick-action chips!)
         emptyStateView = new LinearLayout(context);
         emptyStateView.setOrientation(LinearLayout.VERTICAL);
-        emptyStateView.setGravity(Gravity.CENTER_HORIZONTAL);
+        emptyStateView.setGravity(Gravity.CENTER);
         emptyStateView.setPadding(AndroidUtilities.dp(28), AndroidUtilities.dp(16), AndroidUtilities.dp(28), AndroidUtilities.dp(64));
 
         halo = new FrameLayout(context);
@@ -505,7 +506,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         heroSub.setPadding(0, AndroidUtilities.dp(10), 0, 0);
         emptyStateView.addView(heroSub, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
 
-        android.widget.ScrollView emptyScroll = new android.widget.ScrollView(context);
+        emptyScroll = new android.widget.ScrollView(context);
         emptyScroll.setFillViewport(true);
         emptyScroll.setVerticalScrollBarEnabled(false);
         emptyScroll.addView(emptyStateView, new android.widget.ScrollView.LayoutParams(
@@ -968,7 +969,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             }
         }
         if (emptyStateView != null) {
-            int wantEmptyTop = headerTopInset + (bannerOn ? AndroidUtilities.dp(112) : AndroidUtilities.dp(16));
+            int wantEmptyTop = headerTopInset + (bannerOn ? AndroidUtilities.dp(116) : AndroidUtilities.dp(58));
             int wantEmptyPad = dockH + AndroidUtilities.dp(16);
             if (emptyStateView.getPaddingTop() != wantEmptyTop || emptyStateView.getPaddingBottom() != wantEmptyPad) {
                 emptyStateView.setPadding(
@@ -978,6 +979,12 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         wantEmptyPad);
             }
         }
+    }
+
+    private void setEmptyStateVisible(boolean visible) {
+        int vis = visible ? View.VISIBLE : View.GONE;
+        if (emptyScroll != null) emptyScroll.setVisibility(vis);
+        if (emptyStateView != null) emptyStateView.setVisibility(vis);
     }
 
     private void refreshTopBarState(Context ctx) {
@@ -1014,7 +1021,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         translatingIds.clear();
         messages.addAll(AuraAiAgent.loadMessages(ctx, currentWorkspace, sessionId));
         if (adapter != null) adapter.notifyDataSetChanged();
-        if (emptyStateView != null) emptyStateView.setVisibility(messages.isEmpty() ? View.VISIBLE : View.GONE);
+        setEmptyStateVisible(messages.isEmpty());
         refreshTopBarState(ctx);
         scrollToBottom();
     }
@@ -1153,7 +1160,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         final String liveMsgId = streaming.id;
         activeLiveMessageId = liveMsgId;
 
-        if (emptyStateView != null) emptyStateView.setVisibility(View.GONE);
+        setEmptyStateVisible(false);
         adapter.notifyDataSetChanged();
         scrollToBottom();
 
@@ -1261,7 +1268,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 if (workspaceChanged) {
                     AuraUiHelper.showInfoBulletin(AuraAiChatFragment.this, "Switched workspace to " + activeWsNow + " (reply saved in " + turnWorkspace + ")");
                 }
-                if (emptyStateView != null) emptyStateView.setVisibility(messages.isEmpty() ? View.VISIBLE : View.GONE);
+                setEmptyStateVisible(messages.isEmpty());
                 if (adapter != null) {
                     if (!wasCleared && !wasCompressed && !forked && !workspaceChanged && liveIdx >= 0 && liveIdx < messages.size()) {
                         adapter.notifyItemChanged(liveIdx);
@@ -2168,7 +2175,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     while (messages.size() > idx) messages.remove(messages.size() - 1);
                     AuraAiAgent.saveMessages(ctx, currentWorkspace, sessionId, messages);
                     if (adapter != null) adapter.notifyDataSetChanged();
-                    if (emptyStateView != null) emptyStateView.setVisibility(messages.isEmpty() ? View.VISIBLE : View.GONE);
+                    setEmptyStateVisible(messages.isEmpty());
                     refreshTopBarState(ctx);
                 }
                 AuraUiHelper.showInfoBulletin(this, "Edit and tap Send");
@@ -2183,7 +2190,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     messages.remove(idx);
                     AuraAiAgent.saveMessages(ctx, currentWorkspace, sessionId, messages);
                     if (adapter != null) adapter.notifyDataSetChanged();
-                    if (emptyStateView != null) emptyStateView.setVisibility(messages.isEmpty() ? View.VISIBLE : View.GONE);
+                    setEmptyStateVisible(messages.isEmpty());
                     refreshTopBarState(ctx);
                 }
             });

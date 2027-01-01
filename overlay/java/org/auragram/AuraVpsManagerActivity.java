@@ -498,7 +498,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
         codeTv.setTypeface(Typeface.MONOSPACE);
         codeTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f);
         codeTv.setTextColor(0xFFE2E8F0);
-        codeTv.setMaxLines(4);
+        codeTv.setMaxLines(6);
         codeTv.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(8));
         codeTv.setBackground(AuraUiHelper.makeRippleRoundedDrawable(0xFF0F172A, 0x33FFFFFF, 10));
         codeTv.setOnClickListener(v -> {

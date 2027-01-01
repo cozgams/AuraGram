@@ -79,6 +79,29 @@ public final class AuraUiHelper {
     private AuraUiHelper() {
     }
 
+    /**
+     * Computes the exact bottom inset (in px) that a bottom-anchored dock inside {@code root}
+     * needs so it sits flush above the soft keyboard or system navigation bar without
+     * double-padding under ADJUST_RESIZE.
+     */
+    public static int computeDockBottomInsetPx(View root, boolean kbOpen, int fallbackNavH) {
+        if (root == null || root.getHeight() <= 0) {
+            return kbOpen ? 0 : Math.max(0, fallbackNavH);
+        }
+        android.graphics.Rect r = new android.graphics.Rect();
+        root.getWindowVisibleDisplayFrame(r);
+        int screenH = root.getRootView() != null ? root.getRootView().getHeight() : 0;
+        int[] loc = new int[2];
+        root.getLocationInWindow(loc);
+        int viewBottom = loc[1] + root.getHeight();
+        int overlap = Math.max(0, viewBottom - r.bottom);
+        if (kbOpen) {
+            return overlap;
+        }
+        boolean extendsToScreenBottom = screenH > 0 && viewBottom >= screenH - AndroidUtilities.dp(2);
+        return extendsToScreenBottom ? Math.max(overlap, Math.max(0, fallbackNavH)) : overlap;
+    }
+
     // ---- Shared Light & Dark Theme Palette Helpers ----
     public static boolean isDarkSurface() {
         try {

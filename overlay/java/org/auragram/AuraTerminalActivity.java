@@ -212,7 +212,8 @@ public class AuraTerminalActivity extends BaseFragment implements AuraVpsManager
             int screenH = rootLayout.getRootView().getHeight();
             int keypadH = Math.max(0, screenH - r.bottom);
             boolean kb = keypadH > screenH * 0.15f;
-            int padBot = kb ? (keypadH + AndroidUtilities.dp(6)) : (navInset + AndroidUtilities.dp(8));
+            int dockInset = AuraUiHelper.computeDockBottomInsetPx(rootLayout, kb, navInset);
+            int padBot = Math.max(0, dockInset + AndroidUtilities.dp(kb ? 6 : 8));
             if (dockLayout.getPaddingBottom() != padBot) {
                 dockLayout.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), padBot);
                 if (outputScroll != null) outputScroll.post(() -> {

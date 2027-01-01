@@ -192,6 +192,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private long lastStreamUiMs = 0L;
     private boolean keyboardVisible = false;
     private int lastKeypadHeight = 0;
+    private int lastDockBottomInset = -1;
     private ViewTreeObserver.OnGlobalLayoutListener keyboardListener;
     private volatile TextToSpeech tts;
     private volatile MediaPlayer aiVoicePlayer;
@@ -801,7 +802,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         AuraCloudBrowserEngine.addListener(browserStateListener);
         browserStateListener.onBrowserStateChanged(AuraCloudBrowserEngine.getState());
 
-        applyBottomDockPadding(false, 0);
+        applyBottomDockPadding(false, AndroidUtilities.navigationBarHeight);
         refreshTopBarState(context);
         reloadSession(context);
         updateSendButtonState();
@@ -813,11 +814,14 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             int screenH = root.getRootView().getHeight();
             int keypadH = Math.max(0, screenH - r.bottom);
             boolean open = keypadH > AndroidUtilities.dp(140);
-            if (open != keyboardVisible || (open && keypadH != lastKeypadHeight)) {
+            int dockInset = AuraUiHelper.computeDockBottomInsetPx(root, open, AndroidUtilities.navigationBarHeight);
+            if (open != keyboardVisible || dockInset != lastDockBottomInset || (open && keypadH != lastKeypadHeight)) {
+                boolean openChanged = (open != keyboardVisible);
                 keyboardVisible = open;
                 lastKeypadHeight = open ? keypadH : 0;
-                applyBottomDockPadding(open, lastKeypadHeight);
-                if (hasMainTabs && parentTabsActivity != null) {
+                lastDockBottomInset = dockInset;
+                applyBottomDockPadding(open, dockInset);
+                if (openChanged && hasMainTabs && parentTabsActivity != null) {
                     parentTabsActivity.setTabsVisibleByTab(!open);
                 }
                 if (open) scrollToBottom();
@@ -920,20 +924,25 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         o.setGravity(Gravity.RIGHT).show();
     }
 
-    private void applyBottomDockPadding(boolean kbOpen, int keypadH) {
+    private void applyBottomDockPadding(boolean kbOpen, int dockBottomInset) {
         if (inputDock == null) return;
-        int navH = AndroidUtilities.navigationBarHeight;
         int extraBottom;
         if (kbOpen) {
-            extraBottom = Math.max(navH, keypadH);
+            extraBottom = Math.max(0, dockBottomInset);
         } else if (hasMainTabs) {
-            extraBottom = navH + AndroidUtilities.dp(DialogsActivity.MAIN_TABS_HEIGHT + DialogsActivity.MAIN_TABS_MARGIN + 12);
+            extraBottom = Math.max(0, dockBottomInset) + AndroidUtilities.dp(DialogsActivity.MAIN_TABS_HEIGHT + DialogsActivity.MAIN_TABS_MARGIN + 12);
         } else {
-            extraBottom = navH;
+            extraBottom = Math.max(0, dockBottomInset);
         }
         inputDock.setPadding(0, AndroidUtilities.dp(12), 0, extraBottom);
-        int measuredDockH = inputDock.getHeight() > 0 ? inputDock.getHeight() : (extraBottom + AndroidUtilities.dp(74));
+        final int fallbackDockH = extraBottom + AndroidUtilities.dp(74);
+        int measuredDockH = inputDock.getHeight() > 0 ? inputDock.getHeight() : fallbackDockH;
         syncDockOffsets(measuredDockH);
+        inputDock.post(() -> {
+            if (inputDock != null) {
+                syncDockOffsets(inputDock.getHeight() > 0 ? inputDock.getHeight() : fallbackDockH);
+            }
+        });
     }
 
     private void syncDockOffsets(int dockH) {

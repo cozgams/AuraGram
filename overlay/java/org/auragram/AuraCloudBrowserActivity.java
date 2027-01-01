@@ -445,17 +445,18 @@ public class AuraCloudBrowserActivity extends BaseFragment implements AuraCloudB
             int screenH = rootView.getRootView().getHeight();
             int keypadH = Math.max(0, screenH - r.bottom);
             boolean kb = keypadH > screenH * 0.15f;
+            int dockInset = AuraUiHelper.computeDockBottomInsetPx(rootView, kb, navInset);
             int kbFlag = kb ? 1 : 0;
-            if (lastKbState[0] == kbFlag && lastKbState[1] == keypadH) return;
+            if (lastKbState[0] == kbFlag && lastKbState[1] == dockInset) return;
             lastKbState[0] = kbFlag;
-            lastKbState[1] = keypadH;
+            lastKbState[1] = dockInset;
             keyboardOpen = kb;
-            int padBottom = Math.max(0, kb ? (keypadH + AndroidUtilities.dp(6)) : (navInset + AndroidUtilities.dp(8)));
+            int padBottom = Math.max(0, dockInset + AndroidUtilities.dp(kb ? 6 : 8));
             bottomDock.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(6), AndroidUtilities.dp(14), padBottom);
             AuraCloudBrowserEngine.SessionState st = AuraCloudBrowserEngine.getState();
             userToolsPill.setVisibility((st.userTookOver && !kb) ? View.VISIBLE : View.GONE);
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) webViewSlot.getLayoutParams();
-            int targetBot = kb ? (keypadH + AndroidUtilities.dp(66)) : (st.userTookOver ? navInset + AndroidUtilities.dp(116) : bottomClearancePx);
+            int targetBot = kb ? (dockInset + AndroidUtilities.dp(66)) : (st.userTookOver ? (dockInset + AndroidUtilities.dp(116)) : (dockInset + AndroidUtilities.dp(76)));
             if (lp.bottomMargin != targetBot) {
                 lp.bottomMargin = targetBot;
                 webViewSlot.setLayoutParams(lp);

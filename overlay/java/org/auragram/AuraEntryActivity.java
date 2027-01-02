@@ -167,24 +167,26 @@ public class AuraEntryActivity extends Activity {
                         if (!TextUtils.isEmpty(savedPath)) deleteCachedSharedFileQuietly(app, savedPath);
                         return;
                     }
-                    final boolean okPayload = !TextUtils.isEmpty(finalText) || !TextUtils.isEmpty(savedPath) || !TextUtils.isEmpty(shareError);
-                    if (okPayload) {
-                        app.getSharedPreferences(PREFS, MODE_PRIVATE).edit().clear()
-                                .putString(KEY_TYPE, "share")
-                                .putString(KEY_TEXT, finalText)
-                                .putString(KEY_FILE, savedPath)
-                                .putString(KEY_MIME, savedMime)
-                                .putString(KEY_NAME, savedName)
-                                .putString(KEY_ERROR, shareError)
-                                .putLong(KEY_TS, System.currentTimeMillis())
-                                .commit();
-                    }
+                    final String finalSavedPath = savedPath;
+                    final String finalSavedMime = savedMime;
+                    final String finalSavedName = savedName;
+                    final String finalShareError = shareError;
+                    final boolean okPayload = !TextUtils.isEmpty(finalText) || !TextUtils.isEmpty(finalSavedPath) || !TextUtils.isEmpty(finalShareError);
                     runOnUiThread(() -> {
                         if (myGen != copyGen.get() || handoffDone.get() || isFinishing()) {
-                            if (!TextUtils.isEmpty(savedPath)) deleteCachedSharedFileQuietly(app, savedPath);
+                            if (!TextUtils.isEmpty(finalSavedPath)) deleteCachedSharedFileQuietly(app, finalSavedPath);
                             return;
                         }
                         if (okPayload) {
+                            app.getSharedPreferences(PREFS, MODE_PRIVATE).edit().clear()
+                                    .putString(KEY_TYPE, "share")
+                                    .putString(KEY_TEXT, finalText)
+                                    .putString(KEY_FILE, finalSavedPath)
+                                    .putString(KEY_MIME, finalSavedMime)
+                                    .putString(KEY_NAME, finalSavedName)
+                                    .putString(KEY_ERROR, finalShareError)
+                                    .putLong(KEY_TS, System.currentTimeMillis())
+                                    .commit();
                             launchMainAndFinish(app);
                         } else {
                             app.getSharedPreferences(PREFS, MODE_PRIVATE).edit().clear().apply();

@@ -1074,7 +1074,7 @@ public final class AuraAiKeyRouter {
             if (cancelled != null && cancelled.get()) {
                 return new CompletionResult(false, "", "Cancelled by user.", key.displayName(), key.model, 0, 0);
             }
-            if (hasImage && "opencode".equalsIgnoreCase(key.provider) && !isVisionCapable(ctx, key)) {
+            if (hasImage && "opencode".equalsIgnoreCase(key.providerId) && !isVisionCapable(ctx, key)) {
                 continue;
             }
             KeyEntry execKey = (hasImage && isCloudflareGatewayKey(ctx, key) && !isVisionCapable(ctx, key))

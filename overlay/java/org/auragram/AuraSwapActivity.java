@@ -66,15 +66,13 @@ public class AuraSwapActivity extends Activity {
 
     private boolean isDarkThemeSafe() {
         try {
-            SharedPreferences p = getApplicationContext().getSharedPreferences("auragram_config", MODE_PRIVATE);
-            if (p.getBoolean("force_light_theme", true)) {
-                return false;
-            }
-        } catch (Throwable ignore) {
-        }
-        try {
             SharedPreferences tp = getApplicationContext().getSharedPreferences("themeconfig", MODE_PRIVATE);
             String themeName = tp.getString("theme", "");
+            int autoNight = tp.getInt("selectedAutoNightType", 0);
+            if (autoNight == 3) {
+                int night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+                return night == Configuration.UI_MODE_NIGHT_YES;
+            }
             if (themeName != null && !themeName.isEmpty()) {
                 String low = themeName.toLowerCase(java.util.Locale.US);
                 if (low.contains("night") || low.contains("dark")) {
@@ -83,6 +81,13 @@ public class AuraSwapActivity extends Activity {
                 if (low.contains("day") || low.contains("blue") || low.contains("classic") || low.contains("arctic")) {
                     return false;
                 }
+            }
+        } catch (Throwable ignore) {
+        }
+        try {
+            SharedPreferences p = getApplicationContext().getSharedPreferences("auragram_config", MODE_PRIVATE);
+            if (p.getBoolean("force_light_theme", true)) {
+                return false;
             }
         } catch (Throwable ignore) {
         }

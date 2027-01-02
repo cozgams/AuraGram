@@ -788,6 +788,8 @@ public final class AuraCloudBrowserEngine {
                 if (loadUrlSafeOnMain(wv, st.remoteLiveUrl)) {
                     didLoad = true;
                 }
+            } else {
+                setAiIdleRestorePage();
             }
         } else if (!TextUtils.isEmpty(cleanUrl)) {
             if (loadUrlSafeOnMain(wv, cleanUrl)) {
@@ -829,7 +831,7 @@ public final class AuraCloudBrowserEngine {
         return low.contains(".trycloudflare.com/ui");
     }
 
-    private static boolean sameRemoteUiEndpoint(String a, String b) {
+    static boolean sameRemoteUiEndpoint(String a, String b) {
         if (TextUtils.isEmpty(a) || TextUtils.isEmpty(b)) return false;
         try {
             Uri ua = Uri.parse(a.trim());
@@ -909,14 +911,17 @@ public final class AuraCloudBrowserEngine {
 
     public static void setActiveTab(int index) {
         String targetUrl = null;
+        boolean hasRemote = false;
         synchronized (STATE_LOCK) {
             if (index >= 0 && index < TABS.size()) {
+                hasRemote = !TextUtils.isEmpty(STATE.remoteLiveUrl) || !TextUtils.isEmpty(STATE.remoteBaseUrl);
                 ACTIVE_TAB_INDEX = index;
                 targetUrl = TABS.get(index).url;
                 STATE.currentUrl = targetUrl;
                 STATE.pageTitle = TABS.get(index).title;
             }
         }
+        if (hasRemote) stopRemoteSession(ApplicationLoader.applicationContext);
         if (!TextUtils.isEmpty(targetUrl)) {
             saveActiveProfileTabs(ApplicationLoader.applicationContext);
             final String u = targetUrl;
@@ -930,7 +935,9 @@ public final class AuraCloudBrowserEngine {
     public static void addNewTab(String url) {
         String clean = normalizeUrl(url);
         if (!isSafePublicUrl(clean)) return;
+        boolean hasRemote;
         synchronized (STATE_LOCK) {
+            hasRemote = !TextUtils.isEmpty(STATE.remoteLiveUrl) || !TextUtils.isEmpty(STATE.remoteBaseUrl);
             if (TABS.size() >= 12) TABS.remove(0);
             TABS.add(new TabInfo("tab_" + System.currentTimeMillis(), "Loading...", clean));
             ACTIVE_TAB_INDEX = TABS.size() - 1;
@@ -938,6 +945,7 @@ public final class AuraCloudBrowserEngine {
             STATE.active = true;
             STATE.lastUpdatedMs = System.currentTimeMillis();
         }
+        if (hasRemote) stopRemoteSession(ApplicationLoader.applicationContext);
         saveActiveProfileTabs(ApplicationLoader.applicationContext);
         AndroidUtilities.runOnUIThread(() -> {
             if (PERSISTENT_WEBVIEW != null) loadUrlSafeOnMain(PERSISTENT_WEBVIEW, clean);
@@ -948,9 +956,11 @@ public final class AuraCloudBrowserEngine {
     public static void closeTab(int index) {
         String nextUrl = null;
         boolean closingActive;
+        boolean hasRemote = false;
         synchronized (STATE_LOCK) {
             if (TABS.size() <= 1 || index < 0 || index >= TABS.size()) return;
             closingActive = (index == ACTIVE_TAB_INDEX);
+            hasRemote = closingActive && (!TextUtils.isEmpty(STATE.remoteLiveUrl) || !TextUtils.isEmpty(STATE.remoteBaseUrl));
             TABS.remove(index);
             if (index < ACTIVE_TAB_INDEX) {
                 ACTIVE_TAB_INDEX--;
@@ -963,6 +973,7 @@ public final class AuraCloudBrowserEngine {
                 STATE.pageTitle = TABS.get(ACTIVE_TAB_INDEX).title;
             }
         }
+        if (hasRemote) stopRemoteSession(ApplicationLoader.applicationContext);
         saveActiveProfileTabs(ApplicationLoader.applicationContext);
         if (closingActive && !TextUtils.isEmpty(nextUrl)) {
             final String u = nextUrl;
@@ -1540,9 +1551,13 @@ public final class AuraCloudBrowserEngine {
     }
 
     public static String runBuiltInAction(Context ctx, String action, String selector, String text, String direction, String script, boolean submit) {
+        return runBuiltInAction(ctx, action, selector, text, direction, script, submit, false);
+    }
+
+    public static String runBuiltInAction(Context ctx, String action, String selector, String text, String direction, String script, boolean submit, boolean userInitiated) {
         String act = action != null ? action.trim().toLowerCase(Locale.US) : "";
         SessionState st = getState();
-        if (st.userTookOver && !"inspect".equals(act) && !"close".equals(act) && !"paste".equals(act)) {
+        if (!userInitiated && st.userTookOver && !"inspect".equals(act) && !"close".equals(act) && !"paste".equals(act)) {
             return "PAUSED_USER_IN_CONTROL: The user currently tapped 'Take over'. Wait for them to tap 'Hand back'.";
         }
         if (!TextUtils.isEmpty(st.remoteBaseUrl) && !TextUtils.isEmpty(st.remoteToken) && !"close".equals(act)) {
@@ -2604,7 +2619,7 @@ public final class AuraCloudBrowserEngine {
             conn.setDoOutput(true);
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.6");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.7");
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body);
@@ -3022,7 +3037,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/45.6");
+                conn.setRequestProperty("User-Agent", "AuraGram/45.7");
                 if (!TextUtils.isEmpty(authValue)) conn.setRequestProperty(authHeader, authValue);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -3157,7 +3172,7 @@ public final class AuraCloudBrowserEngine {
                 conn.setConnectTimeout(12000);
                 conn.setReadTimeout(20000);
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/45.6");
+                conn.setRequestProperty("User-Agent", "AuraGram/45.7");
                 if (!TextUtils.isEmpty(token)) conn.setRequestProperty("Authorization", "Bearer " + token);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write("{}".getBytes(StandardCharsets.UTF_8));
@@ -3184,7 +3199,12 @@ public final class AuraCloudBrowserEngine {
                     notifyListeners();
                     return "CLOUD_CHROME_STARTED\nprovider: " + provLabel + "\nsessionId: " + sid + "\nliveViewUrl: " + liveUrl;
                 }
-                if (attempt == 0 && (code == 502 || code == 503 || code == 530 || code == 404)) {
+                if (attempt == 0 && code == 530) {
+                    setAiWorking("Waiting for Cloud Chrome tunnel DNS...", null);
+                    try { Thread.sleep(2000L); } catch (InterruptedException ignore) {}
+                    continue;
+                }
+                if (attempt == 0 && (code == 502 || code == 503 || code == 404)) {
                     setAiWorking("Restarting dead Cloud Chrome tunnel...", null);
                     AuraComputeNodeManager.stopLiveBrowserOnNodeSync(ctx, node.nodeId);
                     String restartRes = AuraComputeNodeManager.startLiveBrowserOnNodeSync(ctx, node.nodeId);
@@ -3201,6 +3221,11 @@ public final class AuraCloudBrowserEngine {
                 setAiIdle("Cloud session error");
                 return "ERROR: Cloud Node Chrome HTTP " + code + ": " + resp.substring(0, Math.min(180, resp.length()));
             } catch (Throwable t) {
+                if (attempt == 0 && t instanceof java.net.UnknownHostException) {
+                    setAiWorking("Waiting for Cloud Chrome tunnel DNS...", null);
+                    try { Thread.sleep(2000L); } catch (InterruptedException ignore) {}
+                    continue;
+                }
                 if (attempt == 0) {
                     setAiWorking("Recovering Cloud Chrome tunnel...", null);
                     AuraComputeNodeManager.stopLiveBrowserOnNodeSync(ctx, node.nodeId);
@@ -3256,7 +3281,7 @@ public final class AuraCloudBrowserEngine {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(Math.max(5000, timeoutMs));
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.6");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.7");
             if (!TextUtils.isEmpty(token)) conn.setRequestProperty("Authorization", "Bearer " + token);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -3302,12 +3327,14 @@ public final class AuraCloudBrowserEngine {
                 + "  CF=$(command -v cloudflared || echo ~/.auragram_bin/cloudflared); "
                 + "  if [ ! -x \"$CF\" ]; then ARCH=$(uname -m); case \"$ARCH\" in aarch64|arm64) U=cloudflared-linux-arm64;; *) U=cloudflared-linux-amd64;; esac; curl -fsSL \"https://github.com/cloudflare/cloudflared/releases/latest/download/$U\" -o ~/.auragram_bin/cloudflared && chmod 755 ~/.auragram_bin/cloudflared; CF=~/.auragram_bin/cloudflared; fi; "
                 + "  pkill -f '[c]loudflared tunnel --url http://127.0.0.1:3000' >/dev/null 2>&1 || true; sleep 1; "
+                + "  : > ~/.auragram_bin/steel_tunnel.log; "
                 + "  nohup \"$CF\" tunnel --url http://127.0.0.1:3000 --no-autoupdate > ~/.auragram_bin/steel_tunnel.log 2>&1 </dev/null & "
                 + "  for i in $(seq 1 25); do URL=$(grep -oE 'https://[a-z0-9-]+\\.trycloudflare\\.com' ~/.auragram_bin/steel_tunnel.log | head -n1); if [ -n \"$URL\" ]; then echo \"AURA_VPS_STEEL_URL=$URL\"; exit 0; fi; sleep 1; done; "
                 + "  echo 'AURA_VPS_ERR=Tunnel timed out'; exit 1; "
                 + "else "
                 + "  curl -fsSL '" + liveScriptUrl.replace("'", "'\"'\"'") + "' -o ~/.auragram_bin/aura_live_browser.py && chmod 755 ~/.auragram_bin/aura_live_browser.py; "
                 + "  pkill -f '[a]ura_live_browser.py' >/dev/null 2>&1 || true; sleep 1; "
+                + "  : > ~/.auragram_bin/live_browser.log; "
                 + "  nohup python3 ~/.auragram_bin/aura_live_browser.py > ~/.auragram_bin/live_browser.log 2>&1 </dev/null & "
                 + "  for i in $(seq 1 80); do LINE=$(grep 'AURA_LIVE_BROWSER_READY ' ~/.auragram_bin/live_browser.log | head -n1); if [ -n \"$LINE\" ]; then echo \"$LINE\"; exit 0; fi; sleep 1; done; "
                 + "  tail -n 3 ~/.auragram_bin/live_browser.log; exit 1; "
@@ -3395,7 +3422,7 @@ public final class AuraCloudBrowserEngine {
             if (c != null) {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "AuraGram/45.6");
+                c.setRequestProperty("User-Agent", "AuraGram/45.7");
                 int code = c.getResponseCode();
                 InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
                 if (is != null) try { is.close(); } catch (Throwable ignore) {}
@@ -3716,6 +3743,9 @@ public final class AuraCloudBrowserEngine {
         }
 
         PROFILE_SWAP_IN_PROGRESS.set(true);
+        if (!TextUtils.isEmpty(getState().remoteLiveUrl) || !TextUtils.isEmpty(getState().remoteBaseUrl)) {
+            stopRemoteSession(app);
+        }
         AndroidUtilities.runOnUIThread(() -> {
             if (gen != PROFILE_SWITCH_GEN.get()) {
                 if (onDone != null) onDone.run();

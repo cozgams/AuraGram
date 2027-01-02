@@ -298,35 +298,43 @@
         notesEl.style.display = 'block';
       }
     }
+    const ghAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    const ghTimer = ghAbort ? setTimeout(() => { try { ghAbort.abort(); } catch (_) {} }, 4500) : null;
+    let renderedLocalBuild = -1;
+    let localRelCache = null;
+
     const localPromise = fetch('./latest.json', { cache: 'no-cache' })
       .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then(rel => { if (!rel || !rel.tag_name) throw new Error('invalid manifest'); return rel; });
-    const ghPromise = fetch('https://api.github.com/repos/cozgams/AuraGram/releases/latest')
+      .then(rel => {
+        if (!rel || !rel.tag_name) throw new Error('invalid manifest');
+        localRelCache = rel;
+        renderedLocalBuild = parseBuildNumber(rel.tag_name);
+        renderReleaseMeta(rel);
+        return rel;
+      });
+    const ghPromise = fetch('https://api.github.com/repos/cozgams/AuraGram/releases/latest', ghAbort ? { signal: ghAbort.signal } : undefined)
       .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then(rel => { if (!rel || !rel.tag_name) throw new Error('invalid release'); return rel; });
+      .then(rel => { if (!rel || !rel.tag_name) throw new Error('invalid release'); return rel; })
+      .finally(() => { if (ghTimer) clearTimeout(ghTimer); });
+
     Promise.allSettled([localPromise, ghPromise]).then(results => {
-      const localRel = results[0].status === 'fulfilled' ? results[0].value : null;
+      const localRel = results[0].status === 'fulfilled' ? results[0].value : localRelCache;
       const ghRel = results[1].status === 'fulfilled' ? results[1].value : null;
-      let chosen = null;
       if (localRel && ghRel) {
         const localBuild = parseBuildNumber(localRel.tag_name);
         const ghBuild = parseBuildNumber(ghRel.tag_name);
-        chosen = ghBuild > localBuild ? ghRel : localRel;
-        if (!chosen.body && (chosen === localRel ? ghRel.body : localRel.body)) {
-          chosen = Object.assign({}, chosen, { body: chosen === localRel ? ghRel.body : localRel.body });
+        if (ghBuild > localBuild) {
+          renderReleaseMeta(ghRel);
+        } else if (ghBuild === localBuild) {
+          const merged = Object.assign({}, localRel);
+          if (!merged.body && ghRel.body) merged.body = ghRel.body;
+          if (!merged.published_at && ghRel.published_at) merged.published_at = ghRel.published_at;
+          if (!merged.name && ghRel.name) merged.name = ghRel.name;
+          renderReleaseMeta(merged);
         }
-        if (!chosen.published_at && (chosen === localRel ? ghRel.published_at : localRel.published_at)) {
-          chosen = Object.assign({}, chosen, { published_at: chosen === localRel ? ghRel.published_at : localRel.published_at });
-        }
-        if (!chosen.name && (chosen === localRel ? ghRel.name : localRel.name)) {
-          chosen = Object.assign({}, chosen, { name: chosen === localRel ? ghRel.name : localRel.name });
-        }
-      } else {
-        chosen = localRel || ghRel;
-      }
-      if (chosen) {
-        renderReleaseMeta(chosen);
-      } else {
+      } else if (ghRel && !localRel) {
+        renderReleaseMeta(ghRel);
+      } else if (!localRel && !ghRel) {
         document.getElementById('releaseMeta').textContent = 'Direct APK available on GitHub Releases.';
       }
     });

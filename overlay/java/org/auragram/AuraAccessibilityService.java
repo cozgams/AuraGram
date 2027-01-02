@@ -171,6 +171,8 @@ public class AuraAccessibilityService extends AccessibilityService {
     @Override
     public void onDestroy() {
         if (INSTANCE == this) INSTANCE = null;
+        CountDownLatch activeLatch = ACTIVE_APPROVAL_LATCH;
+        if (activeLatch != null) activeLatch.countDown();
         logAction("Accessibility service disconnected");
         super.onDestroy();
     }
@@ -252,6 +254,7 @@ public class AuraAccessibilityService extends AccessibilityService {
      * using official WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY (API 22+, zero extra permissions).
      */
     private static final Object APPROVAL_LOCK = new Object();
+    private static volatile CountDownLatch ACTIVE_APPROVAL_LATCH = null;
 
     private static boolean requestUserApprovalSync(AuraAccessibilityService svc, String actionDesc) {
         if (svc == null || Build.VERSION.SDK_INT < 22) return false;
@@ -262,6 +265,7 @@ public class AuraAccessibilityService extends AccessibilityService {
 
         final AtomicBoolean approved = new AtomicBoolean(false);
         final CountDownLatch latch = new CountDownLatch(1);
+        ACTIVE_APPROVAL_LATCH = latch;
         final View[] bannerRef = new View[1];
 
         Runnable removeBanner = () -> {
@@ -370,6 +374,7 @@ public class AuraAccessibilityService extends AccessibilityService {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
+            if (ACTIVE_APPROVAL_LATCH == latch) ACTIVE_APPROVAL_LATCH = null;
             AndroidUtilities.runOnUIThread(removeBanner);
         }
         return approved.get();
@@ -813,6 +818,19 @@ public class AuraAccessibilityService extends AccessibilityService {
                     bestRank = rank;
                     chosen = n;
                 }
+            }
+            if (chosen != null && bestRank >= 3) {
+                for (AccessibilityNodeInfo n : list) {
+                    if (n != chosen && n != root) safeRecycle(n);
+                }
+                return chosen;
+            }
+            AccessibilityNodeInfo byDesc = findNodeByDescRecursive(root, q);
+            if (byDesc != null) {
+                for (AccessibilityNodeInfo n : list) {
+                    if (n != byDesc && n != root) safeRecycle(n);
+                }
+                return byDesc;
             }
             if (chosen == null) chosen = list.get(0);
             for (AccessibilityNodeInfo n : list) {

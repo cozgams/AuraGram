@@ -40,11 +40,20 @@ public class AuraSystemDiagnosticsActivity extends AuraBaseFragment {
     private static final int ID_OPEN_VAULT = 4;
     private static final int ID_CLEAR_TR_CACHE = 5;
 
-    private static final ExecutorService EXEC = Executors.newFixedThreadPool(10, r -> {
-        Thread t = new Thread(r, "AuraDiagProbe");
-        t.setDaemon(true);
-        return t;
-    });
+    private static final ExecutorService EXEC = createProbePool();
+
+    private static ExecutorService createProbePool() {
+        java.util.concurrent.ThreadPoolExecutor ex = new java.util.concurrent.ThreadPoolExecutor(
+                6, 6, 30L, TimeUnit.SECONDS,
+                new java.util.concurrent.LinkedBlockingQueue<>(),
+                r -> {
+                    Thread t = new Thread(r, "AuraDiagProbe");
+                    t.setDaemon(true);
+                    return t;
+                });
+        ex.allowCoreThreadTimeOut(true);
+        return ex;
+    }
 
     private volatile boolean trimming = false;
     private volatile boolean probing = false;

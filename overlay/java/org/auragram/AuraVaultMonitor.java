@@ -475,8 +475,10 @@ public final class AuraVaultMonitor {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 piFlags |= PendingIntent.FLAG_IMMUTABLE;
             }
-            Intent intent = new Intent(app, LaunchActivity.class);
-            intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            Intent intent = new Intent(app, AuraEntryActivity.class);
+            intent.setAction(Intent.ACTION_VIEW);
+            intent.setData(android.net.Uri.parse("auragram://shortcut/vault"));
+            intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             PendingIntent pi = PendingIntent.getActivity(app, NOTIF_ID, intent, piFlags);
 
             StringBuilder sb = new StringBuilder();

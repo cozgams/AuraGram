@@ -192,6 +192,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     private long activeTurnId = 0L;
     private long lastStreamUiMs = 0L;
     private boolean keyboardVisible = false;
+    private boolean isResumedVisible = false;
     private int lastKeypadHeight = 0;
     private int lastDockBottomInset = -1;
     private ViewTreeObserver.OnGlobalLayoutListener keyboardListener;
@@ -810,6 +811,10 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
         // Smooth keyboard detection -> lifts input bar cleanly above soft keyboard & hides bottom glass tabs while typing!
         keyboardListener = () -> {
+            if (isFinished || !isResumedVisible || !root.isShown()
+                    || (hasMainTabs && parentTabsActivity != null && parentTabsActivity.getCurrentVisibleFragment() != this)) {
+                return;
+            }
             Rect r = new Rect();
             root.getWindowVisibleDisplayFrame(r);
             int screenH = root.getRootView().getHeight();
@@ -1149,6 +1154,25 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         userMsg.text = text;
         userMsg.hasImage = !TextUtils.isEmpty(imgB64);
         final String turnWorkspace = AuraAiWorkspace.getActiveWorkspace(ctx);
+        if (userMsg.hasImage) {
+            try {
+                byte[] imgBytes = Base64.decode(imgB64, Base64.DEFAULT);
+                if (imgBytes != null && imgBytes.length > 0 && imgBytes.length <= 6 * 1024 * 1024) {
+                    String ext = (imgMime != null && imgMime.toLowerCase(Locale.US).contains("png")) ? ".png" : ".jpg";
+                    String rel = ".attachments/img_" + System.currentTimeMillis() + ext;
+                    File outF = AuraAiWorkspace.resolveSafe(ctx, rel);
+                    if (outF != null) {
+                        File parent = outF.getParentFile();
+                        if (parent != null && !parent.exists()) parent.mkdirs();
+                        try (java.io.FileOutputStream fos = new java.io.FileOutputStream(outF)) {
+                            fos.write(imgBytes);
+                        }
+                        userMsg.previewRelPath = rel;
+                    }
+                }
+            } catch (Throwable ignore) {
+            }
+        }
         messages.add(userMsg);
         AuraAiAgent.saveMessages(ctx, turnWorkspace, sessionId, messages);
 
@@ -1212,9 +1236,14 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 activeLiveMessageId = null;
                 // Sync with disk in case Auto-Compress, /compact, /fork, or /clear rewrote session history during this run!
                 List<AuraAiAgent.UiMessage> onDisk = AuraAiAgent.loadMessages(ctx, turnWorkspace, turnSessionId);
-                boolean wasCompressed = !onDisk.isEmpty() && onDisk.get(0).text != null
-                        && onDisk.get(0).text.startsWith("[Compressed Context Checkpoint")
-                        && onDisk.size() < Math.max(0, messages.size() - 1);
+                boolean diskHasCheckpoint = !onDisk.isEmpty() && onDisk.get(0).text != null
+                        && onDisk.get(0).text.startsWith("[Compressed Context Checkpoint");
+                boolean memHasCheckpoint = !messages.isEmpty() && messages.get(0).text != null
+                        && messages.get(0).text.startsWith("[Compressed Context Checkpoint");
+                boolean checkpointChanged = diskHasCheckpoint
+                        && (!memHasCheckpoint || !onDisk.get(0).text.equals(messages.get(0).text));
+                boolean wasCompressed = diskHasCheckpoint
+                        && (onDisk.size() < Math.max(0, messages.size() - 1) || checkpointChanged);
                 boolean wasCleared = isClearCmd || (onDisk.isEmpty() && messages.size() > 2);
                 int liveIdx = findMessageIndexById(liveMsgId);
                 if (wasCleared) {
@@ -1237,9 +1266,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 boolean forked = false;
                 if (!TextUtils.isEmpty(postSid) && !postSid.equals(sessionId)
                         && (trimmedCmd.equalsIgnoreCase("/fork") || trimmedCmd.equalsIgnoreCase("/new"))) {
-                    if (trimmedCmd.equalsIgnoreCase("/new") && !onDisk.isEmpty()) {
+                    if ((trimmedCmd.equalsIgnoreCase("/new") || trimmedCmd.equalsIgnoreCase("/fork")) && !onDisk.isEmpty()) {
                         AuraAiAgent.UiMessage lastOld = onDisk.get(onDisk.size() - 1);
-                        if (lastOld != null && "user".equals(lastOld.role) && "/new".equalsIgnoreCase(lastOld.text != null ? lastOld.text.trim() : "")) {
+                        String lastTrim = lastOld != null && lastOld.text != null ? lastOld.text.trim() : "";
+                        if (lastOld != null && "user".equals(lastOld.role)
+                                && ("/new".equalsIgnoreCase(lastTrim) || "/fork".equalsIgnoreCase(lastTrim))) {
                             onDisk.remove(onDisk.size() - 1);
                             AuraAiAgent.saveMessages(ctx, turnWorkspace, turnSessionId, onDisk);
                         }
@@ -2283,10 +2314,37 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             if (f.isDirectory()) {
                 collectWorkspaceFiles(f, rel, out);
             } else {
+                if (isBinaryExtension(f.getName())) continue;
                 out.add(rel);
                 if (out.size() >= 30) return;
             }
         }
+    }
+
+    private static boolean isBinaryExtension(String name) {
+        if (TextUtils.isEmpty(name)) return false;
+        String low = name.toLowerCase(Locale.US);
+        return low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png") || low.endsWith(".webp")
+                || low.endsWith(".gif") || low.endsWith(".bmp") || low.endsWith(".heic") || low.endsWith(".ico")
+                || low.endsWith(".mp4") || low.endsWith(".mov") || low.endsWith(".webm") || low.endsWith(".mkv")
+                || low.endsWith(".mp3") || low.endsWith(".wav") || low.endsWith(".ogg") || low.endsWith(".m4a")
+                || low.endsWith(".zip") || low.endsWith(".tar") || low.endsWith(".gz") || low.endsWith(".7z")
+                || low.endsWith(".apk") || low.endsWith(".so") || low.endsWith(".dex") || low.endsWith(".bin")
+                || low.endsWith(".pdf") || low.endsWith(".docx") || low.endsWith(".xlsx") || low.endsWith(".pptx")
+                || low.endsWith(".ods") || low.endsWith(".odt") || low.endsWith(".odp") || low.endsWith(".db")
+                || low.endsWith(".sqlite") || low.endsWith(".woff") || low.endsWith(".woff2") || low.endsWith(".ttf");
+    }
+
+    private static boolean isLikelyBinary(byte[] data) {
+        if (data == null || data.length == 0) return false;
+        int check = Math.min(data.length, 4096);
+        int suspicious = 0;
+        for (int i = 0; i < check; i++) {
+            int b = data[i] & 0xFF;
+            if (b == 0) return true;
+            if (b < 0x09 || (b > 0x0D && b < 0x20)) suspicious++;
+        }
+        return suspicious * 100 > check * 15;
     }
 
     private void openAttachPicker() {
@@ -2490,7 +2548,14 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                                 }
                                 chipText = "Doc: " + fileName + " (Markdown) \u00B7 \u00D7";
                             } else {
-                                String s = bos.toString("UTF-8");
+                                byte[] bytes = bos.toByteArray();
+                                if (isLikelyBinary(bytes)) {
+                                    AndroidUtilities.runOnUIThread(() -> {
+                                        if (myAttachGen == attachGen.get() && resolveHostActivity() != null) AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Binary files aren't supported as text attachments");
+                                    });
+                                    return;
+                                }
+                                String s = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
                                 rawContent = total > maxRead ? (s + "\n... [file truncated at 32 KB]") : s;
                                 chipText = "File: " + fileName + " \u00B7 \u00D7";
                             }
@@ -2602,7 +2667,8 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 } else {
                     boolean isOfficeOrPdf = lowerMime.contains("pdf") || lowerMime.contains("officedocument")
                             || lowerMime.contains("opendocument") || lowerName.endsWith(".pdf")
-                            || lowerName.endsWith(".docx") || lowerName.endsWith(".xlsx") || lowerName.endsWith(".pptx");
+                            || lowerName.endsWith(".docx") || lowerName.endsWith(".xlsx") || lowerName.endsWith(".pptx")
+                            || lowerName.endsWith(".ods") || lowerName.endsWith(".odt") || lowerName.endsWith(".odp");
                     int maxRead = isOfficeOrPdf ? 4_500_000 : 32_768;
                     ByteArrayOutputStream bos = new ByteArrayOutputStream();
                     try (java.io.FileInputStream fis = new java.io.FileInputStream(file)) {
@@ -2612,9 +2678,19 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                             bos.write(buf, 0, n);
                         }
                     }
+                    byte[] bytes = bos.toByteArray();
+                    if (!isOfficeOrPdf && isLikelyBinary(bytes)) {
+                        AndroidUtilities.runOnUIThread(() -> {
+                            if (myAttachGen == attachGen.get() && resolveHostActivity() != null) {
+                                if (attachChip != null) attachChip.setVisibility(View.GONE);
+                                AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Binary files aren't supported as text attachments");
+                            }
+                        });
+                        return;
+                    }
                     String rawContent = isOfficeOrPdf
-                            ? AuraAiKeyRouter.extractDocumentMarkdownSync(appCtx, resolvedName, bos.toByteArray(), mime)
-                            : bos.toString("UTF-8");
+                            ? AuraAiKeyRouter.extractDocumentMarkdownSync(appCtx, resolvedName, bytes, mime)
+                            : new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
                     if (rawContent.startsWith("ERROR:")) {
                         AndroidUtilities.runOnUIThread(() -> {
                             if (myAttachGen != attachGen.get() || resolveHostActivity() == null) return;
@@ -2786,6 +2862,9 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                 if (adapter != null && !isFinished) adapter.notifyDataSetChanged();
             });
         }
+        if (voiceTalkMode && !isFinished) {
+            updateVoiceTalkStatus("Voice Talk · Tap Speak to continue", false);
+        }
     }
 
     private void speakText(Context ctx, String msgId, String text) {
@@ -2810,6 +2889,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         aiVoicePlaying = true;
         speakingMessageId = msgId;
         if (adapter != null) adapter.notifyDataSetChanged();
+        if (!"en".equals(ttsLang) && !"es".equals(ttsLang)) {
+            aiVoicePlaying = false;
+            speakViaSystemTts(appCtx, clean, gen, msgId);
+            return;
+        }
         if (!voiceTalkMode) AuraUiHelper.showInfoBulletin(this, "Synthesizing AI voice...");
         TTS_EXEC.execute(() -> {
             byte[] mp3 = AuraAiKeyRouter.synthesizeSpeechSync(appCtx, clean, ttsLang);
@@ -2935,6 +3019,16 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
         });
     }
 
+    private void applySystemTtsLanguage(TextToSpeech engine, String sampleText) {
+        if (engine == null) return;
+        String det = AuraTranslator.detectLanguageFast(sampleText != null ? sampleText : "");
+        Locale targetLoc = (!TextUtils.isEmpty(det) && !"und".equals(det)) ? new Locale(det) : Locale.getDefault();
+        int langRes = engine.setLanguage(targetLoc);
+        if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+            engine.setLanguage(Locale.US);
+        }
+    }
+
     private void speakViaSystemTts(Context ctx, String clean, long gen, String msgId) {
         if (gen != voiceGen.get() || resolveHostActivity() == null) return;
         final Context appCtx = ctx.getApplicationContext();
@@ -2954,12 +3048,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                     return;
                 }
                 if (status == TextToSpeech.SUCCESS) {
-                    String det = AuraTranslator.detectLanguageFast(pendingTtsClean != null ? pendingTtsClean : "");
-                    Locale targetLoc = (!TextUtils.isEmpty(det) && !"und".equals(det)) ? new Locale(det) : Locale.getDefault();
-                    int langRes = engine.setLanguage(targetLoc);
-                    if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
-                        engine.setLanguage(Locale.US);
-                    }
+                    applySystemTtsLanguage(engine, pendingTtsClean);
                     engine.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                         @Override public void onStart(String utteranceId) { ttsSpeaking = true; }
                         @Override public void onDone(String utteranceId) {
@@ -3032,6 +3121,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
             if (adapter != null && !isFinished) adapter.notifyDataSetChanged();
             AuraUiHelper.showInfoBulletin(this, "Initializing voice engine...");
         } else {
+            applySystemTtsLanguage(tts, clean);
             speakingMessageId = msgId;
             ttsSpeaking = true;
             requestSpeechAudioFocus(appCtx);
@@ -3089,6 +3179,7 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
     @Override
     public void onResume() {
         super.onResume();
+        isResumedVisible = true;
         if (!currentThemeSurfaceKey().equals(lastThemeSurfaceKey)) {
             refreshThemeSurface();
         } else if (headerScrim != null) {
@@ -3109,6 +3200,11 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
 
     @Override
     public void onPause() {
+        isResumedVisible = false;
+        if (hasMainTabs && parentTabsActivity != null && keyboardVisible) {
+            keyboardVisible = false;
+            parentTabsActivity.setTabsVisibleByTab(true);
+        }
         super.onPause();
         if (voiceTalkMode) {
             if (!requestingAudioPermission) {
@@ -3796,28 +3892,38 @@ public class AuraAiChatFragment extends BaseFragment implements MainTabsActivity
                         }
                     }
                     if (!TextUtils.isEmpty(lastUserText) || !TextUtils.isEmpty(retryImgPath)) {
-                        if (curPos == messages.size() - 1 && userIdx == curPos - 1 && !messages.get(userIdx).hasImage) {
+                        boolean userHasImage = userIdx >= 0 && messages.get(userIdx).hasImage;
+                        String readyImgB64 = null;
+                        if (userHasImage) {
+                            if (!TextUtils.isEmpty(retryImgPath)) {
+                                try {
+                                    File imgF = AuraAiWorkspace.resolveSafe(ctx, retryImgPath);
+                                    if (imgF != null && imgF.isFile() && imgF.length() <= 6 * 1024 * 1024) {
+                                        byte[] raw;
+                                        try (java.io.FileInputStream fis = new java.io.FileInputStream(imgF);
+                                             java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream()) {
+                                            byte[] buf = new byte[8192];
+                                            int nRead;
+                                            while ((nRead = fis.read(buf)) != -1) bos.write(buf, 0, nRead);
+                                            raw = bos.toByteArray();
+                                        }
+                                        readyImgB64 = android.util.Base64.encodeToString(raw, android.util.Base64.NO_WRAP);
+                                        retryImgMime = retryImgPath.toLowerCase(java.util.Locale.US).endsWith(".png") ? "image/png" : "image/jpeg";
+                                    }
+                                } catch (Throwable ignore) {}
+                            }
+                            if (TextUtils.isEmpty(readyImgB64)) {
+                                AuraUiHelper.showErrorBulletin(AuraAiChatFragment.this, "Re-attach the image to retry");
+                                return;
+                            }
+                        }
+                        if (curPos == messages.size() - 1 && userIdx == curPos - 1) {
                             messages.remove(curPos);
                             messages.remove(userIdx);
                         }
-                        if (!TextUtils.isEmpty(retryImgPath)) {
-                            try {
-                                File imgF = AuraAiWorkspace.resolveSafe(ctx, retryImgPath);
-                                if (imgF != null && imgF.isFile() && imgF.length() <= 6 * 1024 * 1024) {
-                                    byte[] raw;
-                                    try (java.io.FileInputStream fis = new java.io.FileInputStream(imgF);
-                                         java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream()) {
-                                        byte[] buf = new byte[8192];
-                                        int nRead;
-                                        while ((nRead = fis.read(buf)) != -1) bos.write(buf, 0, nRead);
-                                        raw = bos.toByteArray();
-                                    }
-                                    String b64 = android.util.Base64.encodeToString(raw, android.util.Base64.NO_WRAP);
-                                    retryImgMime = retryImgPath.toLowerCase(java.util.Locale.US).endsWith(".png") ? "image/png" : "image/jpeg";
-                                    sendUserPrompt(ctx, lastUserText, b64, retryImgMime);
-                                    return;
-                                }
-                            } catch (Throwable ignore) {}
+                        if (!TextUtils.isEmpty(readyImgB64)) {
+                            sendUserPrompt(ctx, lastUserText, readyImgB64, retryImgMime);
+                            return;
                         }
                         sendUserPrompt(ctx, lastUserText, null, null);
                     }

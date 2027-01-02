@@ -609,7 +609,9 @@ public final class AuraVpsManager {
                 p.port > 0 ? p.port : 22
         );
         if (!"key".equalsIgnoreCase(p.authType)) {
-            session.setPassword(p.secret != null ? p.secret : "");
+            final String pw = p.secret != null ? p.secret : "";
+            session.setPassword(pw);
+            session.setUserInfo(new AuraKbUserInfo(pw));
         }
         Properties cfg = new Properties();
         cfg.put("StrictHostKeyChecking", "yes");
@@ -861,7 +863,35 @@ public final class AuraVpsManager {
             final AtomicBoolean userKilled = new AtomicBoolean(false);
             ACTIVE_USER_KILLED = userKilled;
             try {
-                sess = openSshSession(ctx, p, 14000, true, true);
+                final Thread[] preCancelHolder = new Thread[1];
+                final AtomicBoolean connectDone = new AtomicBoolean(false);
+                if (cancelled != null) {
+                    Thread pcw = new Thread(() -> {
+                        try {
+                            while (!connectDone.get()) {
+                                if (userKilled.get() || cancelled.get()) {
+                                    wasCancelled.set(true);
+                                    Session s = ACTIVE_SSH_SESS.get();
+                                    if (s != null) {
+                                        try { s.disconnect(); } catch (Throwable ignore) {}
+                                    }
+                                    return;
+                                }
+                                Thread.sleep(150L);
+                            }
+                        } catch (InterruptedException ignore) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }, "AuraSshPreKill");
+                    pcw.setDaemon(true);
+                    preCancelHolder[0] = pcw;
+                    pcw.start();
+                }
+                try {
+                    sess = openSshSession(ctx, p, 14000, true, true);
+                } finally {
+                    connectDone.set(true);
+                }
                 ACTIVE_SSH_SESS.set(sess);
                 if (userKilled.get() || (cancelled != null && cancelled.get())) {
                     return "[SSH command cancelled]";
@@ -1156,6 +1186,23 @@ public final class AuraVpsManager {
             }
         }
         return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static final class AuraKbUserInfo implements UserInfo, com.jcraft.jsch.UIKeyboardInteractive {
+        private final String password;
+        AuraKbUserInfo(String password) { this.password = password != null ? password : ""; }
+        @Override public String getPassphrase() { return null; }
+        @Override public String getPassword() { return password; }
+        @Override public boolean promptPassword(String message) { return true; }
+        @Override public boolean promptPassphrase(String message) { return false; }
+        @Override public boolean promptYesNo(String message) { return false; }
+        @Override public void showMessage(String message) {}
+        @Override public String[] promptKeyboardInteractive(String destination, String name, String instruction, String[] prompt, boolean[] echo) {
+            if (prompt != null && prompt.length == 1 && echo != null && echo.length == 1 && !echo[0]) {
+                return new String[]{password};
+            }
+            return null;
+        }
     }
 
     private static String shellQuote(String s) {

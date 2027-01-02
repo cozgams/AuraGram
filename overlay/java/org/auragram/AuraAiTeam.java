@@ -137,7 +137,7 @@ public final class AuraAiTeam {
                 "opentable", "restaurant", "reservation", "arxiv", "pubmed", "tinyasr", "permission",
                 "trigger", "workflow", "recipe"
         };
-        boolean hasBuildVerb = lower.matches(".*\\b(build|create|make|design|generate|code|develop|write)\\b.*");
+        boolean hasBuildVerb = lower.matches("(?s).*\\b(build|create|make|design|generate|code|develop|write)\\b.*");
         String[] buildNouns = new String[]{
                 "mini app", "miniapp", "website", "web app", "landing page", "dashboard",
                 "game", "calculator", "tracker", "app for", "html"
@@ -679,7 +679,7 @@ public final class AuraAiTeam {
                 || l.contains("game")) {
             return true;
         }
-        return l.matches(".*\\b(build|create|make)\\s+(a|an)\\s+(simple\\s+|new\\s+|modern\\s+|clean\\s+)?(app|site|page|ui|widget|tool|portfolio|converter|timer)\\b.*");
+        return l.matches("(?s).*\\b(build|create|make)\\s+(a|an)\\s+(simple\\s+|new\\s+|modern\\s+|clean\\s+)?(app|site|page|ui|widget|tool|portfolio|converter|timer)\\b.*");
     }
 
     private static String fmtSec(long ms) {

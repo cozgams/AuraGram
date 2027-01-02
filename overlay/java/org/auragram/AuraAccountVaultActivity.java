@@ -239,6 +239,33 @@ public class AuraAccountVaultActivity extends BaseFragment {
         }
         if (batchBar != null) batchBar.setBackgroundColor(AuraUiHelper.softBlueBg());
         if (batchCountTv != null) batchCountTv.setTextColor(AuraUiHelper.softBlueText());
+        if (batchBar != null && batchBar.getChildCount() > 1 && batchBar.getChildAt(1) instanceof HorizontalScrollView) {
+            HorizontalScrollView hsv = (HorizontalScrollView) batchBar.getChildAt(1);
+            if (hsv.getChildCount() > 0 && hsv.getChildAt(0) instanceof LinearLayout) {
+                LinearLayout row = (LinearLayout) hsv.getChildAt(0);
+                for (int i = 0; i < row.getChildCount(); i++) {
+                    View ch = row.getChildAt(i);
+                    if (ch instanceof TextView) {
+                        TextView tv = (TextView) ch;
+                        CharSequence lbl = tv.getText();
+                        String s = lbl != null ? lbl.toString() : "";
+                        if (s.startsWith("Done")) {
+                            tv.setTextColor(AuraUiHelper.softGreenText());
+                            tv.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softGreenBg(), 0, 10));
+                        } else if (s.startsWith("Overdue")) {
+                            tv.setTextColor(AuraUiHelper.softAmberText());
+                            tv.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.cardBg(), 0, 10));
+                        } else if (s.startsWith("Del") || s.startsWith("Remove")) {
+                            tv.setTextColor(AuraUiHelper.softRedText());
+                            tv.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.softRedBg(), 0, 10));
+                        } else {
+                            tv.setTextColor(AuraUiHelper.softBlueText());
+                            tv.setBackground(AuraUiHelper.makeRippleRoundedDrawable(AuraUiHelper.cardBg(), 0, 10));
+                        }
+                    }
+                }
+            }
+        }
         if (actionBar != null) {
             actionBar.setTitleColor(AuraUiHelper.textPrimary());
             actionBar.setSubtitleColor(AuraUiHelper.textSecondary());
@@ -1298,6 +1325,9 @@ public class AuraAccountVaultActivity extends BaseFragment {
                     ? ("Keep-Alive Queue (" + monitorSummary.idleWarnCount + " due)")
                     : "Keep-Alive Queue");
             kaBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            kaBtn.setSingleLine(true);
+            kaBtn.setEllipsize(TextUtils.TruncateAt.END);
+            kaBtn.setMaxWidth(AndroidUtilities.dp(200));
             kaBtn.setTypeface(AndroidUtilities.bold());
             kaBtn.setTextColor(monitorSummary.idleWarnCount > 0 ? AuraUiHelper.softAmberText() : AuraUiHelper.softBlueText());
             kaBtn.setBackground(AuraUiHelper.makeRippleRoundedDrawable(
@@ -1508,7 +1538,7 @@ public class AuraAccountVaultActivity extends BaseFragment {
             topRow.setGravity(Gravity.CENTER_VERTICAL);
 
             avatarSlot = new FrameLayout(ctx);
-            topRow.addView(avatarSlot, LayoutHelper.createLinear(44, 44, Gravity.CENTER_VERTICAL));
+            topRow.addView(avatarSlot, LayoutHelper.createLinear(46, 46, Gravity.CENTER_VERTICAL));
 
             LinearLayout center = new LinearLayout(ctx);
             center.setOrientation(LinearLayout.VERTICAL);
@@ -2087,12 +2117,13 @@ public class AuraAccountVaultActivity extends BaseFragment {
         final List<String> groupIds = new ArrayList<>();
         for (AuraVaultManager.AccountRecord r : allAccounts) {
             AuraVaultMonitor.AccountHealth h = monitorSummary.byId.get(r.id);
-            if (r.activeSlot < 0 && h != null && h.idleWarning) {
+            if (r.activeSlot < 0 && h != null && h.idleWarning && h.sessionValid) {
                 overdueIds.add(r.id);
             }
         }
         for (AuraVaultManager.AccountRecord r : displayedAccounts) {
-            if (r.activeSlot < 0) groupIds.add(r.id);
+            AuraVaultMonitor.AccountHealth h = monitorSummary.byId.get(r.id);
+            if (r.activeSlot < 0 && h != null && h.sessionValid) groupIds.add(r.id);
         }
 
         String[] opts = new String[]{
@@ -2125,9 +2156,21 @@ public class AuraAccountVaultActivity extends BaseFragment {
             AuraUiHelper.showSuccessBulletin(this, "Zero duplicates or ghost entries found!");
             return;
         }
+        StringBuilder names = new StringBuilder();
+        int shown = 0;
+        for (AuraVaultManager.AccountRecord r : allAccounts) {
+            if (flagged.contains(r.id)) {
+                if (shown < 10) {
+                    names.append("\n\u2022 ").append(r.getEffectiveTitle());
+                    if (r.userId > 0) names.append(" (ID ").append(r.userId).append(")");
+                }
+                shown++;
+            }
+        }
+        if (shown > 10) names.append("\n\u2022 ...and ").append(shown - 10).append(" more");
         AlertDialog.Builder b = new AlertDialog.Builder(ctx);
         b.setTitle("Duplicates & Ghosts (" + flagged.size() + ")");
-        b.setMessage("Found " + flagged.size() + " sleeping duplicate or empty pending-login ghost account(s). Safely clean up sleeping ghosts without touching active accounts?");
+        b.setMessage("Found " + flagged.size() + " sleeping duplicate or empty pending-login ghost account(s):" + names + "\n\nSafely clean up sleeping entries without touching active accounts?");
         b.setPositiveButton("Clean Now", (d, w) -> {
             final Context app = ctx.getApplicationContext();
             AuraUiHelper.showInfoBulletin(AuraAccountVaultActivity.this, "Cleaning duplicates & ghosts...");

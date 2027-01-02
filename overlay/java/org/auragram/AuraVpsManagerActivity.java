@@ -329,6 +329,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
 
     private void showOneLineConnectSheet(Context ctx) {
         BottomSheet.Builder b = new BottomSheet.Builder(ctx, true);
+        b.setApplyTopPadding(false).setApplyBottomPadding(false);
         AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(
                 ctx,
                 "Connect Free Cloud Compute",
@@ -598,6 +599,7 @@ public class AuraVpsManagerActivity extends AuraBaseFragment {
 
     private void showEditServerSheet(Context ctx, AuraVpsManager.VpsProfile existing) {
         BottomSheet.Builder b = new BottomSheet.Builder(ctx, true);
+        b.setApplyTopPadding(false).setApplyBottomPadding(false);
         AuraUiHelper.SheetRootLayout root = AuraUiHelper.createBottomSheetRoot(
                 ctx,
                 existing == null ? "Add VPS / Instabox" : "Edit " + existing.name,

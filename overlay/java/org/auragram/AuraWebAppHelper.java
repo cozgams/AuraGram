@@ -105,7 +105,7 @@ public final class AuraWebAppHelper {
             + "    rafMap[id]={t:t,r:r};return id;"
             + "  };"
             + "  window.cancelAnimationFrame=function(id){"
-            + "    var x=rafMap[id];if(!x)return;delete rafMap[id];clearTimeout(x.t);if(origCaf&&x.r)try{origCaf(x.r);}catch(e){}"
+            + "    var x=rafMap[id];if(!x){if(origCaf)try{origCaf(id);}catch(e){}return;}delete rafMap[id];clearTimeout(x.t);if(origCaf&&x.r)try{origCaf(x.r);}catch(e){}"
             + "  };"
             + "  var lastUserTap=0;"
             + "  origAdd.call(document,'pointerdown',function(){lastUserTap=Date.now();},true);"
@@ -129,7 +129,7 @@ public final class AuraWebAppHelper {
             + "      for(var i=0;i<vids.length;i++){"
             + "        var v=vids[i];"
             + "        if(v.__auraShouldPlay&&v.paused&&!v.ended&&v.readyState>=2){"
-            + "          try{var pr=origPlay.call(v);if(pr&&pr.catch)pr.catch(function(){});}catch(e){}"
+            + "          try{if(window.__auraMuteOn){v.muted=true;v.volume=0;}var pr=origPlay.call(v);if(pr&&pr.catch)pr.catch(function(){});}catch(e){}"
             + "        }"
             + "      }"
             + "      if(window.Telegram&&window.Telegram.WebApp){window.Telegram.WebApp.isActive=true;}"
@@ -685,17 +685,20 @@ public final class AuraWebAppHelper {
             return evalActiveWebViewJs(js);
         }
         if ("type".equals(act)) {
-            String typedValue = !TextUtils.isEmpty(value) ? value : (!TextUtils.isEmpty(selector) && !TextUtils.isEmpty(text) ? text : "");
+            boolean inferTextAsValue = TextUtils.isEmpty(value) && TextUtils.isEmpty(selector) && !TextUtils.isEmpty(text);
+            String typedValue = !TextUtils.isEmpty(value) ? value : (!TextUtils.isEmpty(text) ? text : "");
+            String needleText = inferTextAsValue ? "" : (selector != null && !TextUtils.isEmpty(selector) && !TextUtils.isEmpty(value) ? (text != null ? text : "") : (TextUtils.isEmpty(value) && !TextUtils.isEmpty(selector) ? "" : (text != null ? text : "")));
             String selQ = JSONObject.quote(selector != null ? selector : "");
-            String txtQ = JSONObject.quote(text != null ? text : "");
+            String txtQ = JSONObject.quote(needleText);
             String valQ = JSONObject.quote(typedValue);
             String js = "(function(){"
                     + safeQsFn
                     + "var sel=" + selQ + ",needle=" + txtQ + ".toLowerCase(),val=" + valQ + ";"
                     + "var q=safeQs(sel);if(q.err)return 'INVALID_SELECTOR: '+q.err;"
                     + "var el=q.el;"
+                    + "if(!el&&!sel&&!needle){var ae=document.activeElement;if(ae&&(ae.tagName==='INPUT'||ae.tagName==='TEXTAREA'||ae.isContentEditable))el=ae;}"
                     + "if(!el){"
-                    + "  var ins=document.querySelectorAll('input,textarea');"
+                    + "  var ins=document.querySelectorAll('input:not([type=hidden]),textarea,[contenteditable=\"true\"]');"
                     + "  for(var i=0;i<ins.length;i++){"
                     + "    var c=ins[i],meta=((c.placeholder||'')+' '+(c.getAttribute('aria-label')||'')+' '+(c.name||'')).toLowerCase();"
                     + "    if(!needle||meta.indexOf(needle)>=0){el=c;break;}"
@@ -703,9 +706,10 @@ public final class AuraWebAppHelper {
                     + "}"
                     + "if(!el)return 'NOT_FOUND: input not found';"
                     + "el.focus();"
-                    + "var proto=el.tagName==='TEXTAREA'?window.HTMLTextAreaElement.prototype:window.HTMLInputElement.prototype;"
+                    + "if(el.isContentEditable){el.innerText=val;}"
+                    + "else{var proto=el.tagName==='TEXTAREA'?window.HTMLTextAreaElement.prototype:window.HTMLInputElement.prototype;"
                     + "var desc=Object.getOwnPropertyDescriptor(proto,'value');"
-                    + "if(desc&&desc.set)desc.set.call(el,val);else el.value=val;"
+                    + "if(desc&&desc.set)desc.set.call(el,val);else el.value=val;}"
                     + "el.dispatchEvent(new Event('input',{bubbles:true}));"
                     + "el.dispatchEvent(new Event('change',{bubbles:true}));"
                     + "return 'TYPED into '+(el.tagName.toLowerCase()+(el.name?('['+el.name+']'):''));"

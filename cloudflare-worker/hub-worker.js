@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Cloud Hub Worker (v45.6.0)
+ * AuraGram Cloud Hub Worker (v45.7.0)
  * 100% Free Tier (Workers + D1 + SQLite Durable Objects + Cron Triggers + Workers AI + Cloud Browser Rendering)
  *
  * Endpoints:
@@ -51,7 +51,7 @@ const NODE_BUSY_STALE_MS = 150_000;
 
 const AURA_LIVE_BROWSER_SCRIPT = `#!/usr/bin/env python3
 """
-AuraGram Zero-Docker Live Cloud Chrome (v45.6.0)
+AuraGram Zero-Docker Live Cloud Chrome (v45.7.0)
 Runs real headless Chromium over CDP with a mobile-ready Muse-style Live View UI,
 Steel-compatible /v1/sessions REST API, AI /v1/action endpoint, persistent profile,
 and optional zero-root cloudflared HTTPS quick tunnel.
@@ -174,7 +174,7 @@ def ensure_cloudflared():
     print("[AuraChrome] Downloading cloudflared quick tunnel binary...", flush=True)
     tmp = dest + ".tmp"
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "AuraChrome/45.6.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": "AuraChrome/45.7.0"})
         with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, "wb") as out:
             shutil.copyfileobj(resp, out)
         if os.path.getsize(tmp) < 1000000:
@@ -218,7 +218,6 @@ class CdpClient:
         port = u.port or 80
         path = (u.path or "/") + (("?" + u.query) if u.query else "")
         self.sock = socket.create_connection((host, port), timeout=10)
-        self.sock.settimeout(None)
         key = base64.b64encode(os.urandom(16)).decode("ascii")
         req = (
             f"GET {path} HTTP/1.1\\r\\n"
@@ -257,6 +256,7 @@ class CdpClient:
                 pass
             raise RuntimeError("CDP WebSocket Sec-WebSocket-Accept mismatch")
         self.buf = header[sep:]
+        self.sock.settimeout(None)
         self.alive = True
         t = threading.Thread(target=self._reader, daemon=True)
         t.start()
@@ -422,7 +422,7 @@ class LiveBrowserState:
         self.public_base = ""
         self.session_id = "sess_" + secrets.token_hex(6)
         self.cdp = None
-        self.cdp_lock = threading.Lock()
+        self.cdp_lock = threading.RLock()
         self.state_lock = threading.Lock()
         self.last_frame = ""
         self.frame_seq = 0
@@ -469,13 +469,13 @@ class LiveBrowserState:
             with self.state_lock:
                 self.screencast_on = False
                 has_clients = self.sse_clients > 0
-            if has_clients:
-                self.set_screencast(True)
-            return client
+        if has_clients:
+            self.set_screencast(True)
+        return client
 
-    def seed_frame(self):
+    def seed_frame(self, client=None):
         try:
-            c = self.ensure_cdp()
+            c = client if (client and client.alive) else self.ensure_cdp()
             shot = c.call("Page.captureScreenshot", {"format": "jpeg", "quality": 65}, timeout=6)
             data = shot.get("data") or ""
             if data:
@@ -500,7 +500,7 @@ class LiveBrowserState:
                 self.screencast_on = enabled
             if enabled:
                 c.call("Page.startScreencast", {"format": "jpeg", "quality": 65, "maxWidth": VIEW_W, "maxHeight": VIEW_H, "everyNthFrame": 1}, timeout=6)
-                self.seed_frame()
+                self.seed_frame(c)
             else:
                 c.call("Page.stopScreencast", {}, timeout=6)
         except Exception:
@@ -536,7 +536,7 @@ class LiveBrowserState:
         return (
             "(function(){"
             "var __ser=function(v){if(v===undefined)return 'undefined';if(v===null)return 'null';if(typeof v==='string')return v;try{var __s=JSON.stringify(v);return __s===undefined?String(v):__s;}catch(e){return String(v);}};"
-            "try{" + body + "  return JSON.stringify({ok:true,val:__ser(__r)});}"
+            "try{" + body + "  return Promise.resolve(__r).then(function(v){return JSON.stringify({ok:true,val:__ser(v)});},function(e){var __em=(e&&e.message)?String(e.message):(e==null?'':String(e));return JSON.stringify({ok:false,err:__em});});}"
             "catch(e){var __em=(e&&e.message)?String(e.message):(e==null?'':String(e));return JSON.stringify({ok:false,err:__em});}"
             "})()"
         )
@@ -862,6 +862,7 @@ def make_handler(state):
                     state.set_screencast(True)
                     seq = -1
                     last_meta = ""
+                    last_meta_t = 0.0
                     while not STOP_EVENT.is_set():
                         if not state.cdp or not state.cdp.alive:
                             try:
@@ -881,11 +882,14 @@ def make_handler(state):
                             self.wfile.write(f"data: {data}\\n\\n".encode("ascii"))
                         else:
                             self.wfile.write(b": ping\\n\\n")
-                        meta = state.get_page_meta()
-                        meta_js = json.dumps(meta, ensure_ascii=False)
-                        if meta_js != last_meta:
-                            last_meta = meta_js
-                            self.wfile.write(f"event: meta\\ndata: {meta_js}\\n\\n".encode("utf-8"))
+                        now_m = time.monotonic()
+                        if last_meta_t == 0.0 or (now_m - last_meta_t) >= 1.5:
+                            last_meta_t = now_m
+                            meta = state.get_page_meta()
+                            meta_js = json.dumps(meta, ensure_ascii=False)
+                            if meta_js != last_meta:
+                                last_meta = meta_js
+                                self.wfile.write(f"event: meta\\ndata: {meta_js}\\n\\n".encode("utf-8"))
                         self.wfile.flush()
                 except Exception:
                     pass
@@ -1091,7 +1095,7 @@ if __name__ == "__main__":
 
 const AURA_NODE_SCRIPT = `#!/usr/bin/env python3
 """
-AuraGram Cloud Compute Node Agent (v45.6.0)
+AuraGram Cloud Compute Node Agent (v45.7.0)
 Zero-dependency Python 3 reverse-connect bridge for:
   - Google Colab (free T4 GPU / 12 GB RAM)
   - Google Cloud Shell (free 5 GB persistent $HOME)
@@ -1182,7 +1186,7 @@ def http_json(hub, token, method, path, payload=None, timeout=30):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {
         "Authorization": "Bearer " + token,
-        "User-Agent": "AuraNode/45.6.0",
+        "User-Agent": "AuraNode/45.7.0",
         "Accept": "application/json"
     }
     if data is not None:
@@ -1236,13 +1240,25 @@ def run_subprocess_safe(argv_or_cmd, shell, workdir, timeout):
 
 LIVE_PROC = None
 LIVE_INFO = {}
+LIVE_LOCK = threading.Lock()
+
+
+def _snapshot_meta(meta):
+    if meta is None:
+        return None
+    with LIVE_LOCK:
+        snap = dict(meta)
+        if "capabilities" in meta and isinstance(meta["capabilities"], list):
+            snap["capabilities"] = list(meta["capabilities"])
+        return snap
 
 
 def stop_managed_live_browser():
     global LIVE_PROC, LIVE_INFO
-    pr = LIVE_PROC
-    LIVE_PROC = None
-    LIVE_INFO = {}
+    with LIVE_LOCK:
+        pr = LIVE_PROC
+        LIVE_PROC = None
+        LIVE_INFO = {}
     if pr is not None and pr.poll() is None:
         try:
             os.killpg(pr.pid, signal.SIGTERM)
@@ -1284,65 +1300,76 @@ def _live_browser_healthy():
     return bool(LIVE_INFO.get("liveBrowserUrl"))
 
 
-def start_managed_live_browser(hub, meta):
+def start_managed_live_browser(hub, meta, timeout_sec=104):
     global LIVE_PROC, LIVE_INFO
-    if _live_browser_healthy():
-        return {"ok": True, **LIVE_INFO}
-    stop_managed_live_browser()
-    bin_dir = os.path.expanduser("~/.auragram_bin")
-    os.makedirs(bin_dir, exist_ok=True)
-    sc_path = os.path.join(bin_dir, "aura_live_browser.py")
-    sc_tmp = sc_path + ".tmp"
-    req = urllib.request.Request(hub.rstrip("/") + "/nodes/live-browser", headers={"User-Agent": "AuraNode/45.6.0"})
-    with urllib.request.urlopen(req, timeout=20) as resp, open(sc_tmp, "wb") as out:
-        shutil.copyfileobj(resp, out)
-    os.chmod(sc_tmp, 0o755)
-    os.replace(sc_tmp, sc_path)
-    pr = subprocess.Popen(
-        [sys.executable, sc_path],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True
-    )
-    q_lines = queue.Queue(maxsize=256)
-    active_flag = [True]
-    threading.Thread(target=_drain_live_stdout, args=(pr.stdout, q_lines, active_flag), daemon=True).start()
-    deadline = time.time() + 115
-    info = None
-    lines = []
-    while time.time() < deadline:
-        rem = max(0.1, deadline - time.time())
-        try:
-            line = q_lines.get(timeout=min(1.0, rem))
-        except queue.Empty:
-            if pr.poll() is not None:
+    with LIVE_LOCK:
+        if _live_browser_healthy():
+            return {"ok": True, **LIVE_INFO}
+        old_pr = LIVE_PROC
+        LIVE_PROC = None
+        LIVE_INFO = {}
+        if old_pr is not None and old_pr.poll() is None:
+            try:
+                os.killpg(old_pr.pid, signal.SIGTERM)
+            except Exception:
+                try:
+                    old_pr.terminate()
+                except Exception:
+                    pass
+        bin_dir = os.path.expanduser("~/.auragram_bin")
+        os.makedirs(bin_dir, exist_ok=True)
+        sc_path = os.path.join(bin_dir, "aura_live_browser.py")
+        sc_tmp = sc_path + ".tmp"
+        req = urllib.request.Request(hub.rstrip("/") + "/nodes/live-browser", headers={"User-Agent": "AuraNode/45.7.0"})
+        with urllib.request.urlopen(req, timeout=20) as resp, open(sc_tmp, "wb") as out:
+            shutil.copyfileobj(resp, out)
+        os.chmod(sc_tmp, 0o755)
+        os.replace(sc_tmp, sc_path)
+        pr = subprocess.Popen(
+            [sys.executable, sc_path],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True
+        )
+        q_lines = queue.Queue(maxsize=256)
+        active_flag = [True]
+        threading.Thread(target=_drain_live_stdout, args=(pr.stdout, q_lines, active_flag), daemon=True).start()
+        deadline = time.time() + max(20, min(110, int(timeout_sec or 104)))
+        info = None
+        lines = []
+        while time.time() < deadline:
+            rem = max(0.1, deadline - time.time())
+            try:
+                line = q_lines.get(timeout=min(1.0, rem))
+            except queue.Empty:
+                if pr.poll() is not None:
+                    break
+                continue
+            if line is None:
                 break
-            continue
-        if line is None:
-            break
-        ls = line.strip()
-        if ls:
-            lines.append(ls)
-            print("[AuraChrome] " + ls[:180], flush=True)
-        if ls.startswith("AURA_LIVE_BROWSER_READY "):
-            info = json.loads(ls[len("AURA_LIVE_BROWSER_READY "):])
-            break
-    active_flag[0] = False
-    if not info or not info.get("liveBrowserUrl"):
-        try:
-            os.killpg(pr.pid, signal.SIGTERM)
-        except Exception:
-            pass
-        return {"ok": False, "error": "Live Cloud Chrome failed to start: " + " | ".join(lines[-4:])[:240]}
-    LIVE_PROC = pr
-    LIVE_INFO = info
-    if meta is not None:
-        meta["liveBrowserUrl"] = info["liveBrowserUrl"]
-        meta["liveBrowserToken"] = info.get("liveBrowserToken", "")
-        caps = meta.setdefault("capabilities", [])
-        if "live_browser" not in caps:
-            caps.append("live_browser")
-        if "browser" not in caps:
-            caps.append("browser")
-    return {"ok": True, **info}
+            ls = line.strip()
+            if ls:
+                lines.append(ls)
+                print("[AuraChrome] " + ls[:180], flush=True)
+            if ls.startswith("AURA_LIVE_BROWSER_READY "):
+                info = json.loads(ls[len("AURA_LIVE_BROWSER_READY "):])
+                break
+        active_flag[0] = False
+        if not info or not info.get("liveBrowserUrl"):
+            try:
+                os.killpg(pr.pid, signal.SIGTERM)
+            except Exception:
+                pass
+            return {"ok": False, "error": "Live Cloud Chrome failed to start: " + " | ".join(lines[-4:])[:240]}
+        LIVE_PROC = pr
+        LIVE_INFO = info
+        if meta is not None:
+            meta["liveBrowserUrl"] = info["liveBrowserUrl"]
+            meta["liveBrowserToken"] = info.get("liveBrowserToken", "")
+            caps = meta.setdefault("capabilities", [])
+            if "live_browser" not in caps:
+                caps.append("live_browser")
+            if "browser" not in caps:
+                caps.append("browser")
+        return {"ok": True, **info}
 
 
 def install_lightpanda_bin(meta):
@@ -1362,7 +1389,7 @@ def install_lightpanda_bin(meta):
     tmp = dest + ".tmp"
     url = f"https://github.com/lightpanda-io/browser/releases/download/nightly/{asset}"
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "AuraNode/45.6.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": "AuraNode/45.7.0"})
         with urllib.request.urlopen(req, timeout=90) as resp, open(tmp, "wb") as out:
             shutil.copyfileobj(resp, out)
         os.chmod(tmp, 0o755)
@@ -1467,10 +1494,11 @@ def run_job(job, workdir, hub=None, token=None, meta=None):
             }
 
         if jtype == "start_live_browser":
-            res = start_managed_live_browser(hub or DEFAULT_HUB, meta)
+            t_sec = max(20, min(110, int(job.get("timeoutSeconds") or 108) - 4))
+            res = start_managed_live_browser(hub or DEFAULT_HUB, meta, timeout_sec=t_sec)
             if meta is not None and hub and token and res.get("ok"):
                 try:
-                    http_json(hub, token, "POST", "/nodes/register", meta, timeout=12)
+                    http_json(hub, token, "POST", "/nodes/register", _snapshot_meta(meta), timeout=12)
                 except Exception:
                     pass
             if res.get("ok"):
@@ -1480,12 +1508,13 @@ def run_job(job, workdir, hub=None, token=None, meta=None):
         if jtype == "stop_live_browser":
             stop_managed_live_browser()
             if meta is not None:
-                meta["liveBrowserUrl"] = ""
-                meta["liveBrowserToken"] = ""
-                meta["capabilities"] = [c for c in meta.get("capabilities", []) if c != "live_browser"]
+                with LIVE_LOCK:
+                    meta["liveBrowserUrl"] = ""
+                    meta["liveBrowserToken"] = ""
+                    meta["capabilities"] = [c for c in meta.get("capabilities", []) if c != "live_browser"]
                 if hub and token:
                     try:
-                        http_json(hub, token, "POST", "/nodes/register", meta, timeout=12)
+                        http_json(hub, token, "POST", "/nodes/register", _snapshot_meta(meta), timeout=12)
                     except Exception:
                         pass
             return {"ok": True, "exitCode": 0, "stdout": "Live Cloud Chrome stopped.", "durationMs": int((time.time() - t0) * 1000)}
@@ -1494,7 +1523,7 @@ def run_job(job, workdir, hub=None, token=None, meta=None):
             res = install_lightpanda_bin(meta)
             if meta is not None and hub and token and res.get("ok"):
                 try:
-                    http_json(hub, token, "POST", "/nodes/register", meta, timeout=12)
+                    http_json(hub, token, "POST", "/nodes/register", _snapshot_meta(meta), timeout=12)
                 except Exception:
                     pass
             res["durationMs"] = int((time.time() - t0) * 1000)
@@ -1524,8 +1553,9 @@ def main():
     args = ap.parse_args()
 
     token = args.token.strip()
-    if len(token) < 12:
-        print("[AuraNode] ERROR: Provide --token <YOUR_AURA_NODE_TOKEN> (copy it from AuraGram -> VPS & Cloud Nodes -> 1-Line Connect).", flush=True)
+    low_tok = token.lower()
+    if len(token) < 12 or "paste_your" in low_tok or "your_node_token" in low_tok or "your_aura_node_token" in low_tok:
+        print("[AuraNode] ERROR: Provide a real --token <YOUR_AURA_NODE_TOKEN> (copy it from AuraGram -> VPS & Cloud Nodes -> 1-Line Connect).", flush=True)
         sys.exit(2)
 
     kind = (args.kind or detect_kind()).strip().lower()
@@ -1575,7 +1605,7 @@ def main():
                     print("[AuraNode] Starting Live Cloud Chrome in background...", flush=True)
                     lb = start_managed_live_browser(args.hub, meta)
                     if lb.get("ok"):
-                        http_json(args.hub, token, "POST", "/nodes/register", meta, timeout=12)
+                        http_json(args.hub, token, "POST", "/nodes/register", _snapshot_meta(meta), timeout=12)
                         print(f"[AuraNode] LIVE CHROME READY -> {lb.get('liveBrowserUrl')}", flush=True)
                     else:
                         print(f"[AuraNode] Live Chrome skipped: {lb.get('error')}", flush=True)
@@ -1592,19 +1622,22 @@ def main():
         while not STOP_EVENT.is_set():
             try:
                 now = time.time()
-                if LIVE_PROC is not None and LIVE_PROC.poll() is not None:
+                with LIVE_LOCK:
+                    dead_live = (LIVE_PROC is not None and LIVE_PROC.poll() is not None)
+                if dead_live:
                     print("[AuraNode] Live Cloud Chrome exited; clearing stale URL.", flush=True)
                     stop_managed_live_browser()
-                    meta["liveBrowserUrl"] = ""
-                    meta["liveBrowserToken"] = ""
-                    meta["capabilities"] = [c for c in meta.get("capabilities", []) if c != "live_browser"]
+                    with LIVE_LOCK:
+                        meta["liveBrowserUrl"] = ""
+                        meta["liveBrowserToken"] = ""
+                        meta["capabilities"] = [c for c in meta.get("capabilities", []) if c != "live_browser"]
                     try:
-                        http_json(args.hub, token, "POST", "/nodes/register", meta, timeout=12)
+                        http_json(args.hub, token, "POST", "/nodes/register", _snapshot_meta(meta), timeout=12)
                         last_reg = now
                     except Exception:
                         pass
                 if now - last_reg >= 120:
-                    http_json(args.hub, token, "POST", "/nodes/register", meta, timeout=12)
+                    http_json(args.hub, token, "POST", "/nodes/register", _snapshot_meta(meta), timeout=12)
                     last_reg = now
                 q = urllib.parse.urlencode({"nodeId": node_id, "wait": "22"})
                 res = http_json(args.hub, token, "GET", f"/nodes/poll?{q}", timeout=32)
@@ -1707,9 +1740,10 @@ function buildColabNotebookJson(origin) {
         outputs: [],
         source: [
           "#@title Connect Colab to AuraGram\n",
-          "AURA_NODE_TOKEN = \"PASTE_YOUR_AURA_NODE_TOKEN_HERE\" #@param {type:\"string\"}\n",
+          "AURA_NODE_TOKEN = \"\" #@param {type:\"string\"}\n",
           "NODE_NAME = \"colab-gpu\" #@param {type:\"string\"}\n",
           "ENABLE_LIVE_BROWSER = True #@param {type:\"boolean\"}\n",
+          "assert AURA_NODE_TOKEN.strip() and \"PASTE_YOUR\" not in AURA_NODE_TOKEN.upper() and \"YOUR_NODE_TOKEN\" not in AURA_NODE_TOKEN.upper(), \"Paste your AuraGram Node Token first!\"\n",
           `!FLAG=""; if [ "$ENABLE_LIVE_BROWSER" = "True" ]; then FLAG="--live-browser"; fi; curl -sSL ${scriptUrl} | python3 - --hub ${origin} --token "$AURA_NODE_TOKEN" --name "$NODE_NAME" $FLAG`
         ]
       }
@@ -2193,7 +2227,7 @@ async function fetchCryptoPricesWithFallback(idList) {
     const cgUrl = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(uniqueIds.join(","))}&vs_currencies=usd&include_24hr_change=true`;
     const res = await fetch(cgUrl, {
       signal: AbortSignal.timeout(6000),
-      headers: { "User-Agent": "AuraGram-Hub/45.6.0", "Accept": "application/json" }
+      headers: { "User-Agent": "AuraGram-Hub/45.7.0", "Accept": "application/json" }
     });
     if (res.ok) {
       const data = await res.json();
@@ -2237,7 +2271,7 @@ async function fetchCryptoPricesWithFallback(idList) {
       const bUrl = `https://data-api.binance.vision/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(pairs))}`;
       const bRes = await fetch(bUrl, {
         signal: AbortSignal.timeout(7000),
-        headers: { "User-Agent": "AuraGram-Hub/45.6.0", "Accept": "application/json" }
+        headers: { "User-Agent": "AuraGram-Hub/45.7.0", "Accept": "application/json" }
       });
       if (bRes.ok) {
         const rows = await bRes.json();
@@ -2247,7 +2281,7 @@ async function fetchCryptoPricesWithFallback(idList) {
           try {
             const oneRes = await fetch(`https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${encodeURIComponent(pair)}`, {
               signal: AbortSignal.timeout(5000),
-              headers: { "User-Agent": "AuraGram-Hub/45.6.0", "Accept": "application/json" }
+              headers: { "User-Agent": "AuraGram-Hub/45.7.0", "Accept": "application/json" }
             });
             if (oneRes.ok) applyTickerRow(await oneRes.json());
           } catch (_) {}
@@ -2264,7 +2298,7 @@ async function fetchCryptoPricesWithFallback(idList) {
     try {
       const cbRes = await fetch(`https://api.coinbase.com/v2/prices/${encodeURIComponent(sym)}-USD/spot`, {
         signal: AbortSignal.timeout(6000),
-        headers: { "User-Agent": "AuraGram-Hub/45.6.0", "Accept": "application/json" }
+        headers: { "User-Agent": "AuraGram-Hub/45.7.0", "Accept": "application/json" }
       });
       if (cbRes.ok) {
         const j = await cbRes.json();
@@ -2303,7 +2337,8 @@ async function getOwnerHash(request) {
   const auth = request.headers.get("Authorization") || "";
   const m = auth.match(/^Bearer\s+(.+)$/i);
   const raw = m ? m[1].trim() : "";
-  if (!raw || raw.length < 12) return null;
+  const low = raw.toLowerCase();
+  if (!raw || raw.length < 12 || low.includes("paste_your") || low.includes("your_node_token") || low.includes("your_aura_node_token")) return null;
   return await sha256Hex("auragram_hub_v1:" + raw);
 }
 
@@ -2503,7 +2538,7 @@ async function safeFetchText(rawUrl, maxBytes = 128_000, timeoutMs = 10_000) {
     const res = await fetch(current, {
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { "User-Agent": "AuraGram-Hub/45.6.0" }
+      headers: { "User-Agent": "AuraGram-Hub/45.7.0" }
     });
     if (res.status >= 300 && res.status < 400) {
       try { await res.body?.cancel(); } catch (_) {}
@@ -2585,7 +2620,7 @@ async function sendNtfy(topic, title, message, priority = 3) {
       signal: AbortSignal.timeout(8000),
       headers: {
         "Content-Type": "application/json; charset=utf-8",
-        "User-Agent": "AuraGram-Hub/45.6.0"
+        "User-Agent": "AuraGram-Hub/45.7.0"
       },
       body: JSON.stringify({
         topic: topic.trim(),
@@ -2736,7 +2771,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-hub",
-        version: "45.6.0",
+        version: "45.7.0",
         d1Ready: Boolean(env.DB),
         aiReady: Boolean(env.AI),
         browserRenderingReady: Boolean(env.CF_BR_TOKEN && env.CF_ACCOUNT_ID),

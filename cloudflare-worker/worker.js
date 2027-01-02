@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v45.6.0)
+ * AuraGram Global MCP Relay + Instant WebSocket DO + Free Workers AI Gateway (v45.7.0)
  * Runs 100% on Cloudflare Free Tier (Workers + D1 + SQLite Durable Objects + Workers AI).
  *
  * Endpoints:
@@ -861,7 +861,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "auragram-mcp",
-        version: "45.6.0",
+        version: "45.7.0",
         protocol: "2025-03-26",
         toolsCount: TOOLS.length,
         workersAiReady: Boolean(env.AI),
@@ -1047,6 +1047,10 @@ export default {
               }
               try {
                 const chunk = JSON.parse(payload);
+                if (chunk && chunk.error) {
+                  controller.enqueue(encoder.encode("data: " + JSON.stringify({ error: chunk.error }) + "\n\n"));
+                  return;
+                }
                 const c0 = chunk.choices && chunk.choices[0];
                 const d0 = c0 && c0.delta;
                 const delta = (d0 && typeof d0.content === "string")
@@ -1054,7 +1058,9 @@ export default {
                   : (typeof chunk.response === "string" ? chunk.response : "");
                 const reasoningDelta = (d0 && typeof d0.reasoning_content === "string")
                   ? d0.reasoning_content
-                  : (d0 && typeof d0.reasoning === "string" ? d0.reasoning : "");
+                  : ((d0 && typeof d0.reasoning === "string")
+                    ? d0.reasoning
+                    : (typeof chunk.reasoning === "string" ? chunk.reasoning : ""));
                 const finishReason = (c0 && c0.finish_reason) ? c0.finish_reason : null;
                 if (delta || reasoningDelta || finishReason) {
                   const outDelta = {};
@@ -1101,14 +1107,12 @@ export default {
           const reasoningText = (m0 && typeof m0.reasoning_content === "string" && m0.reasoning_content.trim())
             ? m0.reasoning_content
             : ((m0 && typeof m0.reasoning === "string" && m0.reasoning.trim()) ? m0.reasoning : "");
-          const text = typeof res === "string"
-            ? res
-            : (contentText
-              ? contentText
-              : (res && res.response != null
-                ? (typeof res.response === "string" ? res.response : JSON.stringify(res.response))
-                : reasoningText));
-          const outDelta = { role: "assistant", content: contentText || (res && res.response != null ? (typeof res.response === "string" ? res.response : JSON.stringify(res.response)) : "") };
+          const outDelta = {
+            role: "assistant",
+            content: typeof res === "string"
+              ? res
+              : (contentText || (res && res.response != null ? (typeof res.response === "string" ? res.response : JSON.stringify(res.response)) : ""))
+          };
           if (reasoningText) outDelta.reasoning_content = reasoningText;
           const sseObj = {
             id: "cf-" + crypto.randomUUID().slice(0, 12),
@@ -1130,18 +1134,18 @@ export default {
         const reasoningText = (m0 && typeof m0.reasoning_content === "string" && m0.reasoning_content.trim())
           ? m0.reasoning_content
           : ((m0 && typeof m0.reasoning === "string" && m0.reasoning.trim()) ? m0.reasoning : "");
+        const rawToolCalls = (res && Array.isArray(res.tool_calls) && res.tool_calls.length > 0)
+          ? res.tool_calls
+          : (m0 && Array.isArray(m0.tool_calls) && m0.tool_calls.length > 0 ? m0.tool_calls : null);
         const text = typeof res === "string"
           ? res
           : (contentText
             ? contentText
             : (res && res.response != null
               ? (typeof res.response === "string" ? res.response : JSON.stringify(res.response))
-              : reasoningText));
+              : (rawToolCalls ? "" : reasoningText)));
         const msg = { role: "assistant", content: text || "" };
         if (reasoningText) msg.reasoning_content = reasoningText;
-        const rawToolCalls = (res && Array.isArray(res.tool_calls) && res.tool_calls.length > 0)
-          ? res.tool_calls
-          : (m0 && Array.isArray(m0.tool_calls) && m0.tool_calls.length > 0 ? m0.tool_calls : null);
         if (rawToolCalls) {
           msg.tool_calls = rawToolCalls.map((tc, idx) => {
             const rawArgs = tc.arguments !== undefined ? tc.arguments : (tc.function && tc.function.arguments);
@@ -1402,7 +1406,7 @@ async function handleSingleMcpRpc(rpc, env, tokenHash, signal) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "auragram-mcp", version: "45.6.0" }
+        serverInfo: { name: "auragram-mcp", version: "45.7.0" }
       }
     };
   }

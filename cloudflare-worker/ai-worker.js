@@ -1,5 +1,5 @@
 /**
- * AuraGram Dedicated Free AI Gateway Worker (v45.6.0)
+ * AuraGram Dedicated Free AI Gateway Worker (v45.7.0)
  *
  * Strictly isolated from Telegram / Remote MCP relay (zero D1 binding, zero MCP tools):
  *   - Built-in Free Cloudflare Workers AI:
@@ -307,7 +307,7 @@ export default {
         ok: true,
         service: "auragram-ai",
         role: "ai-gateway",
-        version: "45.6.0",
+        version: "45.7.0",
         workersAiReady: Boolean(env.AI),
         capabilities: {
           chat: true,
@@ -777,14 +777,12 @@ export default {
           const reasoningText = (m0 && typeof m0.reasoning_content === "string" && m0.reasoning_content.trim())
             ? m0.reasoning_content
             : ((m0 && typeof m0.reasoning === "string" && m0.reasoning.trim()) ? m0.reasoning : "");
-          const text = typeof res === "string"
-            ? res
-            : (contentText
-              ? contentText
-              : (res && res.response != null
-                ? (typeof res.response === "string" ? res.response : JSON.stringify(res.response))
-                : reasoningText));
-          const outDelta = { role: "assistant", content: contentText || (res && res.response != null ? (typeof res.response === "string" ? res.response : JSON.stringify(res.response)) : "") };
+          const outDelta = {
+            role: "assistant",
+            content: typeof res === "string"
+              ? res
+              : (contentText || (res && res.response != null ? (typeof res.response === "string" ? res.response : JSON.stringify(res.response)) : ""))
+          };
           if (reasoningText) outDelta.reasoning_content = reasoningText;
           const sseObj = {
             id: "cf-" + crypto.randomUUID().slice(0, 12),
@@ -806,18 +804,18 @@ export default {
         const reasoningText = (m0 && typeof m0.reasoning_content === "string" && m0.reasoning_content.trim())
           ? m0.reasoning_content
           : ((m0 && typeof m0.reasoning === "string" && m0.reasoning.trim()) ? m0.reasoning : "");
+        const rawToolCalls = (res && Array.isArray(res.tool_calls) && res.tool_calls.length > 0)
+          ? res.tool_calls
+          : (m0 && Array.isArray(m0.tool_calls) && m0.tool_calls.length > 0 ? m0.tool_calls : null);
         const text = typeof res === "string"
           ? res
           : (contentText
             ? contentText
             : (res && res.response != null
               ? (typeof res.response === "string" ? res.response : JSON.stringify(res.response))
-              : reasoningText));
+              : (rawToolCalls ? "" : reasoningText)));
         const msg = { role: "assistant", content: text || "" };
         if (reasoningText) msg.reasoning_content = reasoningText;
-        const rawToolCalls = (res && Array.isArray(res.tool_calls) && res.tool_calls.length > 0)
-          ? res.tool_calls
-          : (m0 && Array.isArray(m0.tool_calls) && m0.tool_calls.length > 0 ? m0.tool_calls : null);
         if (rawToolCalls) {
           msg.tool_calls = rawToolCalls.map((tc, idx) => {
             const rawArgs = tc.arguments !== undefined ? tc.arguments : (tc.function && tc.function.arguments);

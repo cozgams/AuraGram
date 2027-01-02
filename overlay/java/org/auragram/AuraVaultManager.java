@@ -639,7 +639,7 @@ public final class AuraVaultManager {
             Runnable readTask = () -> {
                 try {
                     ArrayList<TLRPC.Dialog> dialogs = mc.getDialogs(0);
-                    if (dialogs == null) {
+                    if (dialogs == null || (!mc.dialogsLoaded && dialogs.isEmpty())) {
                         out[0] = -1;
                         return;
                     }
@@ -911,7 +911,10 @@ public final class AuraVaultManager {
             if (dupList.size() > 1) {
                 AccountRecord keeper = pickBestDuplicateToKeep(ctx, dupList);
                 for (AccountRecord r : dupList) {
-                    if (r != keeper && r.activeSlot < 0) flagged.add(r.id);
+                    if (r == keeper || r.activeSlot >= 0) continue;
+                    // Never treat two accounts with distinct positive Telegram userIds as duplicates
+                    if (r.userId > 0 && keeper.userId > 0 && r.userId != keeper.userId) continue;
+                    flagged.add(r.id);
                 }
             }
         }
@@ -1087,10 +1090,22 @@ public final class AuraVaultManager {
     private static final java.util.concurrent.atomic.AtomicBoolean SWAP_IN_FLIGHT = new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private static void requestActivateAccountInternal(Activity activity, String vaultId, int targetSlot, boolean keepAlive, String statusMsg) {
+        if (activity == null || TextUtils.isEmpty(vaultId)) return;
         if (!SWAP_IN_FLIGHT.compareAndSet(false, true)) return;
         Context ctx = activity.getApplicationContext();
         syncActiveSlotsFromLive(ctx);
         try {
+            List<AccountRecord> check = loadAccounts(ctx);
+            AccountRecord targetRec = findById(check, vaultId);
+            if (targetRec == null || (targetRec.activeSlot < 0 && !hasValidSleepingSession(ctx, vaultId))) {
+                SWAP_IN_FLIGHT.set(false);
+                MAIN.post(() -> {
+                    if (!activity.isFinishing()) {
+                        android.widget.Toast.makeText(activity, "Sleeping session files missing — restore or re-login", android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                });
+                return;
+            }
             JSONObject req = new JSONObject();
             req.put("action", ACTION_ACTIVATE);
             req.put("vaultId", vaultId);
@@ -1141,10 +1156,22 @@ public final class AuraVaultManager {
         }
     }
 
+    private static boolean hasNonEmptyFileOrBak(File dir, String name) {
+        if (dir == null || !dir.isDirectory()) return false;
+        File f = new File(dir, name);
+        if (f.isFile() && f.length() > 0L) return true;
+        File bak = new File(dir, name + ".bak");
+        return bak.isFile() && bak.length() > 0L;
+    }
+
     public static boolean hasValidSleepingSession(Context ctx, String vaultId) {
         if (ctx == null || TextUtils.isEmpty(vaultId)) return false;
-        File dir = getProfileDir(ctx, vaultId);
-        return hasAnyFiles(new File(dir, "files")) && hasAnyFiles(new File(dir, "prefs"));
+        File dir = getProfileDirExisting(ctx, vaultId);
+        if (dir == null || !dir.isDirectory()) return false;
+        File filesDir = new File(dir, "files");
+        File prefsDir = new File(dir, "prefs");
+        return hasNonEmptyFileOrBak(filesDir, "tgnet.dat")
+                && hasNonEmptyFileOrBak(prefsDir, "userconfing.xml");
     }
 
     private static void launchSwapTrampoline(Activity activity, String statusMessage) {
@@ -1275,8 +1302,7 @@ public final class AuraVaultManager {
                     return true;
                 }
                 // Validate incoming sleeping profile BEFORE evicting/parking the live occupant!
-                File inCheckDir = getProfileDir(ctx, incoming.id);
-                if (!hasAnyFiles(new File(inCheckDir, "files")) || !hasAnyFiles(new File(inCheckDir, "prefs"))) {
+                if (!hasValidSleepingSession(ctx, incoming.id)) {
                     pendingFile.delete();
                     return false;
                 }
@@ -1312,8 +1338,7 @@ public final class AuraVaultManager {
                 String targetVaultId = AccountRecord.optJsonStr(req, "vaultId", "");
                 AccountRecord incoming = findById(accounts, targetVaultId);
                 if (incoming != null) {
-                    File inDir = getProfileDir(ctx, incoming.id);
-                    if (!hasAnyFiles(new File(inDir, "files")) || !hasAnyFiles(new File(inDir, "prefs"))) {
+                    if (!hasValidSleepingSession(ctx, incoming.id)) {
                         pendingFile.delete();
                         return false;
                     }
@@ -1845,9 +1870,15 @@ public final class AuraVaultManager {
                 }
             }
             File prefsDir = new File(ctx.getFilesDir().getParentFile(), "shared_prefs");
-            File uPref = new File(prefsDir, rec.activeSlot == 0 ? "userconfing.xml" : "userconfig" + rec.activeSlot + ".xml");
-            File mPref = new File(prefsDir, rec.activeSlot == 0 ? "mainconfig.xml" : "mainconfig" + rec.activeSlot + ".xml");
-            File nPref = new File(prefsDir, rec.activeSlot == 0 ? "Notifications.xml" : "Notifications" + rec.activeSlot + ".xml");
+            String uName = rec.activeSlot == 0 ? "userconfing.xml" : "userconfig" + rec.activeSlot + ".xml";
+            String mName = rec.activeSlot == 0 ? "mainconfig.xml" : "mainconfig" + rec.activeSlot + ".xml";
+            String nName = rec.activeSlot == 0 ? "Notifications.xml" : "Notifications" + rec.activeSlot + ".xml";
+            File uPref = new File(prefsDir, uName);
+            if (!uPref.exists()) uPref = new File(prefsDir, uName + ".bak");
+            File mPref = new File(prefsDir, mName);
+            if (!mPref.exists()) mPref = new File(prefsDir, mName + ".bak");
+            File nPref = new File(prefsDir, nName);
+            if (!nPref.exists()) nPref = new File(prefsDir, nName + ".bak");
             if (uPref.exists()) addFileToZip(zos, uPref, basePrefix + "/prefs/userconfing.xml");
             if (rec.activeSlot > 0 && mPref.exists()) addFileToZip(zos, mPref, basePrefix + "/prefs/mainconfig.xml");
             if (nPref.exists()) addFileToZip(zos, nPref, basePrefix + "/prefs/Notifications.xml");
@@ -2146,10 +2177,32 @@ public final class AuraVaultManager {
                         if (item == null) continue;
                         AccountRecord rec = AccountRecord.fromJson(item);
                         if (TextUtils.isEmpty(rec.id) || !rec.id.matches("^[a-zA-Z0-9_-]{1,64}$")) continue;
-                        if (findById(current, rec.id) != null) continue;
-                        if (rec.userId > 0 && findByUserId(current, rec.userId) != null) continue;
                         File srcProfile = new File(new File(tmpDir, PROFILES_DIR_NAME), rec.id);
                         if (!srcProfile.exists()) continue;
+                        if (!hasNonEmptyFileOrBak(new File(srcProfile, "files"), "tgnet.dat")
+                                || !hasNonEmptyFileOrBak(new File(srcProfile, "prefs"), "userconfing.xml")) {
+                            continue;
+                        }
+                        AccountRecord existingById = findById(current, rec.id);
+                        if (existingById != null) {
+                            if (existingById.activeSlot < 0 && !hasValidSleepingSession(ctx, existingById.id)) {
+                                File dstProfile = getProfileDir(ctx, existingById.id);
+                                deleteRecursive(dstProfile);
+                                moveFileOrDir(srcProfile, dstProfile);
+                                restoredCount++;
+                            }
+                            continue;
+                        }
+                        AccountRecord existingByUid = rec.userId > 0 ? findByUserId(current, rec.userId) : null;
+                        if (existingByUid != null) {
+                            if (existingByUid.activeSlot < 0 && !hasValidSleepingSession(ctx, existingByUid.id)) {
+                                File dstProfile = getProfileDir(ctx, existingByUid.id);
+                                deleteRecursive(dstProfile);
+                                moveFileOrDir(srcProfile, dstProfile);
+                                restoredCount++;
+                            }
+                            continue;
+                        }
                         rec.activeSlot = -1; // Always import safely as sleeping (0 MB RAM)
                         File dstProfile = getProfileDir(ctx, rec.id);
                         deleteRecursive(dstProfile);

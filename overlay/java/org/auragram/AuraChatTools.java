@@ -202,6 +202,30 @@ public final class AuraChatTools {
         final String resolvedTo = AuraTranslator.resolveTargetLanguage(toLang);
         final String resolvedFrom = !TextUtils.isEmpty(fromLang) ? fromLang : "auto";
 
+        // In-message inline translation (toggle back to original if already inline-translated, even when Popup mode is active)
+        if (msg.messageOwner != null && isInlineTranslated(msg) && msg.translated) {
+            final String key = msgKey(msg);
+            INLINE_TRANSLATED_KEYS.remove(key);
+            synchronized (INLINE_HIDDEN_KEYS) {
+                if (INLINE_HIDDEN_KEYS.size() >= MAX_INLINE_KEYS) {
+                    java.util.Iterator<String> it = INLINE_HIDDEN_KEYS.iterator();
+                    if (it.hasNext()) { it.next(); it.remove(); }
+                }
+                INLINE_HIDDEN_KEYS.add(key);
+            }
+            msg.messageOwner.translatedText = null;
+            msg.messageOwner.translatedToLanguage = null;
+            try {
+                MessagesStorage.getInstance(currentAccount).updateMessageCustomParams(msg.getDialogId(), msg.messageOwner);
+            } catch (Throwable ignore) {
+            }
+            NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslated, msg);
+            if (msg.translated) {
+                msg.updateTranslation(true);
+            }
+            return false;
+        }
+
         if (AuraConfig.translatorType == 1) {
             ArrayList<TLRPC.MessageEntity> entities = (msg.messageOwner != null && msg.messageOwner.entities != null)
                     ? new ArrayList<>(msg.messageOwner.entities) : null;
@@ -227,30 +251,8 @@ public final class AuraChatTools {
             return true;
         }
 
-        // In-message inline translation (toggle back to original if already inline-translated)
-        final String key = msgKey(msg);
         if (msg.messageOwner == null) return false;
-        if (isInlineTranslated(msg) && msg.translated) {
-            INLINE_TRANSLATED_KEYS.remove(key);
-            synchronized (INLINE_HIDDEN_KEYS) {
-                if (INLINE_HIDDEN_KEYS.size() >= MAX_INLINE_KEYS) {
-                    java.util.Iterator<String> it = INLINE_HIDDEN_KEYS.iterator();
-                    if (it.hasNext()) { it.next(); it.remove(); }
-                }
-                INLINE_HIDDEN_KEYS.add(key);
-            }
-            msg.messageOwner.translatedText = null;
-            msg.messageOwner.translatedToLanguage = null;
-            try {
-                MessagesStorage.getInstance(currentAccount).updateMessageCustomParams(msg.getDialogId(), msg.messageOwner);
-            } catch (Throwable ignore) {
-            }
-            NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslated, msg);
-            if (msg.translated) {
-                msg.updateTranslation(true);
-            }
-            return false;
-        }
+        final String key = msgKey(msg);
 
         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslating, msg);
         if (AuraConfig.translatorProvider == AuraTranslator.PROVIDER_TELEGRAM) {
@@ -959,6 +961,13 @@ public final class AuraChatTools {
                     AuraUiHelper.showErrorBulletin(chat, "Translation failed \u2014 try another provider");
                     return;
                 }
+                CharSequence curCs = enterView.getFieldText();
+                String curDraft = curCs != null ? curCs.toString().trim() : "";
+                if (!sourceText.equals(curDraft)) {
+                    AuraWebAppHelper.copyToClipboard(ctx, "Translation", translated);
+                    AuraUiHelper.showInfoBulletin(chat, "Draft changed \u2014 translation copied");
+                    return;
+                }
                 enterView.setFieldText(translated);
                 if (Boolean.TRUE.equals(autoSend) && onSendAfterTranslate != null) {
                     onSendAfterTranslate.run();
@@ -982,6 +991,13 @@ public final class AuraChatTools {
                             && ((TLRPC.TL_messages_translateResult) res).result.get(0) != null
                             && !TextUtils.isEmpty(((TLRPC.TL_messages_translateResult) res).result.get(0).text)) {
                         String translated = ((TLRPC.TL_messages_translateResult) res).result.get(0).text;
+                        CharSequence curCs = enterView.getFieldText();
+                        String curDraft = curCs != null ? curCs.toString().trim() : "";
+                        if (!sourceText.equals(curDraft)) {
+                            AuraWebAppHelper.copyToClipboard(ctx, "Translation", translated);
+                            AuraUiHelper.showInfoBulletin(chat, "Draft changed \u2014 translation copied");
+                            return;
+                        }
                         enterView.setFieldText(translated);
                         if (Boolean.TRUE.equals(autoSend) && onSendAfterTranslate != null) {
                             onSendAfterTranslate.run();
@@ -1232,78 +1248,8 @@ public final class AuraChatTools {
         });
         chat.showDialog(sheet);
 
-        TLRPC.InputPeer peer = mc.getInputPeer(dialogId);
-        if (peer == null) {
-            statusTv.setText("Unable to summarize");
-            bodyTv.setText("Could not open chat history for summarizing.");
-            return;
-        }
-        TLRPC.TL_messages_getHistory req = new TLRPC.TL_messages_getHistory();
-        req.peer = peer;
-        req.limit = fetchLimit;
-        histReqId[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> {
-            histReqId[0] = 0;
-            if (cancelled.get()) return;
-            if (err != null || !(res instanceof TLRPC.messages_Messages)) {
-                AndroidUtilities.runOnUIThread(() -> {
-                    android.app.Activity hostAct = chat.getParentActivity();
-                    if (!cancelled.get() && hostAct != null && !hostAct.isFinishing()
-                            && (android.os.Build.VERSION.SDK_INT < 17 || !hostAct.isDestroyed())) {
-                        statusTv.setText("Unable to summarize");
-                        bodyTv.setText("Could not load messages from Telegram.");
-                    }
-                });
-                return;
-            }
-            TLRPC.messages_Messages mm = (TLRPC.messages_Messages) res;
-            java.util.HashMap<Long, String> names = new java.util.HashMap<>();
-            if (mm.users != null) {
-                for (TLRPC.User u : mm.users) {
-                    if (u != null) names.put(u.id, UserObject.getUserName(u));
-                }
-            }
-            if (mm.chats != null) {
-                for (TLRPC.Chat c : mm.chats) {
-                    if (c != null && !TextUtils.isEmpty(c.title)) names.put(-c.id, c.title);
-                }
-            }
-            ArrayList<TLRPC.Message> msgs = mm.messages != null ? mm.messages : new ArrayList<>();
-            ArrayList<String> lines = new ArrayList<>();
-            int totalChars = 0;
-            int included = 0;
-            // TL_messages_getHistory returns newest-first; keep newest 14,000 chars then reverse for chronological order
-            for (int i = 0; i < msgs.size(); i++) {
-                TLRPC.Message m = msgs.get(i);
-                if (m == null || TextUtils.isEmpty(m.message)) continue;
-                String lineTxt = m.message.trim();
-                if (lineTxt.isEmpty()) continue;
-                String sender = "Member";
-                if (m.from_id instanceof TLRPC.TL_peerUser) {
-                    String n = names.get(m.from_id.user_id);
-                    if (!TextUtils.isEmpty(n)) sender = n;
-                } else if (m.from_id instanceof TLRPC.TL_peerChannel) {
-                    String n = names.get(-m.from_id.channel_id);
-                    if (!TextUtils.isEmpty(n)) sender = n;
-                } else if (dialogId > 0) {
-                    sender = m.out ? "Me" : chatTitle;
-                }
-                String entry = "[" + sender + "]: " + lineTxt + "\n";
-                if (totalChars + entry.length() > 14_000) {
-                    if (lines.isEmpty()) {
-                        lines.add(entry.substring(0, 14_000));
-                        included++;
-                    }
-                    break;
-                }
-                lines.add(entry);
-                totalChars += entry.length();
-                included++;
-            }
-            StringBuilder transcript = new StringBuilder(totalChars);
-            for (int j = lines.size() - 1; j >= 0; j--) {
-                transcript.append(lines.get(j));
-            }
-            if (included == 0) {
+        final Utilities.Callback2<String, Integer> runSummary = (finalTranscript, msgCount) -> {
+            if (msgCount <= 0 || TextUtils.isEmpty(finalTranscript)) {
                 AndroidUtilities.runOnUIThread(() -> {
                     android.app.Activity hostAct = chat.getParentActivity();
                     if (!cancelled.get() && hostAct != null && !hostAct.isFinishing()
@@ -1314,8 +1260,6 @@ public final class AuraChatTools {
                 });
                 return;
             }
-            final String finalTranscript = transcript.toString();
-            final int msgCount = included;
             AndroidUtilities.runOnUIThread(() -> {
                 android.app.Activity hostAct = chat.getParentActivity();
                 if (!cancelled.get() && hostAct != null && !hostAct.isFinishing()
@@ -1362,6 +1306,122 @@ public final class AuraChatTools {
             }, "AuraSummarizeUnread");
             sumT.setDaemon(true);
             sumT.start();
+        };
+
+        if (org.telegram.messenger.DialogObject.isEncryptedDialog(dialogId)) {
+            ArrayList<String> lines = new ArrayList<>();
+            int totalChars = 0;
+            int included = 0;
+            ArrayList<MessageObject> localMsgs = chat.messages;
+            if (localMsgs != null) {
+                for (int i = 0; i < localMsgs.size() && included < fetchLimit; i++) {
+                    MessageObject mo = localMsgs.get(i);
+                    if (mo == null || mo.messageOwner == null || TextUtils.isEmpty(mo.messageOwner.message)) continue;
+                    String lineTxt = mo.messageOwner.message.trim();
+                    if (lineTxt.isEmpty()) continue;
+                    String sender = mo.isOut() ? "Me" : chatTitle;
+                    String entry = "[" + sender + "]: " + lineTxt + "\n";
+                    if (totalChars + entry.length() > 14_000) {
+                        if (lines.isEmpty()) {
+                            lines.add(entry.substring(0, 14_000));
+                            included++;
+                        }
+                        break;
+                    }
+                    lines.add(entry);
+                    totalChars += entry.length();
+                    included++;
+                }
+            }
+            StringBuilder transcript = new StringBuilder(totalChars);
+            for (int j = lines.size() - 1; j >= 0; j--) transcript.append(lines.get(j));
+            runSummary.run(transcript.toString(), included);
+            return;
+        }
+
+        TLRPC.InputPeer peer = mc.getInputPeer(dialogId);
+        if (peer == null) {
+            statusTv.setText("Unable to summarize");
+            bodyTv.setText("Could not open chat history for summarizing.");
+            return;
+        }
+        final org.telegram.tgnet.TLObject reqObj;
+        MessageObject threadTop = chat.getThreadMessage();
+        if (threadTop != null && threadTop.getId() > 0) {
+            TLRPC.TL_messages_getReplies repReq = new TLRPC.TL_messages_getReplies();
+            repReq.peer = peer;
+            repReq.msg_id = threadTop.getId();
+            repReq.limit = fetchLimit;
+            reqObj = repReq;
+        } else {
+            TLRPC.TL_messages_getHistory histReq = new TLRPC.TL_messages_getHistory();
+            histReq.peer = peer;
+            histReq.limit = fetchLimit;
+            reqObj = histReq;
+        }
+        histReqId[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(reqObj, (res, err) -> {
+            histReqId[0] = 0;
+            if (cancelled.get()) return;
+            if (err != null || !(res instanceof TLRPC.messages_Messages)) {
+                AndroidUtilities.runOnUIThread(() -> {
+                    android.app.Activity hostAct = chat.getParentActivity();
+                    if (!cancelled.get() && hostAct != null && !hostAct.isFinishing()
+                            && (android.os.Build.VERSION.SDK_INT < 17 || !hostAct.isDestroyed())) {
+                        statusTv.setText("Unable to summarize");
+                        bodyTv.setText("Could not load messages from Telegram.");
+                    }
+                });
+                return;
+            }
+            TLRPC.messages_Messages mm = (TLRPC.messages_Messages) res;
+            java.util.HashMap<Long, String> names = new java.util.HashMap<>();
+            if (mm.users != null) {
+                for (TLRPC.User u : mm.users) {
+                    if (u != null) names.put(u.id, UserObject.getUserName(u));
+                }
+            }
+            if (mm.chats != null) {
+                for (TLRPC.Chat c : mm.chats) {
+                    if (c != null && !TextUtils.isEmpty(c.title)) names.put(-c.id, c.title);
+                }
+            }
+            ArrayList<TLRPC.Message> msgs = mm.messages != null ? mm.messages : new ArrayList<>();
+            ArrayList<String> lines = new ArrayList<>();
+            int totalChars = 0;
+            int included = 0;
+            // Returns newest-first; keep newest 14,000 chars then reverse for chronological order
+            for (int i = 0; i < msgs.size(); i++) {
+                TLRPC.Message m = msgs.get(i);
+                if (m == null || TextUtils.isEmpty(m.message)) continue;
+                String lineTxt = m.message.trim();
+                if (lineTxt.isEmpty()) continue;
+                String sender = "Member";
+                if (m.from_id instanceof TLRPC.TL_peerUser) {
+                    String n = names.get(m.from_id.user_id);
+                    if (!TextUtils.isEmpty(n)) sender = n;
+                } else if (m.from_id instanceof TLRPC.TL_peerChannel) {
+                    String n = names.get(-m.from_id.channel_id);
+                    if (!TextUtils.isEmpty(n)) sender = n;
+                } else if (dialogId > 0) {
+                    sender = m.out ? "Me" : chatTitle;
+                }
+                String entry = "[" + sender + "]: " + lineTxt + "\n";
+                if (totalChars + entry.length() > 14_000) {
+                    if (lines.isEmpty()) {
+                        lines.add(entry.substring(0, 14_000));
+                        included++;
+                    }
+                    break;
+                }
+                lines.add(entry);
+                totalChars += entry.length();
+                included++;
+            }
+            StringBuilder transcript = new StringBuilder(totalChars);
+            for (int j = lines.size() - 1; j >= 0; j--) {
+                transcript.append(lines.get(j));
+            }
+            runSummary.run(transcript.toString(), included);
         });
     }
 }

@@ -604,8 +604,8 @@ public class AuraWorkspaceBrowserActivity extends AuraBaseFragment {
                     db.setMessage("Delete \"" + f.getName() + "\"?");
                     db.setPositiveButton("Delete", (d, w) -> {
                         String delRes = AuraAiWorkspace.deleteFile(ctx, childRel);
-                        if (delRes != null && delRes.startsWith("ERROR")) {
-                            AuraUiHelper.showErrorBulletin(this, delRes);
+                        if (delRes == null || !delRes.startsWith("Deleted")) {
+                            AuraUiHelper.showErrorBulletin(this, !TextUtils.isEmpty(delRes) ? delRes : "Delete failed");
                         } else {
                             AuraUiHelper.showDeleteBulletin(this, "Deleted " + f.getName());
                         }

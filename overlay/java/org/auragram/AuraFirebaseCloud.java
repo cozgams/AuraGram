@@ -430,6 +430,10 @@ public final class AuraFirebaseCloud {
             throw new IllegalStateException("Secure storage temporarily locked. Please retry shortly.");
         }
         String apiKey = getFirebaseApiKey(app);
+        if (TextUtils.isEmpty(refresh) && p.contains(KEY_REFRESH_TOKEN)) {
+            signOut(app);
+            throw new IllegalStateException("Session expired. Please sign in again.");
+        }
         if (TextUtils.isEmpty(refresh) || TextUtils.isEmpty(apiKey)) {
             throw new IllegalStateException("Please sign in to AuraGram Cloud first.");
         }
@@ -445,7 +449,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.6");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.7");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(form.getBytes(StandardCharsets.UTF_8));
             }
@@ -454,7 +458,7 @@ public final class AuraFirebaseCloud {
         } finally {
             conn.disconnect();
         }
-        if (code >= 500) {
+        if (code == 429 || code >= 500) {
             throw new IllegalStateException("Temporary Firebase auth server error (HTTP " + code + ").");
         }
         if (code < 200 || code >= 300) {
@@ -597,11 +601,14 @@ public final class AuraFirebaseCloud {
                 aiNote += " (" + skippedMissing + " skipped — missing session files)";
             }
             if (!(synced == 0 && failed > 0)) {
-                prefs(app).edit()
-                        .putLong(KEY_LAST_SYNC_MS, nowMs)
-                        .putLong(KEY_LAST_VAULT_BACKUP_MS, nowMs)
-                        .putInt(KEY_CLOUD_COUNT, synced)
-                        .apply();
+                SharedPreferences.Editor ed = prefs(app).edit().putLong(KEY_LAST_SYNC_MS, nowMs);
+                if (failed == 0) {
+                    ed.putLong(KEY_LAST_VAULT_BACKUP_MS, nowMs);
+                }
+                if (failed == 0 || synced > getLastCloudAccountCount(app)) {
+                    ed.putInt(KEY_CLOUD_COUNT, synced);
+                }
+                ed.apply();
             } else {
                 throw new java.io.IOException("Temporary backup failure" + (firstSyncErr != null ? (": " + firstSyncErr) : ""));
             }
@@ -663,10 +670,14 @@ public final class AuraFirebaseCloud {
                             if (TextUtils.isEmpty(id) || !id.matches("^[a-zA-Z0-9_-]{1,64}$") || TextUtils.isEmpty(encB64)) continue;
                             long cloudUid = readFsLong(fields, "userId");
 
+                            AuraVaultManager.AccountRecord repairTarget = null;
                             boolean exists = false;
                             for (AuraVaultManager.AccountRecord existing : initialLocal) {
                                 if (id.equals(existing.id) || (cloudUid > 0 && cloudUid == existing.userId)) {
                                     exists = true;
+                                    if (existing.activeSlot < 0 && !AuraVaultManager.hasValidSleepingSession(app, existing.id)) {
+                                        repairTarget = existing;
+                                    }
                                     break;
                                 }
                             }
@@ -678,11 +689,35 @@ public final class AuraFirebaseCloud {
                                     }
                                 }
                             }
-                            if (exists) continue;
+                            if (exists && repairTarget == null) continue;
 
                             try {
                                 byte[] rawZip = decryptAesGcm(encB64, saltB64, ivB64, uid);
-                                String restoredNote = unpackCompactSessionBytes(app, id, rawZip);
+                                String targetVaultId = repairTarget != null ? repairTarget.id : id;
+                                String restoredNote = unpackCompactSessionBytes(app, targetVaultId, rawZip);
+                                if (repairTarget != null) {
+                                    repairTarget.cloudSyncedMs = System.currentTimeMillis();
+                                    if (!TextUtils.isEmpty(restoredNote) && TextUtils.isEmpty(repairTarget.note)) {
+                                        repairTarget.note = restoredNote;
+                                    }
+                                    final String rId = repairTarget.id;
+                                    final long rSync = repairTarget.cloudSyncedMs;
+                                    synchronized (AuraVaultManager.class) {
+                                        List<AuraVaultManager.AccountRecord> curList = AuraVaultManager.loadAccounts(app);
+                                        for (AuraVaultManager.AccountRecord cRec : curList) {
+                                            if (rId.equals(cRec.id)) {
+                                                cRec.cloudSyncedMs = rSync;
+                                                if (!TextUtils.isEmpty(restoredNote) && TextUtils.isEmpty(cRec.note)) {
+                                                    cRec.note = restoredNote;
+                                                }
+                                                break;
+                                            }
+                                        }
+                                        AuraVaultManager.saveAccounts(app, curList);
+                                    }
+                                    restored++;
+                                    continue;
+                                }
 
                                 AuraVaultManager.AccountRecord rec = new AuraVaultManager.AccountRecord();
                                 rec.id = id;
@@ -2260,7 +2295,7 @@ public final class AuraFirebaseCloud {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.6");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.7");
             if (!TextUtils.isEmpty(bearerToken)) {
                 conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
             }

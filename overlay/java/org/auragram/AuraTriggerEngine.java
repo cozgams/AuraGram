@@ -44,7 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 /**
- * Smart Message Trigger Rules for AuraGram v45.6.
+ * Smart Message Trigger Rules for AuraGram v45.7.
  * Zero-overhead when no rules are enabled (<1 us fast path).
  * Protects 777000, secret chats, own outgoing messages, and enforces per-rule + global rate limits.
  */
@@ -267,10 +267,12 @@ public final class AuraTriggerEngine {
         List<TriggerRule> rules = loadRules(app);
         if (rules.isEmpty()) return;
 
+        int serverNow = org.telegram.tgnet.ConnectionsManager.getInstance(account).getCurrentTime();
+        long nowSec = serverNow > 0 ? serverNow : (System.currentTimeMillis() / 1000L);
         for (MessageObject m : messages) {
             if (m == null || m.isOut() || m.messageOwner == null) continue;
             long msgDateSec = m.messageOwner.date;
-            if (msgDateSec > 0L && (System.currentTimeMillis() / 1000L - msgDateSec) > 180L) continue;
+            if (msgDateSec > 0L && (nowSec - msgDateSec) > 180L) continue;
             CharSequence cs = !TextUtils.isEmpty(m.messageText) ? m.messageText : m.messageOwner.message;
             String text = cs != null ? cs.toString().trim() : "";
             if (text.isEmpty()) continue;
@@ -424,6 +426,13 @@ public final class AuraTriggerEngine {
             if (ACTION_AI_REPLY.equals(rule.actionType)) {
                 if (AuraAiAgent.isProtectSecrets(app) && (dialogId == 777000L || dialogId == 42777L || DialogObject.isEncryptedDialog(dialogId))) {
                     return;
+                }
+                if (dialogId > 0 && (TextUtils.isEmpty(rule.chatFilter) || "*".equals(rule.chatFilter.trim()))) {
+                    TLRPC.User u = MessagesController.getInstance(account).getUser(dialogId);
+                    if (u != null && (u.bot || u.support)) {
+                        appendLog(app, rule.name + " [ai_reply] skipped bot/support chat " + chatTitle);
+                        return;
+                    }
                 }
                 if (dialogId < 0) {
                     TLRPC.Chat ch = MessagesController.getInstance(account).getChat(-dialogId);
@@ -742,8 +751,21 @@ public final class AuraTriggerEngine {
             pos.setOnClickListener(v -> {
                 String name = nameEt.getText().toString().trim();
                 if (TextUtils.isEmpty(name)) {
-                    AuraUiHelper.showErrorBulletin(host, "Rule name is required");
+                    nameEt.setError("Rule name is required");
+                    nameEt.requestFocus();
+                    android.widget.Toast.makeText(ctx, "Rule name is required", android.widget.Toast.LENGTH_SHORT).show();
                     return;
+                }
+                String kwVal = kwEt.getText().toString().trim();
+                if (kwVal.startsWith("/") && kwVal.endsWith("/") && kwVal.length() > 2) {
+                    try {
+                        java.util.regex.Pattern.compile(kwVal.substring(1, kwVal.length() - 1));
+                    } catch (java.util.regex.PatternSyntaxException pse) {
+                        kwEt.setError("Invalid regex pattern");
+                        kwEt.requestFocus();
+                        android.widget.Toast.makeText(ctx, "Invalid regex pattern", android.widget.Toast.LENGTH_SHORT).show();
+                        return;
+                    }
                 }
                 List<TriggerRule> list = loadRules(ctx);
                 String cf = chatEt.getText().toString().trim();

@@ -427,7 +427,7 @@ public class AuraPreviewActivity extends BaseFragment {
         ws.setDatabaseEnabled(true);
         ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
-        if (AuraConfig.miniAppBackgroundKeepAlive) {
+        if (!isRasterMode && AuraConfig.miniAppBackgroundKeepAlive) {
             AuraBackgroundService.setMiniAppActive(context, this, true);
         }
 
@@ -465,12 +465,14 @@ public class AuraPreviewActivity extends BaseFragment {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                injectTelegramWebAppShim(view);
-                if (AuraConfig.miniAppBackgroundKeepAlive) {
-                    view.evaluateJavascript(AuraWebAppHelper.ANTI_PAUSE_JS, null);
-                }
-                if (AuraConfig.miniAppMuteAudio) {
-                    view.evaluateJavascript(AuraWebAppHelper.MUTE_AUDIO_JS, null);
+                if (!isRasterMode) {
+                    injectTelegramWebAppShim(view);
+                    if (AuraConfig.miniAppBackgroundKeepAlive) {
+                        view.evaluateJavascript(AuraWebAppHelper.ANTI_PAUSE_JS, null);
+                    }
+                    if (AuraConfig.miniAppMuteAudio) {
+                        view.evaluateJavascript(AuraWebAppHelper.MUTE_AUDIO_JS, null);
+                    }
                 }
             }
         });
@@ -936,6 +938,7 @@ public class AuraPreviewActivity extends BaseFragment {
                         + "border-radius:999px;font-size:12px;font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style></head>"
                         + "<body><img src=\"" + escHtml(imgUrl) + "\" alt=\"" + escHtml(f.getName()) + "\"/>"
                         + "<div class='cap'>" + escHtml(f.getName()) + " \u00B7 " + escHtml(dims + sizeTxt) + "</div></body></html>";
+                lastLoadedModifiedMs = f.lastModified();
                 webView.loadDataWithBaseURL(baseUrl, imgHtml, "text/html", "UTF-8", null);
                 return;
             }

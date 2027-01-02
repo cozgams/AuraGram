@@ -332,6 +332,11 @@ public final class AuraConfig {
         }
     }
 
+    public static void applyNameOrder() {
+        ensureLoaded();
+        org.telegram.messenger.LocaleController.nameDisplayOrder = nameOrder;
+    }
+
     public static synchronized void setInt(String key, int value) {
         ensureLoaded();
         int clamped = value;

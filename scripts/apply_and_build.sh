@@ -192,9 +192,7 @@ new_tc_restr = """    private boolean isLanguageRestricted(String lng) {
             if ("none".equalsIgnoreCase(org.auragram.AuraConfig.translatorDoNotTranslate)) {
                 return false;
             }
-            if (org.auragram.AuraTranslator.isDoNotTranslateLanguage(lng)) {
-                return true;
-            }
+            return org.auragram.AuraTranslator.isDoNotTranslateLanguage(lng);
         }"""
 assert old_tc_restr in s, "TranslateController isLanguageRestricted hook not found"
 s = s.replace(old_tc_restr, new_tc_restr, 1)
@@ -639,7 +637,7 @@ s = s.replace(old_mc_del2, new_mc_del2, 1)
 
 old_mc_edit = '''                boolean isDialogCreated = createdDialogIds.contains(message.dialog_id);
                 MessageObject obj = new MessageObject(currentAccount, message, usersDict, chatsDict, isDialogCreated, isDialogCreated);'''
-new_mc_edit = '''                if (org.auragram.AuraConfig.keepEditHistory && message.message != null) {
+new_mc_edit = '''                if (org.auragram.AuraConfig.keepEditHistory && !message.out && message.message != null) {
                     try {
                         TLRPC.Message auraPrev = getMessagesStorage().getMessage(message.dialog_id, message.id);
                         if (auraPrev != null && auraPrev.message != null && !auraPrev.message.isEmpty()
@@ -2108,7 +2106,9 @@ old_hdr_add = """            if (searchItem != null) {
 new_hdr_add = """            if (searchItem != null) {
                 headerItem.lazilyAddSubItem(search, R.drawable.msg_search, LocaleController.getString(R.string.Search));
             }
-            headerItem.lazilyAddSubItem(916, R.drawable.aura_ic_jump_top, "Jump to First Message");
+            if (!org.telegram.messenger.DialogObject.isEncryptedDialog(getDialogId())) {
+                headerItem.lazilyAddSubItem(916, R.drawable.aura_ic_jump_top, "Jump to First Message");
+            }
             headerItem.lazilyAddSubItem(917, R.drawable.msg_link, "Copy Chat Link / ID");
             headerItem.lazilyAddSubItem(919, R.drawable.aura_ic_sparkle, "Summarize Unread");
             if (currentChat != null && currentChat.megagroup && !ChatObject.isNotInChat(currentChat)) {
@@ -2280,11 +2280,11 @@ caev_s = caev_s.replace(old_caev_gif, new_caev_gif, 1)
 with open(caev_p, "w", encoding="utf-8") as f:
     f.write(caev_s)
 
-# 29. AuraGram v45.6: LaunchActivity onResume pending share/shortcut hook + MessagesController Trigger Rules hook
+# 29. AuraGram v45.7: LaunchActivity onResume pending share/shortcut hook + MessagesController Trigger Rules hook
 with open(laj, "r", encoding="utf-8") as f:
     laj_s = f.read()
 old_laj_resume = "        PipCoordinator.getInstance().onActivityResume(this);"
-new_laj_resume = "        PipCoordinator.getInstance().onActivityResume(this);\n        org.auragram.AuraEntryActivity.consumePendingAction(this);"
+new_laj_resume = "        PipCoordinator.getInstance().onActivityResume(this);\n        org.auragram.AuraConfig.applyNameOrder();\n        org.auragram.AuraEntryActivity.consumePendingAction(this);"
 assert old_laj_resume in laj_s, "LaunchActivity onResume hook not found"
 with open(laj, "w", encoding="utf-8") as f:
     f.write(laj_s.replace(old_laj_resume, new_laj_resume, 1))
@@ -2300,7 +2300,7 @@ assert old_mc_trig in mc_s, "MessagesController AuraTriggerEngine hook not found
 with open(mc, "w", encoding="utf-8") as f:
     f.write(mc_s.replace(old_mc_trig, new_mc_trig, 1))
 
-print("Applied AuraGram v45.6 (Browser Profiles, Voice Talk Mode, Summarize Unread, Share to Aura AI, AI Workflows, Message Triggers, Faster web_fetch & App Shortcuts) cleanly!")
+print("Applied AuraGram v45.7 (Browser Profiles, Voice Talk Mode, Summarize Unread, Share to Aura AI, AI Workflows, Message Triggers, Faster web_fetch & App Shortcuts) cleanly!")
 PY
 
 if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then

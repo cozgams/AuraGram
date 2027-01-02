@@ -62,7 +62,7 @@ public final class AuraTranslator {
             "Persian", "Vietnamese", "Japanese", "Korean"
     };
 
-    private static final ExecutorService EXEC = Executors.newFixedThreadPool(2, r -> {
+    private static final ExecutorService EXEC = Executors.newFixedThreadPool(4, r -> {
         Thread t = new Thread(r, "AuraTranslatorExec");
         t.setDaemon(true);
         return t;
@@ -101,7 +101,7 @@ public final class AuraTranslator {
             if (c >= 0x0980 && c <= 0x09FF) bn++;
             else if (c >= 0x0600 && c <= 0x06FF) {
                 ar++;
-                if (c == 0x067E || c == 0x0686 || c == 0x0698 || c == 0x06AF) faExtra++;
+                if (c == 0x067E || c == 0x0686 || c == 0x0698 || c == 0x06AF || c == 0x06A9 || c == 0x06CC) faExtra++;
                 if (c == 0x0679 || c == 0x0688 || c == 0x0691 || c == 0x06BA || c == 0x06C1 || c == 0x06D2) urExtra++;
             } else if (c >= 0x0900 && c <= 0x097F) hi++;
             else if (c >= 0x0400 && c <= 0x04FF) cyr++;
@@ -130,7 +130,7 @@ public final class AuraTranslator {
         if (vi >= 2) return "vi";
         if (lat < 4) return "und";
 
-        String padded = " " + text.substring(0, len).toLowerCase(Locale.US).replaceAll("[^\\p{L}']+", " ") + " ";
+        String padded = " " + text.substring(0, len).replace('\u0130', 'i').toLowerCase(Locale.US).replaceAll("[^\\p{L}']+", " ") + " ";
         int en = countHits(padded, " the ", " and ", " is ", " are ", " you ", " that ", " with ", " for ", " this ", " have ", " from ", " hello ", " thanks ");
         int fr = countHits(padded, " bonjour ", " merci ", " vous ", " est ", " les ", " des ", " une ", " pour ", " avec ", " dans ", " comment ", " mon ", " ami ", " incroyable ", " aujourd'hui ", " très ", " être ", " ça ", " où ");
         int es = countHits(padded, " hola ", " gracias ", " que ", " para ", " con ", " una ", " los ", " las ", " esta ", " amigo ", " prueba ", " vivo ", " como ", " por ", " qué ", " cómo ", " también ", " más ", " está ", " dónde ");
@@ -143,7 +143,7 @@ public final class AuraTranslator {
         int bestScore = 0;
         String bestLang = "und";
         Object[][] langs = new Object[][]{
-                {"fr", fr}, {"es", es}, {"de", de}, {"it", it}, {"pt", pt}, {"tr", tr}, {"id", id}, {"en", en}
+                {"en", en}, {"fr", fr}, {"es", es}, {"de", de}, {"it", it}, {"pt", pt}, {"tr", tr}, {"id", id}
         };
         for (Object[] row : langs) {
             int sc = (Integer) row[1];
@@ -282,7 +282,8 @@ public final class AuraTranslator {
         AuraConfig.ensureLoaded();
         final String targetLang = (!TextUtils.isEmpty(toLng) && !"app".equals(toLng)) ? toLng : resolveTargetLanguage(null);
         // Respect "Do Not Translate" language setting (comma/whitespace-separated codes allowed)
-        if (checkDoNotTranslate && isDoNotTranslateLanguage(fromLng)) {
+        String effFrom = isAutoLang(fromLng) ? detectLanguageFast(text) : fromLng;
+        if (checkDoNotTranslate && isDoNotTranslateLanguage(effFrom)) {
             AndroidUtilities.runOnUIThread(() -> done.run(text, false));
             return;
         }
@@ -298,56 +299,75 @@ public final class AuraTranslator {
         }
 
         EXEC.execute(() -> {
-            String translated = null;
+            final List<String> chunks = splitIntoChunks(text, 2400, 12_000);
+            StringBuilder joined = new StringBuilder();
             boolean rateLimited = false;
-            if (provider == PROVIDER_CLOUDFLARE_AI) {
-                try {
-                    translated = translateCloudflareAi(text, fromLng, targetLang, "@cf/meta/llama-3.1-8b-instruct-fast");
-                } catch (Throwable e) {
-                    FileLog.e(e);
+            for (int ci = 0; ci < chunks.size(); ci++) {
+                String chunk = chunks.get(ci);
+                String part = null;
+                boolean partRateLimited = false;
+                if (provider == PROVIDER_CLOUDFLARE_AI) {
+                    try {
+                        part = translateCloudflareAi(chunk, fromLng, targetLang, "@cf/meta/llama-3.1-8b-instruct-fast");
+                    } catch (Throwable e) {
+                        FileLog.e(e);
+                    }
+                } else if (provider == PROVIDER_YANDEX) {
+                    try {
+                        part = translateYandex(chunk, fromLng, targetLang);
+                    } catch (Throwable e) {
+                        FileLog.e(e);
+                    }
+                } else if (provider == PROVIDER_MYMEMORY) {
+                    part = translateMyMemory(chunk, fromLng, targetLang);
+                } else if (provider == PROVIDER_AURA_AI_SMART) {
+                    try {
+                        part = translateCloudflareAi(chunk, fromLng, targetLang, "@cf/meta/llama-4-scout-17b-16e-instruct");
+                    } catch (Throwable e) {
+                        FileLog.e(e);
+                    }
                 }
-            } else if (provider == PROVIDER_YANDEX) {
-                try {
-                    translated = translateYandex(text, fromLng, targetLang);
-                } catch (Throwable e) {
-                    FileLog.e(e);
+                // Automatic multi-engine fallback chain (Google -> Yandex -> MyMemory -> Aura AI Free)
+                if (TextUtils.isEmpty(part)) {
+                    try {
+                        part = translateGoogle(chunk, fromLng, targetLang);
+                    } catch (RateLimitException rle) {
+                        partRateLimited = true;
+                    } catch (Throwable e) {
+                        FileLog.e(e);
+                    }
                 }
-            } else if (provider == PROVIDER_MYMEMORY) {
-                translated = translateMyMemory(text, fromLng, targetLang);
-            } else if (provider == PROVIDER_AURA_AI_SMART) {
-                try {
-                    translated = translateCloudflareAi(text, fromLng, targetLang, "@cf/meta/llama-4-scout-17b-16e-instruct");
-                } catch (Throwable e) {
-                    FileLog.e(e);
+                if (TextUtils.isEmpty(part) && provider != PROVIDER_YANDEX) {
+                    try {
+                        part = translateYandex(chunk, fromLng, targetLang);
+                    } catch (Throwable e) {
+                        FileLog.e(e);
+                    }
+                }
+                if (TextUtils.isEmpty(part) && provider != PROVIDER_MYMEMORY) {
+                    part = translateMyMemory(chunk, fromLng, targetLang);
+                }
+                if (TextUtils.isEmpty(part) && provider != PROVIDER_CLOUDFLARE_AI && provider != PROVIDER_AURA_AI_SMART) {
+                    try {
+                        part = translateCloudflareAi(chunk, fromLng, targetLang, "@cf/meta/llama-3.1-8b-instruct-fast");
+                    } catch (Throwable e) {
+                        FileLog.e(e);
+                    }
+                }
+                if (TextUtils.isEmpty(part)) {
+                    if (partRateLimited) rateLimited = true;
+                    if (joined.length() == 0) {
+                        final boolean isRl = rateLimited;
+                        AndroidUtilities.runOnUIThread(() -> done.run(null, isRl));
+                        return;
+                    }
+                    joined.append("\n\n").append(chunk);
+                } else {
+                    if (ci > 0) joined.append("\n\n");
+                    joined.append(part.trim());
                 }
             }
-            // Automatic multi-engine fallback chain (Google -> Yandex -> MyMemory -> Aura AI Free)
-            if (TextUtils.isEmpty(translated)) {
-                try {
-                    translated = translateGoogle(text, fromLng, targetLang);
-                } catch (RateLimitException rle) {
-                    rateLimited = true;
-                } catch (Throwable e) {
-                    FileLog.e(e);
-                }
-            }
-            if (TextUtils.isEmpty(translated) && provider != PROVIDER_YANDEX) {
-                try {
-                    translated = translateYandex(text, fromLng, targetLang);
-                } catch (Throwable e) {
-                    FileLog.e(e);
-                }
-            }
-            if (TextUtils.isEmpty(translated) && provider != PROVIDER_MYMEMORY) {
-                translated = translateMyMemory(text, fromLng, targetLang);
-            }
-            if (TextUtils.isEmpty(translated) && provider != PROVIDER_CLOUDFLARE_AI && provider != PROVIDER_AURA_AI_SMART) {
-                try {
-                    translated = translateCloudflareAi(text, fromLng, targetLang, "@cf/meta/llama-3.1-8b-instruct-fast");
-                } catch (Throwable e) {
-                    FileLog.e(e);
-                }
-            }
+            String translated = joined.toString().trim();
             if (!TextUtils.isEmpty(translated)) {
                 rateLimited = false;
             }
@@ -365,6 +385,29 @@ public final class AuraTranslator {
             final boolean isRateLimit = rateLimited;
             AndroidUtilities.runOnUIThread(() -> done.run(deliver, isRateLimit));
         });
+    }
+
+    private static List<String> splitIntoChunks(String text, int maxChunk, int maxTotal) {
+        List<String> out = new ArrayList<>();
+        if (TextUtils.isEmpty(text)) return out;
+        String src = text.length() > maxTotal ? text.substring(0, maxTotal) : text;
+        int i = 0, n = src.length();
+        while (i < n) {
+            int end = Math.min(n, i + maxChunk);
+            if (end < n) {
+                int cut = src.lastIndexOf("\n\n", end);
+                if (cut <= i + maxChunk / 3) cut = src.lastIndexOf('\n', end);
+                if (cut <= i + maxChunk / 3) cut = src.lastIndexOf(". ", end);
+                if (cut > i + maxChunk / 3) {
+                    end = (src.charAt(cut) == '.') ? (cut + 1) : cut;
+                }
+            }
+            String seg = src.substring(i, end).trim();
+            if (!seg.isEmpty()) out.add(seg);
+            i = end;
+            while (i < n && (src.charAt(i) == '\n' || src.charAt(i) == '\r' || src.charAt(i) == ' ')) i++;
+        }
+        return out;
     }
 
     private static boolean isAutoLang(String lng) {
@@ -532,7 +575,7 @@ public final class AuraTranslator {
             conn.setReadTimeout(18000);
             conn.setRequestProperty("Authorization", "Bearer " + tok);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.6");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.7");
             JSONArray msgs = new JSONArray();
             msgs.put(new JSONObject()
                     .put("role", "system")
@@ -572,7 +615,7 @@ public final class AuraTranslator {
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(8000);
-            conn.setRequestProperty("User-Agent", "AuraGram/45.6");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.7");
             if (conn.getResponseCode() == 200) {
                 JSONObject j = new JSONObject(readAll(conn));
                 if (j.optBoolean("quotaFinished", false)) return null;

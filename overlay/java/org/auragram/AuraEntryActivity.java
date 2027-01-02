@@ -163,7 +163,7 @@ public class AuraEntryActivity extends Activity {
                     } else if (!TextUtils.isEmpty(errorOut[0])) {
                         shareError = errorOut[0];
                     }
-                    if (myGen != copyGen.get()) {
+                    if (myGen != copyGen.get() || handoffDone.get() || isFinishing()) {
                         if (!TextUtils.isEmpty(savedPath)) deleteCachedSharedFileQuietly(app, savedPath);
                         return;
                     }
@@ -180,7 +180,10 @@ public class AuraEntryActivity extends Activity {
                                 .commit();
                     }
                     runOnUiThread(() -> {
-                        if (myGen != copyGen.get()) return;
+                        if (myGen != copyGen.get() || handoffDone.get() || isFinishing()) {
+                            if (!TextUtils.isEmpty(savedPath)) deleteCachedSharedFileQuietly(app, savedPath);
+                            return;
+                        }
                         if (okPayload) {
                             launchMainAndFinish(app);
                         } else {
@@ -226,6 +229,10 @@ public class AuraEntryActivity extends Activity {
     }
 
     private static String[] copySharedStreamToCache(Context app, Uri uri, String fallbackMime, String[] errorOut) {
+        if (uri == null || !"content".equalsIgnoreCase(uri.getScheme())) {
+            if (errorOut != null && errorOut.length > 0) errorOut[0] = "Unsupported shared file URI";
+            return null;
+        }
         try {
             ContentResolver cr = app.getContentResolver();
             String mime = cr.getType(uri);

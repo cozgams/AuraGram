@@ -112,7 +112,9 @@ public class AuraBackgroundService extends Service {
             Intent i = new Intent(app, AuraBackgroundService.class);
             if (needService) {
                 i.setAction(ACTION_REFRESH);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (serviceRunning && foregroundStarted) {
+                    app.startService(i);
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     app.startForegroundService(i);
                 } else {
                     app.startService(i);

@@ -30,7 +30,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 1-Tap AI Workflow Recipes for AuraGram v45.6.
+ * 1-Tap AI Workflow Recipes for AuraGram v45.7.
  * Saves reusable multi-step prompts with optional {{topic}} / {{input}} placeholders.
  */
 public final class AuraWorkflowManager {
@@ -405,7 +405,9 @@ public final class AuraWorkflowManager {
             pos.setOnClickListener(v -> {
                 String val = et.getText().toString().trim();
                 if (TextUtils.isEmpty(val)) {
-                    AuraUiHelper.showErrorBulletin(host, "Please enter a topic or input");
+                    et.setError("Please enter a topic or input");
+                    et.requestFocus();
+                    android.widget.Toast.makeText(ctx, "Please enter a topic or input", android.widget.Toast.LENGTH_SHORT).show();
                     return;
                 }
                 dlg.dismiss();
@@ -448,7 +450,10 @@ public final class AuraWorkflowManager {
                 String desc = descEt.getText().toString().trim();
                 String prompt = promptEt.getText().toString().trim();
                 if (TextUtils.isEmpty(name) || TextUtils.isEmpty(prompt)) {
-                    AuraUiHelper.showErrorBulletin(host, "Name and prompt are required");
+                    EditText bad = TextUtils.isEmpty(name) ? nameEt : promptEt;
+                    bad.setError("Name and prompt are required");
+                    bad.requestFocus();
+                    android.widget.Toast.makeText(ctx, "Name and prompt are required", android.widget.Toast.LENGTH_SHORT).show();
                     return;
                 }
                 List<WorkflowRecipe> list = loadRecipes(ctx);

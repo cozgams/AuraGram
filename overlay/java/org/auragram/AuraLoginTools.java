@@ -133,7 +133,7 @@ public final class AuraLoginTools {
                 }
                 botDlg.dismiss();
                 AuraUiHelper.showInfoBulletin(fragment, "Authorizing bot token...");
-                sendBotAuthRequest(fragment, act, currentAccount, tok, authCallback, true);
+                sendBotAuthRequest(fragment, act, currentAccount, tok, authCallback, true, 0);
             });
         }
     }
@@ -145,13 +145,14 @@ public final class AuraLoginTools {
     }
 
     private static void sendBotAuthRequest(final BaseFragment fragment, final Activity act, final int currentAccount,
-                                           final String tok, final AuthCallback authCallback, final boolean allowMigrate) {
+                                           final String tok, final AuthCallback authCallback, final boolean allowMigrate, final int dcId) {
         TL_auth_importBotAuthorization req = new TL_auth_importBotAuthorization();
         req.flags = 0;
         req.api_id = BuildVars.APP_ID;
         req.api_hash = BuildVars.APP_HASH;
         req.bot_auth_token = tok;
-        ConnectionsManager.getInstance(currentAccount).sendRequest(req, (resp, err) -> AndroidUtilities.runOnUIThread(() -> {
+        int reqFlags = ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin;
+        org.telegram.tgnet.RequestDelegate delegate = (resp, err) -> AndroidUtilities.runOnUIThread(() -> {
             if (isDead(fragment, act)) return;
             if (err != null) {
                 if (allowMigrate && err.text != null && (err.text.startsWith("USER_MIGRATE_")
@@ -160,7 +161,7 @@ public final class AuraLoginTools {
                         int dc = Integer.parseInt(err.text.replaceAll("[^0-9]", ""));
                         if (dc >= 1 && dc <= 5) {
                             ConnectionsManager.getInstance(currentAccount).setDefaultDatacenterId(dc);
-                            sendBotAuthRequest(fragment, act, currentAccount, tok, authCallback, false);
+                            sendBotAuthRequest(fragment, act, currentAccount, tok, authCallback, false, dc);
                             return;
                         }
                     } catch (Throwable ignore) {
@@ -172,7 +173,13 @@ public final class AuraLoginTools {
             } else {
                 showErrorDialog(fragment, act, "Bot Login", "Unexpected server response.");
             }
-        }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
+        });
+        if (dcId >= 1 && dcId <= 5) {
+            ConnectionsManager.getInstance(currentAccount).sendRequest(
+                    req, delegate, null, null, reqFlags, dcId, ConnectionsManager.ConnectionTypeGeneric, true);
+        } else {
+            ConnectionsManager.getInstance(currentAccount).sendRequest(req, delegate, reqFlags);
+        }
     }
 
     private static String friendlyLoginError(TLRPC.TL_error err, String fallback) {
@@ -278,9 +285,16 @@ public final class AuraLoginTools {
                             dlg.dismiss();
                             show2faPasswordDialog(fragment, act, currentAccount, authCallback);
                         } else {
+                            int waitSec = 3;
+                            if (err.text != null && err.text.startsWith("FLOOD_WAIT_")) {
+                                try {
+                                    waitSec = Math.max(3, Math.min(300, Integer.parseInt(err.text.replaceAll("[^0-9]", ""))));
+                                } catch (Throwable ignore) {
+                                }
+                            }
                             statusTv.setTextColor(AuraUiHelper.softRedText());
-                            statusTv.setText(friendlyLoginError(err, "Temporary Telegram error") + "\nRetrying in 3s...");
-                            MAIN.postDelayed(this, 3000L);
+                            statusTv.setText(friendlyLoginError(err, "Temporary Telegram error") + "\nRetrying in " + waitSec + "s...");
+                            MAIN.postDelayed(this, waitSec * 1000L);
                         }
                         return;
                     }
@@ -495,13 +509,17 @@ public final class AuraLoginTools {
                 try { dcId = Integer.parseInt(dcEt.getText().toString().trim()); } catch (Throwable ignore) {}
                 try { port = Integer.parseInt(portEt.getText().toString().trim()); } catch (Throwable ignore) {}
                 String ip = ipEt.getText().toString().trim();
-                if (dcId < 1 || dcId > 5 || port < 1 || port > 65535 || TextUtils.isEmpty(ip)) {
+                boolean validIp = !TextUtils.isEmpty(ip) && (android.util.Patterns.IP_ADDRESS.matcher(ip).matches()
+                        || ip.matches("^[0-9a-fA-F:]{2,45}$") && ip.contains(":"));
+                if (dcId < 1 || dcId > 5 || port < 1 || port > 65535 || !validIp) {
                     AuraUiHelper.showErrorBulletin(fragment, "Enter valid DC ID (1..5), IP address, and port (1..65535)");
                     return;
                 }
                 dcDlg.dismiss();
                 AuraConfig.setCustomBackendDc(act, dcId, ip, port);
                 cm.applyDatacenterAddress(dcId, ip, port);
+                cm.setDefaultDatacenterId(dcId);
+                cm.checkConnection();
                 AuraUiHelper.showSuccessBulletin(fragment, String.format(Locale.US, "Applied DC%d -> %s:%d", dcId, ip, port));
             });
         }

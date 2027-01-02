@@ -87,6 +87,9 @@ public class AuraPrivacyPerfActivity extends AuraBaseFragment {
                 ItemOptions o = ItemOptions.makeOptions(this, view);
                 o.addChecked(AuraConfig.maxActiveSlots == 1, "1 Slot (Lowest RAM)", () -> {
                     AuraConfig.setInt(AuraConfig.KEY_MAX_ACTIVE_SLOTS, 1);
+                    if (UserConfig.getInstance(1).isClientActivated() && getParentActivity() != null) {
+                        AuraVaultManager.requestSleepSlot(getParentActivity(), 1);
+                    }
                     safeUpdateList(true);
                 });
                 o.addChecked(AuraConfig.maxActiveSlots == 2, "2 Slots (Recommended)", () -> {

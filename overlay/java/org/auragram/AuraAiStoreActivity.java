@@ -1773,8 +1773,10 @@ public class AuraAiStoreActivity extends BaseFragment {
         body.setOrientation(LinearLayout.VERTICAL);
         outerScroll.addView(body, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        int maxH = Math.min(AndroidUtilities.dp(560), (int) (ctx.getResources().getDisplayMetrics().heightPixels * 0.78f));
         container.addView(outerScroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        container.setFlexChild(outerScroll, maxH);
 
         final BottomSheet sheet = new BottomSheet.Builder(ctx, true)
                 .setApplyTopPadding(false)
@@ -2773,9 +2775,10 @@ public class AuraAiStoreActivity extends BaseFragment {
                 if ("oauth".equalsIgnoreCase(origAuthType)
                         && !urlChanged
                         && TextUtils.equals(nextTok, origToken)
-                        && TextUtils.isEmpty(s.customHeaderName)
+                        && (TextUtils.isEmpty(s.customHeaderName) || "Authorization".equalsIgnoreCase(s.customHeaderName))
                         && !TextUtils.isEmpty(nextTok)) {
                     s.authType = "oauth";
+                    s.customHeaderName = "";
                 } else {
                     boolean looksLikeBearer = TextUtils.isEmpty(s.customHeaderName)
                             || ("Authorization".equalsIgnoreCase(s.customHeaderName)
@@ -2918,6 +2921,19 @@ public class AuraAiStoreActivity extends BaseFragment {
                     AuraUiHelper.showErrorBulletin(this, "URL must start with http:// or https://");
                     return;
                 }
+                if (AuraMcpClient.isBlockedSelfMcpUrl(u)) {
+                    AuraUiHelper.showErrorBulletin(this, "Cannot point plugin URL to AuraGram's own local MCP port (8765)");
+                    return;
+                }
+                String rawHdr = hdrEt.getText().toString().trim();
+                if (!rawHdr.isEmpty()) {
+                    try {
+                        new JSONObject(rawHdr);
+                    } catch (Throwable ignore) {
+                        AuraUiHelper.showErrorBulletin(this, "Invalid Headers JSON");
+                        return;
+                    }
+                }
                 plDlg.dismiss();
                 AuraAiWorkspace.CustomPlugin target = new AuraAiWorkspace.CustomPlugin();
                 target.id = existing != null && !TextUtils.isEmpty(existing.id) ? existing.id : UUID.randomUUID().toString();
@@ -2925,7 +2941,7 @@ public class AuraAiStoreActivity extends BaseFragment {
                 target.name = n;
                 target.description = descEt.getText().toString().trim();
                 target.url = u;
-                target.headersJson = hdrEt.getText().toString().trim();
+                target.headersJson = rawHdr;
                 target.bodyTemplate = bodyEt.getText().toString().trim();
                 target.method = method[0];
                 AuraAiWorkspace.upsertCustomPlugin(ctx, target);

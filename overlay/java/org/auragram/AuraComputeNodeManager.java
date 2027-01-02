@@ -40,7 +40,7 @@ public final class AuraComputeNodeManager {
     private static final String KEYSTORE_ALIAS = "auragram_node_aes_v2";
     private static final int MAX_FILE_BYTES = 6 * 1024 * 1024;
     private static final long NODE_LIST_CACHE_TTL_MS = 15_000L;
-    private static final String USER_AGENT = "AuraGram/45.6";
+    private static final String USER_AGENT = "AuraGram/45.7";
 
     private static String optJsonStr(JSONObject o, String key, String fallback) {
         if (o == null || o.isNull(key)) return fallback;
@@ -680,7 +680,9 @@ public final class AuraComputeNodeManager {
                     + "        return False\n"
                     + "    ch = find_chrome()\n"
                     + "    if not ch: return False\n"
-                    + "    base = [ch, '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage']\n"
+                    + "    ch_name = os.path.basename(ch).lower()\n"
+                    + "    is_hs = ('headless_shell' in ch_name or 'headless-shell' in ch_name)\n"
+                    + "    base = [ch] + ([] if is_hs else ['--headless=new']) + ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage']\n"
                     + "    tmp_html = None\n"
                     + "    target = url\n"
                     + "    try:\n"

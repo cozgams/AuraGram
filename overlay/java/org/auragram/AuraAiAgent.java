@@ -68,7 +68,7 @@ import java.util.regex.Pattern;
 /**
  * Hermes + Antigravity + OpenCode Autonomous Multi-Step Agent Engine for AuraGram.
  * - Unified 6-in-1 Mode Selector (Auto, Plan, Build, Chat, Telegram, Research)
- * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v45.6)
+ * - 134 native Telegram, Mini App, Vault, UI Navigation, Shell, File, Web, Preview, Memory, Skill, Loop, Workflow, Trigger, Browser Profile, Audio, TTS, Doc Reader, Live Sites, Cloud Crons, Push, Sandbox, Saved Backup, Currency, Wikipedia, Charts, Offline QR, Universal HTTP+SSE MCP & Plugin tools (v45.7)
  * - Real-time streaming, multi-tool execution, file diffs & 1-tap undo, smart context compaction, multi-session storage
  * - 0 MB background RAM when idle (single lazy thread, headless /loop runner via JobScheduler)
  */
@@ -419,6 +419,12 @@ public final class AuraAiAgent {
 
     public static String compactSessionNow(Context ctx, String workspace, String sessionId, int keepRecentTurns, RunCallback cb, AtomicBoolean cancelled) {
         List<UiMessage> history = loadMessages(ctx, workspace, sessionId);
+        if (!history.isEmpty()) {
+            UiMessage tail = history.get(history.size() - 1);
+            if ("user".equals(tail.role) && tail.text != null && tail.text.trim().equalsIgnoreCase("/compact")) {
+                history.remove(history.size() - 1);
+            }
+        }
         int keep = Math.max(2, keepRecentTurns);
         if (history.size() <= keep) {
             return "Context is already compact (" + history.size() + " messages, ~" + estimateHistoryTokens(history) + " tokens).";
@@ -500,12 +506,23 @@ public final class AuraAiAgent {
         Matcher m = FILE_MENTION_PATTERN.matcher(userText);
         StringBuilder attached = new StringBuilder();
         int count = 0;
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
         while (m.find() && count < 3) {
             String rel = m.group(1);
+            String low = rel != null ? rel.toLowerCase(Locale.US) : "";
+            if (low.endsWith(".png") || low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".webp")
+                    || low.endsWith(".gif") || low.endsWith(".mp3") || low.endsWith(".wav") || low.endsWith(".ogg")
+                    || low.endsWith(".mp4") || low.endsWith(".zip") || low.endsWith(".apk") || low.endsWith(".pdf")
+                    || low.endsWith(".docx") || low.endsWith(".xlsx") || low.endsWith(".pptx")) {
+                continue;
+            }
             try {
                 File f = AuraAiWorkspace.resolveSafe(ctx, rel);
+                String canon = f.getCanonicalPath();
+                if (!seen.add(canon)) continue;
                 if (f.exists() && f.isFile()) {
                     String content = AuraAiWorkspace.readTextRaw(f, 6144);
+                    if (content != null && content.indexOf('\0') >= 0) continue;
                     attached.append("\n\n[Referenced Workspace File: ").append(rel).append("]\n").append(content);
                     count++;
                 }
@@ -4823,8 +4840,15 @@ public final class AuraAiAgent {
                 String v = extraObj.isNull(k) ? "" : extraObj.optString(k, "").trim();
                 if (!TextUtils.isEmpty(k) && !TextUtils.isEmpty(v)) {
                     if ("Authorization".equalsIgnoreCase(k) && TextUtils.isEmpty(s.authToken)) {
-                        s.authType = "bearer";
-                        s.authToken = v.regionMatches(true, 0, "Bearer ", 0, 7) ? v.substring(7).trim() : v;
+                        boolean looksBearer = !v.contains(" ") || v.regionMatches(true, 0, "Bearer ", 0, 7);
+                        if (looksBearer) {
+                            s.authType = "bearer";
+                            s.authToken = v.regionMatches(true, 0, "Bearer ", 0, 7) ? v.substring(7).trim() : v;
+                        } else {
+                            s.authType = "header";
+                            s.customHeaderName = "Authorization";
+                            s.authToken = v;
+                        }
                     } else {
                         s.extraHeaders.put(k.trim(), v);
                     }

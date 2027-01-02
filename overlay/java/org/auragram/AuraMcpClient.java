@@ -44,7 +44,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Universal JSON-RPC 2.0 MCP Client for Aura AI (v45.6):
+ * Universal JSON-RPC 2.0 MCP Client for Aura AI (v45.7):
  * - Supports Streamable-HTTP (2025-03-26, MCP-Protocol-Version header) AND Legacy HTTP+SSE (2024-11-05) with automatic fallback & atomic trailing-slash 404 recovery
  * - Supports keyless, Bearer API Key, Custom HTTP Header, multi-header JSON, and OAuth 2.1 + PKCE (RFC 9728 resource + CIMD fallback)
  * - Imports Claude/Cursor/Antigravity mcpServers JSON, VS Code servers JSON, OpenCode mcp JSON, CLI & URLs
@@ -1708,7 +1708,7 @@ public final class AuraMcpClient {
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
-            conn.setRequestProperty("User-Agent", "AuraGram/45.6");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.7");
             int code = conn.getResponseCode();
             String body = readBody(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
             if (code < 200 || code >= 300) {
@@ -1827,7 +1827,8 @@ public final class AuraMcpClient {
             }
 
             // Parse line-by-line CLI commands ("claude mcp add ...", "npx mcp-remote ...") or plain URLs
-            String[] lines = trimmed.split("\\r?\\n");
+            String collapsed = trimmed.replaceAll("\\\\[ \\t]*\\r?\\n[ \\t]*", " ");
+            String[] lines = collapsed.split("\\r?\\n");
             for (String line : lines) {
                 String l = line.trim();
                 if (l.isEmpty() || l.startsWith("#")) continue;
@@ -2260,7 +2261,7 @@ public final class AuraMcpClient {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
                 conn.setRequestProperty("Accept", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/45.6");
+                conn.setRequestProperty("User-Agent", "AuraGram/45.7");
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(form.toString().getBytes(StandardCharsets.UTF_8));
                 }
@@ -2278,8 +2279,12 @@ public final class AuraMcpClient {
                     server = latest;
                 }
                 server.authType = "oauth";
+                server.customHeaderName = "";
                 server.authToken = accessToken;
-                server.refreshToken = optJsonStr(tok, "refresh_token", "");
+                String nextRef = optJsonStr(tok, "refresh_token", "");
+                if (!TextUtils.isEmpty(nextRef)) {
+                    server.refreshToken = nextRef;
+                }
                 server.tokenEndpoint = tokenEp;
                 server.clientId = clientId;
                 server.oauthResource = oauthResource;
@@ -2372,7 +2377,7 @@ public final class AuraMcpClient {
             postConn.setDoOutput(true);
             postConn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             postConn.setRequestProperty("Accept", "application/json, text/event-stream");
-            postConn.setRequestProperty("User-Agent", "AuraGram/45.6");
+            postConn.setRequestProperty("User-Agent", "AuraGram/45.7");
             try (OutputStream os = postConn.getOutputStream()) {
                 os.write(initBody);
             }
@@ -2394,7 +2399,7 @@ public final class AuraMcpClient {
             conn.setReadTimeout(5000);
             conn.setInstanceFollowRedirects(false);
             conn.setRequestProperty("Accept", "application/json, text/event-stream");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.6");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.7");
             if (conn.getResponseCode() == 401) {
                 ProbeAuthResult res = parseWwwAuthenticateHeaders(serverUrl, conn);
                 if (!TextUtils.isEmpty(res.resourceMetadataUrl)) return res;
@@ -2449,7 +2454,7 @@ public final class AuraMcpClient {
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(8000);
                 conn.setRequestProperty("Accept", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/45.6");
+                conn.setRequestProperty("User-Agent", "AuraGram/45.7");
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = conn.getHeaderField("Location");
@@ -2482,7 +2487,7 @@ public final class AuraMcpClient {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("Accept", "application/json");
-            conn.setRequestProperty("User-Agent", "AuraGram/45.6");
+            conn.setRequestProperty("User-Agent", "AuraGram/45.7");
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
             }
@@ -2559,7 +2564,7 @@ public final class AuraMcpClient {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
                 conn.setRequestProperty("Accept", "application/json");
-                conn.setRequestProperty("User-Agent", "AuraGram/45.6");
+                conn.setRequestProperty("User-Agent", "AuraGram/45.7");
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(form.toString().getBytes(StandardCharsets.UTF_8));
                 }
@@ -2648,13 +2653,26 @@ public final class AuraMcpClient {
         }
     }
 
-    private static JSONObject parseRpcPayload(String payload) {
-        if (TextUtils.isEmpty(payload) || !payload.startsWith("{")) return null;
+    private static JSONObject parseRpcPayload(String payload, int expectedId) {
+        if (TextUtils.isEmpty(payload)) return null;
         try {
-            return new JSONObject(payload);
+            if (payload.startsWith("[")) {
+                JSONArray arr = new JSONArray(payload);
+                JSONObject firstWithResult = null;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject item = arr.optJSONObject(i);
+                    if (item == null) continue;
+                    if (item.has("result") || item.has("error")) {
+                        if (item.optInt("id", -1) == expectedId) return item;
+                        if (firstWithResult == null && !item.has("id")) firstWithResult = item;
+                    }
+                }
+                return firstWithResult;
+            }
+            if (payload.startsWith("{")) return new JSONObject(payload);
         } catch (Throwable ignore) {
-            return null;
         }
+        return null;
     }
 
     private static JSONObject readSseUntilRpcResult(InputStream is, int expectedId) {
@@ -2676,29 +2694,31 @@ public final class AuraMcpClient {
                         sseData.append(rawLine.substring(5).trim());
                     }
                     String maybe = sseData.toString().trim();
-                    if (maybe.endsWith("}")) {
-                        JSONObject obj = parseRpcPayload(maybe);
+                    if (maybe.endsWith("}") || maybe.endsWith("]")) {
+                        JSONObject obj = parseRpcPayload(maybe, expectedId);
                         if (obj != null && obj.optInt("id", -1) == expectedId && (obj.has("result") || obj.has("error"))) {
                             return obj;
                         }
                     }
                 } else if (rawLine.trim().isEmpty() && sseData.length() > 0) {
-                    JSONObject obj = parseRpcPayload(sseData.toString().trim());
+                    JSONObject obj = parseRpcPayload(sseData.toString().trim(), expectedId);
                     sseData.setLength(0);
-                    if (obj != null) {
+                    if (obj != null && (obj.has("result") || obj.has("error"))
+                            && (!obj.has("id") || obj.optInt("id", -1) == expectedId)) {
                         lastJson = obj;
-                        if ((obj.optInt("id", -1) == expectedId || !obj.has("id")) && (obj.has("result") || obj.has("error"))) {
-                            return obj;
-                        }
+                        return obj;
                     }
                 }
             }
         } catch (Throwable ignore) {
-            // Fall through and return any complete JSON object already received
+            // Fall through and return any matching RPC response already received
         }
         if (sseData.length() > 0) {
-            JSONObject obj = parseRpcPayload(sseData.toString().trim());
-            if (obj != null) lastJson = obj;
+            JSONObject obj = parseRpcPayload(sseData.toString().trim(), expectedId);
+            if (obj != null && (obj.has("result") || obj.has("error"))
+                    && (!obj.has("id") || obj.optInt("id", -1) == expectedId)) {
+                lastJson = obj;
+            }
         }
         return lastJson;
     }
@@ -2749,7 +2769,7 @@ public final class AuraMcpClient {
                     if (sseData.length() > 0) sseData.append("\n");
                     sseData.append(rawLine.substring(5).trim());
                 } else if (rawLine.trim().isEmpty() && sseData.length() > 0) {
-                    JSONObject obj = parseRpcPayload(sseData.toString().trim());
+                    JSONObject obj = parseRpcPayload(sseData.toString().trim(), rpcId);
                     sseData.setLength(0);
                     if (obj != null) {
                         lastJson = obj;
@@ -2758,7 +2778,7 @@ public final class AuraMcpClient {
                 }
             }
             if (sseData.length() > 0) {
-                JSONObject obj = parseRpcPayload(sseData.toString().trim());
+                JSONObject obj = parseRpcPayload(sseData.toString().trim(), rpcId);
                 if (obj != null) {
                     lastJson = obj;
                     if (obj.has("result") || obj.has("error")) return obj;
@@ -2880,7 +2900,7 @@ public final class AuraMcpClient {
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
         conn.setRequestProperty("Accept", "application/json, text/event-stream");
-        conn.setRequestProperty("User-Agent", "AuraGram/45.6");
+        conn.setRequestProperty("User-Agent", "AuraGram/45.7");
         applyAuthAndExtraHeaders(conn, server, sendAuth);
         return conn;
     }
@@ -2946,7 +2966,7 @@ public final class AuraMcpClient {
                     conn.setReadTimeout(35000);
                     conn.setRequestProperty("Accept", "text/event-stream");
                     conn.setRequestProperty("Cache-Control", "no-cache");
-                    conn.setRequestProperty("User-Agent", "AuraGram/45.6");
+                    conn.setRequestProperty("User-Agent", "AuraGram/45.7");
                     applyAuthAndExtraHeaders(conn, server, sameOrigin);
                     int code = conn.getResponseCode();
                     if (attempt < 2 && (code == 301 || code == 302 || code == 307 || code == 308)) {
@@ -3063,7 +3083,7 @@ public final class AuraMcpClient {
                 return;
             }
             if (data.startsWith("{")) {
-                JSONObject obj = parseRpcPayload(data);
+                JSONObject obj = parseRpcPayload(data, -1);
                 if (obj != null && obj.has("id") && !obj.isNull("id")) {
                     int id = obj.optInt("id", Integer.MIN_VALUE);
                     RpcSlot slot = pending.remove(id);
@@ -3137,7 +3157,7 @@ public final class AuraMcpClient {
                 }
                 String body = post != null ? readBody(post.getInputStream()).trim() : "";
                 if (body.startsWith("{")) {
-                    JSONObject direct = parseRpcPayload(body);
+                    JSONObject direct = parseRpcPayload(body, id);
                     if (direct != null && (direct.has("result") || direct.has("error"))) {
                         pending.remove(id);
                         return direct;
